@@ -1290,7 +1290,9 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-          example: { error: "no acceptable encoding (identity refused; gzip and zstd not accepted)", code: not_acceptable }
+          example:
+            error: "no acceptable encoding (identity refused; gzip and zstd not accepted)"
+            code: not_acceptable
 
     DatabaseError:
       description: |

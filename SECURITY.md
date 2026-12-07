@@ -76,10 +76,13 @@ Operators control these trust boundaries.
   the newest subtree mtime, a 24-hour age threshold, and a one-hour
   clock-step allowance.
 - **Headless X displays.** Rebrew starts Xvfb with a private
-  MIT-MAGIC-COOKIE-1 file. It discovers candidate servers through
-  `/proc/*/cmdline`. For an existing server without `-auth`, it may adopt a
-  readable `XAUTHORITY` from the environment and pass it to later child
-  processes. It does not verify access by opening an X connection, so treat
+  MIT-MAGIC-COOKIE-1 file (0600, owned by this user), scrubbing
+  secret-bearing variables (names ending `_API_KEY`/`_SECRET`/`_TOKEN`,
+  plus `GH_TOKEN`/`GITHUB_TOKEN`) from the spawned server's environment.
+  It discovers candidate servers through `/proc/*/cmdline`. It refuses to
+  adopt a server whose cmdline carries no `-auth`, requires any adopted
+  cookie to be that server's own `-auth` file (owner-private, mode 0600 on
+  POSIX), and does not verify access by opening an X connection, so treat
   an adopted display as unauthenticated on a multi-user host.
 
 The CI workflows run fork PR checks on `pull_request`, set
@@ -186,8 +189,9 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   `REBREW_UNSHARE_SESSIONS`. Any local process that can reach the socket
   can submit runs (admitted image, mounts, env, argv, timeout) that the
   server executes in namespace-confined warm sandboxes as its own user;
-  `_decode_request` bounds the request shape, but there is no token,
-  peer-credential check, connection cap, or per-request audit log for an
+  `_decode_request` bounds the request shape and `_accept` caps answer
+  threads at 64 (`_SESSION_MAX_CONNECTIONS`), but there is no token,
+  peer-credential check, or per-request audit log for an
   accepted request (`_answer` now logs only a non-`UnshareError` fault as
   `warm session request failed` with traceback, without peer/image/argv
   attribution). Safe
@@ -248,8 +252,13 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   `REBREW_LLM_ALLOW_PROJECT_ENDPOINT=1` is set
   (`_project_endpoint_allowed` in `src/rebrew/matching/llm_seed.py`). That gate reads
   the key's provenance, so a key committed in the project TOML still travels
-  to that project's own endpoint, and `[compiler] recompile_url` is not gated
-  at all. `REBREW_RECOMPILE_API_KEY` comes from the environment and goes to
+  to that project's own endpoint. The recompile side is gated the same
+  way: `_check_recompile_key_destination` in `src/rebrew/compiler/compile.py`
+  refuses to send env `REBREW_RECOMPILE_API_KEY` to a project-supplied
+  `[compiler] recompile_url` unless the host is loopback, the in-cluster
+  host, or `REBREW_RECOMPILE_ALLOW_PROJECT_ENDPOINT=1` is set (strictly
+  parsed; job-socket compiles are exempt and never forward the key).
+  Source still follows the project URL when no env key is set. The key goes to
   the configured service and its same-origin artifact endpoint. It requires
   HTTPS or the explicitly configured in-cluster HTTP host. Direct compile
   calls generate a fresh idempotency key. Eligible retries within the call
