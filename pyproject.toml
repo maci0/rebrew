@@ -671,6 +671,7 @@ files = [
     "tests/fuzz_security_scan.py",
     "tests/fuzz_struct_recover.py",
     "tests/fuzz_pe_image.py",
+    "tests/fuzz_pdb_export.py",
     "tests/fuzz_rich_header.py",
     "tests/fuzz_ne_omf.py",
     "tests/fuzz_pe_headers.py",
@@ -679,6 +680,7 @@ files = [
     "tests/test_fuzz_security_scan.py",
     "tests/test_fuzz_struct_recover.py",
     "tests/test_fuzz_pe_image.py",
+    "tests/test_fuzz_pdb_export.py",
     "tests/test_fuzz_rich_header.py",
 ]
 exclude = ["venv", ".venv"]
