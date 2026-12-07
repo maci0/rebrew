@@ -795,6 +795,14 @@ _SESSION_MAX_CONNECTIONS = 64
 #: bounded by the same grace scale so a slow-but-legit sender (local socket,
 #: 128KiB packet) is never cut off in practice.
 _SESSION_RECEIVE_TIMEOUT_S = _SESSION_ANSWER_GRACE_S
+#: Seconds past a request's deadline the server may still take to answer it
+#: (acquire + run + reply send), mirroring the client's answer grace. The
+#: receive timeout above bounds only the first recv; without this bound a
+#: wedged ``pool.acquire`` (eviction stop, worker preparation) past the
+#: deadline pins the answer thread and its connection-cap slot indefinitely,
+#: and the unbounded reply ``send`` pins it the same way if the client
+#: stopped reading. Both run under this remaining-deadline timeout.
+_SESSION_ANSWER_DEADLINE_GRACE_S = _SESSION_ANSWER_GRACE_S
 #: Characters of a stopped sandbox's log kept in an error message.
 _LOG_TAIL_CHARS = 2000
 
@@ -1177,11 +1185,20 @@ def _answer(connection: socket.socket, pool: _SessionPool) -> None:
             message, fds, flags, _ = socket.recv_fds(
                 connection, _SESSION_REQUEST_MAX, 2, socket.MSG_CMSG_CLOEXEC
             )
-            connection.settimeout(None)
             if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC) or len(fds) != 2:
                 raise UnshareError("malformed warm session request")
             request = _decode_request(message)
             deadline = time.monotonic() + request.timeout
+            # Bound the whole answer path (acquire may evict/stop or prepare
+            # a sandbox with no deadline check) by the client's own answer
+            # window, not just the receive above: the socket stays timed
+            # (never reset to None), and the reply send below inherits the
+            # remaining budget. A client that already gave up is answered
+            # into a closed socket and the send fails fast instead of
+            # pinning this thread.
+            connection.settimeout(
+                max(deadline - time.monotonic(), 0.0) + _SESSION_ANSWER_DEADLINE_GRACE_S
+            )
             worker = pool.acquire(request.key, deadline)
             status = _SIGNALLED_STATUS
             try:
@@ -1204,8 +1221,11 @@ def _answer(connection: socket.socket, pool: _SessionPool) -> None:
                 with contextlib.suppress(OSError):
                     os.close(fd)
         # A client that timed out or was interrupted has gone; nobody is left to tell.
+        # The socket timeout set above bounds this send too (a client that
+        # stopped reading must not pin the thread); before any request was
+        # decoded it is still the receive timeout, which bounds it equally.
         with contextlib.suppress(OSError):
-            connection.send(msgspec.json.encode(answer))
+            connection.sendall(msgspec.json.encode(answer))
 
 
 def _accept(listener: socket.socket, pool: _SessionPool) -> None:

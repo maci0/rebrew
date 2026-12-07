@@ -10,7 +10,7 @@ import platform
 import shutil
 import subprocess
 import tarfile
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -2032,6 +2032,53 @@ class TestAnswerReceiveTimeout:
         client.close()
         assert not thread.is_alive()
         assert done == [True]
+
+    def test_wedged_acquire_is_bounded_by_the_answer_deadline(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An acquire wedged past the request deadline must not pin the thread.
+
+        The receive timeout bounds only the first recv; preparation inside
+        ``acquire`` (eviction stop, worker build) runs on this thread, so
+        the socket timeout is re-armed to the request deadline plus grace
+        and a client that stops reading cannot pin the reply send either.
+        """
+        import socket as _socket
+        import threading
+
+        import msgspec
+
+        monkeypatch.setattr(unshare, "_SESSION_ANSWER_DEADLINE_GRACE_S", 0.3)
+
+        class _WedgedPool:
+            def acquire(self, key: Any, deadline: float) -> Any:
+                raise TimeoutError("pool wedged past deadline")
+
+        client, server = _socket.socketpair(_socket.AF_UNIX, _socket.SOCK_SEQPACKET)
+        request = unshare._SessionRequest(
+            unshare._SessionKey("sha256:" + "0" * 64, ("session",), "/tmp", (), ()),
+            None,
+            (),
+            "/tmp",
+            1,
+        )
+        read_fd, write_fd = os.pipe()
+
+        def _run() -> None:
+            with contextlib.suppress(Exception):
+                unshare._answer(server, _WedgedPool())  # type: ignore[arg-type]
+
+        thread = threading.Thread(target=_run, daemon=True)
+        thread.start()
+        _socket.send_fds(client, [msgspec.json.encode(asdict(request))], [write_fd, write_fd])
+        client.settimeout(5)
+        answer = client.recv(4096)
+        thread.join(timeout=5)
+        client.close()
+        os.close(read_fd)
+        os.close(write_fd)
+        assert not thread.is_alive()
+        assert b"wedged" in answer
 
 
 class TestMemfdFile:

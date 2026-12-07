@@ -318,14 +318,17 @@ class CompileCache:
             return 0
 
     def clear(self) -> None:
-        """Remove all cached entries."""
-        try:
-            with self._store_lock:
-                store = self._cache
-                if store is not None:
-                    store.clear()
-        except Exception as exc:
-            _warn_cache_failure("clear", exc)
+        """Remove all cached entries.
+
+        Unlike ``get``/``put``, a failed clear must reach the caller:
+        ``cache clear`` reports the pre-clear count as deleted, so
+        swallowing the store error would claim success while entries
+        remain. A closed/disabled store (``_cache is None``) is a no-op.
+        """
+        with self._store_lock:
+            store = self._cache
+            if store is not None:
+                store.clear()
 
     def is_open(self) -> bool:
         """True while the store is still usable.

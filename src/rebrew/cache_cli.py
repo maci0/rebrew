@@ -172,7 +172,13 @@ def clear(
             # Prompt on stderr. stdout is the pipe; a prompt there disappears
             # when stdout is redirected and the command still blocks on stdin.
             confirm_abort(f"Delete {count} cached compile results?")
-        cache.clear()
+        try:
+            cache.clear()
+        except Exception as exc:
+            error_exit(
+                f"could not clear compile cache at {cache_dir}: {exc}",
+                json_mode=json_output,
+            )
         if json_output:
             json_print({"cleared": count, "cache_dir": str(cache_dir), "backend": backend})
         else:
