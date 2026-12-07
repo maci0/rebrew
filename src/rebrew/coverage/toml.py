@@ -1107,7 +1107,11 @@ def _opt_int(value: Any) -> int | None:
 def _opt_float(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    out = float(value)
+    try:
+        out = float(value)
+    except OverflowError:
+        # A TOML int past float range is not a usable similarity.
+        return None
     return out if math.isfinite(out) else None
 
 

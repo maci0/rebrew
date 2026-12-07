@@ -99,6 +99,11 @@ class TestClampUnitInterval:
         assert clamp_unit_interval("1.25") == 1.0
         assert clamp_unit_interval(0.42) == 0.42
 
+    def test_rejects_int_past_float_range(self) -> None:
+        # float(10**400) raises OverflowError; a corrupt huge int reads unusable.
+        assert clamp_unit_interval(10**400) is None
+        assert clamp_unit_interval(-(10**400)) is None
+
 
 class TestClampVerifySimilarity:
     def test_scales_percent_scores(self) -> None:

@@ -36,6 +36,13 @@ class TestMatchedByteCount:
         # 55% of 10 is 5.5: half-up would claim 6 of 10 matched.
         assert matched_byte_count(55.0, matched=False, compared_len=10, total=10) == 5
 
+    def test_percent_round_trip_recovers_exact_count(self) -> None:
+        # A percent computed as count/total*100 in float must reconstruct
+        # the count: (1/3)*100/100*3 floors to 0 without the epsilon nudge.
+        for count, total in [(1, 3), (2, 3), (1, 6), (4, 6), (59, 100), (60, 100)]:
+            pct = (count / total) * 100
+            assert matched_byte_count(pct, matched=False, compared_len=total, total=total) == count
+
     def test_explicit_match_count_wins_over_percent(self) -> None:
         # A 1-decimal rounded percent of a 1500B body round-trips off-by-one;
         # the integer from classify must win.

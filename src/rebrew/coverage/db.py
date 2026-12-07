@@ -144,7 +144,10 @@ def _as_finite_float(value: Any) -> float | None:
     if isinstance(value, int | float):
         if isinstance(value, float) and not math.isfinite(value):
             return None
-        return float(value)
+        try:
+            return float(value)
+        except OverflowError:
+            return None
     if not isinstance(value, str):
         return None
     text = value.strip()

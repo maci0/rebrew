@@ -227,7 +227,14 @@ def matched_byte_count(
         return match_count
     if compared_len <= 0 or match_percent is None or not math.isfinite(match_percent):
         return 0
-    return max(0, min(compared_len, math.floor(match_percent / 100.0 * compared_len)))
+    # ``match_percent`` came from ``count / total * 100`` in float, so the
+    # exact product can land a hair below the integer it encodes (1/3 of 3
+    # reconstructs as 0.999...). Nudge by a relative epsilon well under one
+    # byte so only that representation error is absorbed; a true fraction
+    # (94.5% of 10) still floors and never credits a byte.
+    exact = match_percent / 100.0 * compared_len
+    exact += max(1e-9, abs(exact) * 1e-12)
+    return max(0, min(compared_len, math.floor(exact)))
 
 
 def comparison_counts(cmp: CompareResult, target_size: int) -> tuple[int, int, int]:
