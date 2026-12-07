@@ -332,7 +332,8 @@ def update_cflags_annotation(
     if module is None or va is None:
         try:
             text, _ = read_source_text(filepath)
-        except OSError:
+        except OSError as exc:
+            log.warning("cannot read %s to update its cflags annotation: %s", filepath, exc)
             return False
 
         from rebrew.metadata.bindings import read_source_bindings

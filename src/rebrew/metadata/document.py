@@ -261,7 +261,8 @@ def _write_doc_cache(
             encoding="utf-8",
             durable=False,
         )
-    except OSError:
+    except OSError as exc:
+        logger.debug("metadata doc cache write skipped for %s: %s", cache_path, exc)
         return
     identity = _sidecar_identity(cache_path)
     with _METADATA_DOC_CACHE_LOCK:

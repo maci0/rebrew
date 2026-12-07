@@ -242,9 +242,12 @@ def _sweep_base_once(base: Path) -> None:
             return
         try:
             sweep_stale_temp_dirs(base)
-        except OSError:
+        except OSError as exc:
             # A sweep failure must not fail the compile that triggered it, and
             # the base stays unclaimed so a later compile retries it.
+            logging.getLogger(__name__).debug(
+                "stale temp-dir sweep of %s failed (will retry): %s", base, exc
+            )
             return
         # Claimed only after the walk, so a peer thread that arrives mid-sweep
         # still waits for this one instead of walking the base in parallel.

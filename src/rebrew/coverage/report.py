@@ -872,7 +872,10 @@ def _render_strings(cfg: ProjectConfig) -> list[tuple[str, str]]:
     try:
         info = load_binary(binary)
         strings = iter_strings(info, min_len=4)
-    except OSError, ValueError, RuntimeError:
+    except (OSError, ValueError, RuntimeError) as exc:
+        logging.getLogger(__name__).warning(
+            "failed to parse target binary %s for strings page: %s", binary, exc
+        )
         return [
             (
                 "strings.html",
@@ -901,7 +904,10 @@ def _render_strings(cfg: ProjectConfig) -> list[tuple[str, str]]:
     refs: dict[int, list[Xref]] | None
     try:
         refs = string_refs(info, strings)
-    except OSError, ValueError, RuntimeError:
+    except (OSError, ValueError, RuntimeError) as exc:
+        logging.getLogger(__name__).warning(
+            "string reference scan failed for %s (Refs columns will be n/a): %s", binary, exc
+        )
         refs = None
 
     total = len(strings)
@@ -1068,7 +1074,10 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
         )
     try:
         imports: list[dict[str, Any]] = parse_imports(binary)
-    except OSError, ValueError:
+    except (OSError, ValueError) as exc:
+        logging.getLogger(__name__).warning(
+            "failed to parse imports from target binary %s: %s", binary, exc
+        )
         return _imports_note(
             target,
             "Failed to parse imports from the target binary. Confirm "
@@ -1077,7 +1086,8 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
     stubs: dict[int, str]
     try:
         stubs = find_import_stubs(binary)
-    except OSError, ValueError:
+    except (OSError, ValueError) as exc:
+        logging.getLogger(__name__).warning("import stub scan failed for %s: %s", binary, exc)
         stubs = {}
     if not imports and not stubs:
         return _imports_note(

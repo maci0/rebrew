@@ -405,7 +405,8 @@ def flush_extern_cache(cache: dict[str, Any]) -> None:
                 ),
                 encoding="utf-8",
             )
-        except OSError:
+        except OSError as exc:
+            log.debug("extern names cache write skipped for %s: %s", cache_path, exc)
             return
         cache["dirty"] = False
 

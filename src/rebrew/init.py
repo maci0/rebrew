@@ -226,7 +226,8 @@ def _iter_skill_tree_files(root: Path) -> list[Path]:
     """
     try:
         root_resolved = root.resolve()
-    except OSError:
+    except OSError as exc:
+        logger.debug("cannot resolve skill tree root %s: %s", root, exc)
         return []
     found: list[Path] = []
     for src in sorted(root.rglob("*")):

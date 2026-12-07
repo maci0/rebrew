@@ -564,7 +564,8 @@ def _flush_name_cover(cover: dict[str, Any]) -> None:
                 encoding="utf-8",
                 durable=False,
             )
-        except OSError:
+        except OSError as exc:
+            log.debug("name-map cover write skipped for %s: %s", cache_path, exc)
             return
         cover["dirty"] = False
 
@@ -743,7 +744,8 @@ def _flush_role_cache(cache: dict[str, Any]) -> None:
                 encoding="utf-8",
                 durable=False,
             )
-        except OSError:
+        except OSError as exc:
+            log.debug("data-scan role cache write skipped for %s: %s", cache_path, exc)
             return
         cache["dirty"] = False
 
