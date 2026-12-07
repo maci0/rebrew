@@ -1190,16 +1190,28 @@ def preserve_displaced(dest: Path, current: bytes, mode: int) -> None:
     (:func:`rotate_preserved_copy`), so every displaced copy survives and an
     oscillation between two states reuses the two copies instead of growing
     a new file each time.
+
+    The check-rotate-write sequence runs under the per-file transaction lock
+    for the sidecar itself: unlocked, two concurrent restores of different
+    backups both read the old sidecar, one rotates it away, and the loser
+    crashes on the vanished file or overwrites the winner's copy, losing the
+    bytes this sidecar exists to keep.  Keying on the sidecar (not ``dest``)
+    keeps a caller that already holds ``dest``'s own lock — the GA log
+    append lock flocks ``<dest>.lock`` — from deadlocking on a second fd to
+    the same lock file.
     """
     preserved = dest.with_name(dest.name + ".before-restore")
-    if preserved.is_file():
-        kept = preserved.read_bytes()
-        if kept == current:
-            return
-        rotate_preserved_copy(preserved, kept)
-    from rebrew.utils import atomic_write_bytes
+    # file_transaction resolves the path and keys its thread lock by
+    # filename; the directory/name split keeps the lock file beside dest.
+    with file_transaction(dest.parent, preserved.name):
+        if preserved.is_file():
+            kept = preserved.read_bytes()
+            if kept == current:
+                return
+            rotate_preserved_copy(preserved, kept)
+        from rebrew.utils import atomic_write_bytes
 
-    atomic_write_bytes(preserved, current, mode=mode)
+        atomic_write_bytes(preserved, current, mode=mode)
 
 
 def rotate_preserved_copy(target: Path, held: bytes) -> None:
@@ -1215,24 +1227,30 @@ def rotate_preserved_copy(target: Path, held: bytes) -> None:
     The copy lands before *target* is removed: a crash between the two
     leaves both, and the next rotation reuses the sibling instead of
     losing the bytes.
+
+    Runs under the sidecar's file transaction (reentrant for callers that
+    already hold it, e.g. :func:`preserve_displaced`): two processes
+    rotating the same sidecar otherwise pick the same ``.1`` name and
+    overwrite each other's copy before either unlinks the original.
     """
-    index = 1
-    while True:
-        sibling = target.with_name(f"{target.name}.{index}")
-        if not sibling.exists():
-            break
-        if sibling.is_file() and sibling.read_bytes() == held:
-            from rebrew.utils import unlink_readonly
+    with file_transaction(target.parent, target.name):
+        index = 1
+        while True:
+            sibling = target.with_name(f"{target.name}.{index}")
+            if not sibling.exists():
+                break
+            if sibling.is_file() and sibling.read_bytes() == held:
+                from rebrew.utils import unlink_readonly
 
-            unlink_readonly(target)
-            return
-        index += 1
-    from rebrew.utils import atomic_write_bytes, unlink_readonly
+                unlink_readonly(target)
+                return
+            index += 1
+        from rebrew.utils import atomic_write_bytes, unlink_readonly
 
-    atomic_write_bytes(sibling, held, mode=target.stat().st_mode & 0o777)
-    if sibling.read_bytes() != held:
-        raise OSError(f"preserved copy verification failed for {sibling}")
-    unlink_readonly(target)
+        atomic_write_bytes(sibling, held, mode=target.stat().st_mode & 0o777)
+        if sibling.read_bytes() != held:
+            raise OSError(f"preserved copy verification failed for {sibling}")
+        unlink_readonly(target)
 
 
 def _is_in_binsync_state(root: Path, source: Path) -> bool:

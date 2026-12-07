@@ -217,6 +217,72 @@ def _kill_writer_mid_transaction(database: Path) -> Path:
     return journal
 
 
+class TestPreserveDisplacedConcurrency:
+    def test_concurrent_preserve_keeps_every_displaced_copy(self, tmp_path: Path) -> None:
+        # Two restores racing on one sidecar must not lose each other's
+        # displaced bytes or crash on the sidecar one of them rotated away.
+        import threading
+
+        from rebrew.matcher.solutions import record_ga_run
+        from rebrew.metadata.sqlite import preserve_displaced
+
+        dest = tmp_path / "ga_runs.jsonl"
+        dest.write_text("orig\n", encoding="utf-8")
+        values = [f"current-{index}\n".encode() for index in range(8)]
+        errors: list[BaseException] = []
+
+        def _preserve(value: bytes) -> None:
+            try:
+                preserve_displaced(dest, value, 0o644)
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_preserve, args=(value,)) for value in values]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert errors == []
+        kept = {path.read_bytes() for path in tmp_path.iterdir() if path.name != dest.name}
+        assert all(value in kept for value in values)
+
+        # Restore under the append lock: concurrent wins land after the
+        # restored bytes instead of between replace and verification.
+        log = _seed_log(tmp_path)
+        backup = backup_ga_runs(tmp_path, _off_tree(tmp_path, "ga-race"))
+
+        def _record(index: int) -> None:
+            try:
+                record_ga_run(
+                    tmp_path,
+                    target="SERVER",
+                    va=f"0x{0x2000 + index:x}",
+                    symbol=f"_race_{index}",
+                    matched=True,
+                    cflags="/O2",
+                    size=64,
+                )
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_record, args=(index,)) for index in range(8)]
+        for thread in threads:
+            thread.start()
+        restore_ga_runs(backup, tmp_path)
+        for thread in threads:
+            thread.join()
+        assert errors == []
+        # A win recorded before the restore was displaced into the sidecar;
+        # one recorded after landed on the restored log.  Either way it
+        # survives somewhere in the tree.
+        final = log.read_text(encoding="utf-8")
+        sidecar = (tmp_path / ".rebrew" / "ga_runs.jsonl.before-restore").read_text(
+            encoding="utf-8"
+        )
+        for index in range(8):
+            assert f"_race_{index}" in final or f"_race_{index}" in sidecar
+
+
 class TestSqliteBackup:
     def test_empty_tree_restore_recovers_config_binary_and_binsync(self, tmp_path: Path) -> None:
         _project(tmp_path)

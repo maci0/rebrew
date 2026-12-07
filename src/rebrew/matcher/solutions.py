@@ -993,6 +993,10 @@ def restore_ga_runs(backup: Path, project_root: Path) -> Path:
     wrong backup is itself reversible.  The backup is validated line by
     line (every non-empty line must parse as a JSON object) before anything
     is written; a corrupt backup raises and leaves the current log alone.
+    The preserve-and-replace runs under the append lock, so a concurrent
+    :func:`record_ga_run` cannot append to the old inode after the sidecar
+    was taken (losing its win) or land between the replace and the
+    verification read (failing it).
     """
     if not backup.is_file():
         raise FileNotFoundError(f"no GA run log backup at {backup}")
@@ -1008,17 +1012,18 @@ def restore_ga_runs(backup: Path, project_root: Path) -> Path:
             raise ValueError(f"corrupt GA run log backup {backup} line {lineno}")
     dest = _runs_path(project_root)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.is_file():
-        current = dest.read_bytes()
-        # Keep every displaced log.  A re-run of the same restore finds the
-        # sidecar already holding these bytes and does nothing; a later
-        # restore of a different log rotates the sidecar aside, because it
-        # is the only copy of what the first restore displaced.
-        if current != raw:
-            from rebrew.metadata.sqlite import preserve_displaced
+    with _ga_runs_append_lock(dest):
+        if dest.is_file():
+            current = dest.read_bytes()
+            # Keep every displaced log.  A re-run of the same restore finds the
+            # sidecar already holding these bytes and does nothing; a later
+            # restore of a different log rotates the sidecar aside, because it
+            # is the only copy of what the first restore displaced.
+            if current != raw:
+                from rebrew.metadata.sqlite import preserve_displaced
 
-            preserve_displaced(dest, current, 0o644)
-    atomic_write_bytes(dest, raw, mode=0o644)
-    if dest.read_bytes() != raw:
-        raise ValueError(f"GA run log restore verification failed for {dest}")
+                preserve_displaced(dest, current, 0o644)
+        atomic_write_bytes(dest, raw, mode=0o644)
+        if dest.read_bytes() != raw:
+            raise ValueError(f"GA run log restore verification failed for {dest}")
     return dest
