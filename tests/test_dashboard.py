@@ -119,10 +119,16 @@ def collector() -> Any:
 
 
 def _run_script(script: str, **env: str) -> None:
-    """Run a tests/dashboard_*.mjs interaction script against the dashboard JS."""
-    bun = shutil.which("bun")
+    """Run a tests/dashboard_*.mjs interaction script against the dashboard JS.
+
+    The scripts use only ``node:`` built-ins, so any stock Node.js runs
+    them; CI pins bun only to exercise the same binary contributors
+    install from package managers.  Prefer bun when present (CI parity),
+    fall back to node, skip only when neither is on PATH.
+    """
+    bun = shutil.which("bun") or shutil.which("node")
     if bun is None:
-        pytest.skip("bun is required for dashboard interaction tests")
+        pytest.skip("bun or node is required for dashboard interaction tests")
     environ = os.environ.copy()
     environ.update(env)
     result = subprocess.run(

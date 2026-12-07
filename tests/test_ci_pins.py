@@ -711,11 +711,22 @@ class TestCiPins:
         restore = next(
             step for step in steps if step["name"] == "Restore previous per-test timings"
         )
-        assert restore["uses"].startswith("dawidd6/action-download-artifact@")
+        # First-party download (same publisher as the upload): the honest
+        # supply-chain posture is no third-party action at all.  The
+        # cross-run search dawidd6 provided is reproduced by resolving
+        # the previous run via the API, and an empty run-id (first run)
+        # downloads nothing, which the report step names as a skip.
+        assert restore["uses"].startswith("actions/download-artifact@")
+        assert "dawidd6" not in CI_YML.read_text(encoding="utf-8")
         assert restore["with"]["name"] == "coverage-timings"
         assert restore["with"]["path"] == ".scratch/coverage-timings"
-        assert restore["with"]["if_no_artifact_found"] == "warn"
-        assert restore["with"]["search_artifacts"] is True
+        assert "PREVIOUS_RUN_ID" in restore["with"]["run-id"]
+        resolve = next(
+            step for step in steps if step["name"] == "Resolve previous coverage-timings run"
+        )
+        assert steps.index(resolve) < steps.index(restore)
+        assert "previous-run" in resolve["run"]
+        assert job["permissions"]["actions"] == "read"
         upload = next(step for step in steps if step["name"] == "Upload per-test timings")
         assert upload["with"]["name"] == "coverage-timings"
         coverage = next(step for step in steps if step.get("run") == "make coverage")
@@ -852,7 +863,7 @@ class TestCiPins:
     def test_other_matrix_legs_name_the_coverage_gate_they_skip(self) -> None:
         """A leg other than the pinned 3.15.2 must say what it skipped.
 
-        Eight test-job steps carry a ``3.15.2`` leg gate (seven plain, plus
+        Nine test-job steps carry a ``3.15.2`` leg gate (eight plain, plus
         the timings upload combined with ``always()``);
         the runner applies that filter before the job starts and prints
         nothing for it, so widening the matrix would let a leg read green
@@ -873,10 +884,10 @@ class TestCiPins:
         gated = [
             step for step in steps if "matrix.python-version == '3.15.2'" in str(step.get("if", ""))
         ]
-        # Seven plain gates plus the timings upload (`always() &&`): the
+        # Eight plain gates plus the timings upload (`always() &&`): the
         # upload writes the same fixed-name artifact the gated coverage
         # step produces, so it carries the leg gate too.
-        assert len(gated) == 8, [step["name"] for step in gated]
+        assert len(gated) == 9, [step["name"] for step in gated]
         assert steps.index(notice) < steps.index(gated[0])
 
     def test_html_surfaces_are_validated_in_ci(self) -> None:
@@ -2134,11 +2145,12 @@ class TestCiPins:
         assert "ensure-nasm" in _makefile_prereqs("test")
 
     def test_dashboard_js_tests_preflight_bun(self) -> None:
-        """The dashboard interaction tests need bun; CI runs them, a bare host skips them.
+        """The dashboard interaction tests need bun or node; CI runs them, a bare host skips them.
 
         ``tests/test_dashboard.py`` shells out to ``tests/dashboard_*.mjs`` and
-        skips the whole class when ``bun`` is absent, so a contributor without
-        it reads a green ``make test`` as full coverage of the dashboard JS
+        skips the whole class when neither ``bun`` nor ``node`` is absent
+        (the scripts use only ``node:`` built-ins), so a contributor without
+        either reads a green ``make test`` as full coverage of the dashboard JS
         while CI executes those same scripts.  Same posture
         as nasm: hard for the suite, soft for a single file.
         """
@@ -2147,7 +2159,11 @@ class TestCiPins:
         assert "ensure-bun" in _makefile_prereqs("coverage")
         assert "warn-bun" in _makefile_prereqs("test-one")
         assert "command -v bun" in text
+        assert "command -v node" in text
         wrapper = (ROOT / "tests" / "test_dashboard.py").read_text(encoding="utf-8")
+        assert 'shutil.which("node")' in wrapper, (
+            "test_dashboard.py must fall back to node so hosts without bun still run the scripts"
+        )
         # A script named in _run_script calls is driven by the suite; the rest
         # of the dashboard_*.mjs set are shared helper modules it imports.
         called = set(re.findall(r'_run_script\(\s*"([^"]+)"', wrapper))

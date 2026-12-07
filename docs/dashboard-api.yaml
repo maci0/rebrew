@@ -904,10 +904,14 @@ components:
               requests: { type: integer, minimum: 0, description: Requests answered on this route since start. }
               server_errors: { type: integer, minimum: 0, description: 5xx responses on this route since start. }
               client_errors: { type: integer, minimum: 0, description: 4xx responses on this route since start. }
-              latency_ms_total: { type: number, minimum: 0, description: Sum of handler latency on this route, in milliseconds. }
-              latency_ms_max: { type: number, minimum: 0, description: Slowest request on this route, in milliseconds. }
-              latency_ms_avg: { type: number, minimum: 0, description: Mean handler latency on this route, in milliseconds. }
-              slow_requests: { type: integer, minimum: 0, description: Requests on this route past the slow threshold (500 ms). }
+              latency_ms_total:
+                { type: number, minimum: 0, description: Sum of handler latency on this route, in milliseconds. }
+              latency_ms_max:
+                { type: number, minimum: 0, description: Slowest request on this route, in milliseconds. }
+              latency_ms_avg:
+                { type: number, minimum: 0, description: Mean handler latency on this route, in milliseconds. }
+              slow_requests:
+                { type: integer, minimum: 0, description: Requests on this route past the slow threshold (500 ms). }
           description: >-
             Per-route RED breakdown, bounded by the served routes plus
             `/unknown` for everything else. The global totals cannot say

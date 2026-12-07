@@ -52,7 +52,7 @@ Rebrew. Install it when dependency setup is authorized; otherwise report this
 requirement and continue work that does not need proving. Reinstall from the
 same source you installed Rebrew from: a bare `rebrew[prove]` resolves the
 latest release, not your build:
-`uv tool install --reinstall 'rebrew[prove] @ git+https://github.com/maci0/rebrew.git'`
+`uv tool install --reinstall 'rebrew[prove] @ git+https://github.com/maci0/rebrew.git@vX.Y.Z'` (pin to your installed release tag)
 (for a downloaded wheel, `rebrew[prove] @ /path/to/rebrew-X.Y.Z-py3-none-any.whl`).
 Use an editable checkout only with explicit tooling-development opt-in:
 `uv tool install --reinstall --editable '<path-to-rebrew>[prove]'`.

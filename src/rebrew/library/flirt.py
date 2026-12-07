@@ -47,8 +47,9 @@ lazy from rebrew.utils import (
 #: Shown wherever the binding is absent. python-flirt is a pinned direct-URL
 #: dependency (no PyPI release), so the fix is reinstalling rebrew itself
 #: (which rebuilds it from source), never ``uv add python-flirt``. The git
-#: URL is pinned to this release: an unpinned ``git+`` URL tracks the moving
-#: default branch and would rebuild FLIRT against a different rebrew.
+#: URL is pinned to this release's tag, like README's install: an unpinned
+#: ``git+`` URL tracks the moving default branch and would rebuild FLIRT
+#: against a different rebrew.
 FLIRT_MISSING_MSG = (
     "python-flirt is not installed; FLIRT signature scanning is unavailable. "
     "Reinstall rebrew so its pinned python-flirt release archive builds: "

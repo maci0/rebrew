@@ -851,21 +851,28 @@ class TestPackagingMetadata:
         from rebrew.binsync.serial import _DECLIB_MISSING_MSG
         from rebrew.matching.prove import _ANGR_MISSING_MSG
 
-        git = "@ git+https://github.com/maci0/rebrew.git'"
+        version = __import__("rebrew").__version__
+        pinned = f"@ git+https://github.com/maci0/rebrew.git@v{version}"
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        # README git installs carry a pinned release tag: an unpinned
-        # ``git+`` URL resolves the moving default branch.  The pinned form
-        # contains the unpinned prefix the messages use, so both stay true.
+        # Every git install carries this release's tag: an unpinned
+        # ``git+`` URL resolves the moving default branch, so a user
+        # following a hint from an older release could pull newer,
+        # unreviewed code.  The runtime messages build the tag from
+        # ``__version__`` so they cannot drift from the README pin.
         assert "uv tool install git+https://github.com/maci0/rebrew.git@v" in readme
-        assert "rebrew.git@v" + __import__("rebrew").__version__ in readme
-        assert f"uv tool install --reinstall 'rebrew[prove] {git}" in _ANGR_MISSING_MSG
+        assert "rebrew.git@v" + version in readme
+        assert f"uv tool install --reinstall 'rebrew[prove] {pinned}'" in _ANGR_MISSING_MSG
         assert "--editable '/path/to/rebrew[prove]'" in _ANGR_MISSING_MSG
         assert "uv sync --extra prove" not in _ANGR_MISSING_MSG
-        assert f"uv tool install --reinstall 'rebrew[binsync] {git}" in _DECLIB_MISSING_MSG
+        assert f"uv tool install --reinstall 'rebrew[binsync] {pinned}'" in _DECLIB_MISSING_MSG
         assert "'rebrew[prove] @ git+https://github.com/maci0/rebrew.git@v" in readme
-        for text in (_ANGR_MISSING_MSG, _DECLIB_MISSING_MSG, readme):
+        from rebrew.library.flirt import FLIRT_MISSING_MSG
+
+        assert f"uv tool install --reinstall rebrew {pinned} " in FLIRT_MISSING_MSG
+        for text in (_ANGR_MISSING_MSG, _DECLIB_MISSING_MSG, FLIRT_MISSING_MSG, readme):
             assert "pip install 'rebrew[" not in text
             assert 'install -e ".[' not in text
+            assert "rebrew.git' " not in text.replace("rebrew.git@v", "")
 
     def test_non_pypi_deps_live_in_dependency_groups(self) -> None:
         data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))

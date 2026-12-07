@@ -9,7 +9,9 @@ on:
   workflow_dispatch: {}
 
 # setup-uv enable-cache uses the runner's token, so GITHUB_TOKEN needs no
-# `actions` grant for cache saves.
+# `actions` grant for cache saves. The test job's download-artifact step
+# needs `actions: read` to fetch a previous run's coverage-timings, so
+# that grant is scoped to the test job below, not workflow-wide.
 permissions:
   contents: read
 
@@ -105,6 +107,11 @@ jobs:
 
   test:
     runs-on: ubuntu-24.04
+    # download-artifact reads a previous run's coverage-timings artifact;
+    # the workflow-level grant stays contents-only (see header note).
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -158,8 +165,9 @@ jobs:
           fi
           unshare --user --map-root-user true
       - name: Set up bun (dashboard interaction tests)
-        # tests/dashboard_*.mjs run through `bun`, and test_dashboard.py skips
-        # them when it is absent, so a job without it would report green
+        # tests/dashboard_*.mjs run through `bun` (node fallback in
+        # test_dashboard.py), and test_dashboard.py skips them when
+        # neither is present, so a job without it would report green
         # having never exercised the dashboard JS.
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -211,6 +219,35 @@ jobs:
           bin_dir="$(bash tools/ci_install_vnu.sh)"
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/vnu" --version
+      - name: Resolve previous coverage-timings run
+        # The restore below needs the last run on this branch that
+        # uploaded coverage-timings; no API lookup means the first-party
+        # download-artifact can only see this run (whose upload has not
+        # happened yet), so resolve it here and pass it via $GITHUB_ENV.
+        # jq is on the runner image (the platforms job installs it
+        # explicitly for the same reason). Failures degrade to an empty
+        # id: the report step names the skip and shards balance by size.
+        if: matrix.python-version == '3.15.2'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          prev=""
+          if command -v gh >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+            branch="${{ github.head_ref || github.ref_name }}"
+            api="repos/${{ github.repository }}/actions/workflows/"
+            api="${api}${{ github.workflow }}/runs"
+            api="${api}?head_branch=${branch}&status=completed&per_page=10"
+            prev="$(gh api "$api" \
+              --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }}) | .id] | first // empty" \
+              2>/dev/null || true)"
+          fi
+          printf 'PREVIOUS_RUN_ID=%s\n' "${prev:-}" >> "$GITHUB_ENV"
+          if [ -n "${prev:-}" ]; then
+            echo "previous-run: $prev"
+          else
+            echo "previous-run: none found (first run, or lookup unavailable)"
+          fi
       - name: Restore previous per-test timings
         # A fresh runner has no previous run beside build/coverage, so
         # coverage_shards.py would balance this run's shards by byte size
@@ -221,13 +258,18 @@ jobs:
         # only misbalances: every file this run still runs exactly once,
         # and unreadable or unresolvable cases are named on stderr and
         # fall back to the median size load, never a guessed file.
+        # First-party download-artifact (same publisher as the upload
+        # below) replaces the former third-party download action, whose
+        # cross-run search is reproduced by the resolve step above:
+        # an empty run-id downloads the current run's artifacts (none
+        # yet, so nothing lands and the report step names the skip).
         if: matrix.python-version == '3.15.2'
-        uses: dawidd6/action-download-artifact@2536c51d3d126276eb39f74d6bc9c72ac6ef30d3 # v16
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-timings
           path: .scratch/coverage-timings
-          if_no_artifact_found: warn
-          search_artifacts: true
+          run-id: ${{ env.PREVIOUS_RUN_ID }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Report coverage timings restored
         if: matrix.python-version == '3.15.2'
         run: |

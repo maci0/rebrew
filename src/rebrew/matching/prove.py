@@ -22,7 +22,7 @@ Architecture
    memory. For ``void`` functions, compare watched memory only.
 
 angr is an optional dependency.  Import is guarded with a clear error
-message directing users to ``uv tool install --reinstall 'rebrew[prove] @ git+https://github.com/maci0/rebrew.git'``.
+message directing users to ``uv tool install --reinstall 'rebrew[prove] @ git+https://github.com/maci0/rebrew.git@vX.Y.Z'``.
 """
 
 from __future__ import annotations
@@ -45,6 +45,7 @@ lazy from typer._click import globals as typer_click_globals
 if TYPE_CHECKING:
     import angr  # only for annotations; runtime import is lazy
 
+from rebrew import __version__
 from rebrew.cli import (
     EXIT_ERROR,
     EXIT_MISMATCH,
@@ -100,8 +101,12 @@ _RETURN_SENTINEL = 0xBAADF00D
 
 # These commands install the extra into the uv tool environment that
 # ``rebrew doctor`` and ``rebrew prove`` import.
+# Pinned to this release's tag: an unpinned ``git+`` URL resolves the
+# moving default branch (README pins the same form; see
+# tests/test_packaging.py::test_extra_install_hints_name_the_distribution).
 PROVE_TOOL_INSTALL = (
-    "uv tool install --reinstall 'rebrew[prove] @ git+https://github.com/maci0/rebrew.git'"
+    "uv tool install --reinstall 'rebrew[prove] @ "
+    f"git+https://github.com/maci0/rebrew.git@v{__version__}'"
 )
 PROVE_CHECKOUT_INSTALL = "uv tool install --reinstall --editable '/path/to/rebrew[prove]'"
 _ANGR_MISSING_MSG = (
@@ -1336,7 +1341,7 @@ _EPILOG = (
     "  4. Loads both byte blobs into angr's symbolic execution engine\n\n"
     "  5. Compares return registers and watched memory via Z3; void functions need watched memory\n\n"
     "  6. If proven: updates the eligible function STATUS to PROVEN\n\n"
-    "[dim]angr is a heavy optional dependency (~500 MB). Install with: uv tool install --reinstall 'rebrew\\[prove] @ git+https://github.com/maci0/rebrew.git'[/dim]"
+    f"[dim]angr is a heavy optional dependency (~500 MB). Install with: {PROVE_TOOL_INSTALL.replace('[prove]', r'\[prove]')}[/dim]"
 )
 
 app = typer.Typer(

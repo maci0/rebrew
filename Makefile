@@ -49,8 +49,9 @@ RESEMBL_SHA ?= 453916018b58fd417a0ea89132c23376d389d9e3
 RESEMBL_DIR := $(abspath $(CURDIR)/../resembl)
 # Match the CI uv pin so local sync/audit behavior tracks CI.
 UV_VERSION ?= 0.13.10
-# Match the CI bun pin (.github/workflows/ci.yml bun-version). Presence is
-# hard for `make test`, version drift only warns, like uv above.
+# Match the CI bun pin (.github/workflows/ci.yml bun-version). Bun or
+# node presence is hard for `make test`, bun version drift only warns,
+# like uv above (the dashboard scripts run under either runtime).
 BUN_VERSION ?= 1.4.5
 # Rust toolchain pin for the python-flirt sdist build (see CONTRIBUTING.md).
 # Keep in step with rust-toolchain.toml at the repo root; `ensure-rust`
@@ -398,30 +399,32 @@ ensure-rust:
 	  fi; \
 	fi
 
-# tests/dashboard_*.mjs drive the dashboard's JS through a stub DOM; the
-# pytest wrapper skips them when `bun` is absent, so a host without it reads
-# a green `make test` as full coverage of a file CI does run (CI installs
-# the pinned bun).  Same shape as the nasm preflight above: hard for
-# the whole suite, soft for a single file.
+# tests/dashboard_*.mjs drive the dashboard's JS through a stub DOM and
+# use only node: built-ins; the pytest wrapper prefers bun (CI parity)
+# and falls back to node, skipping only when neither is on PATH.  Same
+# shape as the nasm preflight above: hard for the whole suite, soft for
+# a single file.  The bun version drift check only applies to bun.
 ensure-bun:
 	@set -eu; \
-	if ! command -v bun >/dev/null 2>&1; then \
-	  echo "ERROR: bun not on PATH (required by the dashboard interaction tests, same as CI)."; \
-	  echo "Install bun $(BUN_VERSION) (CI bun-version), then re-run: e.g. pacman -S bun (packagers pin it; https://bun.sh/docs/installation for the upstream installer — verify its checksum before piping it to a shell)"; \
+	if ! command -v bun >/dev/null 2>&1 && ! command -v node >/dev/null 2>&1; then \
+	  echo "ERROR: bun or node not on PATH (required by the dashboard interaction tests, same as CI)."; \
+	  echo "Install bun $(BUN_VERSION) (CI bun-version) or any Node.js, then re-run: e.g. pacman -S bun (packagers pin it; https://bun.sh/docs/installation for the upstream installer — verify its checksum before piping it to a shell)"; \
 	  echo "Or iterate without it: make test-one T=tests/test_annotation_roundtrip.py (dashboard_*.mjs tests skip)."; \
 	  exit 1; \
 	fi; \
-	bun_ver=$$(bun --version); \
-	if [ "$$bun_ver" != "$(BUN_VERSION)" ]; then \
-	  echo "WARNING: bun $$bun_ver differs from CI pin BUN_VERSION=$(BUN_VERSION). Dashboard tests usually still pass; upgrade when you can."; \
+	if command -v bun >/dev/null 2>&1; then \
+	  bun_ver=$$(bun --version); \
+	  if [ "$$bun_ver" != "$(BUN_VERSION)" ]; then \
+	    echo "WARNING: bun $$bun_ver differs from CI pin BUN_VERSION=$(BUN_VERSION). Dashboard tests usually still pass; upgrade when you can."; \
+	  fi; \
 	fi
 
 warn-bun:
 	@set -eu; \
-	if ! command -v bun >/dev/null 2>&1; then \
-	  echo "WARNING: bun not on PATH (required by the dashboard interaction tests, same as CI; they skip in make test-one)."; \
-	  echo "Install bun $(BUN_VERSION) (CI bun-version) before running the full suite: e.g. pacman -S bun (packagers pin it; https://bun.sh/docs/installation for the upstream installer — verify its checksum before piping it to a shell)"; \
-	else \
+	if ! command -v bun >/dev/null 2>&1 && ! command -v node >/dev/null 2>&1; then \
+	  echo "WARNING: bun or node not on PATH (required by the dashboard interaction tests; they skip in make test-one)."; \
+	  echo "Install bun $(BUN_VERSION) (CI bun-version) or any Node.js before running the full suite: e.g. pacman -S bun (packagers pin it; https://bun.sh/docs/installation for the upstream installer — verify its checksum before piping it to a shell)"; \
+	elif command -v bun >/dev/null 2>&1; then \
 	  bun_ver=$$(bun --version); \
 	  if [ "$$bun_ver" != "$(BUN_VERSION)" ]; then \
 	    echo "WARNING: bun $$bun_ver differs from CI pin BUN_VERSION=$(BUN_VERSION). Dashboard tests usually still pass; upgrade when you can."; \
@@ -661,7 +664,7 @@ doctor:
 	    ensure-bash) label='bash on PATH (clone-resembl, setup, smoke-wheel, biome, vnu)' ;; \
 	    ensure-git) label='git on PATH (clone-resembl, build, pr-check)' ;; \
 	    ensure-nasm) label='nasm on PATH (make test; optional for test-one)' ;; \
-	    ensure-bun) label="bun $(BUN_VERSION) on PATH (CI pin; dashboard interaction tests; optional for test-one)" ;; \
+	    ensure-bun) label="bun $(BUN_VERSION) or node on PATH (CI pin / fallback; dashboard interaction tests; optional for test-one)" ;; \
 	    ensure-unshare-build) label='cc, pkg-config and json-c (native runner tests)' ;; \
 	    ensure-patch) label='GNU patch on PATH (vendor tests / library vendor)' ;; \
 	    ensure-rust) label='Rust toolchain (cargo + rustc) on PATH (python-flirt sdist build for make setup)' ;; \
