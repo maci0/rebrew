@@ -89,6 +89,7 @@
 - `rebrew skeleton --batch N` without `--max-size` offers uncovered functions of any size. The default `9999` was applied as a real bound, so every function over 9,999 bytes was left out, while `rebrew match run` already read it as no bound; `9999` or more now means no bound in both. (D-engines10-1005)
 - `rebrew skeleton --batch` skips a function whose name sanitizes to a file an earlier function of the same batch got (`Foo::Bar` and `Foo_Bar`), naming both VAs. With `--force` the second overwrote the first's new skeleton and left the first function's metadata row naming a file anchored at the other VA; without it the second was reported as already existing. (D-engines10-1006)
 - `rebrew todo`'s library lane classifies a candidate's bytes with the target's architecture, as the start-function lane does, and the x86 byte patterns (`C3`, `CC`, `90`, `FF 25`, `fs:[0]`, `bt`, `rep movs`, `repne scasb`) apply only to x86 targets. A non-x86 library function whose bytes happened to decode as one of them was dropped from the list. (D-engines10-1004)
+- `rebrew intake` reads and writes the function inventory at the target's `inventory_file` when one is set, as every other command does. It used `<reversed_dir>/function_structure.json`, so a re-discovery wrote an inventory nothing read and, finding no previous inventory there, pruned stubs without the guard that stops a shorter (degraded) discovery from deleting them. (D-engines10-1009)
 
 ## [6.116.0] - 2026-12-07
 

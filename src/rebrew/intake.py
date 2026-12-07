@@ -46,6 +46,7 @@ from rebrew.utils import (
 lazy from rebrew.cli import EXIT_OK, console, error_exit, json_print, require_config
 lazy from rebrew.config import (
     ConfigError,
+    inventory_path_for,
     read_project_toml,
     target_module,
     validate_target_name,
@@ -459,7 +460,11 @@ def prune_stale_stubs(
     from rebrew.metadata.anchors import address_comment
     from rebrew.metadata.functions import delete_entries_batch, identity_file, load_metadata
 
-    previous = _read_prior_inventory(src_dir) if prior_inventory is None else prior_inventory
+    previous = (
+        _read_prior_inventory(src_dir / _INVENTORY_FILENAME)
+        if prior_inventory is None
+        else prior_inventory
+    )
     if isinstance(previous, _UnreadableInventory):
         # The guard needs the previous count and there is none: a truncated or
         # unreadable function_structure.json leaves a degraded discovery
@@ -565,8 +570,8 @@ class _InventoryFunctionRow(msgspec.Struct):
     name: str
 
 
-def _read_prior_inventory(src_dir: Path) -> list[Any] | _UnreadableInventory | None:
-    """The prior run's function inventory.
+def _read_prior_inventory(path: Path) -> list[Any] | _UnreadableInventory | None:
+    """The prior run's function inventory at *path*.
 
     ``None`` when no inventory was ever written, a list when one parses, and
     :class:`_UnreadableInventory` when one exists but is corrupt or
@@ -574,7 +579,6 @@ def _read_prior_inventory(src_dir: Path) -> list[Any] | _UnreadableInventory | N
     guard has no baseline to compare against, so the caller must skip the
     prune rather than treat the absence as permission to delete.
     """
-    path = src_dir / _INVENTORY_FILENAME
     try:
         data = msgspec.json.decode(read_json_text(path))
     except FileNotFoundError:
@@ -871,12 +875,15 @@ def main(
     src_dir.mkdir(parents=True, exist_ok=True)
     # Read the previous inventory before the write: prune_stale_stubs uses it
     # to tell a real removal apart from a discovery that came back degraded.
-    prior_inventory = _read_prior_inventory(src_dir) if project_existed else None
+    # Every reader resolves the target's inventory_file override; so must this.
+    inventory = inventory_path_for(src_dir, cfg)
+    prior_inventory = _read_prior_inventory(inventory) if project_existed else None
     # A corrupt prior inventory is replaced here either way, so its only
     # remaining use is the prune guard below; carry the sentinel, not a None
     # that would read as "no prior inventory, nothing to protect".
+    inventory.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(
-        src_dir / _INVENTORY_FILENAME,
+        inventory,
         msgspec.json.format(
             msgspec.json.encode(
                 [_InventoryFunctionRow(va=va, size=size, name=name) for va, size, name in funcs]

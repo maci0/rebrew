@@ -316,6 +316,45 @@ class TestIntake:
         assert "0x00402000" not in meta
         assert "0x00403000" in meta
 
+    def test_rediscovery_honours_the_configured_inventory_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The inventory is read and written at `inventory_file`, so a shorter re-discovery
+        still trips the degraded-discovery guard (D-engines10-1009)."""
+        from typer.testing import CliRunner
+
+        import rebrew.app.main as main_mod
+
+        (tmp_path / "game.exe").write_bytes(b"MZ")
+        monkeypatch.setattr(
+            "rebrew.intake._enumerate_functions",
+            lambda b: [(0x401000, 32, "fcn.00401000"), (0x402000, 64, "fcn.00402000")],
+        )
+        monkeypatch.setattr(
+            "rebrew.intake._suggest_profile", lambda b: ("msvc-6.0", "msvc", "MSVC 6.0", [])
+        )
+        runner = CliRunner()
+        monkeypatch.chdir(tmp_path)
+        assert runner.invoke(main_mod.app, ["intake", "game.exe", "--json"]).exit_code == 0
+        default = tmp_path / "src" / "game" / "function_structure.json"
+        override = tmp_path / "inventory" / "functions.json"
+        override.parent.mkdir()
+        default.rename(override)
+        edited = runner.invoke(
+            main_mod.app,
+            ["cfg", "set", "targets.game.inventory_file", "inventory/functions.json", "--json"],
+        )
+        assert edited.exit_code == 0, edited.output
+
+        monkeypatch.setattr(
+            "rebrew.intake._enumerate_functions", lambda b: [(0x401000, 32, "fcn.00401000")]
+        )
+        out = runner.invoke(main_mod.app, ["intake", "game.exe", "--json"])
+        assert out.exit_code == 0, out.output
+        assert (tmp_path / "src" / "game" / "fcn_00402000.c").exists()
+        assert not default.exists()
+        assert [row["va"] for row in json.loads(override.read_text())] == [0x401000]
+
     def test_rediscovery_prunes_only_untouched_named_stubs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
