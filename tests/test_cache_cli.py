@@ -105,6 +105,21 @@ class TestStats:
 
         assert set(absent) == set(present)
 
+    def test_no_cache_dir_huge_limit_json(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A size limit past float range saturates instead of raising."""
+        monkeypatch.setattr(
+            cache_cli,
+            "require_config",
+            lambda root=None, json_mode=False: SimpleNamespace(
+                root=tmp_path, cache_size_limit=10**400, cache_backend="diskcache"
+            ),
+        )
+        r = runner.invoke(cache_cli.app, ["stats", "--json"])
+        assert r.exit_code == 0, r.output
+        assert cli_payload(r)["size_limit_mib"] == 0.0
+
     def test_no_cache_dir_human(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _patch_cfg(monkeypatch, tmp_path)
         r = runner.invoke(cache_cli.app, ["stats"])

@@ -41,7 +41,7 @@ lazy from rebrew.data.scan import (
 lazy from rebrew.metadata.data import load_data_metadata, module_visible_to_target
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import scan_files
-lazy from rebrew.utils import TerminalTable, atomic_write_text, untrusted_ident
+lazy from rebrew.utils import TerminalTable, atomic_write_text, floor_pct, untrusted_ident
 lazy from rebrew.workspace import is_placeholder_name
 
 #: ``char gap_XXXXXXXX[N];`` rows in a generated padding file.
@@ -922,7 +922,9 @@ def data_status(
         else:
             meaningful += 1
     total = meaningful + generated + unnamed
-    percent = round(100 * meaningful / total, 1) if total else 0.0
+    # floor_pct, like every other progress figure: round-to-nearest reads
+    # 2809/2810 as 100.0% with one name still generated/unnamed.
+    percent = floor_pct(meaningful, total)
     if json_output:
         json_print(
             {

@@ -801,6 +801,28 @@ class TestPatchVerifyCacheEntries:
         assert entry["match_percent"] == 92.0
         assert entry["delta"] == 8
 
+    def test_patch_recomputed_percent_clamped(self, tmp_path: Path) -> None:
+        """match_count above total recomputes past 100% without the clamp.
+
+        A truncated/SIZE_MISMATCH compare can report match_count > total;
+        the recomputed branch stored 200.0 while an explicit percent was
+        clamped, poisoning todo's byte-diff gate. A huge-int count must
+        degrade to the cached percent, not raise OverflowError mid-write.
+        """
+        cfg = _make_cfg(tmp_path)
+        self._make_cache(tmp_path, cfg, status="STUB")
+        self._patch(cfg, [{"va": 0x1000, "status": "RELOC", "match_count": 16, "total": 8}])
+        entry = tomllib.loads((tmp_path / ".rebrew" / "verify_cache.toml").read_text())["entries"][
+            "0x00001000"
+        ]
+        assert entry["match_percent"] == 100.0
+
+        self._patch(cfg, [{"va": 0x1000, "status": "RELOC", "match_count": 10**400, "total": 8}])
+        entry = tomllib.loads((tmp_path / ".rebrew" / "verify_cache.toml").read_text())["entries"][
+            "0x00001000"
+        ]
+        assert entry["match_percent"] == 100.0
+
     @pytest.mark.parametrize("payload", [b"\xff\xfe not utf-8", b"[1, 2]"])
     def test_patch_ignores_unreadable_cache(self, tmp_path: Path, payload: bytes) -> None:
         """A non-UTF-8 or non-object cache degrades to "nothing to patch"."""

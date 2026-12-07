@@ -176,6 +176,21 @@ def test_status_and_coverage_use_current_similarity(tmp_path: Path) -> None:
     assert load_project_coverage(tmp_path, refresh=True).snapshots["good"].verify_results == ()
 
 
+def test_status_ignores_nonfinite_similarity(tmp_path: Path) -> None:
+    """A hand-edited NaN similarity must not poison the mean or break JSON."""
+    import json
+
+    cfg = _project(tmp_path)
+    path = tmp_path / "rebrew-functions.toml"
+    path.chmod(0o644)
+    text = path.read_text()
+    assert "similarity" in text
+    path.write_text(text.replace("similarity = 75", "similarity = nan"))
+    report = collect_status(cfg)
+    assert report.to_dict()["similarity"] == {}
+    json.dumps(report.to_dict(), allow_nan=False)
+
+
 def test_lint_requires_a_verdict_for_similarity(tmp_path: Path) -> None:
     cfg = _project(tmp_path)
     path = tmp_path / "rebrew-functions.toml"

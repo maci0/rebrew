@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 lazy import bisect
 lazy import json
+lazy import math
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
 
@@ -1423,7 +1424,15 @@ def collect_status(
         status_counts[effective] = status_counts.get(effective, 0) + 1
         score = info.get("similarity")
         if score is not None and effective == ann_status:
-            similarity_values.setdefault(effective, []).append(float(score))
+            # Hand-edited metadata can hold a non-finite or non-numeric
+            # similarity: one NaN poisons the mean and breaks JSON output
+            # (allow_nan=False), aborting status entirely.
+            try:
+                score_value = float(score)
+            except TypeError, ValueError, OverflowError:
+                score_value = math.nan
+            if math.isfinite(score_value):
+                similarity_values.setdefault(effective, []).append(score_value)
         span_va, size = _span(va, info)
         inventory_size = size_by_va.get(va, 0)
         report.status_bytes[effective] = report.status_bytes.get(effective, 0) + size

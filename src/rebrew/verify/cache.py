@@ -857,7 +857,14 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
                 # 60.0, across the NEAR_MATCHING threshold todo ranks by.
                 match_pct = _clamp_percent(raw_pct)
             elif total > 0:
-                match_pct = 100.0 * p["match_count"] / total
+                # Same clamp as an explicit percent: match_count can exceed
+                # total on a truncated/SIZE_MISMATCH compare, and a percent
+                # above 100 (or a huge-int OverflowError) must not poison
+                # status/todo ranking or abort the patch write.
+                try:
+                    match_pct = _clamp_percent(100.0 * p["match_count"] / total)
+                except TypeError, ValueError, OverflowError:
+                    match_pct = _cached_percent(entry.get("match_percent"))
             else:
                 # No byte counts and no percent: keep what the last real
                 # measurement recorded rather than overwriting it with 0.0.
@@ -866,7 +873,14 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
             if p.get("delta") is not None:
                 delta = p["delta"]
             elif total > 0:
-                delta = total - p["match_count"]
+                try:
+                    delta = total - p["match_count"]
+                except TypeError, ValueError, OverflowError:
+                    delta = entry.get("delta")
+                # A huge-int count overflows TOML's int range at write time;
+                # keep the cached delta rather than aborting the patch.
+                if isinstance(delta, int) and not -(2**63) <= delta < 2**63:
+                    delta = entry.get("delta")
             else:
                 delta = entry.get("delta")
             # An unchanged status can still carry a fresh match count/percent

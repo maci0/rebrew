@@ -68,7 +68,12 @@ def test_data_status_tracks_current_names_by_target(
         "meaningful_percent": 100.0,
     }
 
+    # Floor, not round-to-nearest: 595/600 would read 100.0% under round().
+    for index in range(592):
+        set_data_field(tmp_path, 0x402000 + index * 4, "name", f"g_player_{index}", "GAME")
+    assert status("--target", "game")["meaningful_percent"] == 99.1
+
     set_data_field(tmp_path, 0x401000, "name", "playerScore", "GAME")
     result = runner.invoke(app, ["data", "status", "--target", "game"])
     assert result.exit_code == 0, result.output
-    assert "4/8 meaningful (50.0%), 3 generated, 1 unnamed" in result.output
+    assert "596/600 meaningful (99.3%), 3 generated, 1 unnamed" in result.output

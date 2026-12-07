@@ -128,7 +128,7 @@ DEFAULT_CACHE_SIZE_LIMIT_MIB = 500
 _DEFAULT_SIZE_LIMIT = DEFAULT_CACHE_SIZE_LIMIT_MIB * BYTES_PER_MIB
 
 
-def _mib_or_zero(byte_count: int) -> float:
+def mib_or_zero(byte_count: int) -> float:
     """MiB readout that saturates to 0.0 past float range instead of raising.
 
     ``round(huge_int / BYTES_PER_MIB, 2)`` raises ``OverflowError`` when a
@@ -347,8 +347,8 @@ class CompileCache:
         return {
             "entries": self.count,
             "volume_bytes": volume,
-            "volume_mib": _mib_or_zero(volume),
-            "size_limit_mib": _mib_or_zero(size_limit),
+            "volume_mib": mib_or_zero(volume),
+            "size_limit_mib": mib_or_zero(size_limit),
             "session_hits": hits,
             "session_misses": misses,
             "session_hit_rate_pct": hit_rate,

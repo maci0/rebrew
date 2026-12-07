@@ -18,6 +18,7 @@ lazy from rebrew.compiler.cache import (
     DEFAULT_CACHE_BACKEND,
     DEFAULT_CACHE_SIZE_LIMIT_MIB,
     get_compile_cache,
+    mib_or_zero,
 )
 lazy from rebrew.utils import BYTES_PER_MIB
 
@@ -83,7 +84,7 @@ def stats(
                     "entries": 0,
                     "volume_bytes": 0,
                     "volume_mib": 0,
-                    "size_limit_mib": round(size_limit / BYTES_PER_MIB, 2),
+                    "size_limit_mib": mib_or_zero(size_limit),
                     "session_hits": 0,
                     "session_misses": 0,
                     "session_hit_rate_pct": 0.0,
