@@ -650,11 +650,11 @@ class OpsHandler(BaseHTTPRequestHandler):
         """Count, log and trace the answer's status; a progress stream does it when it ends."""
         elapsed_ms = (time.perf_counter() - self._request_started) * 1000.0
         with contextlib.suppress(AttributeError):
-            raw_path = urlsplit(getattr(self, "path", "") or "").path
-            op_name = raw_path.removeprefix("/")
             server = typing.cast("OpsServer", self.server)
-            route = f"/{op_name}" if op_name in server.ops else "/unknown"
-            server.record_request(code, elapsed_ms, route)
+            # The span route (_route) names /health and /metrics apart;
+            # folding them into /unknown here would lump the probes into the
+            # unknown-op bucket and hide a slow or failing probe in it.
+            server.record_request(code, elapsed_ms, self._route())
         self.log_request(code, getattr(self, "_response_size", "-"))
         opened = telemetry.current()
         if opened is not None and opened.kind == telemetry.KIND_SERVER:

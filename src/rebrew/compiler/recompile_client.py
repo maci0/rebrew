@@ -917,7 +917,19 @@ def _download_artifact(
     """Fetch the artifact for an ``status == "ok"`` reply and build the result."""
     resolved = _same_origin_artifact_url(base_url, artifact_url)
     try:
-        art = _read_capped(http, "GET", resolved, _MAX_ARTIFACT_BYTES, headers=auth_headers)
+        # A client span like the compile POST's: the artifact GET is the
+        # other half of the remote call, and a slow or denied download
+        # retried after a billed 200 would otherwise leave no span saying
+        # which half failed.  No traceparent is sent: the resolved URL's
+        # origin is the service's own, and the span joins the caller's
+        # trace through context alone, as the features/compilers reads do.
+        with telemetry.span("recompile.artifact", kind=telemetry.KIND_CLIENT) as sent:
+            sent.set("http.request.method", "GET")
+            sent.set("http.route", "/api/v1/artifacts")
+            art = _read_capped(http, "GET", resolved, _MAX_ARTIFACT_BYTES, headers=auth_headers)
+            sent.set("http.response.status_code", art.status_code)
+            if art.status_code >= 500:
+                sent.fail(f"status {art.status_code}")
     except Exception as exc:
         raise RecompileError(
             f"recompile artifact download failed: {exc}",
@@ -1061,13 +1073,22 @@ def _accepts_feature(base_url: str, feature: str, client: HttpClient) -> bool:
 def _read_supported_features(url: str, client: HttpClient) -> frozenset[str]:
     """One read of :data:`_FEATURES_PATH`, for :func:`_accepts_feature`."""
     try:
-        reply = _read_capped(
-            client,
-            "GET",
-            f"{url}{_FEATURES_PATH}",
-            _MAX_FEATURES_BYTES,
-            timeout=_DISCOVERY_TIMEOUT_SECONDS,
-        )
+        # A client span, without a sent traceparent: the reply's headers
+        # go to the caller as data, and the span joins the caller's trace
+        # through context so a failing discovery probe is pivotable.
+        with telemetry.span("recompile.features", kind=telemetry.KIND_CLIENT) as sent:
+            sent.set("http.request.method", "GET")
+            sent.set("http.route", _FEATURES_PATH)
+            reply = _read_capped(
+                client,
+                "GET",
+                f"{url}{_FEATURES_PATH}",
+                _MAX_FEATURES_BYTES,
+                timeout=_DISCOVERY_TIMEOUT_SECONDS,
+            )
+            sent.set("http.response.status_code", reply.status_code)
+            if reply.status_code >= 500:
+                sent.fail(f"status {reply.status_code}")
     except Exception as exc:
         raise RecompileError(
             f"recompile service at {url} unreachable: {exc}", kind="network", retryable=True
@@ -1152,13 +1173,19 @@ def _remember_compilers(url: str, answer: frozenset[str] | None) -> None:
 def _read_installed_compilers(url: str, client: HttpClient) -> frozenset[str] | None:
     """One read of :data:`_COMPILERS_PATH`, for :func:`installed_compilers`."""
     try:
-        reply = _read_capped(
-            client,
-            "GET",
-            f"{url}{_COMPILERS_PATH}",
-            _MAX_COMPILERS_BYTES,
-            timeout=_DISCOVERY_TIMEOUT_SECONDS,
-        )
+        with telemetry.span("recompile.compilers", kind=telemetry.KIND_CLIENT) as sent:
+            sent.set("http.request.method", "GET")
+            sent.set("http.route", _COMPILERS_PATH)
+            reply = _read_capped(
+                client,
+                "GET",
+                f"{url}{_COMPILERS_PATH}",
+                _MAX_COMPILERS_BYTES,
+                timeout=_DISCOVERY_TIMEOUT_SECONDS,
+            )
+            sent.set("http.response.status_code", reply.status_code)
+            if reply.status_code >= 500:
+                sent.fail(f"status {reply.status_code}")
     except Exception as exc:
         raise RecompileError(
             f"recompile service at {url} unreachable: {exc}", kind="network", retryable=True

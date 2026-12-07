@@ -7946,6 +7946,31 @@ class TestCallerOpTable:
         assert 'rebrew_ops_per_op_requests_total{op="/engine.echo"}' in metrics
         assert 'op="/rebrew.verify_function"' not in metrics
 
+    def test_health_and_metrics_meter_under_their_own_op(self) -> None:
+        """The probes carry ``/health``/``/metrics`` per-op series, not ``/unknown``.
+
+        ``record_request`` folded every non-op path into ``/unknown``, so a
+        scrape whose own route degraded was invisible in the per-op block
+        the operator pivots from — the span route already named them apart.
+        """
+        from rebrew.ops import OpsServer, WorkerConfig
+
+        with OpsServer(("127.0.0.1", 0), WorkerConfig(), TOKEN, 1, ops={"engine.echo"}) as server:
+            thread = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            thread.start()
+            port = server.server_address[1]
+            try:
+                assert self._call(port, "GET", "/health")[0] == 200
+                metrics = self._call(port, "GET", "/metrics")[2].decode()
+            finally:
+                server.shutdown()
+                thread.join(timeout=WAIT_SECONDS)
+        assert 'rebrew_ops_per_op_requests_total{op="/health"}' in metrics
+        _, _, per_op = server.metrics_snapshot()
+        assert "/unknown" not in per_op
+
     def test_a_stop_drains_the_call_in_flight_through_the_documented_names(self) -> None:
         """``request_stop`` ends ``serve_forever`` and refuses new calls; ``drain`` waits
         for the call in flight (docs/PYTHON_API.md), so an engine needs no server state."""

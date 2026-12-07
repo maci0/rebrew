@@ -1646,7 +1646,15 @@ def serve_command(
         server.serve_forever()
     finally:
         server.server_close()
-        server.drain(SERVE_DRAIN_SECONDS)
+        # drain's leftover is the one shutdown number nobody else reports:
+        # calls still in flight when the bound ran out are closed mid-answer
+        # by the exiting process, so name how many instead of discarding it.
+        if (left := server.drain(SERVE_DRAIN_SECONDS)) > 0:
+            logger.warning(
+                "ops serve stopped with %d call(s) still in flight after %.0fs drain",
+                left,
+                SERVE_DRAIN_SECONDS,
+            )
         call_scans.clear()
         restore_log()
         stop_telemetry()

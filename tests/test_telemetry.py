@@ -554,6 +554,79 @@ def test_child_environment_is_empty_outside_a_span() -> None:
         assert telemetry.child_environment() == {"TRACEPARENT": opened.traceparent}
 
 
+def test_compile_reads_export_client_spans_under_the_caller(
+    collector: _Collector, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The artifact GET and the discovery reads export client spans.
+
+    Only the compile POST was spanned, so a remote call that failed in its
+    second half (the artifact download after a billed 200, or the feature
+    probe gating the POST) left a trace with a hole where the dependency
+    failed.  The reads join the caller's trace by context and send no
+    traceparent of their own.
+    """
+    sent: list[dict[str, Any]] = []
+
+    class _Resp:
+        status_code = 200
+        content = b"OBJ"
+        text = ""
+
+        def __init__(self, body: Any) -> None:
+            self._body = body
+            self.headers: dict[str, str] = {}
+
+        def json(self) -> Any:
+            return self._body
+
+        def close(self) -> None:
+            return
+
+    class Client:
+        def __enter__(self) -> Client:
+            return self
+
+        def __exit__(self, *exc: object) -> bool:
+            return False
+
+        def post(self, url: str, json: Any = None, headers: Any = None, **_: Any) -> _Resp:
+            return _Resp({"status": "ok", "artifact_url": "/api/v1/artifacts/x.obj"})
+
+        def get(self, url: str, headers: Any = None, **_: Any) -> _Resp:
+            sent.append({"url": url, "headers": headers})
+            if url.endswith("/api/v1/features"):
+                return _Resp({"features": ["include-bundles"]})
+            return _Resp(None)
+
+    # The exporter's pooled client must reach the real collector; compile_source's must not.
+    real_client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: Client())
+    stop = telemetry.configure(collector.url, "relumea-rebrew", "1.2.3")
+    exporter = telemetry._current_exporter()
+    assert exporter is not None
+    exporter._client = real_client(timeout=3.0, trust_env=False)
+    import rebrew.compiler.recompile_client as recompile_client
+
+    recompile_client._feature_services.pop("http://svc", None)
+    with telemetry.span("POST /rebrew.verify.cli", kind=telemetry.KIND_SERVER, traceparent=INBOUND):
+        assert compile_source(
+            "http://svc",
+            "msvc-6.0",
+            "int f(void){}",
+            ["/c"],
+            includes={"x.h": "int x;"},
+        ).ok
+    stop()
+    artifact = collector.named("recompile.artifact")
+    features = collector.named("recompile.features")
+    server_span = collector.named("POST /rebrew.verify.cli")
+    assert artifact["kind"] == features["kind"] == 3
+    assert artifact["parentSpanId"] == server_span["spanId"]
+    assert features["parentSpanId"] == server_span["spanId"]
+    assert _attributes(artifact)["http.route"] == "/api/v1/artifacts"
+    assert all("traceparent" not in (entry["headers"] or {}) for entry in sent)
+
+
 def test_ops_health_request_is_a_span_in_the_callers_trace(
     tmp_path: Path, collector: _Collector
 ) -> None:
