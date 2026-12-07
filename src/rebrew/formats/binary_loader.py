@@ -891,17 +891,24 @@ _PE_LAYOUT_CACHE_LIMIT = 1 << 20
 #: process: ``_load_regular`` folds it into every PE-layout cache key, and
 #: re-reading both files on every uncached parse was pure overhead.
 _extractor_digest: str | None = None
+#: Guards the lazy fill above: ``_load_regular`` runs from discovery pool
+#: threads (the capstone sweep) and verify workers, so an unguarded
+#: check-then-act re-reads and re-hashes both files once per racing thread
+#: and publishes the result without a synchronization point.
+_extractor_digest_lock = threading.Lock()
 
 
 def _extractor_identity() -> str:
     global _extractor_digest
     if _extractor_digest is None:
-        digest = hashlib.sha256()
-        digest.update(Path(__file__).read_bytes())
-        from rebrew.formats import binary_model
+        with _extractor_digest_lock:
+            if _extractor_digest is None:
+                digest = hashlib.sha256()
+                digest.update(Path(__file__).read_bytes())
+                from rebrew.formats import binary_model
 
-        digest.update(Path(binary_model.__file__).read_bytes())
-        _extractor_digest = digest.hexdigest()
+                digest.update(Path(binary_model.__file__).read_bytes())
+                _extractor_digest = digest.hexdigest()
     return _extractor_digest
 
 

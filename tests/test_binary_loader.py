@@ -1175,3 +1175,43 @@ def test_mz_entry_wraps_negative_code_segment(tmp_path: Path) -> None:
     exe.write_bytes(bytes(data))
 
     assert parse_mz_header(exe)["entry_va"] == 0
+
+
+class TestExtractorIdentityConcurrency:
+    """The extractor digest lazy fill must compute exactly once under threads."""
+
+    def test_concurrent_first_call_computes_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import sys
+        import threading
+
+        from rebrew.formats import binary_loader
+
+        monkeypatch.setattr(binary_loader, "_extractor_digest", None)
+        reads: list[str] = []
+        real_read_bytes = Path.read_bytes
+
+        def counting(self: Path) -> bytes:
+            if self.name == "binary_loader.py":
+                reads.append(str(self))
+            return real_read_bytes(self)
+
+        monkeypatch.setattr(Path, "read_bytes", counting)
+        results: list[str] = []
+        old_interval = sys.getswitchinterval()
+        sys.setswitchinterval(1e-6)
+        try:
+            threads = [
+                threading.Thread(
+                    target=lambda: results.append(binary_loader._extractor_identity())
+                )
+                for _ in range(16)
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        finally:
+            sys.setswitchinterval(old_interval)
+
+        assert len(set(results)) == 1
+        assert len(reads) == 1
