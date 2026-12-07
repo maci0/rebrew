@@ -310,17 +310,17 @@ class _Exporter:
                 self._post(batch)
 
     def _post(self, batch: list[Span]) -> None:
-        payload = {
-            "resourceSpans": [
-                {
-                    "resource": self._resource,
-                    "scopeSpans": [
-                        {"scope": {"name": "rebrew"}, "spans": [_wire(s) for s in batch]}
-                    ],
-                }
-            ]
-        }
         try:
+            payload = {
+                "resourceSpans": [
+                    {
+                        "resource": self._resource,
+                        "scopeSpans": [
+                            {"scope": {"name": "rebrew"}, "spans": [_wire(s) for s in batch]}
+                        ],
+                    }
+                ]
+            }
             # trust_env=False on the pooled client (see __init__): ambient
             # `*_proxy` / `SSL_CERT_FILE` must not reroute the span POST.
             # Lazily created so instances built without __init__ (tests)
