@@ -279,39 +279,27 @@ def name_findings(
     """
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for record in imports:
-        name = str(record.get("name") or "")
-        if not name or name in seen:
-            continue
-        match = _match_pattern(name)
-        if match is None:
-            continue
-        group, pattern = match
-        seen.add(name)
-        out.append(
-            {
-                "kind": "import",
-                "name": name,
-                "detail": f"{group} ({pattern})",
-                "confidence": _HIGH_CONFIDENCE,
-            }
-        )
-    for name in function_names:
-        if not name or name in seen:
-            continue
-        match = _match_pattern(name)
-        if match is None:
-            continue
-        group, pattern = match
-        seen.add(name)
-        out.append(
-            {
-                "kind": "name",
-                "name": name,
-                "detail": f"{group} ({pattern})",
-                "confidence": _MEDIUM_CONFIDENCE,
-            }
-        )
+    sources: list[tuple[list[str], str, str]] = [
+        ([str(record.get("name") or "") for record in imports], "import", _HIGH_CONFIDENCE),
+        (list(function_names), "name", _MEDIUM_CONFIDENCE),
+    ]
+    for names, kind, confidence in sources:
+        for name in names:
+            if not name or name in seen:
+                continue
+            match = _match_pattern(name)
+            if match is None:
+                continue
+            group, pattern = match
+            seen.add(name)
+            out.append(
+                {
+                    "kind": kind,
+                    "name": name,
+                    "detail": f"{group} ({pattern})",
+                    "confidence": confidence,
+                }
+            )
     return out
 
 

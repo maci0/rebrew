@@ -1567,36 +1567,15 @@ def _find_definition(text: str, name: str) -> tuple[int, int, str, str] | None:
     """(start, end, type, size_suffix) of *name*'s initialized definition in *text*, or None."""
     if name not in text:
         return None
-    for decl_node, raw in _iter_file_scope_decls(text):
-        declarators = decl_node.children_by_field_name("declarator")
-        if len(declarators) != 1:
-            continue
-        child = declarators[0]
-        if child.type != "init_declarator":
-            continue
-        analyzed = _analyze_var_declarator(child, raw)
-        if analyzed is None or analyzed[0] != name:
-            continue
-        _var_name, _is_ptr_to_arr, own_brackets, _ptr_prefix = analyzed
-        decl_inner = child.child_by_field_name("declarator")
-        type_end = int(decl_inner.start_byte) if decl_inner is not None else int(child.start_byte)
-        typ = _WS_RE.sub(
-            " ",
-            raw[int(decl_node.start_byte) : type_end].decode("utf-8", errors="surrogateescape"),
-        ).strip()
-        start = _line_indent_start(text, _byte_to_char(text, raw, int(decl_node.start_byte)))
-        end = _byte_to_char(text, raw, int(decl_node.end_byte))
-        return start, end, typ, own_brackets
-    return None
+    return _definitions_in_text(text).get(name)
 
 
 def _definitions_in_text(text: str) -> dict[str, tuple[int, int, str, str]]:
     """``name -> (start, end, type, size_suffix)`` for initialized definitions.
 
-    One parse serves every name looked up in the unit; ``_find_definition``
-    re-parsed per name, so a header with N globals cost O(N) parses.
-    A multi-declarator declaration (``int a, b = 1;``) yields no entry,
-    matching ``_find_definition``; the first definition of a name wins.
+    One parse serves every name looked up in the unit.
+    A multi-declarator declaration (``int a, b = 1;``) yields no entry;
+    the first definition of a name wins.
     """
     found: dict[str, tuple[int, int, str, str]] = {}
     for decl_node, raw in _iter_file_scope_decls(text):

@@ -1296,13 +1296,15 @@ def _host_allowed(host_header: str, allowed: frozenset[str]) -> bool:
     return fold_host(host_header.strip()) in allowed
 
 
-def _parse_accept_encoding(accept_encoding: str) -> dict[str, float]:
-    """Map coding → q-value (missing codings are absent; invalid q → 0)."""
+def _parse_accept_encoding(
+    accept_encoding: str, codings: tuple[str, ...] = ("gzip", "zstd", "*")
+) -> dict[str, float]:
+    """Map coding → q-value for *codings* (missing codings are absent; invalid q → 0)."""
     accepted: dict[str, float] = {}
     for part in accept_encoding.lower().split(","):
         coding, *parameters = part.split(";")
         coding = coding.strip()
-        if coding not in ("gzip", "zstd", "*"):
+        if coding not in codings:
             continue
         weight = 1.0
         for parameter in parameters:
@@ -1333,24 +1335,7 @@ def _identity_refused(accept_encoding: str) -> bool:
     coding accepted) refuses the uncompressed form too; serving it anyway
     hands the client bytes it said it cannot accept.
     """
-    accepted: dict[str, float] = {}
-    for part in accept_encoding.lower().split(","):
-        coding, *parameters = part.split(";")
-        coding = coding.strip()
-        if coding not in ("identity", "*"):
-            continue
-        weight = 1.0
-        for parameter in parameters:
-            name, _, value = parameter.partition("=")
-            if name.strip() == "q":
-                try:
-                    weight = float(value.strip())
-                except ValueError:
-                    weight = 0.0
-                break
-        if not (0 <= weight <= 1):
-            weight = 0.0
-        accepted[coding] = weight
+    accepted = _parse_accept_encoding(accept_encoding, ("identity", "*"))
     if "identity" in accepted:
         return accepted["identity"] <= 0
     return accepted.get("*", 1.0) <= 0
