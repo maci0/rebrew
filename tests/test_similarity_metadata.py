@@ -197,6 +197,9 @@ def test_status_similarity_mean_survives_float_max_entries() -> None:
 
     assert _similarity_mean([1e308, 1e308]) == 1e308
     assert _similarity_mean([57.3, 99.9, 0.0]) == 52.4
+    assert _similarity_mean([]) == 0.0
+    assert _similarity_mean([float("inf"), 1.0]) == 1.0
+    assert _similarity_mean([float("nan")]) == 0.0
 
 
 def test_lint_requires_a_verdict_for_similarity(tmp_path: Path) -> None:

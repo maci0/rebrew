@@ -1039,6 +1039,12 @@ class RemoteCompiles:
         the ledger under the same append lock the GA log uses, so one remote
         compile can never be counted twice in :meth:`totals`.
         """
+        # ``_END_LINE`` only reads a bare unsigned decimal: a negative,
+        # float or bool *wait_ms* would write a line totals() then drops,
+        # stranding a billed call as unsettled. Clamp at the write so the
+        # ledger line always round-trips.
+        if isinstance(wait_ms, bool) or not isinstance(wait_ms, int) or wait_ms < 0:
+            wait_ms = 0
         line = f"{_OUTCOME_MARKS[outcome]} {wait_ms} {call}\n"
         with _REMOTE_LEDGER_LOCK, _ledger_append_lock(self.ledger):
             if _ledger_has_end(self.ledger, call):

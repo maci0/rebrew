@@ -1582,7 +1582,9 @@ def decomp_dev_report(
             return 100.0
         if trusted is not None and status == "NEAR_MATCHING":
             record = trusted_by_va.get(va)
-            return 100.0 * record.match_count / record.size if record else 0.0
+            # record.size is validated > 0 on the trusted path, but a
+            # zero-size record must read as unmeasured, not ZeroDivisionError.
+            return 100.0 * record.match_count / record.size if record and record.size else 0.0
         if status in FUZZY_STATUSES:
             return cached_pct.get(va, 0.0)
         return 0.0

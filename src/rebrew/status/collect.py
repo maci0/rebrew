@@ -758,14 +758,19 @@ def _similarity_mean(values: list[float]) -> float:
     ``sum(values) / len(values)`` overflows to inf for hand-edited finite
     similarities near float max (two 1e308 entries), and that inf then
     breaks JSON output (``allow_nan=False``). The running mean below
-    stays finite for every finite input.
+    stays finite for every finite input. Empty or non-finite input reads
+    as 0.0 (unmeasured) instead of raising ``ZeroDivisionError`` or
+    poisoning JSON output with inf/NaN.
     """
+    finite = [value for value in values if math.isfinite(value)]
+    if not finite:
+        return 0.0
     try:
-        return math.fsum(values) / len(values)
+        return math.fsum(finite) / len(finite)
     except OverflowError:
         # Intermediate overflow (entries near float max): scale down by the
         # count first, then the sum fits and the mean is exact at scale.
-        return math.fsum(value / len(values) for value in values)
+        return math.fsum(value / len(finite) for value in finite)
 
 
 def _span_intervals(

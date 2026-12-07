@@ -2314,6 +2314,18 @@ class TestCountedOnlyWhenStored:
         orphan = _ledger_totals(f"1 5 {call}\n1 5 {call}\n")
         assert (orphan["count"], orphan["unsettled"], orphan["wait_ms"]) == (1, 0, 5)
 
+    def test_unusable_wait_ms_still_counts_the_call(self, tmp_path: Path) -> None:
+        from rebrew.compiler.compile import RemoteCompiles
+
+        ledger = tmp_path / "ledger"
+        ledger.touch()
+        remote = RemoteCompiles(ledger)
+        for bad in (-5, 1.9, True):  # type: ignore[arg-type]
+            call = remote.begin()
+            remote.record(call, outcome="verdict", wait_ms=bad)  # type: ignore[arg-type]
+        totals = remote.totals()
+        assert (totals["count"], totals["wait_ms"]) == (3, 0)
+
 
 class TestBundleServiceCache:
     def test_positive_feature_memo_is_bounded(self) -> None:
