@@ -529,9 +529,14 @@ class TestRawCompilerCacheKey:
         )
         assert not res.ok
         expected = (
-            {"PATH": "/vc/bin", "INCLUDE": "/vc/include", "LIB": "/vc/lib"}
+            {"PATH": "/vc/bin", "INCLUDE": "/vc/include", "LIB": "/vc/lib", "LC_ALL": "C"}
             if caller_env
-            else {"PATH": "/usr/bin", "HOME": str(tmp_path), "TMPDIR": str(tmp_path)}
+            else {
+                "PATH": "/usr/bin",
+                "HOME": str(tmp_path),
+                "TMPDIR": str(tmp_path),
+                "LC_ALL": "C",
+            }
         )
         assert seen == [expected]
 

@@ -3065,7 +3065,9 @@ unshare() {
             assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe, target
             if target == "clang-tidy-check":
                 assert "env -u CPATH" in recipe, target
-                assert "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) clang-tidy" in recipe, target
+                assert (
+                    "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) clang-tidy" in recipe
+                ), target
             for name in shipped:
                 assert name not in recipe, f"{name} hard-coded in {target}"
 

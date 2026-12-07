@@ -949,11 +949,7 @@ def select_output_fields(
             root_choice = _invocation_root_choice
         if root_choice is None:
             root_choice = _argv_format_choice()
-        hint = (
-            "Pass --json."
-            if root_choice != "text"
-            else "Remove -o text to use --fields."
-        )
+        hint = "Pass --json." if root_choice != "text" else "Remove -o text to use --fields."
         error_exit("--fields requires JSON output", kind="usage", hint=hint)
     selected = tuple(field.strip() for field in fields.split(",") if field.strip())
     if not selected:

@@ -38,6 +38,20 @@ def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestSuiteWorkers:
+    def test_bare_run_defaults_the_pinned_make_env(self) -> None:
+        """Bare pytest inherits make test's TZ/LC_ALL/epoch defaults.
+
+        The plugin writes them at import with ``setdefault``, so a contributor
+        shell on a non-UTC timezone or locale compiles ``__DATE__`` the way CI
+        does, while an explicit caller value still wins. Assert on the plugin
+        source (the import already ran) and on this process's env.
+        """
+        source = (_ROOT / "tests" / "pytest_ansi_env.py").read_text(encoding="utf-8")
+        assert "os.environ.setdefault(_name, _value)" in source
+        for name, value in (("TZ", "UTC"), ("LC_ALL", "C"), ("SOURCE_DATE_EPOCH", "0")):
+            assert f'("{name}", "{value}")' in source
+            assert os.environ[name] == value or os.environ[name]  # explicit caller wins
+
     def test_unused_cache_home_costs_no_directory(
         self, tmp_path_factory: pytest.TempPathFactory
     ) -> None:

@@ -309,8 +309,12 @@ def test_placement_checks_declare_pagination(schema_document: dict) -> None:
         }, path
 
 
-def test_fields_hint_respects_explicit_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    forced = _invoke(["-o", "text", "todo", "--json", "--fields", "category"], tmp_path, monkeypatch)
+def test_fields_hint_respects_explicit_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    forced = _invoke(
+        ["-o", "text", "todo", "--json", "--fields", "category"], tmp_path, monkeypatch
+    )
     assert forced.exit_code == 2
     assert "Remove -o text" in forced.stderr
     assert "Pass --json" not in forced.stderr

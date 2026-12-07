@@ -27,6 +27,14 @@ The wrappers on selected LIEF parse and format-check functions reject
 Rebrew. LIEF can interpret bytes as a path: ``b"."`` opened the working
 directory. Rebrew passes a path string, an ``io.BytesIO`` or a list of integers.
 
+The plugin also defaults ``TZ=UTC``, ``LC_ALL=C`` and ``SOURCE_DATE_EPOCH=0`` when
+the caller left them unset, matching the pinned environment ``make test`` /
+``make coverage`` export: a bare run from a non-UTC, non-C-locale shell otherwise
+expands ``__DATE__``/``__TIME__`` in local time and keys compile caches to bytes
+CI never produces. Explicit caller values win (``monkeypatch.setenv`` in a test
+overrides either way); ``PYTHONHASHSEED`` is not defaulted because it only takes
+effect before interpreter startup, which ``make`` controls and a plugin cannot.
+
 Every test gets a private ``XDG_CACHE_HOME`` path, created on first use. Rebrew keeps the unshare
 image-tag record, exported images, its temp dirs, Wine prefixes and the PE layout
 cache there: a test that faked an image digest read the id a real compile had
@@ -48,6 +56,11 @@ import pytest
 
 # Applied at plugin import — before CliRunner tests invoke typer/Rich.
 os.environ["NO_COLOR"] = "1"
+# Default (never override) the pinned make-test env a bare run lacks:
+# TZ/LC_ALL/SOURCE_DATE_EPOCH steer __DATE__ expansion and cache keys.
+for _name, _value in (("TZ", "UTC"), ("LC_ALL", "C"), ("SOURCE_DATE_EPOCH", "0")):
+    os.environ.setdefault(_name, _value)
+del _name, _value
 # A reply member an op builds and rebrew.ops.replies does not declare fails the test.
 os.environ["REBREW_OPS_STRICT_REPLIES"] = "1"
 os.environ["TERM"] = "dumb"

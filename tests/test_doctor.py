@@ -1163,9 +1163,7 @@ class TestBackupReadiness:
         receipt = tmp_path / ".rebrew" / "backup-receipt.json"
         receipt.parent.mkdir(parents=True, exist_ok=True)
         receipt.write_text(
-            json.dumps(
-                {"backend": "toml", "files": 2, "recorded_at_ns": time.time_ns()}
-            ),
+            json.dumps({"backend": "toml", "files": 2, "recorded_at_ns": time.time_ns()}),
             encoding="utf-8",
         )
         result = check_backup_readiness(self._cfg(tmp_path))
