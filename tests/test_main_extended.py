@@ -85,10 +85,12 @@ class TestVerbosity:
 
 class TestStubRegistration:
     def test_stub_cmd_reports_error(self) -> None:
-        stub = make_stub_command("rebrew.nope", ImportError("no module"), Console(stderr=True))
-        with pytest.raises(typer.Exit) as exc:
+        console = Console(record=True, width=200)
+        stub = make_stub_command("rebrew.nope", ImportError("no module"), console)
+        with pytest.raises(typer.Exit) as exc, console.capture() as cap:
             stub()
         assert exc.value.exit_code == EXIT_ERROR
+        assert "could not load 'rebrew.nope': no module" in cap.get()
 
     def test_stub_app_reports_error(self) -> None:
         stub = make_stub_app("rebrew.nope", ImportError("no module"), Console(stderr=True))

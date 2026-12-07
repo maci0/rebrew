@@ -47,14 +47,50 @@ class TestSuiteWorkers:
 
         The plugin writes them at import with ``setdefault``, so a contributor
         shell on a non-UTC timezone or locale compiles ``__DATE__`` the way CI
-        does, while an explicit caller value still wins. Assert on the plugin
-        source (the import already ran) and on this process's env.
+        does, while an explicit caller value still wins. A fresh interpreter
+        proves both halves: unset names take the pin, preset names survive.
+        In-process env cannot prove either (the import already ran, and any
+        non-empty value satisfied the old ``== pin or env`` assert).
         """
         source = (_ROOT / "tests" / "pytest_ansi_env.py").read_text(encoding="utf-8")
         assert "os.environ.setdefault(_name, _value)" in source
-        for name, value in (("TZ", "UTC"), ("LC_ALL", "C"), ("SOURCE_DATE_EPOCH", "315532800")):
+        pins = (("TZ", "UTC"), ("LC_ALL", "C"), ("SOURCE_DATE_EPOCH", "315532800"))
+        for name, value in pins:
             assert f'("{name}", "{value}")' in source
-            assert os.environ[name] == value or os.environ[name]  # explicit caller wins
+        code = (
+            "import os, sys\n"
+            f"sys.path.insert(0, {str(_ROOT / 'tests')!r})\n"
+            "import pytest_ansi_env\n"
+            "print('\\n'.join(os.environ[name] for name in ('TZ', 'LC_ALL', 'SOURCE_DATE_EPOCH')))\n"
+        )
+        unset = {k: v for k, v in os.environ.items() if k not in dict(pins)}
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=_CHILD_HANG_BOUND_SECONDS,
+            env=unset,
+            cwd=_ROOT,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [value for _name, value in pins], result.stdout
+        preset = {**unset, "TZ": "Europe/Warsaw", "LC_ALL": "de_DE.UTF-8", "SOURCE_DATE_EPOCH": "42"}
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=_CHILD_HANG_BOUND_SECONDS,
+            env=preset,
+            cwd=_ROOT,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [
+            "Europe/Warsaw",
+            "de_DE.UTF-8",
+            "42",
+        ], result.stdout
 
     def test_unused_cache_home_costs_no_directory(
         self, tmp_path_factory: pytest.TempPathFactory

@@ -395,10 +395,17 @@ class TestRunCliFailureEnvelope:
 
 
 class TestRequireConfig:
-    def test_missing_config_exits_as_infrastructure_error(self, tmp_path: Path) -> None:
+    def test_missing_config_exits_as_infrastructure_error(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         with pytest.raises(typer.Exit) as exc_info:
             require_config(root=tmp_path)
         assert exc_info.value.exit_code == EXIT_ERROR
+        assert exc_info.value.message == (  # type: ignore[attr-defined]
+            f"Config not found: {tmp_path / 'rebrew-project.toml'}"
+        )
+        err = capsys.readouterr().err
+        assert "rebrew init" in err  # the remedy rides the hint after the message
 
     def test_explicit_root_loads_project(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-project.toml").write_text(
@@ -533,6 +540,7 @@ class TestRequireConfigErrors:
         with pytest.raises(typer.Exit) as exc_info:
             require_config(root=tmp_path)
         assert exc_info.value.exit_code == EXIT_ERROR
+        assert exc_info.value.message == "Config error: broken TOML"  # type: ignore[attr-defined]
 
     def test_missing_project_puts_remedy_in_hint(
         self,
@@ -1005,6 +1013,7 @@ class TestSelectAnnotation:
         with pytest.raises(typer.Exit) as exc_info:
             select_annotation(self._cfg(tmp_path), "no_such_func", None)
         assert exc_info.value.exit_code == EXIT_ERROR
+        assert exc_info.value.message == "Source file not found: no_such_func"  # type: ignore[attr-defined]
 
     @pytest.mark.parametrize("source_arg", ["0x2000", "0X2000", " 0x2000 "])
     def test_positional_va_selects_the_requested_entry(

@@ -194,5 +194,8 @@ def test_read_segment_fixups_sites_stay_in_segment(data: bytes) -> None:
         _length, raw, _fixups = found
         again = _fixups_for(data, 1)
         assert again is not None and again[2] == _fixups
-        for site in _fixups:
-            assert 0 <= site <= len(raw) - 2 or site < len(raw)
+        for site, fixup in _fixups.items():
+            # Additive low-byte sites need one byte; every other site holds a
+            # two-byte chain link or addend, so it must fit a whole word.
+            width = 1 if fixup.additive and fixup.source == 0 else 2
+            assert site >= 0 and site + width <= len(raw), (site, width, len(raw))

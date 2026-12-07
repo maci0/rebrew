@@ -641,7 +641,7 @@ class TestReportPayloadShape:
         assert (site / "index-p2.html").is_file()
         index = (site / "index.html").read_text(encoding="utf-8")
         page2 = (site / "index-p2.html").read_text(encoding="utf-8")
-        assert "Showing 1–" in index or "Showing 1\u2013" in index
+        assert "Showing 1\u2013" in index  # en-dash range from pager.html.j2
         # The pager names this page's addresses so the reader can pick the
         # page containing a VA without opening every file.
         assert "functions (0x10001000\u20130x10003f70)" in index

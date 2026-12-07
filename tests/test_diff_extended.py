@@ -288,19 +288,24 @@ class TestRunDiff:
         assert "Target (8B) vs Candidate (100B)" in capsys.readouterr().err
 
     def test_build_failure_exits_error(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
-        import rebrew.matcher as matcher
         from rebrew.compare.diff import run_diff
+        from rebrew.matcher import compiler
 
+        # run_diff resolves the seam as rebrew.matcher.compiler.* (see
+        # _patch_matcher); patching rebrew.matcher.build_candidate_obj_only
+        # let the real compiler run, so this exercised "no cl.exe" instead.
         monkeypatch.setattr(
-            matcher,
+            compiler,
             "build_candidate_obj_only",
             lambda *a, **kw: SimpleNamespace(ok=False, obj_bytes=None, error_msg="cl crashed"),
         )
         with pytest.raises(typer.Exit) as exc:
             run_diff(False, False, False, False, False, _params())
         assert exc.value.exit_code == EXIT_ERROR
+        assert exc.value.message == "Build failed: cl crashed"  # type: ignore[attr-defined]
+        assert "Build failed: cl crashed" in capsys.readouterr().err
 
     def test_obj_truncated_to_target(self, monkeypatch: pytest.MonkeyPatch) -> None:
         seen: dict = {}

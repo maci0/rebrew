@@ -681,12 +681,28 @@ def capture_invocation_args(ctx: TyperContext, args: list[str]) -> None:
             return
     root_choice = _argv_format_choice(list(args), ctx=ctx) if is_root else None
     args_json = _json_requested(list(args), ctx=ctx)
+    if not is_root and not args_json:
+        # The root scan over the full argv cannot know this leaf's value
+        # options, so ``--cflags --json`` read as a JSON request there.
+        # This leaf's own scan (value-consumed tokens excluded) is
+        # authoritative for ``--json``; only a pre-command ``-o``/``--output``
+        # on the root context may still select JSON.
+        root_ctx = ctx
+        while root_ctx.parent is not None:
+            root_ctx = root_ctx.parent
+        root_param = (root_ctx.params or {}).get("output_format")
+        root_choice = None if root_param not in ("json", "text") else str(root_param)
     with _invocation_lock:
         _invocation_value_options = frozenset(_value_option_names(ctx))
         if is_root:
             _invocation_root_seen = True
             _invocation_root_choice = root_choice
             _invocation_root_ctx = ctx
+        elif root_choice is not None or not args_json:
+            # Leaf scan found no ``--json`` flag: drop the root scan's
+            # stale ``json`` (see above). A leaf ``--json`` leaves the
+            # root choice (``-o text`` still wins) untouched.
+            _invocation_root_choice = root_choice
         _invocation_args_json = args_json
 
 
