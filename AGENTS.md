@@ -118,3 +118,5 @@ Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binari
 - **Readability edits** use `source drop-dead-casts --dry-run` for typed cast
   review, `data resolve` for candidate allocation ranges, and `source symbolize`
   for relocation-backed changes. Recheck affected targets after editing.
+- **Checkpoint gates** use `metadata checkpoint --base REV` for stored verdicts
+  and `lint --warnings-as-errors` for strict lint.

@@ -1,0 +1,99 @@
+"""Checkpoint CLI against committed and live metadata."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from types import SimpleNamespace
+lazy from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from rebrew.metadata_cli import app
+from rebrew.verify import checkpoint
+
+
+@pytest.fixture
+def checkpoint_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    store = tmp_path / "rebrew-functions.d"
+    store.mkdir()
+    (tmp_path / "rebrew-functions.toml").write_text("format = 3\n", encoding="utf-8")
+    fragment = store / "rows.toml"
+    fragment.write_text(
+        'format = 3\n["A.0x401000"]\nstatus = "EXACT"\nfile = "src/a.c"\n',
+        encoding="utf-8",
+    )
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Fixture",
+        "GIT_AUTHOR_EMAIL": "fixture@example.com",
+        "GIT_COMMITTER_NAME": "Fixture",
+        "GIT_COMMITTER_EMAIL": "fixture@example.com",
+    }
+    for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "baseline"]):
+        subprocess.run(["git", *args], cwd=tmp_path, env=env, check=True)
+    fragment.write_text(
+        'format = 3\n["A.0x401000"]\nstatus = "RELOC"\nfile = "src/a.c"\n'
+        '["B.0x401000"]\nstatus = "STUB"\nfile = "src/b.c"\n',
+        encoding="utf-8",
+    )
+    cfg = SimpleNamespace(root=tmp_path, metadata_dir=tmp_path, all_targets=["a", "b"])
+    monkeypatch.setattr("rebrew.metadata_cli.require_config", lambda **_: cfg)
+    return tmp_path
+
+
+class TestCheckpoint:
+    def test_reports_falls_overclaims_and_reviewed_exceptions(
+        self, checkpoint_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def measure(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            assert "--all-targets" in command and "--no-promote" in command
+            assert kwargs["cwd"] == checkpoint_project
+            reports = {
+                "a": {
+                    "functions_checked": True,
+                    "results": [{"module": "A", "va": "0x401000", "status": "NEAR_MATCHING"}],
+                },
+                "b": {
+                    "functions_checked": True,
+                    "results": [
+                        {
+                            "module": "B",
+                            "va": "0x401000",
+                            "status": "STUB",
+                            "size": 16,
+                            "obj_size": 16,
+                        }
+                    ],
+                },
+            }
+            return subprocess.CompletedProcess(
+                command, 1, json.dumps({"targets": reports}).encode(), b""
+            )
+
+        monkeypatch.setattr(checkpoint, "run_process_group", measure)
+        exceptions = checkpoint_project / "exceptions"
+        exceptions.write_text("B 0x401000 shaping stub\n", encoding="utf-8")
+        result = CliRunner().invoke(app, ["checkpoint", "--exceptions", str(exceptions), "--json"])
+        assert result.exit_code == 1
+        report = json.loads(result.stdout)
+        assert (report["total"], report["failed"], report["unmeasured"]) == (3, 2, 0)
+        assert [(item["kind"], item["exception"]) for item in report["items"]] == [
+            ("fall", None),
+            ("overclaim", None),
+            ("stub", "shaping stub"),
+        ]
+
+    def test_incomplete_target_report_is_an_error(
+        self, checkpoint_project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            checkpoint,
+            "run_process_group",
+            lambda *args, **kwargs: subprocess.CompletedProcess([], 0, b'{"targets":{}}', b""),
+        )
+        result = CliRunner().invoke(app, ["checkpoint", "--json"])
+        assert result.exit_code == 2
+        assert "target inventory differs" in result.stderr

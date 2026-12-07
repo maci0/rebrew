@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+### Added
+
+- Gate committed and current function verdicts with `rebrew metadata checkpoint`.
+- Fail lint on warnings with `rebrew lint --warnings-as-errors`.
+
 ## [6.110.0] - 2026-12-06
 
 ### Removed

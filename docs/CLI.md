@@ -1,6 +1,6 @@
 # CLI Reference
 
-The CLI exposes 260 surfaces: 226 leaf commands and 34 groups, including the
+The CLI exposes 261 surfaces: 227 leaf commands and 34 groups, including the
 root. Run `rebrew` for the overview. Run `rebrew help <command>` or
 `rebrew <command> --help` (or `-h`) for arguments, defaults, and examples.
 See [CLI migration](CLI_MIGRATION.md) for
@@ -669,6 +669,9 @@ the original user translation unit is never truncated by that budget.
 
 `rebrew lint [OPTIONS] [FILES…]`
 
+Use `--warnings-as-errors` to exit 1 for warnings in addition to errors.
+The report keeps the two counts separate, including with `--quiet`.
+
 Project-specific linting rules can be configured in `rebrew-project.toml` under `[project.lint]`:
 - `naming_convention`: "snake_case", "camelCase", or "none" (default)
 - `brace_style`: "same_line", "new_line", or "none" (default)
@@ -705,6 +708,7 @@ health is `rebrew doctor`'s job, not lint's.
 | `--pedantic` | flag | `False` | Warn on functions that have not been renamed yet to a meaningful name |
 | `FILES` | path… | none | Specific files to check (defaults to all *.c in project) |
 | `--summary` | flag | `False` | Print status/origin breakdown |
+| `--warnings-as-errors` | flag | `False` | Fail on warnings and errors |
 | `--dry-run`, `--json`, `--target` / `-t`, `--all-targets` | | | [Shared options](#shared-options) |
 
 ### `rebrew decompile`
@@ -3852,11 +3856,37 @@ rebrew metadata restore --file "$backup_path"
 
 | Operation | Purpose |
 | --- | --- |
+| `rebrew metadata checkpoint` | Check stored function verdicts against a Git baseline and all target measurements. |
 | `rebrew metadata reconcile` | Catch up replicas and report unavailable destinations. |
 | `rebrew metadata split-functions` | Repartition existing function TOML records into drop-ins. |
 | `rebrew metadata migrate` | Transfer managed documents between storage backends. |
 | `rebrew metadata backup` | Export the active local metadata store and recovery files. |
 | `rebrew metadata restore` | Restore a reviewed local metadata bundle. |
+
+### `rebrew metadata checkpoint`
+
+`rebrew metadata checkpoint [--base REV] [--exceptions FILE] [--jobs N] [--json]`
+
+Compare active function rows with the tracked function store and its drop-ins
+at `REV` (default `HEAD`). Measure every configured target with
+`verify --no-promote`. The verifier checks linked EXACT evidence against
+current inputs. No verdicts are written.
+
+Findings include a lower stored status or lost binding, a stored status above
+the measured verdict, and a STUB whose compiled size matches the target.
+The rank is EXACT, RELOC, PROVEN, NEAR_MATCHING, SIZE_MISMATCH, STUB, then
+all other statuses. Stored rows without measurements are counted separately.
+Reviewed exceptions use one `MODULE 0xVA reason` per line and allow `#` comments.
+The command exits 1 for findings without exceptions and 2 for invalid or
+incomplete inputs. JSON includes `base` (resolved commit), `items`, `total`,
+`failed`, and `unmeasured`.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--base` | str | `HEAD` | Git revision containing baseline function rows |
+| `--exceptions` | path | none | Reviewed exceptions |
+| `--jobs` / `-j` | positive int | project jobs | Workers per target |
+| `--json` | flag | `False` | Output results as JSON |
 
 ### `rebrew metadata split-functions`
 

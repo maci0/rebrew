@@ -212,6 +212,9 @@ def main(
     summary: bool = typer.Option(
         False, "--summary", help="Print status and binding-kind breakdown"
     ),
+    warnings_as_errors: bool = typer.Option(
+        False, "--warnings-as-errors", help="Exit 1 for lint warnings as well as errors"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
     all_targets: bool = AllTargetsOption,
@@ -229,6 +232,7 @@ def main(
             pedantic=pedantic,
             files=files,
             summary=summary,
+            warnings_as_errors=warnings_as_errors,
             json_output=json_output,
             target=n,
             all_targets=False,
@@ -610,7 +614,7 @@ def main(
                 if parts:
                     console.print(f"\n[green]Fixed:[/green] {'; '.join(parts)}")
 
-    if error_count > 0:
+    if error_count > 0 or (warnings_as_errors is True and warning_count > 0):
         raise typer.Exit(code=EXIT_MISMATCH)
 
 

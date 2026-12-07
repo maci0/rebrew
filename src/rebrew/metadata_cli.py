@@ -1,11 +1,14 @@
 """CLI for reviewed managed-metadata storage transfers and database backup/restore."""
 
-from pathlib import Path
+lazy from pathlib import Path
+lazy from subprocess import TimeoutExpired
 
 import typer
 
 from rebrew.cli import (
+    EXIT_MISMATCH,
     EXPECTED_DIGEST_HELP,
+    JOBS_HELP,
     TargetOption,
     console,
     error_exit,
@@ -14,6 +17,7 @@ from rebrew.cli import (
     run_cli,
 )
 lazy from rebrew.metadata_transfer import migrate_metadata
+lazy from rebrew.utils import untrusted_ident
 
 app = typer.Typer(
     help="Manage metadata storage and preview backend transfers.",
@@ -25,6 +29,42 @@ app = typer.Typer(
 @app.callback()
 def main() -> None:
     """Manage metadata storage and reviewed backend transfers."""
+
+
+@app.command(
+    "checkpoint",
+    epilog="[bold]Examples:[/bold]\n\n  rebrew metadata checkpoint --base HEAD~1 --jobs 2 --json",
+)
+def checkpoint_cmd(
+    base: str = typer.Option("HEAD", "--base", help="Git revision holding the baseline metadata"),
+    exceptions: Path | None = typer.Option(
+        None, "--exceptions", help="Reviewed exceptions with one MODULE 0xVA reason per line"
+    ),
+    jobs: int | None = typer.Option(None, "--jobs", "-j", min=1, help=JOBS_HELP),
+    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+) -> None:
+    """Detect stored function verdict regressions and overclaims on all targets."""
+    from rebrew.verify.checkpoint import check_checkpoint
+
+    cfg = require_config(json_mode=json_output)
+    try:
+        report = check_checkpoint(cfg, base, exceptions, jobs)
+    except (OSError, ValueError, TimeoutExpired) as exc:
+        error_exit(str(exc), json_mode=json_output)
+    if json_output:
+        json_print(report)
+    else:
+        for item in report["items"]:
+            note = f" [excepted: {item['exception']}]" if item["exception"] else ""
+            console.print(
+                untrusted_ident(
+                    f"{item['kind']} {item['module']} {item['va']} {item['name']}: "
+                    f"{item['old']} -> {item['new']}{note}"
+                )
+            )
+        console.print(f"Checkpoint: {report['failed']} findings, {report['unmeasured']} unmeasured")
+    if report["failed"]:
+        raise typer.Exit(EXIT_MISMATCH)
 
 
 @app.command(

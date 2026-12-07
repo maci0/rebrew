@@ -9,6 +9,7 @@ Batch verification (`rebrew verify`), compile-and-compare (`rebrew test`), verif
 | `cli.py` | `rebrew verify` target-wide or source-scoped verification |
 | `test.py` | `rebrew test` function/file verification or `--all` batch |
 | `cache.py` | Incremental verify cache and `--compare` baseline I/O |
+| `checkpoint.py` | Compare committed, stored, and measured function verdicts |
 | `hash.py` | Source, compiler-config, and header-closure fingerprinting |
 | `exports.py` | Export-table verification (`rebrew build check-exports`) |
 | `placement.py` | Data symbol placement verification (`rebrew build check-data-placement`) |

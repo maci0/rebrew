@@ -80,6 +80,7 @@ _READ_ONLY_PATHS = frozenset(
         "library list",
         "library presence",
         "library show",
+        "metadata checkpoint",
         "match history",
         "orphans list",
         "schema",
@@ -149,6 +150,13 @@ _OPAQUE_PATHS = {
 _REPORT_FIELDS = {
     "cfg path": {"path": "string"},
     "coverage serve": {"url": "string", "coverage_source": "string"},
+    "metadata checkpoint": {
+        "base": "string",
+        "items": "array",
+        "total": "integer",
+        "failed": "integer",
+        "unmeasured": "integer",
+    },
     "skills show": {
         "name": "string",
         "description": "string",
