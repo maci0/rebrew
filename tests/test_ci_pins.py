@@ -339,6 +339,32 @@ class TestCiPins:
         assert setup_uv["with"]["cache-python"] is True
         assert setup_uv["with"]["enable-cache"] is True
 
+    def test_shared_setup_installs_the_pinned_python(self) -> None:
+        """The cache is not an install: a cold key leaves no interpreter.
+
+        setup-uv only sets UV_PYTHON; the interpreter comes from the
+        cache-python restore or uv's on-demand download. The package job's
+        first uv call is `uv build --offline`, which cannot download, so
+        every lock or pyproject edit (a new cache key) failed it with "No
+        interpreter found for Python 3.15.2" (run 47753778610).
+        """
+        import yaml
+
+        steps = yaml.safe_load(UV_ENV_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+        setup_uv = next(
+            i
+            for i, step in enumerate(steps)
+            if str(step.get("uses", "")).startswith("astral-sh/setup-uv@")
+        )
+        install = next(
+            (i for i, step in enumerate(steps) if "uv python install" in step.get("run", "")),
+            None,
+        )
+        assert install is not None, "uv-env never installs the pinned interpreter"
+        assert install > setup_uv
+        assert steps[install]["env"]["PYTHON_VERSION"] == "${{ inputs.python-version }}"
+        assert 'uv python install "$PYTHON_VERSION"' in steps[install]["run"]
+
     def test_token_permissions_read_only(self) -> None:
         """GITHUB_TOKEN stays contents:read; the Actions cache uses the runner token.
 

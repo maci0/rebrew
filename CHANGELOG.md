@@ -13,6 +13,11 @@
   `unshare_runner.c` includes. The pre-commit job also installs
   `pkg-config`, so `make check` runs `c-unoptimized-check` instead of
   skipping it. `tests/test_ci_pins.py` pins both installs.
+- The shared CI setup action installs the pinned Python with
+  `uv python install` after setup-uv. The package job got its interpreter
+  only from a warm cache, so any `pyproject.toml` or `uv.lock` edit (a new
+  cache key) failed `uv build --offline` with "No interpreter found for
+  Python 3.15.2" (run 47753778610).
 
 ## [6.116.0] - 2026-12-07
 

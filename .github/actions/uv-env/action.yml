@@ -76,3 +76,13 @@ runs:
         # workflows stops re-fetching it from the mirror on a cold cache.
         cache-python: true
         python-version: ${{ inputs.python-version }}
+
+    # setup-uv only sets UV_PYTHON: the interpreter comes from the
+    # cache-python restore or uv's on-demand download. On a cold cache key the
+    # package job's first uv call, `uv build --offline`, can do neither.
+    # A no-op when the restore already provided it.
+    - name: Install the pinned Python
+      shell: bash
+      env:
+        PYTHON_VERSION: ${{ inputs.python-version }}
+      run: uv python install "$PYTHON_VERSION"
