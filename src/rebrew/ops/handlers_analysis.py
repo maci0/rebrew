@@ -1139,14 +1139,19 @@ def run_rebrew_child(
         if kind == DECOMPME_CONTEXT_CHANGED_KIND:
             raise DecompmeContextChanged(message)
         logger.error(
-            "rebrew %s exited %d: %s", name, process.returncode, escape_log_text(stderr.strip())
+            "rebrew %s exited %d: %s",
+            name,
+            process.returncode,
+            escape_log_text(without_host_paths(stderr.strip(), [project])),
         )
         raise OpsError(bounded(f"rebrew {name} failed: {without_host_paths(message, [project])}"))
     try:
         report = json.loads(stdout)
     except json.JSONDecodeError:
         logger.exception(
-            "rebrew %s printed no JSON report: %s", name, escape_log_text(stderr.strip())
+            "rebrew %s printed no JSON report: %s",
+            name,
+            escape_log_text(without_host_paths(stderr.strip(), [project])),
         )
         raise OpsError(f"rebrew {name} printed no JSON report") from None
     if not isinstance(report, dict):

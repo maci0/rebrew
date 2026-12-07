@@ -58,6 +58,7 @@ from rebrew.cli import (
     SIZE_HELP,
     SOURCE_HELP,
     TargetOption,
+    confirm_abort,
     console,
     error_exit,
     json_print,
@@ -79,6 +80,7 @@ lazy from rebrew.utils import (
     filename_component,
     read_capped_body,
     read_source_text,
+    redact_log_personal_data,
     retry_backoff_delay,
     retry_log_detail,
     split_source_lines,
@@ -383,7 +385,7 @@ def _post_scratch(
                         data = json.loads(body)
                     except ValueError as exc:
                         raise DecompmeError(
-                            f"decomp.me returned an unparseable response: {truncate_text(text, 200)}",
+                            f"decomp.me returned an unparseable response: {truncate_text(redact_log_personal_data(text), 200)}",
                             kind="protocol",
                         ) from exc
             if body is None:
@@ -400,7 +402,7 @@ def _post_scratch(
                 )
             if status_code >= 400:
                 raise DecompmeError(
-                    f"decomp.me rejected the scratch (HTTP {status_code}): {truncate_text(text, 500)}",
+                    f"decomp.me rejected the scratch (HTTP {status_code}): {truncate_text(redact_log_personal_data(text), 500)}",
                     kind="http",
                     status_code=status_code,
                     retryable=status_code in _UNPROCESSED_HTTP,
@@ -424,7 +426,7 @@ def _post_scratch(
                 if resp.status_code >= 400:
                     raise DecompmeError(
                         f"decomp.me rejected the scratch (HTTP {resp.status_code}): "
-                        f"{truncate_text(resp.text or '', 500)}",
+                        f"{truncate_text(redact_log_personal_data(resp.text or ''), 500)}",
                         kind="http",
                         status_code=resp.status_code,
                         retryable=resp.status_code in _UNPROCESSED_HTTP,
@@ -433,7 +435,7 @@ def _post_scratch(
                     data = resp.json()
                 except ValueError as exc:
                     raise DecompmeError(
-                        f"decomp.me returned an unparseable response: {truncate_text(resp.text, 200)}",
+                        f"decomp.me returned an unparseable response: {truncate_text(redact_log_personal_data(resp.text), 200)}",
                         kind="protocol",
                     ) from exc
             finally:
@@ -992,6 +994,11 @@ def main(
     reupload: bool = typer.Option(
         False, "--reupload", help="Create a new scratch even if this payload was uploaded before"
     ),
+    publish: bool = typer.Option(
+        False,
+        "--publish",
+        help="Confirm uploading the source and object bytes to the public decomp.me service",
+    ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
@@ -1108,6 +1115,16 @@ def main(
         console.print(f"  context:     {len(context_text.encode('utf-8'))} bytes")
         console.print(f"  target_obj:  {len(payload['files']['target_obj'][1])} bytes (COFF)")
         return
+
+    # Explicit consent before any byte leaves for the public service: the
+    # payload carries the project's source and target bytes, and decomp.me
+    # scratches are public. ``--publish`` is the non-interactive consent;
+    # otherwise confirm_abort requires a terminal (or refuses).
+    if not publish:
+        confirm_abort(
+            "Upload this function's source and object bytes to the public decomp.me service?",
+            skip_flag="--publish",
+        )
 
     # Friendly registry check: catch a wrong compiler id before the upload
     # (best-effort — degrades to a warning when the registry is unreachable).

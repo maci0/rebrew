@@ -815,9 +815,30 @@ class TestCli:
                 close=lambda: None,
             ),
         )
-        r = runner.invoke(decompme.app, [str(src)])
+        r = runner.invoke(decompme.app, ["--publish", str(src)])
         assert r.exit_code == 0
         assert "https://decomp.me/scratch/abc/claim?token=tok" in r.output
+
+    def test_upload_requires_publish_consent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Without --publish and without a terminal, nothing is uploaded."""
+        cfg, src = self._patch(tmp_path, monkeypatch)
+        calls: list[str] = []
+
+        def fake_post(url: str, **kw: object) -> SimpleNamespace:
+            calls.append(url)
+            return SimpleNamespace(
+                status_code=201,
+                json=lambda: {"slug": "abc", "claim_token": "tok"},
+                close=lambda: None,
+            )
+
+        monkeypatch.setattr("httpx.post", fake_post)
+        r = runner.invoke(decompme.app, [str(src)])
+        assert r.exit_code != 0
+        assert calls == []
+        assert "--publish" in r.output
 
     def test_upload_rejection(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         cfg, src = self._patch(tmp_path, monkeypatch)
@@ -827,7 +848,7 @@ class TestCli:
                 status_code=400, text="Unknown platform: nope", close=lambda: None
             ),
         )
-        r = runner.invoke(decompme.app, [str(src)])
+        r = runner.invoke(decompme.app, ["--publish", str(src)])
         assert r.exit_code == 2
         assert "Unknown platform" in r.output
 
@@ -848,11 +869,11 @@ class TestCli:
             )
 
         monkeypatch.setattr("httpx.post", fake_post)
-        first = runner.invoke(decompme.app, ["--json", str(src)])
+        first = runner.invoke(decompme.app, ["--publish", "--json", str(src)])
         assert first.exit_code == 0
         assert cli_payload(first)["reused"] is False
 
-        second = runner.invoke(decompme.app, ["--json", str(src)])
+        second = runner.invoke(decompme.app, ["--publish", "--json", str(src)])
         assert second.exit_code == 0
         data = cli_payload(second)
         assert data["reused"] is True
@@ -877,7 +898,7 @@ class TestCli:
         )
         cfg.root = tmp_path / "project"
         cfg.root.mkdir()
-        result = runner.invoke(decompme.app, ["--json", str(src)])
+        result = runner.invoke(decompme.app, ["--publish", "--json", str(src)])
         assert result.exit_code == 0
         assert (cfg.root / ".rebrew" / "decompme-uploads.json").is_file()
         assert not shared.exists()
@@ -897,8 +918,8 @@ class TestCli:
             )
 
         monkeypatch.setattr("httpx.post", fake_post)
-        runner.invoke(decompme.app, [str(src)])
-        again = runner.invoke(decompme.app, ["--json", "--reupload", str(src)])
+        runner.invoke(decompme.app, ["--publish", str(src)])
+        again = runner.invoke(decompme.app, ["--publish", "--json", "--reupload", str(src)])
         assert again.exit_code == 0
         data = cli_payload(again)
         assert data["reused"] is False
@@ -921,14 +942,14 @@ class TestCli:
             )
 
         monkeypatch.setattr("httpx.post", fake_post)
-        runner.invoke(decompme.app, [str(src)])
+        runner.invoke(decompme.app, ["--publish", str(src)])
         write_source(
             src,
             "/* ADDRESS: T 0x401000 */\n\nint func_a(void){return 1;}\n",
             encoding="utf-8",
             metadata_fields={"T.0x401000": {"kind": "FUNCTION", "size": 16}},
         )
-        again = runner.invoke(decompme.app, ["--json", str(src)])
+        again = runner.invoke(decompme.app, ["--publish", "--json", str(src)])
         assert again.exit_code == 0
         assert cli_payload(again)["reused"] is False
         assert len(calls) == 2

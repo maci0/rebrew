@@ -42,6 +42,7 @@ from rebrew.utils import (
     read_compile_source,
     read_source_text,
     read_toml_text,
+    redact_log_personal_data,
     retry_log_detail,
     run_process_group,
     strip_bidi_format,
@@ -2654,6 +2655,43 @@ class TestRetryLogDetail:
         # terminal and reorder whatever it printed next to it.
         line = retry_log_detail(RuntimeError(f"before\x1b[31m{RLO}after"))
         assert line == "before\\x1b[31mafter"
+
+    def test_redacts_personal_data_from_remote_body(self) -> None:
+        line = retry_log_detail(
+            RuntimeError("bad john.smith@example.com https://h.test/p?token=x /home/alice/f.c")
+        )
+        assert "john.smith" not in line
+        assert "token=x" not in line
+        assert "/home/alice" not in line
+        assert "[redacted-email]" in line
+
+
+class TestRedactLogPersonalData:
+    """Retained log text must not keep emails, URL queries, or home paths."""
+
+    def test_email_url_query_and_home_path(self) -> None:
+        out = redact_log_personal_data(
+            "fail john.smith@example.com https://x.test/p/a?token=secret#frag "
+            "/home/alice/project/src/f.c"
+        )
+        assert "john.smith" not in out
+        assert "secret" not in out
+        assert "/home/alice" not in out
+        assert "https://x.test/p/a" in out
+        assert "project/src/f.c" in out
+
+    def test_url_userinfo_and_windows_home(self) -> None:
+        out = redact_log_personal_data(
+            "https://user:pass@host.test:8443/v1?q=hi C:/Users/bob/code/f.c"
+        )
+        assert "pass" not in out
+        assert "q=hi" not in out
+        assert "host.test" in out
+        assert "/Users/bob" not in out
+
+    def test_bare_home_and_tilde(self) -> None:
+        assert redact_log_personal_data("/home/alice") == "[redacted-home]"
+        assert redact_log_personal_data("~/notes.txt") == "/notes.txt"
 
 
 class TestBinaryFingerprint:

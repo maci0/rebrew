@@ -215,15 +215,61 @@ def html_safe_text(value: str) -> str:
 _LOG_CONTROL_CHARS = {code: f"\\x{code:02x}" for code in (*range(0x20), *range(0x7F, 0xA0))}
 _LOG_CONTROL_CHARS[ord("\\")] = "\\\\"
 
+#: Personal data in retained log/error text: an email address, a URL query or
+#: fragment (search terms, tokens), or a home-directory path naming the user.
+_LOG_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_LOG_URL_RE = re.compile(r"https?://[^\s'\"<>\\]+")
+_LOG_HOME_PATH_RE = re.compile(
+    r"(?<![\w.~/-])(?:[A-Za-z]:)?/(?:home|Users)/[^/\s'\"]+((?:/[^\s'\"]*)?)"
+    r"|(?<![\w.~/-])~((?:/[^\s'\"]*)?)"
+)
+
+
+def _bare_url(match: re.Match[str]) -> str:
+    url = match.group(0)
+    end = min(
+        (pos for pos in (url.find("?"), url.find("#")) if pos != -1),
+        default=len(url),
+    )
+    url = url[:end]
+    # Drop URL userinfo (``user:pass@``): it names the caller and carries a
+    # credential; scheme, host, and path stay for diagnosis.
+    authority_end = url.find("/", url.find("://") + 3)
+    authority = url if authority_end == -1 else url[:authority_end]
+    if "@" in authority:
+        scheme, _, host = authority.partition("://")
+        authority = f"{scheme}://{host.rsplit('@', 1)[-1]}"
+        url = authority + ("" if authority_end == -1 else url[authority_end:])
+    return url.rstrip("/")
+
+
+def _home_tail(match: re.Match[str]) -> str:
+    return match.group(1) or match.group(2) or "[redacted-home]"
+
+
+def redact_log_personal_data(text: str) -> str:
+    """*text* with email addresses, URL queries, and home paths removed.
+
+    Retained logs and remote-error messages quote request-derived and
+    response-derived text; an email, a ``?q=search`` query, or
+    ``/home/<user>/...`` identifies or relates to a person and must not
+    survive verbatim. URLs keep scheme, host, and path; home paths keep the
+    tail after the user-name component, or ``[redacted-home]`` alone.
+    """
+    text = _LOG_URL_RE.sub(_bare_url, text)
+    text = _LOG_EMAIL_RE.sub("[redacted-email]", text)
+    return _LOG_HOME_PATH_RE.sub(_home_tail, text)
+
 
 def escape_log_text(text: str) -> str:
     """One-line, terminal-safe form of request-derived text for a log stream.
 
     Strips bidi-format characters and escapes control characters: a path or
     Host carrying a newline or bidi override must not forge a second log
-    line or reorder the first.
+    line or reorder the first. Personal data (emails, URL queries, home
+    paths) is redacted first so it never reaches the retained log.
     """
-    return strip_bidi_format(text).translate(_LOG_CONTROL_CHARS)
+    return strip_bidi_format(redact_log_personal_data(text)).translate(_LOG_CONTROL_CHARS)
 
 
 #: C0/C1 controls except tab and newline, rendered as ``\xNN``.  Error text
@@ -2889,9 +2935,10 @@ def retry_log_detail(exc: BaseException) -> str:
     The one way ``rebrew.compiler.recompile_client`` and ``decompme`` quote a failed
     attempt, so their backoff logs cannot drift on how much of a hostile
     response body reaches the terminal.  ``rebrew.matching.llm_seed`` does not use it: that
-    warning has to redact the API key out of the text first.
+    warning has to redact the API key out of the text first. Personal data in
+    the message (emails, URL queries, home paths) is redacted before the cut.
     """
-    return untrusted_literal(exc)[:RETRY_LOG_MESSAGE_CHARS]
+    return untrusted_literal(redact_log_personal_data(str(exc)))[:RETRY_LOG_MESSAGE_CHARS]
 
 
 def close_response(resp: Any) -> None:
