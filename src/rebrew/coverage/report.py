@@ -1530,7 +1530,16 @@ def decomp_dev_report(
                     continue
                 try:
                     va_key = parse_int_literal(str(key))
+                except TypeError, ValueError:
+                    continue
+                try:
                     pct = float(mp)
+                except OverflowError:
+                    # Huge-int percent past float range: compare exactly.
+                    if isinstance(mp, bool) or mp <= 0:
+                        continue
+                    cached_pct[va_key] = 100.0 if mp >= 100 else float(mp)
+                    continue
                 except TypeError, ValueError:
                     continue
                 # Corrupt cache entries once stored NaN; NaN * size poisons

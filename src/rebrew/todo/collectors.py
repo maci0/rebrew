@@ -527,9 +527,16 @@ def collect_prover_candidates(
             # "measured, and not a match".  Non-finite reads as unmeasured
             # (0.0): max/min with NaN returns the 100.0 bound on Python 3.13+,
             # queuing a corrupt row as a perfect match.
-            if not math.isfinite(match_pct):
+            # Compare before isfinite: a huge-int cache value clamps to
+            # 100.0 instead of raising OverflowError out of isfinite.
+            if isinstance(match_pct, bool) or (
+                isinstance(match_pct, float) and not math.isfinite(match_pct)
+            ) or match_pct <= 0:
                 match_pct = 0.0
-            match_pct = max(0.0, min(100.0, match_pct))
+            elif match_pct >= 100:
+                match_pct = 100.0
+            else:
+                match_pct = float(match_pct)
             est_diff = size * (100.0 - match_pct) / 100.0
             if est_diff > PROVE_MAX_DIFF_BYTES:
                 continue

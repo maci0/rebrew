@@ -229,15 +229,23 @@ def _clamp_percent(value: float) -> float:
     because every consumer treats the field as a fraction of the function's
     bytes: ``report`` multiplies it by a size, ``todo`` derives an estimated
     byte diff from ``size * (100 - pct) / 100``, and a percent above 100 makes
-    that diff negative, so the "too far apart" gate never fires.
+    that diff negative, so the "too far apart" gate never fires.  Comparison
+    precedes ``isfinite``/float conversion so a huge int from a hand-edited
+    cache clamps to ``100.0`` instead of raising ``OverflowError``; ``bool``
+    is not a percent (``True`` read as 1%).
     """
-    if not math.isfinite(value):
+    if isinstance(value, bool):
         return 0.0
-    if value <= 0.0:
+    if isinstance(value, float) and not math.isfinite(value):
         return 0.0
-    if value >= 100.0:
-        return 100.0
-    return value
+    try:
+        if value <= 0:
+            return 0.0
+        if value >= 100:
+            return 100.0
+    except (OverflowError, TypeError):
+        return 0.0
+    return float(value)
 
 
 def _cached_percent(value: Any) -> float | None:
@@ -249,7 +257,7 @@ def _cached_percent(value: Any) -> float | None:
     patch down with it.  Non-finite and out-of-range values are clamped rather
     than dropped, so a corrupt row still ranks last instead of vanishing.
     """
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     try:
         return _clamp_percent(float(value))

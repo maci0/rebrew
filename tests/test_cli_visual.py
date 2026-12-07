@@ -80,6 +80,17 @@ def test_filled_cells_tiny_positive_share_gets_one_cell() -> None:
     assert bar_plain(0.001, 10) == "█" + "░" * (BAR_WIDTH - 1)
 
 
+def test_filled_cells_huge_ints_do_not_overflow() -> None:
+    assert filled_cells(10**400, 10**400) == BAR_WIDTH
+    assert filled_cells(10**400, 2 * 10**400) == 20
+    assert filled_cells(1, 10**400) == 1
+    assert filled_cells(10**400, 1) == BAR_WIDTH
+    assert filled_cells(True, 10) == 0
+    assert filled_cells(1, True) == 0
+    assert filled_cells(10**400, 1e308) == BAR_WIDTH
+    assert filled_cells(1.0, 10**400) == 1
+
+
 def test_filled_cells_custom_width() -> None:
     assert filled_cells(1, 2, width=10) == 5
     assert bar_plain(1, 2, width=10) == "█" * 5 + "░" * 5

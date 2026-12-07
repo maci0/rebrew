@@ -705,9 +705,11 @@ def diff_reports(
             curr_pct = current_item.get("match_percent")
             if (
                 isinstance(prev_pct, (int, float))
+                and not isinstance(prev_pct, bool)
                 and isinstance(curr_pct, (int, float))
-                and math.isfinite(prev_pct)
-                and math.isfinite(curr_pct)
+                and not isinstance(curr_pct, bool)
+                and (not isinstance(prev_pct, float) or math.isfinite(prev_pct))
+                and (not isinstance(curr_pct, float) or math.isfinite(curr_pct))
                 and curr_pct < prev_pct - _COMPARE_DROP_PCT
             ):
                 regressions.append(
@@ -3889,7 +3891,16 @@ def _row_match_pct(row: dict[str, Any] | None) -> float:
     if row is None:
         return 0.0
     pct = row.get("match_percent")
-    return float(pct) if isinstance(pct, (int, float)) and math.isfinite(pct) else 0.0
+    if isinstance(pct, bool) or not isinstance(pct, (int, float)):
+        return 0.0
+    if isinstance(pct, float) and not math.isfinite(pct):
+        return 0.0
+    try:
+        return float(pct)
+    except OverflowError:
+        # Huge int past float range: pass through; floor_pct/bar_plain
+        # handle it exactly instead of crashing the summary render.
+        return pct
 
 
 def render_verify_summary(results: list[dict[str, Any]]) -> None:

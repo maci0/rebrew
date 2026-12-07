@@ -225,7 +225,13 @@ def matched_byte_count(
         return total
     if match_count is not None:
         return match_count
-    if compared_len <= 0 or match_percent is None or not math.isfinite(match_percent):
+    if compared_len <= 0 or match_percent is None or isinstance(match_percent, bool):
+        return 0
+    if isinstance(match_percent, float) and not math.isfinite(match_percent):
+        return 0
+    if isinstance(match_percent, int) and match_percent >= 100:
+        return compared_len
+    if isinstance(match_percent, int) and match_percent <= 0:
         return 0
     # ``match_percent`` came from ``count / total * 100`` in float, so the
     # exact product can land a hair below the integer it encodes (1/3 of 3

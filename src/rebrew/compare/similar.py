@@ -114,17 +114,23 @@ def _ratio(a: int, b: int) -> float:
     (``NaN >= m`` is always False) and its JSON output (``NaN`` is not
     valid JSON).
     """
-    if not math.isfinite(a) or not math.isfinite(b):
-        a = 0 if not math.isfinite(a) else max(a, 0)
-        b = 0 if not math.isfinite(b) else max(b, 0)
-    else:
-        a = max(a, 0)
-        b = max(b, 0)
-    if a == b:
+    def _clean(v: float) -> float | int:
+        if isinstance(v, bool):
+            return 0
+        if isinstance(v, float) and not math.isfinite(v):
+            return 0
+        return max(v, 0)
+
+    a_f, b_f = _clean(a), _clean(b)
+    if a_f == b_f:
         return 1.0
-    if a == 0 or b == 0:
+    if a_f == 0 or b_f == 0:
         return 0.0
-    return min(a, b) / max(a, b)
+    try:
+        return min(a_f, b_f) / max(a_f, b_f)
+    except OverflowError:
+        # Huge ints past float range: the smaller share is ~0.
+        return 0.0
 
 
 def similarity_score(

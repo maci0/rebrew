@@ -83,6 +83,9 @@ class TestVerifyShapeWork:
             (57.3, 57.3),
             (float("nan"), 0.0),
             (float("inf"), 0.0),
+            (10**400, 100.0),
+            (-(10**400), 0.0),
+            (True, 0.0),
             (-float("inf"), 0.0),
         ],
     )

@@ -230,6 +230,13 @@ class TestFindSimilarEdgeCases:
         assert _ratio(0, 0) == 1.0  # a == b
         assert _ratio(4, 2) == 0.5
 
+    def test_ratio_huge_int_and_bool(self) -> None:
+        from rebrew.compare.similar import _ratio
+
+        assert _ratio(10**400, 10**400) == 1.0
+        assert _ratio(10**400, 1) == 0.0
+        assert _ratio(True, 1) == 0.0
+
     def test_ratio_negative_count_stays_in_unit_interval(self) -> None:
         from rebrew.compare.similar import _ratio
 
