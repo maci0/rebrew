@@ -355,6 +355,10 @@ ignore = ["E501", "B008", "B901"]
 
 [tool.uv]
 package = true
+# Exact uv pin (Makefile UV_VERSION / .github/actions/uv-env): bare
+# `uv sync`/`uv run`/`uv lock` refuse a drifted uv before resolving, so a
+# shell outside `make` cannot silently re-resolve the lock differently.
+required-version = "==0.13.10"
 
 [tool.uv.sources]
 # Sibling-checkout path dep (see the `similarity` dependency group): uv resolves

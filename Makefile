@@ -628,7 +628,9 @@ add-dep: warn-uv-version
 	  echo "Wraps 'uv add --bounds major', which writes pyproject.toml and uv.lock together."; \
 	  exit 2; \
 	fi
-	uv add --bounds major $(ADD_DEP_SPEC)
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+		uv add --bounds major $(ADD_DEP_SPEC)
 	@echo ""
 	@echo "next: record the new distribution's declared license in tools/licenses.py"
 	@echo "      (name==version -> the License-Expression / License / Classifier"

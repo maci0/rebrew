@@ -135,6 +135,13 @@ class TestCiPins:
     def test_uv_version_pinned_once(self) -> None:
         """One pin site (the composite action), mirrored by the Makefile."""
         assert _uv_env_defaults()["uv-version"] == _makefile_uv_version()
+        # pyproject `[tool.uv] required-version` is the enforcement for bare
+        # `uv sync`/`uv run` outside `make` (which only warns via warn-uv-version
+        # on setup/build/sbom/add-dep); it must name the same exact version.
+        import tomllib
+
+        uv_cfg = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["uv"]
+        assert uv_cfg["required-version"] == f"=={_makefile_uv_version()}"
         for path in (CI_YML, SYNC_YML):
             assert "UV_VERSION" not in _workflow_env(path), (
                 f"{path.name}: uv is pinned in {UV_ENV_ACTION.name}; a workflow copy drifts"
@@ -1537,6 +1544,7 @@ class TestCiPins:
         pinned = "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0"
         for target in (
             "setup:",
+            "add-dep:",
             "check:",
             "ensure-extras:",
             "ensure-test-extras:",
