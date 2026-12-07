@@ -31,7 +31,10 @@ STATUS_REFERENCE_JS = json.dumps(
 
 APP_JS = """
 const $ = (id) => document.getElementById(id);
-const STATUS_REFERENCE = __STATUS_REFERENCE__;
+// The status meanings ride the lazy /views.js chunk (globalThis.STATUS_REFERENCE):
+// the closed Status reference disclosure is never part of the first paint, so
+// its 815 raw bytes stay out of the cold entry flight. renderStatusReference
+// keeps the last summary's statuses so the chunk can paint them on arrival.
 let targets = [];
 let searchTimer = null;
 let globalsSearchTimer = null;
@@ -288,8 +291,27 @@ function syncCardActive() {
     btn.setAttribute("aria-pressed", on ? "true" : "false");
   });
 }
+let statusReferenceByStatus = null;
 function renderStatusReference(byStatus) {
-  const rows = STATUS_REFERENCE.filter(([status]) =>
+  statusReferenceByStatus = byStatus;
+  const reference = globalThis.STATUS_REFERENCE;
+  if (!reference) {
+    // The meanings ride /views.js (warmed on idle): keep the disclosure
+    // visible with a loading row instead of flashing it away, and paint
+    // the real rows when the chunk lands; a failed chunk swaps in a note.
+    $("status-reference-list").innerHTML = "<dd>Loading status meanings…</dd>";
+    $("status-reference").hidden = false;
+    if (typeof ensureLazyViews === "function") {
+      void ensureLazyViews().then(() => {
+        if (statusReferenceByStatus !== byStatus) return;
+        if (globalThis.STATUS_REFERENCE) renderStatusReference(byStatus);
+        else $("status-reference-list").innerHTML =
+          "<dd>Status meanings failed to load. Reload dashboard to try again.</dd>";
+      });
+    }
+    return;
+  }
+  const rows = reference.filter(([status]) =>
     Object.prototype.hasOwnProperty.call(byStatus, status));
   $("status-reference-list").innerHTML = rows.map(([status, meaning]) =>
     "<dt class='" + statusMark(status) + "'>" + esc(status) + "</dt><dd>" + esc(meaning) + "</dd>").join("");
@@ -1030,8 +1052,11 @@ async function init() {
   await Promise.all([summaryLoad, functionsLoad, viewLoad]);
   // Warm the lazy chunk on idle so a first tab switch does not wait on it;
   // off the cold flight either way, and a failure here only costs that
-  // later switch its retryable error.
-  globalThis.requestIdleCallback?.(() => { void ensureLazyViews(); }, { timeout: 2000 });
+  // later switch its retryable error. The idle warm also lands the status
+  // meanings renderStatusReference is waiting on.
+  globalThis.requestIdleCallback?.(() => { void ensureLazyViews().then(() => {
+    if (globalThis.STATUS_REFERENCE && statusReferenceByStatus) renderStatusReference(statusReferenceByStatus);
+  }); }, { timeout: 2000 });
 }
 function start() {
   return init().catch(error => {
@@ -1358,9 +1383,7 @@ __STATUS_FORCED__
 </html>
 """
 
-APP_JS = APP_JS.replace("__STATUS_REFERENCE__", STATUS_REFERENCE_JS).replace(
-    "__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE
-)
+APP_JS = APP_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
 
 
 def script_for_wire(source: str) -> str:
@@ -1396,6 +1419,10 @@ def script_for_wire(source: str) -> str:
 
 
 VIEWS_JS = """
+// The status meanings ride this chunk: the closed Status reference is never
+// first paint, so their bytes stay out of the cold entry flight. The core
+// reads them off globalThis once the chunk lands (idle warm or first tab).
+globalThis.STATUS_REFERENCE = __STATUS_REFERENCE__;
 function formatWhen(value) {
   if (!value) return "";
   // Zone-less date-times are stored in UTC.
@@ -1650,7 +1677,9 @@ Object.assign(globalThis, { loadSections, loadGlobals, loadHistory });
 #: Functions first paint never calls, split out so their bytes stay out of
 #: the initial congestion window. Imported on first use; its loaders assign
 #: themselves onto ``globalThis`` for the classic core script to call.
-VIEWS_JS = VIEWS_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
+VIEWS_JS = VIEWS_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE).replace(
+    "__STATUS_REFERENCE__", STATUS_REFERENCE_JS
+)
 VIEWS_JS_WIRE = script_for_wire(VIEWS_JS)
 VIEWS_JS_BYTES = VIEWS_JS_WIRE.encode("utf-8")
 VIEWS_JS_VERSION = hashlib.sha256(VIEWS_JS_BYTES).hexdigest()[:16]

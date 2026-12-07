@@ -52,6 +52,15 @@ await start();
 // Functions painted from bootstrap without the chunk.
 assert.match(document.getElementById("rows").innerHTML, /WinMain/);
 
+// The status meanings ride the chunk too: core-only, the disclosure shows
+// the failure note instead of silently staying empty.
+await new Promise((resolve) => setTimeout(resolve, 50));
+assert.match(
+	document.getElementById("status-reference-list").innerHTML,
+	/Status meanings failed to load/,
+	"status reference failure is visible",
+);
+
 // Switching to Globals surfaces the chunk failure instead of a blank view.
 setView("globals");
 await new Promise((resolve) => setTimeout(resolve, 50));
