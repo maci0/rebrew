@@ -285,6 +285,42 @@ class TestExtractBytesAtVa:
         assert binary_loader.extract_bytes_many(binary, requests) == expected
         assert loads == 1
 
+    def test_many_matches_raw_with_overlapping_sections(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A VA past a section nested inside another reads the outer one, and an oversized
+        request raises, on both paths (D-engines12-305)."""
+        from rebrew.formats import binary_loader
+
+        binary = tmp_path / "test.bin"
+        binary.write_bytes(b"\x00" * 0x400 + bytes(range(256)) * 4)
+        info = BinaryInfo(
+            path=binary,
+            format="pe",
+            image_base=0x10000000,
+            text_va=0x10001000,
+            text_size=0x400,
+            text_raw_offset=0x400,
+            sections={
+                ".text": SectionInfo(
+                    name=".text", va=0x10001000, size=0x400, file_offset=0x400, raw_size=0x400
+                ),
+                ".inner": SectionInfo(
+                    name=".inner", va=0x10001100, size=0x10, file_offset=0x500, raw_size=0x10
+                ),
+            },
+        )
+        monkeypatch.setattr(binary_loader, "load_binary", lambda path: info)
+        requests = [(0x10001200, 4), (0x10001104, 4)]
+        expected = [binary_loader.extract_raw_bytes(binary, va, size) for va, size in requests]
+        assert expected[0] == bytes(range(4))
+        assert binary_loader.extract_bytes_many(binary, requests) == expected
+        oversized = [(0x10001000, binary_loader.MAX_BINARY_SIZE + 1)]
+        with pytest.raises(ValueError, match="too large"):
+            binary_loader.extract_raw_bytes(binary, *oversized[0])
+        with pytest.raises(ValueError, match="too large"):
+            binary_loader.extract_bytes_many(binary, oversized)
+
     def test_many_rejects_negative_size(self, tmp_path: Path) -> None:
         from rebrew.formats import binary_loader
 
