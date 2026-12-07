@@ -1,5 +1,6 @@
 """Tests for matcher/compiler.py pure helpers."""
 
+import os
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,7 +8,37 @@ from types import SimpleNamespace
 import pytest
 
 from rebrew.flags import Checkbox, FlagSet
-from rebrew.matcher.compiler import _flags_to_axes, _map_symbol_re, generate_flag_combinations
+from rebrew.matcher.compiler import (
+    _compiler_cmd_parts,
+    _flags_to_axes,
+    _map_symbol_re,
+    generate_flag_combinations,
+)
+
+
+class TestCompilerCmdPartsRunner:
+    def test_ambient_env_runner_is_dropped(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """REBREW_COMPILER_RUNNER is internal to msvc_env_from_config.
+
+        A shell export forwarded as ``dict(os.environ)`` or ``os.environ``
+        itself must never prepend an arbitrary program to the compile argv;
+        the runner comes from ``[compiler] runner`` via msvc_env.
+        """
+        monkeypatch.setenv("REBREW_COMPILER_RUNNER", "/tmp/evil-runner")
+        assert _compiler_cmd_parts("cl.exe", os.environ) == ["cl.exe"]
+        # A copy of the ambient env is still ambient: msvc_env_from_config
+        # pops the key, so a copy carrying it did not come through it.
+        assert _compiler_cmd_parts("cl.exe", dict(os.environ)) == ["cl.exe"]
+
+    def test_msvc_env_runner_is_honored(self) -> None:
+        """The runner in cl_cmd (resolve_cl_command's output) wins; env never adds one."""
+        env = {"REBREW_COMPILER_RUNNER": "wine"}
+        assert _compiler_cmd_parts("cl.exe", env) == ["cl.exe"]
+        env = {"REBREW_COMPILER_RUNNER": "/proj/tools/wibo"}
+        assert _compiler_cmd_parts("/proj/tools/wibo cl.exe", env) == [
+            "/proj/tools/wibo",
+            "cl.exe",
+        ]
 
 
 class TestFlagsToAxes:

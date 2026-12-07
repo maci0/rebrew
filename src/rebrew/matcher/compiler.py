@@ -409,18 +409,21 @@ except Exception as exc:  # import cycle or a plugin that raises: resolve on fir
 
 def _compiler_cmd_parts(cl_cmd: str, env: dict[str, str] | None) -> list[str]:
     from rebrew.compiler.toolchain import select_host_pe_runner
-    from rebrew.config.env import pe_runner_name
 
+    # REBREW_COMPILER_RUNNER is an internal handoff from
+    # ``msvc_env_from_config`` (written from ``[compiler] runner``), never an
+    # operator knob: honoring an ambient value here would let a shell export
+    # run a different program than the project configures on every path that
+    # forwards ``os.environ`` — e.g. build_candidate with env=None falls back
+    # to it in ``_ensure_wine_env`` — bypassing the pop in msvc_env.
+    # ``resolve_cl_command`` already embeds cfg's runner as argv[0], so ignore
+    # the env copy entirely: a copied dict cannot prove provenance, and a
+    # caller that built env by hand must put the runner in cl_cmd instead.
+    # ``env`` stays in the signature for its callers; it no longer decides argv.
+    _ = env
     parts = safe_shlex_split(cl_cmd)
     if parts:
         parts[0] = select_host_pe_runner(parts[0])
-    runner = select_host_pe_runner(env.get("REBREW_COMPILER_RUNNER", "").strip()) if env else ""
-    if runner and (
-        not parts
-        or not pe_runner_name(parts[0])
-        or pe_runner_name(parts[0]) != pe_runner_name(runner)
-    ):
-        parts = [runner, *parts]
     return parts
 
 
