@@ -11,7 +11,6 @@ lazy import json
 lazy import math
 lazy import unicodedata
 lazy from collections.abc import Mapping
-lazy from datetime import UTC, datetime
 lazy from pathlib import Path
 lazy from types import SimpleNamespace
 lazy from typing import Any
@@ -487,7 +486,9 @@ def import_verify_rows(
     # only stamp the cache document does not already carry.
     verified_at = now_iso
     with contextlib.suppress(OSError):
-        verified_at = str(datetime.fromtimestamp(cache_path.stat().st_mtime, tz=UTC).isoformat())
+        from rebrew.metadata.document import utc_from_epoch_ns
+
+        verified_at = utc_from_epoch_ns(cache_path.stat().st_mtime_ns).isoformat()
 
     rows: list[tuple[Any, ...]] = []
     for va_key, item in entries.items():

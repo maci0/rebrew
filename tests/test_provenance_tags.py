@@ -206,6 +206,32 @@ class TestStampTimezone:
         assert stamp_now(None, timespec="seconds") == "2026-01-01T00:00:00+00:00"
 
 
+class TestUtcFromEpochNs:
+    def test_nanosecond_stamp_rounds_down_not_up_through_float(self) -> None:
+        # ns/1e9 as a float renders .123457 here; the stored instant is
+        # .123456789, so the exact integer path must not round up.
+        from rebrew.metadata.document import utc_from_epoch_ns
+
+        assert utc_from_epoch_ns(1786003200123456789).isoformat() == (
+            "2026-08-06T08:00:00.123456+00:00"
+        )
+
+    def test_last_representable_instant_does_not_overflow(self) -> None:
+        # The float path overflows datetime at this stamp; integer
+        # divmod renders the final microsecond of year 9999.
+        from rebrew.metadata.document import utc_from_epoch_ns
+
+        assert utc_from_epoch_ns(253402300799999999999).isoformat() == (
+            "9999-12-31T23:59:59.999999+00:00"
+        )
+
+    def test_epoch_and_negative_instants(self) -> None:
+        from rebrew.metadata.document import utc_from_epoch_ns
+
+        assert utc_from_epoch_ns(0).isoformat() == "1970-01-01T00:00:00+00:00"
+        assert utc_from_epoch_ns(-1).isoformat() == "1969-12-31T23:59:59.999999+00:00"
+
+
 class TestParseStamp:
     @pytest.mark.parametrize("spelling", ["2026-01-02T03:04:05Z", "2026-01-02T03:04:05z"])
     def test_z_spellings_normalize_to_utc(self, spelling: str) -> None:

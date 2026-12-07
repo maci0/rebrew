@@ -574,7 +574,9 @@ def _write_cache(root: Path, target: str, entries: Any, *, mtime_ns: int | None 
 
 def _cache_stamp(path: Path) -> str:
     """The stamp the writer derives from *path*: the cache file's mtime, UTC."""
-    return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).isoformat()
+    from rebrew.metadata.document import utc_from_epoch_ns
+
+    return utc_from_epoch_ns(path.stat().st_mtime_ns).isoformat()
 
 
 class TestVerifyResults:

@@ -82,6 +82,21 @@ def stamp_now(now: datetime | None, *, timespec: str = "auto") -> str:
     return moment.astimezone(UTC).isoformat(timespec=timespec)
 
 
+def utc_from_epoch_ns(ns: int) -> datetime:
+    """The aware UTC instant *ns* nanoseconds after the epoch, exactly.
+
+    ``fromtimestamp(ns / 1e9)`` goes through a float: at the current epoch
+    it rounds past the stored nanosecond (``... .123456789`` renders
+    ``.123457``), and near year 9999 it overflows ``datetime`` outright.
+    Integer ``divmod`` keeps every representable nanosecond stamp exact
+    up to the microsecond ceiling ``datetime`` can render.
+    """
+    seconds, remainder_ns = divmod(ns, 1_000_000_000)
+    from datetime import timedelta
+
+    return datetime.fromtimestamp(seconds, UTC) + timedelta(microseconds=remainder_ns // 1_000)
+
+
 def parse_stamp(value: str, *, field: str) -> datetime:
     """Parse an ISO 8601 stamp that must name its zone, as an aware datetime.
 

@@ -11,7 +11,6 @@ lazy import bisect
 lazy import json
 lazy import math
 lazy from collections.abc import Callable
-lazy from datetime import UTC, datetime
 lazy from pathlib import Path
 
 lazy from rebrew.config import DEFAULT_CONTENT_WINDOW, ProjectConfig
@@ -628,7 +627,9 @@ def load_verify_info(
     cache_mtime_ns: int | None
     try:
         st = cache_path.stat()
-        timestamp = datetime.fromtimestamp(st.st_mtime, tz=UTC).isoformat(timespec="seconds")
+        from rebrew.metadata.document import utc_from_epoch_ns
+
+        timestamp = utc_from_epoch_ns(st.st_mtime_ns).isoformat(timespec="seconds")
         cache_mtime_ns = st.st_mtime_ns
     except OSError:
         timestamp = ""

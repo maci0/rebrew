@@ -2619,3 +2619,49 @@ class TestSourceDateEpochCacheIdentity:
         plain_first = compile_cache_key("int x;", "x.c", [], [], "clock-test")
         plain_second = compile_cache_key("int x;", "x.c", [], [], "clock-test")
         assert plain_first == plain_second
+
+    def test_time_varying_header_without_epoch_never_keys_stably(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A macro defined in a reached header expands per-compile exactly
+        # like one in the source, so the salt must cover the closure too.
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+        (tmp_path / "stamp.h").write_text("#define STAMP __DATE__\n", encoding="utf-8")
+        source = '#include "stamp.h"\nconst char *s = STAMP;\n'
+        first = compile_cache_key(
+            source, "x.c", [], [str(tmp_path)], "clock-test", source_dir=str(tmp_path)
+        )
+        second = compile_cache_key(
+            source, "x.c", [], [str(tmp_path)], "clock-test", source_dir=str(tmp_path)
+        )
+        assert first != second
+
+    def test_time_varying_forced_header_without_epoch_never_keys_stably(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+        (tmp_path / "forced.h").write_text("#define FSTAMP __TIME__\n", encoding="utf-8")
+        cflags = [f"-include={tmp_path / 'forced.h'}"]
+        first = compile_cache_key(
+            "int x;", "x.c", cflags, [str(tmp_path)], "clock-test", source_dir=str(tmp_path)
+        )
+        second = compile_cache_key(
+            "int x;", "x.c", cflags, [str(tmp_path)], "clock-test", source_dir=str(tmp_path)
+        )
+        assert first != second
+
+    def test_time_varying_header_with_epoch_keys_stably(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # With a pinned epoch the expansion is pinned too (TZ forced to UTC
+        # in the container), so the header unit keys stably like any other.
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "1071482016")
+        (tmp_path / "stamp.h").write_text("#define STAMP __DATE__\n", encoding="utf-8")
+        source = '#include "stamp.h"\nconst char *s = STAMP;\n'
+        first = compile_cache_key(
+            source, "x.c", [], [str(tmp_path)], "clock-test", source_dir=str(tmp_path)
+        )
+        second = compile_cache_key(
+            source, "x.c", [], [str(tmp_path)], "clock-test", source_dir=str(tmp_path)
+        )
+        assert first == second

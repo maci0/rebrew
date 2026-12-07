@@ -1895,7 +1895,70 @@ _NO_DEPS_HASH = hashlib.sha256(b"").hexdigest()
 
 #: Predefined macros whose expansion reads the build clock (and zone):
 #: the same source yields different objects on different days/hosts.
-_TIME_VARYING_RE = re.compile(r"__(?:DATE|TIME|TIMESTAMP)__")
+_TIME_VARYING_RE = re.compile(rb"__(?:DATE|TIME|TIMESTAMP)__")
+
+
+def _closure_carries_time_macros(
+    source_content: str,
+    source_dir: str | None,
+    include_dirs: list[str],
+    cflags: list[str],
+) -> bool:
+    """Whether any reached or forced header text carries a time macro.
+
+    ``scan_include_closure`` is called with ``contents=`` so the check runs
+    over the exact bytes parsed for the closure, never a second read that
+    could race an edit. A fallback closure (nonliteral include, directory
+    fingerprint) never proves absence, so it counts as carrying: salting is
+    the safe answer when the reached set is unknown.
+    """
+    if _TIME_VARYING_RE.search(source_content.encode("utf-8", "surrogateescape")):
+        return True
+    # Both closure spellings, mirroring ``_resolve_include_paths``: the
+    # MSVC-parents scan reaches backslash includes the plain scan misses,
+    # and a macro in either reached set expands per-compile.
+    for msvc_parents in (False, True):
+        contents: dict[str, bytes] = {}
+        _paths, fallback, _stats, consistent = scan_include_closure(
+            source_content,
+            source_dir,
+            tuple(include_dirs),
+            contents=contents,
+            msvc_include_parents=msvc_parents,
+        )
+        if fallback or not consistent:
+            return True
+        if any(_TIME_VARYING_RE.search(data) for data in contents.values()):
+            return True
+    # Forced includes (/FI, -include) are not part of the source closure;
+    # scan their closure the same way when any are present.
+    directives: list[str] = []
+    flags = iter(cflags)
+    for flag in flags:
+        prefix = next((p for p in FORCE_INCLUDE_PREFIXES if flag.startswith(p)), None)
+        if prefix is None or flag.startswith("-include-pch"):
+            continue
+        name = flag[len(prefix) :].removeprefix("=") or next(flags, "")
+        if not name or any(ch in name for ch in '"\n\r'):
+            return True
+        directives.append(f'#include "{name}"')
+    if not directives:
+        return False
+    for msvc_parents in (False, True):
+        forced_contents: dict[str, bytes] = {}
+        _paths, fallback, _stats, consistent = scan_include_closure(
+            "\n".join(directives),
+            source_dir,
+            tuple(include_dirs),
+            contents=forced_contents,
+            msvc_include_parents=msvc_parents,
+        )
+        if fallback or not consistent:
+            return True
+        if any(_TIME_VARYING_RE.search(data) for data in forced_contents.values()):
+            return True
+    return False
+
 
 #: Flag prefixes that inject a header the source never ``#include``s:
 #: MSVC ``/FI`` (also spelled ``-FI``), GCC/Clang ``-include`` /
@@ -2112,7 +2175,9 @@ def compile_cache_key(
 
     epoch = source_date_epoch()
     h.update(f"\0source_date_epoch={epoch}\0".encode())
-    if epoch is None and _TIME_VARYING_RE.search(source_content):
+    if epoch is None and _closure_carries_time_macros(
+        source_content, source_dir, include_dirs, cflags
+    ):
         # ``__DATE__``/``__TIME__``/``__TIMESTAMP__`` expand from the build
         # clock (and, for ``__DATE__``, the host zone), so the same source
         # compiles to different bytes on different days and machines. With
@@ -2120,10 +2185,9 @@ def compile_cache_key(
         # bytes forever, making verdicts depend on cache age and host TZ.
         # Salt the key per call (the ``forced_include_fingerprint``
         # precedent) so such a unit never hits; publishing under the
-        # unique key is inert. Header-carried macros are not scanned:
-        # the reached-header digests above pin header bytes, but a macro
-        # defined in a header still expands per-compile — the known
-        # ceiling of this source-text check.
+        # unique key is inert. The scan covers the reached-header closure
+        # and any forced includes, so a macro defined in a header salts
+        # exactly like one written in the source.
         h.update(os.urandom(32))
     return h.hexdigest()
 
