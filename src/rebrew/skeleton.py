@@ -1047,11 +1047,20 @@ def _run_batch_mode(
     from rebrew.binary.asm import build_function_lookup
 
     batch_func_lookup: FuncLookup = build_function_lookup(cfg)
+    # Distinct names can sanitize to one file; --force must not overwrite a file this batch wrote.
+    batch_files: dict[Path, int] = {}
     for va_val, size_val, name_val in uncovered[:count]:
         filename = make_filename(name_val, cfg=cfg)
         filepath = src_dir / filename
         rel_path = rel_display_path(filepath, root)
 
+        if filepath in batch_files:
+            console.print(
+                f"[yellow]SKIP[/] 0x{va_val:08x}: {untrusted_ident(rel_path)} is "
+                f"0x{batch_files[filepath]:08x}'s file in this batch"
+            )
+            continue
+        batch_files[filepath] = va_val
         if filepath.exists() and not force:
             console.print(f"[yellow]SKIP[/] {untrusted_ident(rel_path)} (already exists)")
             continue

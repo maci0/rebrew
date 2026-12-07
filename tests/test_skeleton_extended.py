@@ -297,6 +297,28 @@ class TestSkeletonCli:
         data = cli_payload(result)
         assert data["count"] == 1
 
+    def test_batch_never_writes_one_file_twice(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Two names that sanitize to one file: the second is skipped, even with --force,
+        so the first function's skeleton and metadata row stay its own (D-engines10-1006)."""
+        from rebrew.catalog import FunctionEntry
+        from rebrew.skeleton import app
+
+        cfg = self._setup(tmp_path, monkeypatch)
+        monkeypatch.setattr(
+            "rebrew.skeleton.load_function_structure",
+            lambda p: [
+                FunctionEntry(va=0x1000, size=64, name="Foo::Bar"),
+                FunctionEntry(va=0x2000, size=64, name="Foo_Bar"),
+            ],
+        )
+        result = CliRunner().invoke(app, ["--batch", "2", "--force", "--json"])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert [row["va"] for row in data["created"]] == ["0x00001000"]
+        assert "0x00001000" in (cfg.reversed_dir / "Foo_Bar.c").read_text(encoding="utf-8")
+
     def test_single_va_mode(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.skeleton import app
 

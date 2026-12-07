@@ -87,6 +87,7 @@
 - `rebrew prove` quiets the `angr` logger for its own run only and restores its level when the command ends. It left `angr` at CRITICAL for the rest of the process, so a process that ran more than one command (the ops worker, a test worker) dropped every later angr log record; a pre-push run failed on it.
 - `rebrew metadata migrate sqlite` onto an existing, different SQLite destination writes only the documented `.rebrew/rebrew-metadata.sqlite3.before-transfer` database copy, staged under `.rebrew/`. It also wrote each store's TOML text to `rebrew-metadata.sqlite3.before-transfer` (and `.1`, `.2`, ...) in the project root, and staged the copy in the system temporary directory. (D-engines10-1003)
 - `rebrew skeleton --batch N` without `--max-size` offers uncovered functions of any size. The default `9999` was applied as a real bound, so every function over 9,999 bytes was left out, while `rebrew match run` already read it as no bound; `9999` or more now means no bound in both. (D-engines10-1005)
+- `rebrew skeleton --batch` skips a function whose name sanitizes to a file an earlier function of the same batch got (`Foo::Bar` and `Foo_Bar`), naming both VAs. With `--force` the second overwrote the first's new skeleton and left the first function's metadata row naming a file anchored at the other VA; without it the second was reported as already existing. (D-engines10-1006)
 
 ## [6.116.0] - 2026-12-07
 
