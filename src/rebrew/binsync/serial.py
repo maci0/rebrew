@@ -27,6 +27,7 @@ lazy from typing import Any
 lazy import tomlkit
 
 from rebrew import __version__
+from rebrew.errors import RebrewError
 lazy from rebrew.utils import RESERVED_WINDOWS_STEMS
 
 log = logging.getLogger(__name__)
@@ -88,12 +89,14 @@ def declib_available() -> bool:
         return False
 
 
-def require_declib(*, json_mode: bool) -> None:
-    """Exit with the install hint (exit 2) before a command touches any state."""
-    if not declib_available():
-        from rebrew.cli import error_exit
+class DeclibUnavailable(RebrewError, ImportError):
+    """The ``binsync`` extra (declib) is not installed; commands map it to exit 2."""
 
-        error_exit(_DECLIB_MISSING_MSG, json_mode=json_mode)
+
+def require_declib() -> None:
+    """Raise :class:`DeclibUnavailable` with the install hint when declib is absent."""
+    if not declib_available():
+        raise DeclibUnavailable(_DECLIB_MISSING_MSG)
 
 
 def _class_for(kind: str) -> Any:

@@ -344,7 +344,10 @@ def main(
     target: str | None = TargetOption,
 ) -> None:
     """Export Rebrew symbols and types to a BinSync state directory."""
-    serial.require_declib(json_mode=json_output)
+    try:
+        serial.require_declib()
+    except serial.DeclibUnavailable as exc:
+        error_exit(str(exc), json_mode=json_output)
     if clean and module is not None:
         # The run writes one module, so every other function's TOML would read as an orphan.
         error_exit(

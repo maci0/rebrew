@@ -39,7 +39,7 @@ from rebrew.cli import (
     require_config,
     run_standalone,
 )
-lazy from rebrew.binsync.serial import require_declib
+lazy from rebrew.binsync.serial import DeclibUnavailable, require_declib
 lazy from rebrew.binsync.state import (
     acknowledge_sync,
     expand_type_aliases,
@@ -581,7 +581,10 @@ def main(
     target: str | None = TargetOption,
 ) -> None:
     """Import a BinSync state directory into rebrew metadata."""
-    require_declib(json_mode=json_output)
+    try:
+        require_declib()
+    except DeclibUnavailable as exc:
+        error_exit(str(exc), json_mode=json_output)
     if accept_binsync and accept_local:
         error_exit(
             "--accept-binsync and --accept-local are mutually exclusive", json_mode=json_output

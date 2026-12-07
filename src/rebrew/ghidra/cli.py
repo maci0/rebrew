@@ -255,9 +255,12 @@ def execute_sync(
 
     # --- BinSync field sync ---
     if push or summary or pull:
-        from rebrew.binsync.serial import require_declib
+        from rebrew.binsync.serial import DeclibUnavailable, require_declib
 
-        require_declib(json_mode=json_output)
+        try:
+            require_declib()
+        except DeclibUnavailable as exc:
+            error_exit(str(exc), json_mode=json_output)
     if push or summary:
         out = _require_state_dir(state_dir, json_output)
         from rebrew.binsync.export import export_state, print_export_result

@@ -143,6 +143,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "config",
             "cross_import",
             "data.scan",
+            "errors",
             "formats.binary_loader",
             "metadata.bindings",
             "metadata.data",

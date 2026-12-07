@@ -11,7 +11,8 @@ Global and static data analysis, layout convergence, BSS calibration, ownership 
 | `layout.py` | TU `.data`/`.bss` layout auditing and padding convergence |
 | `annotate.py` | Emit canonical `extern` declarations and data annotations |
 | `ownership.py` | Archive-member and link-map global storage ownership attribution |
-| `pair.py` | `rebrew data pair` pairs and reconciles data definitions across targets |
+| `pair.py` | Pairs and reconciles data definitions across targets (library) |
+| `pair_cli.py` | `rebrew data pair` command surface over `pair.py` |
 | `placement.py` | Recover private data placement from selected COFF objects and the raw link for `rebrew verify --data` |
 | `render.py` | Render data tables and summaries |
 | `verify.py` | `rebrew verify --data` compares initialized data bytes against the target binary |

@@ -568,17 +568,12 @@ COMPILER_DEFAULTS: dict[str, dict[str, str]] = {
 }
 
 
-def refuse_withdrawn_profile(profile: str, *, json_mode: bool) -> None:
-    """Refuse to set up *profile* when the toolchain registry withdrew it, naming the reason."""
-    from rebrew.cli import error_exit
+def withdrawn_profile_reason(profile: str) -> str | None:
+    """The registry's withdrawal reason for *profile*, or ``None`` when offered."""
     from rebrew.compiler.toolchain import TOOLCHAINS
 
     spec = TOOLCHAINS.get(profile)
-    if spec is not None and spec.withdrawn:
-        error_exit(
-            f"compiler profile {profile!r} is withdrawn: {spec.withdrawn}; choose another profile",
-            json_mode=json_mode,
-        )
+    return spec.withdrawn or None if spec is not None else None
 
 
 def profile_defaults() -> dict[str, dict[str, str]]:

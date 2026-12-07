@@ -27,7 +27,7 @@ from rebrew.cli import (
     refusal_kind,
     require_config,
 )
-from rebrew.data.pair import pair as _pair
+from rebrew.data.pair_cli import pair as _pair
 lazy from rebrew.binary.analyze import MISSING, SCAN_FAILED
 lazy from rebrew.config import target_module
 lazy from rebrew.data.scan import (

@@ -35,10 +35,18 @@ from rebrew.cli import (
     require_config,
 )
 lazy from rebrew.binsync.git import GIT_NETWORK_TIMEOUT, one_line, run_git, validate_remote
-lazy from rebrew.binsync.serial import require_declib
+lazy from rebrew.binsync.serial import DeclibUnavailable, require_declib
 lazy from rebrew.config import ProjectConfig
 
 log = logging.getLogger(__name__)
+
+
+def _require_declib(json_mode: bool) -> None:
+    """Gate a command on the ``binsync`` extra, reporting through ``error_exit``."""
+    try:
+        require_declib()
+    except DeclibUnavailable as exc:
+        error_exit(str(exc), json_mode=json_mode)
 
 
 #: Counts surfaced by ``summary`` for each direction.
@@ -130,7 +138,7 @@ def push(
     target: str | None = TargetOption,
 ) -> None:
     """Export the project into rebrew's own BinSync branch and commit it."""
-    require_declib(json_mode=json_output)
+    _require_declib(json_output)
     cfg: ProjectConfig = require_config(target=target, json_mode=json_output)
 
     # The git-commit helper prints a human "Committed ..." line to stderr; keep
@@ -200,7 +208,7 @@ def pull(
         error_exit(
             "--accept-binsync and --accept-local are mutually exclusive", json_mode=json_output
         )
-    require_declib(json_mode=json_output)
+    _require_declib(json_output)
 
     resolved = importer.resolve_state_dir(state_dir, json_mode=json_output)
     cfg: ProjectConfig = require_config(target=target, json_mode=json_output)
@@ -253,7 +261,7 @@ def summary(
     target: str | None = TargetOption,
 ) -> None:
     """Preview outgoing and incoming BinSync changes."""
-    require_declib(json_mode=json_output)
+    _require_declib(json_output)
     resolved = importer.resolve_state_dir(state_dir, json_mode=json_output)
     cfg: ProjectConfig = require_config(target=target, json_mode=json_output)
 

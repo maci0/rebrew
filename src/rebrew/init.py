@@ -52,7 +52,7 @@ lazy from rebrew.init_profiles import (
     profile_defaults,
     profile_families,
     profile_hint,
-    refuse_withdrawn_profile,
+    withdrawn_profile_reason,
 )
 lazy from rebrew.metadata.storage import metadata_store
 
@@ -1370,7 +1370,12 @@ def main(
             f"Unknown compiler profile '{compiler_profile}'.\n{profile_hint(compiler_profile)}",
             json_mode=json_output,
         )
-    refuse_withdrawn_profile(compiler_profile, json_mode=json_output)
+    withdrawn = withdrawn_profile_reason(compiler_profile)
+    if withdrawn:
+        error_exit(
+            f"compiler profile {compiler_profile!r} is withdrawn: {withdrawn}; choose another profile",
+            json_mode=json_output,
+        )
     profile = defaults[compiler_profile]
     if compiler_profile in ("msvc-6.0", "msvc-7.0"):
         # Defaults point at toolchain/msvc/6.0-win32/source/VC98 or the

@@ -23,7 +23,7 @@ from rebrew.cli import (
     run_standalone,
 )
 lazy from rebrew.binsync.importer import is_meaningful, resolve_state_dir, same_function_name
-lazy from rebrew.binsync.serial import require_declib
+lazy from rebrew.binsync.serial import DeclibUnavailable, require_declib
 lazy from rebrew.binsync.state import (
     index_local_and_catalog,
     load_binsync_state,
@@ -62,7 +62,10 @@ def main(
     target: str | None = TargetOption,
 ) -> None:
     """Show where rebrew and a BinSync state diverge (read-only, no writes)."""
-    require_declib(json_mode=json_output)
+    try:
+        require_declib()
+    except DeclibUnavailable as exc:
+        error_exit(str(exc), json_mode=json_output)
     state_dir = resolve_state_dir(state_dir, json_mode=json_output)
 
     cfg = require_config(target=target, json_mode=json_output)

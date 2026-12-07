@@ -56,7 +56,7 @@ lazy from rebrew.binsync.importer import (
     same_function_name,
     strip_cdecl_prefix,
 )
-lazy from rebrew.binsync.serial import require_declib
+lazy from rebrew.binsync.serial import DeclibUnavailable, require_declib
 lazy from rebrew.binsync.state import (
     load_binsync_comments,
     load_binsync_enums,
@@ -879,7 +879,10 @@ def main(
     Unresolved conflicts exit 1; other eligible fields can still be applied.
     Use --dry-run to preview before writing.
     """
-    require_declib(json_mode=json_output)
+    try:
+        require_declib()
+    except DeclibUnavailable as exc:
+        error_exit(str(exc), json_mode=json_output)
     if accept_binsync and accept_local:
         error_exit(
             "--accept-binsync and --accept-local are mutually exclusive", json_mode=json_output

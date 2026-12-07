@@ -49,7 +49,7 @@ def targets(
         assert cfg.metadata_dir == directory
         configs[module] = (cfg, base + 0x1000, address)
     monkeypatch.setattr(
-        "rebrew.data.pair.require_config", lambda *, target, **kwargs: configs[target][0]
+        "rebrew.data.pair_cli.require_config", lambda *, target, **kwargs: configs[target][0]
     )
     return configs
 
