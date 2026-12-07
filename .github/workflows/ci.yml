@@ -150,7 +150,7 @@ jobs:
         # (same posture as the resembl clone) instead of failing the job.
         run: |
           set -euo pipefail
-          bash tools/ci_apt_install.sh nasm patch build-essential pkg-config libjson-c-dev
+          bash tools/ci_apt_install.sh nasm patch build-essential pkg-config libjson-c-dev clang
           nasm -v
           patch --version
           cc --version

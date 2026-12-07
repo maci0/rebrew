@@ -39,6 +39,7 @@ build/coverage`); the full gates run in CI.
 | **biome** | `tools/ci_install_biome.sh` | pre-commit dashboard-JS hook | warns, same shape; `make biome` installs the pin |
 | **clang-format** | | `make clang-format-check` on every shipped C source under `src/` (CI lint job); `make check` also warns | warns: the check skips itself locally, so `make all` / `make check` can pass where CI's lint job fails |
 | **clang-tidy** | | `make clang-tidy-check` on every shipped C source under `src/` (CI lint job); `make check` also warns | warns: the check skips itself locally, so `make all` / `make check` can pass where CI's lint job fails |
+| **clang** | | multi-arch fixture assembly (`tests/test_multi_arch_p0.py`, `clang --target=<triple>`) | `make test`/`make coverage` skip those assemblies; `make doctor`/`make test-one` warn |
 | **vnu** (W3C validator) | `tools/ci_install_vnu.sh` | `tests/html_validate.py` validates the dashboard shell and reports | Local tests skip with a warning. CI runs them. `make vnu` needs `curl`, `tar`, and `java` and installs into `~/.cache/rebrew/vnu`. The launcher needs `java`. |
 | venv `prove` extra and `similarity` group | | `make mypy`, `make test`, `make coverage` | Bare `uv sync` omits them. Those targets fail and give the fix. `make test-one` warns. |
 

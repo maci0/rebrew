@@ -803,7 +803,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     # next lookup can tell a same-tick same-size rewrite from this image.
     # When the re-read cannot be taken (unreadable, or changed since the
     # stat) the entry keeps no digest and the stat identity decides.
-    retained = result._data
+    retained = getattr(result, "_data", None)
     if retained is not None and len(retained) == fsize:
         result._cache_digest = hashlib.sha256(retained).digest()
     else:
