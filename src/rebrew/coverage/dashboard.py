@@ -953,14 +953,27 @@ class Dashboard:
         }
 
     def history(
-        self, target: str, *, limit: int = _DEFAULT_LIMIT, offset: int = 0
+        self, target: str, *, q: str | None = None, limit: int = _DEFAULT_LIMIT, offset: int = 0
     ) -> dict[str, Any]:
         snapshot = self.snapshots().get(target)
-        rows = snapshot.history if snapshot is not None else ()
+        all_rows = snapshot.history if snapshot is not None else ()
+        by_va = snapshot.functions_by_va if snapshot is not None else {}
+        if snapshot is not None and q:
+            needle = _fold(q)
+            wanted_va = _va_query(q)
+            folded_names = {va: _fold(fn.name) for va, fn in by_va.items()}
+            rows = tuple(
+                row
+                for row in all_rows
+                if _folded_match(
+                    needle, wanted_va, va := _history_va(row), folded_names.get(va, "")
+                )
+            )
+        else:
+            rows = all_rows
         # Map the newest-first page to its window in the oldest-first snapshot.
         start, stop, _ = slice(offset, offset + limit).indices(len(rows))
         page = rows[len(rows) - stop : len(rows) - start]
-        by_va = snapshot.functions_by_va if snapshot is not None else {}
         return {
             "target": target,
             "count": len(page),
@@ -1185,6 +1198,7 @@ class Dashboard:
                     200,
                     self.history(
                         target,
+                        q=_opt_query(query, "q"),
                         limit=_int_param(query, "limit", _DEFAULT_LIMIT),
                         offset=_offset_param(query),
                     ),

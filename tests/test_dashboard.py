@@ -792,6 +792,47 @@ changed_at = "2026-01-01T00:00:00Z"
         rows = Dashboard(db_dir, snapshots=True).history("server_dll")["history"]
         assert rows == [["0x10001000", "func_a", "", "EXACT", "2026-01-01T00:00:00Z"]]
 
+    def test_history_query_matches_name_or_exact_va(self, tmp_path: Path) -> None:
+        db_dir = tmp_path / "db"
+        _write_document(
+            db_dir,
+            "server_dll",
+            """
+[[functions]]
+va = 268439552
+name = "func_a"
+status = "EXACT"
+markerType = "FUNCTION"
+size = 64
+
+[[functions]]
+va = 268439744
+name = "func_b"
+status = "STUB"
+markerType = "FUNCTION"
+size = 64
+
+[[history]]
+va = 268439552
+new_status = "EXACT"
+changed_at = "2026-01-01T00:00:00Z"
+
+[[history]]
+va = 268439744
+new_status = "STUB"
+changed_at = "2026-01-02T00:00:00Z"
+""",
+        )
+        dash = Dashboard(db_dir, snapshots=True)
+        by_name = dash.history("server_dll", q="FUNC_A")
+        assert by_name["total"] == 1
+        assert by_name["history"][0][1] == "func_a"
+        by_va = dash.history("server_dll", q="0x10001000")
+        assert by_va["total"] == 1
+        assert by_va["history"][0][1] == "func_a"
+        assert dash.history("server_dll", q="nope")["total"] == 0
+        assert dash.history("server_dll")["total"] == 2
+
     def test_rows_come_back_in_va_order_not_document_order(self, tmp_path: Path) -> None:
         """A hand-edited document's row order is not a fact.
 
@@ -1121,14 +1162,17 @@ class TestHandle:
         assert body.index('id="history-results"') < body.index('id="history-show-more-wrap"')
         assert 'clear-filters").disabled' in body
         assert (
-            "Share of .text bytes in byte-matched functions and identified libraries. "
-            "Alignment padding is not included."
+            "share of .text bytes in byte-matched functions and identified libraries "
+            "(cards below filter the Functions view). Alignment padding is not included."
         ) in body
         assert "Retry sections" in body
         assert "Retry globals" in body
         assert "Retry history" in body
-        assert "Total functions for this target" in body
-        assert "<span class=visually-hidden>, " in body  # card title reaches AT after visible text
+        assert "total for this target (cards below filter the Functions view)" in body
+        assert "class=card-hint" in body
+        assert (
+            '"<span class=visually-hidden>, "' not in body
+        )  # non-status card hints are visible, not hidden
         assert "/api/bootstrap" in body
         assert "/api/sections" in body
         assert "/api/globals" in body
@@ -2810,7 +2854,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12300), ("gzip", None)],
+        [("zstd", 12538), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

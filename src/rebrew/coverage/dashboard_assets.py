@@ -35,6 +35,7 @@ const STATUS_REFERENCE = __STATUS_REFERENCE__;
 let targets = [];
 let searchTimer = null;
 let globalsSearchTimer = null;
+let historySearchTimer = null;
 let functionsSeq = 0;
 let summarySeq = 0;
 let viewSeq = 0;
@@ -153,6 +154,15 @@ function bindEmptyClear(btnId, inputId) {
   const btn = $(btnId);
   if (btn) btn.onclick = () => { $(inputId).focus(); $("clear-filters").click(); };
 }
+function setHistoryEmptyMessage() {
+  const el = $("history-empty");
+  if ($("hq").value.trim()) {
+    el.innerHTML = "No history entries match this search. <button type='button' id='empty-clear-hq' class='link-button'>Clear search</button> or try another query.";
+    bindEmptyClear("empty-clear-hq", "hq");
+  } else {
+    el.innerHTML = "No status changes recorded for this target yet. Comparisons record history, then <button type='button' id='empty-r-history' class='link-button'>Reload</button>.";
+  }
+}
 function setGlobalsEmptyMessage() {
   const el = $("globals-empty");
   if (filtersActive("globals")) {
@@ -229,16 +239,17 @@ function selectAnyModule() {
 }
 function filtersActive(view = currentView) {
   if (view === "globals") return !!$("gq").value.trim();
+  if (view === "history") return !!$("hq").value.trim();
   if (view !== "functions") return false;
   const moduleState = moduleFilterState();
   return !!($("status").value || moduleState.blank || moduleState.value || $("q").value.trim());
 }
 function updateFilterActions() {
   // Mounted even when hidden, so enabling Clear never moves the tabs.
-  const canFilter = currentView === "functions" || currentView === "globals";
+  const canFilter = currentView === "functions" || currentView === "globals" || currentView === "history";
   $("filter-actions").hidden = !canFilter;
   $("clear-filters").disabled = !filtersActive();
-  $("clear-filters").textContent = currentView === "globals" ? "Clear search" : "Clear filters";
+  $("clear-filters").textContent = currentView === "functions" ? "Clear filters" : "Clear search";
   // With a target per tab, the title is the only orientation cue.
   const t = $("target").value;
   if (t) {
@@ -258,6 +269,7 @@ function writeHash() {
   else if (moduleState.value || pendingModule) params.set("module", moduleState.value || pendingModule);
   if ($("q").value.trim()) params.set("q", $("q").value.trim());
   if ($("gq").value.trim()) params.set("gq", $("gq").value.trim());
+  if ($("hq").value.trim()) params.set("hq", $("hq").value.trim());
   // A view or target change is a place Back can return to, so it gets its
   // own entry; filter edits replace it, or typing floods the history.
   const url = "#" + params;
@@ -270,10 +282,12 @@ function writeHash() {
 function syncViewChrome() {
   const isFunctions = currentView === "functions";
   const isGlobals = currentView === "globals";
+  const isHistory = currentView === "history";
   $("filter-status").hidden = !isFunctions;
   $("filter-module").hidden = !isFunctions;
   $("filter-q").hidden = !isFunctions;
   $("filter-gq").hidden = !isGlobals;
+  $("filter-hq").hidden = !isHistory;
   VIEWS.forEach(name => {
     $("view-" + name).hidden = name !== currentView;
   });
@@ -491,11 +505,11 @@ function renderSummary(s) {
   $("module").disabled = false;
   const cards = [
     ["Functions", s.function_stats.total, null,
-      "Total functions for this target"],
+      "Functions — total for this target (cards below filter the Functions view)"],
     ["Matched coverage", (s.coverage_pct ?? 0).toFixed(1) + "%", null,
-      "Share of .text bytes in byte-matched functions and identified libraries. Alignment padding is not included."],
+      "Matched coverage — share of .text bytes in byte-matched functions and identified libraries (cards below filter the Functions view). Alignment padding is not included."],
     ["Identified coverage", (s.identified_pct ?? 0).toFixed(1) + "%", null,
-      "Share of .text bytes covered by any known function, including stubs"],
+      "Identified coverage — share of .text bytes covered by any known function, including stubs (cards below filter the Functions view)"],
   ];
   // Same order as the Status select.
   for (const k of Object.keys(byStatus).sort()) cards.push([k, byStatus[k], k, "Filter Functions by " + k]);
@@ -517,7 +531,7 @@ function renderSummary(s) {
         + inner + "<span class=visually-hidden id='" + hintId + "'>" + esc(title) + "</span></button>";
     }
     return "<div class=card>" + inner
-      + "<span class=visually-hidden>, " + esc(title) + "</span></div>";
+      + "<span class=card-hint>" + esc(title) + "</span></div>";
   }).join("");
   $("summary").hidden = false;
   updateFilterActions();
@@ -563,6 +577,16 @@ function scheduleSearch() {
   searchTimer = setTimeout(() => {
     resetPaging();
     loadFunctions();
+  }, 200);
+}
+function scheduleHistorySearch() {
+  viewLoaded.history = false;
+  if (viewController) viewController.abort();
+  clearTimeout(historySearchTimer);
+  updateFilterActions();
+  historySearchTimer = setTimeout(() => {
+    resetHistoryPaging();
+    loadHistory();
   }, 200);
 }
 function scheduleGlobalsSearch() {
@@ -669,10 +693,13 @@ function renderHistory(data, options) {
     loadedHistoryCount = rows.length;
     body.innerHTML = rows.map(historyRowHtml).join("");
   }
+  setHistoryEmptyMessage();
   if (!loadedHistoryCount) announceEmpty($("history-empty"));
   else $("history-empty").hidden = true;
   $("history-results").hidden = loadedHistoryCount === 0;
   syncError();
+  viewLoaded.history = true;
+  updateFilterActions();
   const total = data.total ?? loadedHistoryCount;
   setListPageMessage({
     count: loadedHistoryCount,
@@ -682,9 +709,9 @@ function renderHistory(data, options) {
     hintId: "history-hint",
     moreWrapId: "history-show-more-wrap",
     moreBtnId: "show-more-history",
-    tip: "Use Show more below to load older entries.",
-    tipCapped: "Display stops at " + PAGE_MAX + " rows (the newest ones). See the Functions view to inspect a function.",
-    filtered: false,
+    tip: "Use Show more below to load older entries, or narrow the search.",
+    tipCapped: "Narrow the search: display stops at " + PAGE_MAX + " rows.",
+    filtered: filtersActive("history"),
   });
 }
 async function loadSections() {
@@ -762,6 +789,7 @@ async function loadGlobals(options) {
 }
 async function loadHistory(options) {
   const grow = !!(options && options.append);
+  clearTimeout(historySearchTimer);
   const t = $("target").value; if (!t) return;
   const seq = ++viewSeq;
   if (viewController) viewController.abort();
@@ -773,6 +801,8 @@ async function loadHistory(options) {
     limit: String(grow ? PAGE_STEP : PAGE_LIMIT),
     offset: String(offset),
   });
+  if ($("hq").value.trim()) params.set("q", $("hq").value.trim());
+  updateFilterActions();
   $("history-empty").hidden = true;
   if (!grow) {
     viewLoaded.history = false;
@@ -832,6 +862,7 @@ function setView(name) {
   currentView = name;
   if (currentView !== "functions") clearTimeout(searchTimer);
   if (currentView !== "globals") clearTimeout(globalsSearchTimer);
+  if (currentView !== "history") clearTimeout(historySearchTimer);
   setLoadError("view", "");
   syncViewChrome();
   loadCurrentView(false);
@@ -848,6 +879,7 @@ function bindControls() {
     pendingStatus = "";
     $("q").value = "";
     $("gq").value = "";
+    $("hq").value = "";
     // Every view now shows the old target; each reloads when next shown.
     VIEWS.forEach((name) => (viewLoaded[name] = false));
     resetPaging();
@@ -856,6 +888,7 @@ function bindControls() {
     updateFilterActions();
     clearTimeout(searchTimer);
     clearTimeout(globalsSearchTimer);
+    clearTimeout(historySearchTimer);
     void Promise.all([loadSummary(), (async () => {
       if (currentView === "functions") await loadFunctions();
       else await loadCurrentView(true);
@@ -897,6 +930,23 @@ function bindControls() {
       updateFilterActions();
     }
   };
+  $("hq").oninput = scheduleHistorySearch;
+  $("hq").onkeydown = (ev) => {
+    if (ev.key === "Enter") {
+      clearTimeout(historySearchTimer);
+      resetHistoryPaging();
+      loadHistory();
+    } else if (ev.key === "Escape" && $("hq").value) {
+      if (ev.preventDefault) ev.preventDefault();
+      $("hq").value = "";
+      clearTimeout(historySearchTimer);
+      resetHistoryPaging();
+      loadHistory();
+      setListPageMessage({ count: 0, total: 0, noun: "history entries", nounOne: "history entry", hintId: "history-hint", moreWrapId: "history-show-more-wrap", moreBtnId: "show-more-history", tip: "Use Show more below to load older entries, or narrow the search.", tipCapped: "", filtered: false });
+      $("hq").focus();
+      updateFilterActions();
+    }
+  };
   $("clear-filters").onclick = () => {
     if (currentView === "globals") {
       $("gq").value = "";
@@ -905,6 +955,15 @@ function bindControls() {
       loadGlobals();
       updateFilterActions();
       restoreFocus(["gq", "main"]);
+      return;
+    }
+    if (currentView === "history") {
+      $("hq").value = "";
+      clearTimeout(historySearchTimer);
+      resetHistoryPaging();
+      loadHistory();
+      updateFilterActions();
+      restoreFocus(["hq", "main"]);
       return;
     }
     $("status").value = "";
@@ -1048,6 +1107,7 @@ async function init() {
   if (viewController) viewController.abort();
   clearTimeout(searchTimer);
   clearTimeout(globalsSearchTimer);
+  clearTimeout(historySearchTimer);
   let boot;
   try {
     boot = await get("/api/bootstrap");
@@ -1129,6 +1189,7 @@ async function init() {
   pendingModuleBlank = targetRestored && saved.has("module") && !saved.get("module");
   $("q").value = targetRestored ? saved.get("q") || "" : "";
   $("gq").value = targetRestored ? saved.get("gq") || "" : "";
+  $("hq").value = targetRestored ? saved.get("hq") || "" : "";
   // The hash is authoritative. Drop values left by the entry being navigated
   // away from before the summary restores the saved options.
   $("status").value = "";
@@ -1277,6 +1338,8 @@ INDEX_HTML = """<!doctype html>
     box-shadow: 0 0 0 2px var(--rb-ring); }
   button.card.active .label, .views button.active { font-weight: 700; }
   .card .value { font-size: var(--rb-size-value); font-weight: 700; display: block; }
+  .card-hint { display: block; margin-top: .35rem; color: var(--rb-muted);
+    font-size: var(--rb-size-note); line-height: var(--rb-leading-body); }
   .label { color: var(--rb-muted); font-size: var(--rb-size-caption); letter-spacing: var(--rb-track-label); }
   .legend { background: var(--rb-surface); border: 1px solid var(--rb-line);
     border-radius: var(--rb-radius); padding: .6rem 1.1rem; margin: 0 0 1rem; }
@@ -1392,6 +1455,10 @@ __STATUS_FORCED__
 <div id="filter-gq" hidden>
 <label for="gq">Search name or address</label>
 <input id="gq" type="search" size="24" placeholder="e.g. g_flag or 0x401000" autocomplete="off">
+</div>
+<div id="filter-hq" hidden>
+<label for="hq">Search name or address</label>
+<input id="hq" type="search" size="24" placeholder="e.g. WinMain or 0x401000" autocomplete="off">
 </div>
 </div>
 <div id="filter-actions" hidden>

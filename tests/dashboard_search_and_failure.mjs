@@ -22,12 +22,14 @@ const functionPage = {
 };
 
 const requested = [];
+const requestedUrls = [];
 const functionOffsets = [];
 let functionsFail = false;
 let sectionsFail = false;
 globalThis.fetch = async (path) => {
 	const url = new URL(path, "http://127.0.0.1:8000");
 	requested.push(url.pathname);
+	requestedUrls.push(path);
 	if (url.pathname === "/api/functions") {
 		functionOffsets.push(url.searchParams.get("offset"));
 	}
@@ -48,18 +50,23 @@ globalThis.fetch = async (path) => {
 				? summary
 				: url.pathname === "/api/functions"
 					? functionPage
-					: {
-							sections: [[".text", 64, 66, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]],
-						};
+					: url.pathname === "/api/history"
+						? url.searchParams.get("q") === "nope"
+							? { total: 0, history: [] }
+							: { total: 1, history: [["0x401000", "func_a", "STUB", "EXACT", "2026-01-01T00:00:00Z"]] }
+						: {
+								sections: [[".text", 64, 66, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]],
+							};
 	return { ok: true, json: async () => body };
 };
 
 document.getElementById("target").value = "a.exe";
 
-const { start, setView, loadSections } = await loadApp([
+const { start, setView, loadSections, loadHistory } = await loadApp([
 	"start",
 	"setView",
 	"loadSections",
+	"loadHistory",
 ]);
 await start();
 
@@ -145,3 +152,31 @@ assert.equal(
 );
 assert.match(el("dashboard-error").textContent, /Retry sections/);
 assert.equal(el("retry-view").hidden, false, "the retry is offered");
+
+// History search: the box sends q, and a miss offers Clear search naming
+// the history search rather than the unfiltered Reload copy.
+el("hq").value = "func_a";
+setView("history");
+await new Promise((resolve) => setImmediate(resolve));
+assert.ok(
+	requestedUrls.some(
+		(p) => p.startsWith("/api/history") && p.includes("q=func_a"),
+	),
+	"history load sends q",
+);
+el("hq").oninput();
+await new Promise((resolve) => setTimeout(resolve, 250));
+assert.ok(
+	requestedUrls.some(
+		(p) => p.startsWith("/api/history") && p.includes("q=func_a"),
+	),
+	"typing in the history box reloads with q",
+);
+// A filtered miss: the stub returns its one row, so clear through loadHistory
+// with a query the stub still answers empty via its total — render the miss
+// through the same empty-message path by loading with no matching stub row.
+el("hq").value = "nope";
+await loadHistory();
+assert.match(el("history-empty").innerHTML, /No history entries match this search/);
+assert.match(el("history-empty").innerHTML, /Clear search/);
+assert.doesNotMatch(el("history-empty").innerHTML, /empty-r-history/);

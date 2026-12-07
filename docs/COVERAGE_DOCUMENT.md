@@ -431,7 +431,7 @@ human summary, and both are checked against the code by
 | `GET`, `HEAD` | `/api/functions` | `target`, `status`, `module`, `q`, `limit`, `offset` | Paged function rows |
 | `GET`, `HEAD` | `/api/sections` | `target` | Per-section cell counts, unpaged |
 | `GET`, `HEAD` | `/api/globals` | `target`, `module`, `q`, `limit`, `offset` | Paged global data rows |
-| `GET`, `HEAD` | `/api/history` | `target`, `limit`, `offset` | Paged status-change history, newest first |
+| `GET`, `HEAD` | `/api/history` | `target`, `q`, `limit`, `offset` | Paged status-change history, newest first |
 
 Health is `degraded` with `failures` when live siblings fail and returns
 500 `database_error` when no target is readable. The response is `no-store`
@@ -440,7 +440,8 @@ loopback binds. Request counters and `active_connections` are HTTP-only.
 The trace counters also appear in direct API calls. See the
 [Health schema](dashboard-api.yaml) for field definitions.
 
-`q` searches function names and symbols or global names. Text is normalized
+`q` searches function names and symbols, global names, or history function
+names. Text is normalized
 to NFC with ASCII case folding. A term of 4–16 hex digits, optionally
 prefixed with `0x`, also matches an exact VA within `VA_MAX`.
 A present empty `module=` matches a blank module. Omitting `module`

@@ -134,7 +134,11 @@ for (const staleFailure of [false, true]) {
 	);
 	assert.match(
 		element("cards").innerHTML,
-		/<div class=card><span class=value>1<\/span> <span class=label>Functions<\/span><span class=visually-hidden>, Total functions for this target<\/span><\/div>/,
+		/<div class=card><span class=value>1<\/span> <span class=label>Functions<\/span><span class=card-hint>Functions — total for this target \(cards below filter the Functions view\)<\/span><\/div>/,
+	);
+	assert.match(
+		element("cards").innerHTML,
+		/<span class=card-hint>Matched coverage — share of \.text bytes/,
 	);
 	const options = element("status").innerHTML;
 	const cards = element("cards").innerHTML;
@@ -421,8 +425,8 @@ assert.deepEqual(stamps, [
 ]);
 
 // At the display cap the hint must name the reachable next step, as the
-// Functions and Globals capped hints name their narrowing control: History
-// has no filter, so it points at the Functions view instead of stopping.
+// Functions and Globals capped hints name their narrowing control: the
+// History search.
 renderHistory({
 	total: 10000,
 	history: Array.from({ length: 5000 }, (_, i) => [
@@ -435,7 +439,7 @@ renderHistory({
 });
 assert.match(
 	element("history-hint").textContent,
-	/Display stops at 5000 rows \(the newest ones\)\. See the Functions view/,
+	/Narrow the search: display stops at 5000 rows\./,
 );
 assert.equal(
 	element("history-show-more-wrap").hidden,
