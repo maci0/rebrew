@@ -3578,6 +3578,57 @@ class TestHostValidation:
             handler._respond("GET")
             assert [v for k, v in sent if k == "status"] == [404]
 
+    def test_handler_304_does_not_mask_a_500_on_non_target_routes(
+        self, dashboard: Dashboard
+    ) -> None:
+        """A 304 may not stand in for a GET whose coverage read fails.
+
+        ``/api/bootstrap`` and ``/api/targets`` take no target/status
+        precondition, so ``has_representation`` used to answer yes for them
+        unconditionally: a held validator turned the 500
+        ``database_error`` the same GET answers while the source is
+        unreadable into a stale 304.  The revalidation has to replay the
+        read the route itself makes.
+        """
+        from rebrew.coverage.dashboard import _Handler, allowed_hosts_for
+
+        handler = _Handler.__new__(_Handler)
+        handler.allowed_hosts = allowed_hosts_for("127.0.0.1", 8000)
+        handler.dashboard = dashboard
+        sent: list[tuple] = []
+        handler.send_response = lambda status: sent.append(("status", status))  # type: ignore[method-assign]
+        handler.send_header = lambda name, value: sent.append((name, value))  # type: ignore[method-assign]
+        handler.end_headers = lambda: sent.append(("end", None))  # type: ignore[method-assign]
+
+        class _FakeWFile:
+            def write(self, data: bytes) -> int:
+                return len(data)
+
+        handler.wfile = _FakeWFile()
+        for path in ("/api/targets", "/api/bootstrap"):
+            sent.clear()
+            handler.path = path
+            handler.headers = {"Host": "127.0.0.1:8000", "If-None-Match": "*"}
+            handler._respond("GET")
+            assert [v for k, v in sent if k == "status"] == [304], path
+
+        def _boom(_source: object) -> dict[str, object]:
+            raise OSError("coverage source unreadable")
+
+        original = dashboard._load
+        dashboard._load = _boom  # type: ignore[method-assign]
+        try:
+            assert dashboard.has_representation("/api/targets", {}) is False
+            assert dashboard.has_representation("/api/bootstrap", {}) is False
+            for path in ("/api/targets", "/api/bootstrap"):
+                sent.clear()
+                handler.path = path
+                handler.headers = {"Host": "127.0.0.1:8000", "If-None-Match": "*"}
+                handler._respond("GET")
+                assert [v for k, v in sent if k == "status"] == [500], path
+        finally:
+            dashboard._load = original  # type: ignore[method-assign]
+
     def test_handler_etag_read_before_query(self, dashboard: Dashboard) -> None:
         """Coverage rebuilt mid-query must not tag the old body with the new ETag."""
         import os

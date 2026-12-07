@@ -1031,6 +1031,18 @@ class Dashboard:
         current one instead of being told its query was wrong.
         """
         if path not in _TARGET_ROUTES:
+            if path in ("/api/bootstrap", "/api/targets"):
+                # These routes take no query precondition, but their 200
+                # still rides on reading the coverage source: replay that
+                # read (the same one ``handle`` makes) or a held validator
+                # turns the 500 a GET answers while the source is unreadable
+                # into a stale 304.
+                try:
+                    with self._snapshot_scope():
+                        self.targets()
+                        self.failures()
+                except Exception:
+                    return False
             return True
         target = _opt_query(query, "target") or ""
         if path == "/api/summary":

@@ -878,8 +878,18 @@ class OpsHandler(BaseHTTPRequestHandler):
         self._idempotency_claim = None
 
     def _request_error_body(self, code: str, detail: str, status: int) -> bytes:
-        name = urlsplit(self.path).path.removeprefix("/")
         served = typing.cast("OpsServer", self.server).ops
+        name = urlsplit(self.path).path.removeprefix("/")
+        if name not in served:
+            # A parse refusal (505/400) can arrive before ``http.server``
+            # stores the path, leaving it empty: the request line still
+            # names the op, so recover the name from there or a compiling
+            # op's refusal loses the ``remote_compile`` totals the schema
+            # promises on every refusal.  Only an exact served-op match is
+            # honoured, so a crafted line cannot mint the member.
+            words = getattr(self, "requestline", "").split()
+            candidate = urlsplit(words[1]).path.removeprefix("/") if len(words) > 1 else ""
+            name = candidate if candidate in served else ""
         return error_body(code, detail, status, op=name if name in served else None)
 
     def _refuse(

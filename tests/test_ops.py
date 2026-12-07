@@ -9257,3 +9257,58 @@ def test_access_line_buckets_unknown_path(tmp_path: Path, caplog: Any) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_parse_refusal_for_a_compiling_op_carries_remote_compile_totals(
+    tmp_path: Path,
+) -> None:
+    """A 505 naming a compiling op keeps the schema's refusal member.
+
+    ``send_error`` runs before routing stores the path for an unsupported
+    HTTP version, so the error body read an empty path and omitted
+    ``remote_compile``: the one compiling-op refusal without the zero
+    totals the schema promises on every refusal, leaving a client that
+    branches on the member's presence to treat a parse refusal as a
+    different fault than the 401/405/415 twins.
+    """
+    import socket
+    import threading
+
+    from rebrew.ops.core import WorkerConfig
+    from rebrew.ops.http import OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(("127.0.0.1", 0), config, "t" * 32, 1)
+    serve = threading.Thread(target=server.serve_forever, daemon=True)
+    serve.start()
+    try:
+        port = server.server_address[1]
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+            sock.sendall(
+                b"POST /rebrew.verify_function HTTP/2.0\r\n"
+                b"Host: 127.0.0.1\r\n"
+                b"Authorization: Bearer " + b"t" * 32 + b"\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Content-Length: 2\r\n\r\n{}"
+            )
+            sock.settimeout(10)
+            data = b""
+            while b"\r\n\r\n" not in data or len(data.split(b"\r\n\r\n", 1)[1]) < 100:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+        head, body = data.split(b"\r\n\r\n", 1)
+        assert b" 505 " in head.splitlines()[0]
+        payload = json.loads(body)
+        assert payload["error"] == "invalid-request"
+        assert payload["status"] == 505
+        assert payload["remote_compile"] == {
+            "count": 0,
+            "billed_undelivered": 0,
+            "unsettled": 0,
+            "wait_ms": 0,
+        }
+    finally:
+        server.shutdown()
+        server.server_close()
