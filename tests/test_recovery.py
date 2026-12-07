@@ -256,6 +256,36 @@ class TestSqliteBackup:
         assert restored_store.read("test")["GAME.0x1000"]["size"] == 4
         assert "rebrew-project.toml" in verify_backup_manifest(backup.parent)
 
+    def test_toml_empty_tree_restore_recovers_everything(self, tmp_path: Path) -> None:
+        # The disaster case for the TOML backend: the whole tree is gone and
+        # restore starts from an empty directory.  The SQLite empty-tree
+        # restore above has covered this since the drill; the TOML path
+        # (config first, then stores, binary, BinSync, extras) had only
+        # in-place round-trips, so a restore-order regression would surface
+        # only during a real tree loss.
+        _project(tmp_path, backend="toml")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        binary = tmp_path / "game.exe"
+        binary.write_bytes(b"MZ-reference")
+        ledger = tmp_path / ".rebrew" / "decompme-uploads.json"
+        ledger.parent.mkdir(parents=True)
+        ledger.write_text(
+            '{"abc": {"slug": "s", "claim_token": "t", "api": "https://api", '
+            '"at": "2026-01-01T00:00:00Z"}}\n',
+            encoding="utf-8",
+        )
+        ledger.chmod(0o600)
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        restored = tmp_path / "restored"
+        installed = restore_metadata_toml(bundle, restored)
+        assert (restored / "rebrew-project.toml").is_file()
+        assert (restored / "rebrew-functions.toml").read_text(encoding="utf-8") == "format=3\n"
+        assert (restored / "game.exe").read_bytes() == b"MZ-reference"
+        restored_ledger = restored / ".rebrew" / "decompme-uploads.json"
+        assert restored_ledger.read_text(encoding="utf-8") == ledger.read_text(encoding="utf-8")
+        assert restored_ledger.stat().st_mode & 0o777 == 0o600
+        assert restored / "rebrew-project.toml" in installed
+
     def test_corrupt_bundle_config_is_rejected_before_restore(self, tmp_path: Path) -> None:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
@@ -1033,6 +1063,34 @@ class TestBackupManifest:
         cached.unlink()
         restore_metadata_toml(bundle, tmp_path)
         assert cached.read_text(encoding="utf-8") == '{"version": 1, "fingerprint": []}\n'
+
+    def test_flirt_install_record_rides_along(self, tmp_path: Path) -> None:
+        # The sig bytes ride in version control as derived scaffolding, but
+        # the install record is the only evidence which copies are stock:
+        # without it a restored tree cannot tell a stock copy from a local
+        # edit, so withdrawal handling preserves records it should replace.
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        sigs = tmp_path / "flirt_sigs"
+        sigs.mkdir()
+        ledger = sigs / ".rebrew-installed.json"
+        payload = '{"libc.sig": {"sha256": "abc", "arch": "x86"}}\n'
+        ledger.write_text(payload, encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        rel = "flirt_sigs/.rebrew-installed.json"
+        assert rel in verify_backup_manifest(bundle)
+        assert (bundle / rel).read_text(encoding="utf-8") == payload
+        ledger.unlink()
+        restore_metadata_toml(bundle, tmp_path)
+        assert ledger.read_text(encoding="utf-8") == payload
+
+    def test_corrupt_flirt_install_record_fails_backup_before_publish(self, tmp_path: Path) -> None:
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        sigs = tmp_path / "flirt_sigs"
+        sigs.mkdir()
+        (sigs / ".rebrew-installed.json").write_text('{"libc.sig": {"arch": "x86"}}\n')
+        with pytest.raises(MetadataStorageError, match="install record"):
+            backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        assert not _off_tree(tmp_path, "off-tree").exists()
 
     def test_kept_source_preimage_rides_along(self, tmp_path: Path) -> None:
         # A shared import or skeleton --force leaves the only copy of the

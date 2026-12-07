@@ -1051,6 +1051,12 @@ _PGSQL_SNAPSHOT_DIR_REL = Path(".rebrew") / "pgsql-before-transfer"
 _BEFORE_TRANSFER_GLOB = DATABASE_FILENAME + ".before-transfer*"
 _SNAPSHOTS_DIR_REL = Path("snapshots")
 _SOURCE_BACKUP_DIR_REL = Path(".rebrew") / "source-backups"
+#: FLIRT signature install record (``flirt_sigs/.rebrew-installed.json``):
+#: sha256 per stock copy, so withdrawal handling can tell a stock copy
+#: from a local edit.  The sig bytes ride in version control like other
+#: derived scaffolding; without the ledger a restored tree cannot tell a
+#: stock copy from a hand edit and would preserve a withdrawn record.
+_FLIRT_LEDGER_REL = Path("flirt_sigs") / ".rebrew-installed.json"
 
 #: Mode the uploads ledger must keep in backups and on restore: it holds
 #: decomp.me claim tokens, so no group/other access, matching
@@ -1135,10 +1141,23 @@ def _validate_extra(source: Path) -> None:
             check.close()
         return
     elif source.suffix == ".json":
-        # Both files must parse as JSON objects. The uploads ledger reader
-        # validates claim-token entries when it reads the ledger.
+        # All JSON extras must parse as JSON objects. The uploads ledger
+        # reader validates claim-token entries when it reads the ledger.
         if source.name == "decompme-uploads.json":
             _validate_uploads_ledger(source)
+        elif source.name == ".rebrew-installed.json":
+            # The FLIRT install record maps each stock signature key to
+            # its recorded sha256 (:func:`rebrew.library.flirt._installed_copies`
+            # reads it that way); a bundle carrying any other shape would
+            # install a ledger signature init then refuses to read.
+            parsed = _load_json_object(source)
+            if any(
+                not isinstance(entry, dict) or not isinstance(entry.get("sha256"), str)
+                for entry in parsed.values()
+            ):
+                raise MetadataStorageError(
+                    f"{source}: corrupt backup: install record entry is invalid"
+                )
         else:
             _load_json_object(source)
     elif ".toml" in source.suffixes:
@@ -1327,6 +1346,9 @@ def extra_durable_sources(root: Path) -> list[Path]:
     - Retained coverage snapshots can supply original status transitions to
       ``rebrew coverage import-history``.
     - Kept source backups preserve pre-edit bytes missing from the live tree.
+    - The FLIRT install record (``flirt_sigs/.rebrew-installed.json``)
+      preserves which signature copies are stock, so withdrawal handling
+      on a restored tree still distinguishes them from local edits.
     """
     sources = []
     ga_runs = root / _GA_RUNS_REL
@@ -1399,6 +1421,9 @@ def extra_durable_sources(root: Path) -> list[Path]:
     verify_json = root / _VERIFY_JSON_REL
     if _kept(verify_json):
         sources.append(verify_json)
+    flirt_ledger = root / _FLIRT_LEDGER_REL
+    if _kept(flirt_ledger):
+        sources.append(flirt_ledger)
     return sources
 
 
@@ -1791,6 +1816,15 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
                 db_source.backup(target)
         finally:
             db_source.close()
+    # fsync the closed copy before verifying it: callers publish these
+    # bytes as durable state (backup bundles, transfer snapshots, ops
+    # captures), and an acked-but-not-durable snapshot loses exactly the
+    # generation it claims to preserve on power loss.
+    fd = os.open(dest, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
     os.chmod(dest, 0o444)
     check = sqlite3.connect(dest.as_uri() + "?mode=ro", uri=True, timeout=30)
     try:
