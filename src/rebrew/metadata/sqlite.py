@@ -1275,7 +1275,9 @@ def backup_receipt_age(root: Path) -> tuple[float, str] | None:
         return None
     recorded = parsed.get("recorded_at_ns")
     backend = parsed.get("backend")
-    if not isinstance(recorded, int) or not isinstance(backend, str):
+    # ``type(...) is not int``, not isinstance: JSON ``true`` parses to
+    # ``True``, an ``int`` subclass, and a boolean stamp is not an instant.
+    if type(recorded) is not int or not isinstance(backend, str):
         return None
     age = (time.time_ns() - recorded) / 1_000_000_000
     if age < 0.0:

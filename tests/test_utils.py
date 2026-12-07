@@ -2416,7 +2416,7 @@ class TestSweepStaleTempDirs:
         work.mkdir(parents=True)
         source = work / "main.c"
         source.write_bytes(b"keep")
-        self._age(live, temp_dirs.STALE_TEMP_DIR_AGE_S + 4200)
+        self._age(live, temp_dirs.STALE_TEMP_DIR_AGE_S + 13 * 3600)
         source.touch()
         if failure == "walk":
 
@@ -2449,7 +2449,7 @@ class TestSweepStaleTempDirs:
         protected.mkdir(parents=True)
         source = protected / "main.c"
         source.write_bytes(b"keep")
-        self._age(bundle, temp_dirs.STALE_TEMP_DIR_AGE_S + 4200)
+        self._age(bundle, temp_dirs.STALE_TEMP_DIR_AGE_S + 13 * 3600)
         source.touch()
         if foreign_owner:
             uid = os.getuid()
@@ -2475,7 +2475,7 @@ class TestSweepStaleTempDirs:
         nested = bundle / "stage" / "overlay-work" / "work"
         nested.mkdir(parents=True)
         (nested / "upper").write_bytes(b"stale")
-        self._age(bundle, temp_dirs.STALE_TEMP_DIR_AGE_S + 4200)
+        self._age(bundle, temp_dirs.STALE_TEMP_DIR_AGE_S + 13 * 3600)
         nested.chmod(0)
         try:
             assert temp_dirs.sweep_stale_temp_dirs(tmp_path) == [bundle]
@@ -2489,22 +2489,25 @@ class TestSweepStaleTempDirs:
         lost = tmp_path / "rebrew_batch_abc"
         lost.mkdir()
         (lost / "toolchain.lib").write_bytes(b"x" * 32)
-        self._age(lost, temp_dirs.STALE_TEMP_DIR_AGE_S + 4200)
+        self._age(lost, temp_dirs.STALE_TEMP_DIR_AGE_S + 13 * 3600)
         assert temp_dirs.sweep_stale_temp_dirs(tmp_path) == [lost]
         assert not lost.exists()
 
     def test_forward_clock_step_does_not_delete_live_sandbox(self, tmp_path: Path) -> None:
-        """A one-hour forward NTP step must not make a live dir look abandoned.
+        """A multi-hour forward clock step must not make a live dir look abandoned.
 
-        The wall clock jumps forward by an hour after the sandbox was
-        touched: now - touched exceeds 24h by the step, but the dir is
-        still live.  The sweep's tolerance keeps it.
+        The wall clock jumps forward by two hours after the sandbox was
+        touched (a VM snapshot resume / manual ``date`` set, larger than
+        any DST-sized jump): now - touched exceeds 24h by the step, but
+        the dir is still live.  The sweep's tolerance keeps it.
         """
         live = tmp_path / "rebrew_batch_live"
         live.mkdir()
         (live / "main.c").write_text("int main(){return 0;}\n", encoding="utf-8")
-        self._age(live, temp_dirs.STALE_TEMP_DIR_AGE_S - 3540)
-        now = time.time() + 3600  # one hour forward step
+        # Touched 23h ago in true time; a 2h forward step reads as 25h old,
+        # past the 24h threshold, but still inside the step tolerance.
+        self._age(live, temp_dirs.STALE_TEMP_DIR_AGE_S - 3600)
+        now = time.time() + 7200  # two-hour forward step
         assert temp_dirs.sweep_stale_temp_dirs(tmp_path, now=now) == []
         assert live.is_dir()
 
@@ -2572,23 +2575,26 @@ class TestSweepStaleTempDirs:
         now = 1_800_000_000.0
         fresh = tmp_path / "rebrew_batch_fresh"
         fresh.mkdir()
+        # 60s inside the step tolerance at *now* (the 12h tolerance is
+        # half the 24h threshold), so kept; the +120s later sweep below
+        # crosses the tolerance and reclaims it.
         os.utime(
             fresh,
             (
-                now - temp_dirs.STALE_TEMP_DIR_AGE_S - 3540,
-                now - temp_dirs.STALE_TEMP_DIR_AGE_S - 3540,
+                now - temp_dirs.STALE_TEMP_DIR_AGE_S - 12 * 3600 + 60,
+                now - temp_dirs.STALE_TEMP_DIR_AGE_S - 12 * 3600 + 60,
             ),
         )
         lost = tmp_path / "rebrew_batch_lost"
         lost.mkdir()
-        self._age(lost, temp_dirs.STALE_TEMP_DIR_AGE_S + 4200)
+        self._age(lost, temp_dirs.STALE_TEMP_DIR_AGE_S + 13 * 3600)
         assert temp_dirs.sweep_stale_temp_dirs(tmp_path, now=now) == [lost]
         assert fresh.is_dir()
         # Two minutes later the fresh one has aged past the threshold, and the
         # removal order follows the names rather than the directory order.
         other = tmp_path / "rebrew_batch_other"
         other.mkdir()
-        self._age(other, temp_dirs.STALE_TEMP_DIR_AGE_S + 4200)
+        self._age(other, temp_dirs.STALE_TEMP_DIR_AGE_S + 13 * 3600)
         assert temp_dirs.sweep_stale_temp_dirs(tmp_path, now=now + 120) == [fresh, other]
 
     def test_swept_once_per_base(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2688,7 +2694,7 @@ class TestSweepStaleTempDirs:
         lost = missing / "rebrew_batch_lost"
         lost.mkdir()
         (lost / "main.c").write_text("x", encoding="utf-8")
-        self._age(lost, temp_dirs.STALE_TEMP_DIR_AGE_S + 4200)
+        self._age(lost, temp_dirs.STALE_TEMP_DIR_AGE_S + 13 * 3600)
         temp_dirs._sweep_base_once(missing)
         assert not lost.exists()
         assert missing in temp_dirs._temp_swept_bases

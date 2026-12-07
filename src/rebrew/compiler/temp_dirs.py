@@ -186,7 +186,13 @@ def sweep_stale_temp_dirs(
     # Forward NTP steps can age live sandboxes past age_s. Backward steps
     # understate age and can future-date touched. Require wall-clock age
     # beyond age_s plus the plausible step and reject future newest mtimes.
-    _CLOCK_STEP_TOLERANCE_S = 3600.0
+    # The tolerance must cover the steps hosts actually take: a manual
+    # ``date`` set or a VM snapshot resume routinely steps 2h+ (past a
+    # timezone/DST-sized jump), and a live run idle 23h into a 24h batch
+    # swept under a 2h step loses its workdir mid-compile. Half the
+    # threshold, capped at 12h and floored at 1h, covers that step while
+    # an abandoned dir is still reclaimed promptly at small thresholds.
+    _CLOCK_STEP_TOLERANCE_S = min(max(age_s / 2, 3600.0), 12 * 3600.0)
     removed: list[Path] = []
     try:
         # Sorted: iterdir yields readdir order, which the filesystem chooses,
