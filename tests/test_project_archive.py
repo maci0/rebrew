@@ -244,6 +244,33 @@ class TestEntryBound:
             _unpack(tmp_path / "below", data)
 
 
+class TestReaderLifecycle:
+    def test_tar_readers_close_as_iteration_advances(self, tmp_path: Path) -> None:
+        from rebrew.project_archive import _close_reader_on_advance, _members
+
+        archive = tmp_path / "upload.tar"
+        archive.write_bytes(_tar({f"f{i}.txt": b"x" * 8 for i in range(3)}))
+        readers: list[object] = []
+        for _name, _is_dir, _size, reader, _refusal in _close_reader_on_advance(_members(archive)):
+            if reader is not None:
+                reader.read()
+                readers.append(reader)
+        assert [reader.closed for reader in readers] == [True, True, True]
+
+    def test_tar_reader_closes_when_iteration_stops_early(self, tmp_path: Path) -> None:
+        from rebrew.project_archive import _close_reader_on_advance, _members
+
+        archive = tmp_path / "upload.tar"
+        archive.write_bytes(_tar({f"f{i}.txt": b"x" * 8 for i in range(3)}))
+        members = _close_reader_on_advance(_members(archive))
+        first = next(members)
+        second = next(members)
+        assert first[3] is not None and first[3].closed
+        assert second[3] is not None and not second[3].closed
+        members.close()
+        assert second[3].closed
+
+
 class TestNameBound:
     @pytest.mark.parametrize(
         "name",

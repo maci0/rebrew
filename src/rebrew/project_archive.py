@@ -99,6 +99,19 @@ class _DecodedReader(io.RawIOBase):
         except (OSError, EOFError, zlib.error, lzma.LZMAError, zstd.ZstdError) as exc:
             raise ProjectArchiveError(f"the archive is damaged ({type(exc).__name__})") from None
 
+    @override
+    def close(self) -> None:
+        # Detach first so a second close never touches the wrapped stream
+        # twice; the wrapped stream is closed unless it is the archive file,
+        # which ``_members`` owns via its own ``with``.  Super marks this
+        # reader closed, so retained references report closed too.
+        stream = self._stream
+        self._stream = io.BytesIO()
+        try:
+            stream.close()
+        finally:
+            super().close()
+
 
 class _BoundedReader(_DecodedReader):
     """A decompressed tar stream that refuses the archive once it has read past ``limit``.
@@ -249,14 +262,48 @@ def _members(
                     yield member.name, True, 0, None, ""
                 elif member.isreg():
                     bounded.limit += member.size
-                    yield member.name, False, member.size, tarred.extractfile(member), ""
+                    source = tarred.extractfile(member)
+                    if source is None:
+                        yield member.name, False, 0, None, _NOT_REGULAR
+                    else:
+                        # Hand the caller a reader that owns the member
+                        # stream: closing it releases the stream's hold on
+                        # the tar file deterministically, instead of leaving
+                        # one open stream per member until GC.
+                        with source:
+                            yield member.name, False, member.size, _DecodedReader(source), ""
                 else:
                     yield member.name, False, 0, None, _NOT_REGULAR
                 bounded.limit = bounded.position + ARCHIVE_MAX_HEADER_BYTES
 
 
+def _close_reader_on_advance(
+    members: Iterator[tuple[str, bool, int, _DecodedReader | IO[bytes] | None, str]],
+) -> Iterator[tuple[str, bool, int, _DecodedReader | IO[bytes] | None, str]]:
+    """Close each member reader once the consumer moves past it.
+
+    ``_members`` cannot close a tar reader before yielding it (the consumer
+    still needs the bytes), and the zip reader closes when the ZipFile does,
+    so the consumer owns closing each reader.  Without this one open stream
+    per member survives until GC; with it the live count is at most one.
+    """
+    reader: _DecodedReader | IO[bytes] | None = None
+    try:
+        for member in members:
+            if reader is not None:
+                reader.close()
+            _name, _is_dir, _declared, reader, _refusal = member
+            yield member
+    finally:
+        if reader is not None:
+            reader.close()
+        close = getattr(members, "close", None)
+        if close is not None:
+            close()
+
+
 def _unpack(archive: Path, into: Path) -> int:
-    """Write every allowed member of *archive* under *into*, refusing the archive at the first bad one.
+    """Write every allowed member of *archive* under *into*, refusing the archive at its first refused member.
 
     Return how many members lay under an engine state directory and were not written.
     """
@@ -266,7 +313,7 @@ def _unpack(archive: Path, into: Path) -> int:
     entries = 0
     total = 0
     skipped = 0
-    for raw, is_dir, declared, reader, refusal in _members(archive):
+    for raw, is_dir, declared, reader, refusal in _close_reader_on_advance(_members(archive)):
         name = raw.removeprefix("./").rstrip("/") if is_dir else raw.removeprefix("./")
         shown = raw[:200]
         entries += 1

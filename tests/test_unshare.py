@@ -1615,3 +1615,37 @@ class TestRecordedImageTag:
         assert unshare.recorded_image_id(self.TAG) == ""
         unshare_image_id(self.TAG)
         assert asked == [self.TAG, self.TAG]
+
+
+class TestServeSessionsAcceptThread:
+    def test_command_failure_joins_accept_thread_and_closes_pool(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A child that cannot start must not leave the accept thread running."""
+        import threading
+
+        joined: list[int] = []
+        closed: list[bool] = []
+
+        class _FakePool:
+            def close(self) -> None:
+                closed.append(True)
+
+        real_thread = threading.Thread
+
+        class _RecordingThread(real_thread):  # type: ignore[type-arg]
+            def join(self, timeout: float | None = None) -> None:
+                joined.append(timeout or 0)
+                return super().join(timeout)
+
+        monkeypatch.setattr(unshare, "_SessionPool", lambda _limit: _FakePool())
+        monkeypatch.setattr(threading, "Thread", _RecordingThread)
+        monkeypatch.setattr(
+            subprocess,
+            "Popen",
+            lambda *args, **kwargs: (_ for _ in ()).throw(OSError("cannot exec")),
+        )
+        with pytest.raises(OSError, match="cannot exec"):
+            unshare.serve_sessions([str(Path("no-such-command"))], workers=1)
+        assert joined, "accept thread was never joined"
+        assert closed == [True]

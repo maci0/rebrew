@@ -1147,8 +1147,18 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
         with _short_path(address) as path:
             listener.bind(path)
         listener.listen()
-        threading.Thread(target=_accept, args=(listener, pool), daemon=True).start()
-        child = subprocess.Popen(command, env={**os.environ, SESSIONS_ENV: address})
+        accept_thread = threading.Thread(target=_accept, args=(listener, pool), daemon=True)
+        accept_thread.start()
+        try:
+            child = subprocess.Popen(command, env={**os.environ, SESSIONS_ENV: address})
+        except BaseException:
+            # No child to reap: stop accepting before the finally closes the
+            # pool, so an in-flight connection cannot start a sandbox under
+            # teardown and the accept thread does not outlive its listener.
+            with contextlib.suppress(OSError):
+                listener.shutdown(socket.SHUT_RDWR)
+            accept_thread.join(timeout=5)
+            raise
         try:
             return child.wait()
         except KeyboardInterrupt:
@@ -1168,5 +1178,10 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
         with contextlib.suppress(OSError):  # never bound, or already shut down
             listener.shutdown(socket.SHUT_RDWR)
         listener.close()
+        # Join the accept thread before closing the pool: it wakes on the
+        # shutdown above, and joining proves no connection is mid-answer
+        # starting a sandbox while pool.close() tears workers down.
+        if "accept_thread" in locals():
+            accept_thread.join(timeout=5)
         pool.close()
         remove_temp_dir(directory)
