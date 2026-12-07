@@ -3131,6 +3131,7 @@ class TestHostValidation:
         assert "Content-Security-Policy" in header_names
         assert "Referrer-Policy" in header_names
         assert "Permissions-Policy" in header_names
+        assert ("Strict-Transport-Security", "max-age=31536000") in sent
         assert ("Cache-Control", "no-store") in sent
 
     def test_rejected_host_is_a_warning_naming_the_host(

@@ -66,6 +66,7 @@ _SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
     ("X-Frame-Options", "DENY"),
     ("Referrer-Policy", "no-referrer"),
     ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"),
+    ("Strict-Transport-Security", "max-age=31536000"),
 )
 _CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 #: The one JSON media type this server answers with, charset included (the

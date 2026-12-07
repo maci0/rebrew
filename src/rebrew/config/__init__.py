@@ -209,6 +209,9 @@ from rebrew.config.constants import (
     REBREW_SKILLS_DIR_ENV as REBREW_SKILLS_DIR_ENV,
 )
 from rebrew.config.constants import (
+    RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV as RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV,
+)
+from rebrew.config.constants import (
     STRICT_REPLIES_ENV as STRICT_REPLIES_ENV,
 )
 from rebrew.config.constants import (
@@ -368,6 +371,9 @@ from rebrew.config.env import (
     insecure_endpoint_message as insecure_endpoint_message,
 )
 from rebrew.config.env import (
+    insecure_recompile_endpoint_message as insecure_recompile_endpoint_message,
+)
+from rebrew.config.env import (
     is_key_safe_endpoint as is_key_safe_endpoint,
 )
 from rebrew.config.env import (
@@ -393,6 +399,9 @@ from rebrew.config.env import (
 )
 from rebrew.config.env import (
     pe_runner_override as pe_runner_override,
+)
+from rebrew.config.env import (
+    project_endpoint_allowed as project_endpoint_allowed,
 )
 from rebrew.config.env import (
     source_date_epoch as source_date_epoch,
@@ -574,6 +583,7 @@ __all__ = [
     "REBREW_FLIRT_SIGS_DIR_ENV",
     "REBREW_PROJECTS_ROOT_ENV",
     "REBREW_SKILLS_DIR_ENV",
+    "RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV",
     "TOOLCHAIN_OVERLAY_ENV",
     "WORKER_ADDRESS_COMMENTS_ENV",
     "WORKER_MAX_JOBS_ENV",
@@ -630,6 +640,7 @@ __all__ = [
     "expand_env_path",
     "find_root",
     "insecure_endpoint_message",
+    "insecure_recompile_endpoint_message",
     "inventory_path_for",
     "is_key_safe_endpoint",
     "llm_max_requests",
@@ -644,6 +655,7 @@ __all__ = [
     "pe_runner_override",
     "profile_flags_style",
     "project_default_target",
+    "project_endpoint_allowed",
     "project_toml_lock",
     "read_project_toml",
     "source_date_epoch",

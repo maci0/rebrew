@@ -66,6 +66,7 @@ lazy import uuid
 lazy from collections import Counter
 lazy from collections.abc import Generator, Iterator, Mapping
 lazy from pathlib import Path
+lazy from urllib.parse import urlparse
 
 from rebrew.compiler.linked import (
     build_linked_link_cmd as build_linked_link_cmd,
@@ -184,6 +185,7 @@ lazy from rebrew.config import (
     compiler_dir,
     parse_env_bool,
     pe_runner_override,
+    project_endpoint_allowed,
     validate_http_url,
 )
 lazy from rebrew.errors import RebrewError
@@ -871,6 +873,41 @@ def recompile_url(cfg: ProjectConfig) -> str | None:
     if not candidate:
         return None
     return validate_http_url(candidate, label)
+
+
+def recompile_url_from_project(cfg: ProjectConfig) -> bool:
+    """Whether the URL :func:`recompile_url` resolves was named by the project file."""
+    if "REBREW_RECOMPILE_URL" in os.environ:
+        return False
+    return bool(getattr(cfg, "recompile_url_from_project", False))
+
+
+def _check_recompile_key_destination(cfg: ProjectConfig, url: str) -> None:
+    """Refuse to send the env recompile key to an untrusted project endpoint.
+
+    A job-socket compile never forwards the key (the mediator holds its own
+    upstream credential), so it is exempt. Loopback and the in-cluster host
+    are handled by the client; this gate covers the project-named host.
+    """
+    if os.environ.get("REBREW_JOB_COMPILE_SOCKET"):
+        return
+    if not os.environ.get("REBREW_RECOMPILE_API_KEY", "").strip():
+        return
+    if not recompile_url_from_project(cfg):
+        return
+    from rebrew.compiler.recompile_client import _insecure_cluster_host
+
+    cluster_host = _insecure_cluster_host()
+    if cluster_host and urlparse(url).hostname == cluster_host:
+        return
+    if not project_endpoint_allowed(url):
+        from rebrew.config import RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV
+
+        raise ConfigError(
+            "project-supplied recompile endpoint may not receive "
+            f"REBREW_RECOMPILE_API_KEY; set {RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV}=1 "
+            "to accept the project's endpoint, or set REBREW_RECOMPILE_URL"
+        )
 
 
 _recompile_client_lock = threading.Lock()
@@ -1642,6 +1679,10 @@ def _compile_via_recompile(
 
     url = recompile_url(cfg)
     assert url is not None, "recompile backend selected without a URL"
+    try:
+        _check_recompile_key_destination(cfg, url)
+    except ConfigError as exc:
+        return _not_run(backend_errors, str(exc), kind="validation", name=profile)
     if source_text is None:
         try:
             source_text = source_path.read_text(encoding="utf-8", errors="surrogateescape")
@@ -1727,6 +1768,7 @@ def _compile_via_recompile(
                 deadline=None if called_by is None else called_by - timeout,
                 attribution=None if remote is None else remote.attribution,
                 pe_runner=pe_runner,
+                from_project=recompile_url_from_project(cfg),
             )
         # Billed; the verdict counts once it is stored (the object written).
         outcome = "billed"

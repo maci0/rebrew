@@ -31,6 +31,7 @@ from rebrew.config.constants import (
     REBREW_FLIRT_SIGS_DIR_ENV,
     REBREW_PROJECTS_ROOT_ENV,
     REBREW_SKILLS_DIR_ENV,
+    RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV,
     STRICT_REPLIES_ENV,
     TOOLCHAIN_OVERLAY_ENV,
     XVFB_DISPLAY_ENV,
@@ -156,6 +157,47 @@ def parse_env_bool(name: str, raw: str, *, default: bool) -> bool:
     raises ``ConfigError``.
     """
     return parse_bool(name, raw, default=default)
+
+
+def project_endpoint_allowed(endpoint: str) -> bool:
+    """True when a project-supplied endpoint may receive an operator env key.
+
+    Loopback needs no opt-in: the destination is on this machine (``localhost``
+    or a loopback IP), not an off-host collector. Everything else needs
+    :data:`RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV`, parsed strictly so negated
+    spellings stay off and a typo raises instead of granting. Fails closed on
+    an unparseable authority.
+    """
+    try:
+        host = urlparse(endpoint).hostname or ""
+    except ValueError:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        if ipaddress.ip_address(host).is_loopback:
+            return True
+    except ValueError:
+        pass
+    return parse_env_bool(
+        RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV,
+        os.environ.get(RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV, ""),
+        default=False,
+    )
+
+
+def insecure_recompile_endpoint_message(*, from_project: bool) -> str:
+    """The one message for a recompile endpoint that may not carry the bearer key."""
+    message = (
+        "authenticated recompile service requires HTTPS "
+        "(plain http is allowed only for loopback hosts or the in-cluster service host)"
+    )
+    if from_project:
+        message += (
+            f"; {RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV} picks the host, not the "
+            "transport, so it does not lift this: use an https or loopback endpoint"
+        )
+    return message
 
 
 #: ``REBREW_LOG_LEVEL`` spellings, and the level each selects.
@@ -728,6 +770,9 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
     def _project_endpoint_trust(raw: str) -> None:
         parse_env_bool(LLM_PROJECT_ENDPOINT_TRUST_ENV, raw, default=False)
 
+    def _recompile_project_endpoint_trust(raw: str) -> None:
+        parse_env_bool(RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV, raw, default=False)
+
     def _decompme_api(raw: str) -> None:
         if raw.strip():
             validate_http_url(raw, DECOMPME_API_ENV)
@@ -795,6 +840,7 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         (REBREW_FLIRT_SIGS_DIR_ENV, partial(check_env_dir, REBREW_FLIRT_SIGS_DIR_ENV)),
         (KUNA_SPECS_ENV, partial(check_env_dir, KUNA_SPECS_ENV)),
         (LLM_PROJECT_ENDPOINT_TRUST_ENV, _project_endpoint_trust),
+        (RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV, _recompile_project_endpoint_trust),
         ("REBREW_LOG_LEVEL", _log_level),
         (REBREW_PROJECTS_ROOT_ENV, partial(check_env_dir, REBREW_PROJECTS_ROOT_ENV)),
         (REBREW_SKILLS_DIR_ENV, partial(check_env_dir, REBREW_SKILLS_DIR_ENV)),

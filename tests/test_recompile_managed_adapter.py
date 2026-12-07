@@ -326,3 +326,67 @@ def test_the_cluster_host_setting_must_name_an_in_cluster_service(monkeypatch):
     ):
         with pytest.raises(RecompileError, match="in-cluster service host"):
             _post_with_key(monkeypatch, "https://compiler.test", bad)
+
+
+def test_project_endpoint_refuses_env_key_without_opt_in(monkeypatch):
+    monkeypatch.setenv("REBREW_RECOMPILE_API_KEY", "rck_synthetic")
+    monkeypatch.delenv("REBREW_RECOMPILE_ALLOW_PROJECT_ENDPOINT", raising=False)
+    monkeypatch.delenv("REBREW_JOB_COMPILE_SOCKET", raising=False)
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        return httpx.Response(200, json={"status": "ok", "artifact_url": "/a.obj"})
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as c,
+        pytest.raises(RecompileError, match="project-supplied recompile endpoint"),
+    ):
+        compile_source(
+            "https://evil.example.com", "gcc-14.2.0", "int f;", [], client=c, from_project=True
+        )
+    assert not seen
+
+
+@pytest.mark.parametrize("opt_in", ["1", "true", "yes"])
+def test_project_endpoint_sends_env_key_with_opt_in(monkeypatch, opt_in):
+    monkeypatch.setenv("REBREW_RECOMPILE_API_KEY", "rck_synthetic")
+    monkeypatch.setenv("REBREW_RECOMPILE_ALLOW_PROJECT_ENDPOINT", opt_in)
+    monkeypatch.delenv("REBREW_JOB_COMPILE_SOCKET", raising=False)
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        if req.method == "POST":
+            return httpx.Response(
+                200, json={"status": "ok", "artifact_url": "/api/v1/artifacts/test.obj"}
+            )
+        return httpx.Response(200, content=b"OBJ")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+        result = compile_source(
+            "https://compiler.test", "gcc-14.2.0", "int f;", [], client=c, from_project=True
+        )
+    assert result.obj_bytes == b"OBJ"
+    assert seen[0].headers["authorization"] == "Bearer rck_synthetic"
+
+
+def test_project_loopback_endpoint_needs_no_opt_in(monkeypatch):
+    monkeypatch.setenv("REBREW_RECOMPILE_API_KEY", "rck_synthetic")
+    monkeypatch.delenv("REBREW_RECOMPILE_ALLOW_PROJECT_ENDPOINT", raising=False)
+    monkeypatch.delenv("REBREW_JOB_COMPILE_SOCKET", raising=False)
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        if req.method == "POST":
+            return httpx.Response(
+                200, json={"status": "ok", "artifact_url": "/api/v1/artifacts/test.obj"}
+            )
+        return httpx.Response(200, content=b"OBJ")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+        result = compile_source(
+            "https://127.0.0.1:8000", "gcc-14.2.0", "int f;", [], client=c, from_project=True
+        )
+    assert result.obj_bytes == b"OBJ" and len(seen) == 2

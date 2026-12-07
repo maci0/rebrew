@@ -1204,6 +1204,7 @@ def compile_source(
     deadline: float | None = None,
     attribution: Attribution | None = None,
     pe_runner: str = "",
+    from_project: bool = False,
 ) -> RecompileResult:
     """Compile *source* via ``POST <base_url>/api/v1/compile``.
 
@@ -1348,7 +1349,21 @@ def compile_source(
         and parsed.scheme != "https"
         and not (parsed.hostname and parsed.hostname == cluster_host)
     ):
-        raise RecompileError("authenticated recompile service requires HTTPS", kind="validation")
+        from rebrew.config import insecure_recompile_endpoint_message
+
+        raise RecompileError(
+            insecure_recompile_endpoint_message(from_project=from_project), kind="validation"
+        )
+    if api_key and from_project and parsed.hostname != cluster_host:
+        from rebrew.config import RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV, project_endpoint_allowed
+
+        if not project_endpoint_allowed(base_url):
+            raise RecompileError(
+                f"project-supplied recompile endpoint may not receive "
+                f"REBREW_RECOMPILE_API_KEY; set {RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV}=1 "
+                "to accept the project's endpoint, or set REBREW_RECOMPILE_URL",
+                kind="validation",
+            )
     if api_key and (
         parsed.username is not None
         or parsed.password is not None

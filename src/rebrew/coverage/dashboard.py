@@ -1421,6 +1421,7 @@ _SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
     ("X-Frame-Options", "DENY"),
     ("Referrer-Policy", "no-referrer"),
     ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"),
+    ("Strict-Transport-Security", "max-age=31536000"),
 )
 #: Content-Security-Policy, sent after ``Cache-Control`` on every response.
 #: The inline boot guard is allowed by its exact hash rather than

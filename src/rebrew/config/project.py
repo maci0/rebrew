@@ -182,6 +182,13 @@ class ProjectConfig:
     of local docker images. Assembly output can be requested separately.
     Empty (the default) keeps local docker execution.
     """
+    recompile_url_from_project: bool = False
+    """Whether :attr:`recompile_url` came from ``[compiler] recompile_url``.
+
+    A checked-out tree names any host, so only a project endpoint needs
+    ``REBREW_RECOMPILE_ALLOW_PROJECT_ENDPOINT`` before the operator
+    ``REBREW_RECOMPILE_API_KEY`` may be sent to it.
+    """
     recompile_emit_assembly: bool = False
     """Request assembly output on remote compiles.
 
@@ -1109,9 +1116,11 @@ def load_config(
     if "REBREW_RECOMPILE_URL" in os.environ:
         recompile_raw = os.environ["REBREW_RECOMPILE_URL"].strip()
         recompile_label = "REBREW_RECOMPILE_URL"
+        recompile_from_project = False
     else:
         recompile_raw = as_str(compiler.get("recompile_url"), "", "compiler.recompile_url").strip()
         recompile_label = "compiler.recompile_url"
+        recompile_from_project = bool(recompile_raw)
     recompile_url_val = validate_http_url(recompile_raw, recompile_label) if recompile_raw else ""
     if execution_backend in ("unshare", *CONTAINERD_SHIMS) and recompile_url_val:
         # Name where the backend came from: a worker's environment is not the
@@ -1220,6 +1229,7 @@ def load_config(
             maximum=MAX_COMPILE_TIMEOUT,
         ),
         recompile_url=recompile_url_val,
+        recompile_url_from_project=recompile_from_project,
         recompile_emit_assembly=_as_bool(
             compiler.get("recompile_emit_assembly"), "compiler.recompile_emit_assembly"
         ),

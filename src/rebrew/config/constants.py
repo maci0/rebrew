@@ -94,6 +94,12 @@ LLM_PROJECT_ENDPOINT_TRUST_ENV = "REBREW_LLM_ALLOW_PROJECT_ENDPOINT"
 refusal is the default and this is the only way past it.  Parsed by
 :func:`parse_env_bool`, so ``0``/``false``/``no``/``off`` keep the refusal."""
 
+RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV = "REBREW_RECOMPILE_ALLOW_PROJECT_ENDPOINT"
+"""Env var opting in to sending ``REBREW_RECOMPILE_API_KEY`` to a
+project-supplied ``[compiler] recompile_url``.  A cloned project file names
+the destination, so the refusal is the default and this is the only way past
+it.  Parsed by :func:`parse_env_bool`, so negated spellings keep the refusal."""
+
 DECOMPME_API_ENV = "REBREW_DECOMPME_API"
 """Env var naming the decomp.me instance to upload to.
 
