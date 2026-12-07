@@ -35,7 +35,7 @@ class LazyQuery:
         self._query: ts.Query | None = None
         self._lock = threading.Lock()
 
-    def _get(self) -> Any:
+    def get(self) -> Any:
         """Return the compiled query, compiling on first use.
 
         Typed ``Any`` because the tree-sitter type stubs do not declare

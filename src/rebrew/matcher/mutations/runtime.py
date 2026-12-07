@@ -200,7 +200,7 @@ def get_target_range() -> tuple[int, int] | None:
 def query_cursor(query: ts.Query | LazyQuery) -> ts.QueryCursor:
     """QueryCursor over a (possibly lazy) query — unwraps LazyQuery."""
     if isinstance(query, LazyQuery):
-        query = query._get()
+        query = query.get()
     assert isinstance(query, ts.Query)
     cursor = ts.QueryCursor(query)
     rng = getattr(_target_range, "range", None)

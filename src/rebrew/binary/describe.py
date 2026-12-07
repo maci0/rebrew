@@ -41,6 +41,7 @@ from rebrew.cli import (
     untrusted_ident,
 )
 lazy from rebrew.binary.analysis import (
+    SCAN_FAILED,
     StringEntry,
     Xref,
     is_inside,
@@ -50,7 +51,6 @@ lazy from rebrew.binary.analysis import (
     section_range,
     string_refs,
 )
-lazy from rebrew.binary.analyze import SCAN_FAILED
 lazy from rebrew.catalog import cached_function_list
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import load_binary
@@ -444,7 +444,7 @@ def build_dossier(cfg: ProjectConfig, info: BinaryInfo, va: int) -> dict[str, An
     Returns the dossier dict: the JSON contract keys plus terminal-only
     ``blocker``/``note`` entries (``JSON_KEYS`` names the JSON subset).
     A section whose computation raised is null and named in ``unread``
-    (reason :data:`rebrew.binary.analyze.SCAN_FAILED`). When the reference
+    (reason :data:`rebrew.binary.analysis.SCAN_FAILED`). When the reference
     scan raises, ``callers``, ``callees``, ``globals`` and ``imports`` are
     unread and ``strings`` runs its own scan. An import table that cannot be
     read leaves ``imports`` unread; IAT callees then carry no name.

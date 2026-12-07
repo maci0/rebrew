@@ -50,6 +50,12 @@ class CapstoneUnavailable(RebrewError, RuntimeError):
 DEFAULT_CS_ARCH = "CS_ARCH_X86"
 DEFAULT_CS_MODE = "CS_MODE_32"
 
+#: ``unread`` reason: the section's scan raised, so the section is null.
+SCAN_FAILED = "scan-failed"
+
+#: ``unread`` reason: the file the section is read from does not exist, so the section is null.
+MISSING = "missing"
+
 #: MSVC x86 function-opening byte shapes, shared by discovery, inventory-merge
 #: detection, and cross-import prologue tests so the three copies cannot drift.
 FUNCTION_OPENERS: tuple[bytes, ...] = (

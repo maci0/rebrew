@@ -360,9 +360,9 @@ def run_single_ga(
     finally:
         ga.close()
 
-    if collect_pairs and ga._pairs_count > 0:
+    if collect_pairs and ga.pairs_count > 0:
         console.print(
-            f"[bold green]Collected {ga._pairs_count} source-binary pairs[/] "
+            f"[bold green]Collected {ga.pairs_count} source-binary pairs[/] "
             f"→ {untrusted_ident(collect_pairs)}"
         )
 
@@ -838,7 +838,7 @@ def _classify_ga_ceiling(
     build, so this is a cache lookup rather than a compile.
     """
     try:
-        res = ga._compile_source(best_src, use_memo=False)
+        res = ga.compile_source(best_src, use_memo=False)
         if not res.ok or not res.obj_bytes:
             return None
 

@@ -453,7 +453,7 @@ int __fastcall keeps(int a) { return a; }
         def _worker() -> None:
             try:
                 barrier.wait(timeout=30)
-                compiled = q._get()
+                compiled = q.get()
                 with lock:
                     results.append(compiled)
             except BaseException as exc:
@@ -721,7 +721,7 @@ class TestKunaSeed:
             def close(self):
                 pass
 
-            _pairs_count = 0
+            pairs_count = 0
             elapsed_sec = 1.0
             stagnant_gens = 0
             rng_seed = 0
@@ -865,7 +865,7 @@ class TestLlmSeedMisconfiguration:
             def close(self):
                 pass
 
-            _pairs_count = 0
+            pairs_count = 0
             elapsed_sec = 1.0
             stagnant_gens = 0
             rng_seed = 0
@@ -924,7 +924,7 @@ class TestLlmSeedMisconfiguration:
             def close(self):
                 pass
 
-            _pairs_count = 0
+            pairs_count = 0
             elapsed_sec = 1.0
             stagnant_gens = 0
             rng_seed = 0
@@ -1060,8 +1060,9 @@ class TestMatchOptionContracts:
         monkeypatch.setattr("rebrew.matching.cli.resolve_arg_params", lambda *a, **kw: _params())
         seen: dict = {}
 
-        def _sweep(*args: object) -> None:
+        def _sweep(*args: object, **kwargs: object) -> None:
             seen["args"] = args
+            seen["kwargs"] = kwargs
 
         monkeypatch.setattr("rebrew.matching.cli.run_single_toolchain_flag_sweep", _sweep)
         result = CliRunner().invoke(

@@ -29,6 +29,7 @@ lazy from typing import Any
 import typer
 
 from rebrew.cli import MIN_STRING_LEN_HELP, TargetOption, console, json_print, untrusted_ident
+lazy from rebrew.binary.analysis import SCAN_FAILED
 lazy from rebrew.config import load_config
 lazy from rebrew.utils import TerminalTable, truncate_text
 
@@ -520,13 +521,6 @@ def _collect_float_consts(info: Any) -> list[dict[str, Any]]:
         {"va": f"0x{c.address:08x}", "size": c.size, "value": _float_const_text(c.value, c.size)}
         for c in consts
     ]
-
-
-#: ``unread`` reason: the section's scan raised, so the section is null.
-SCAN_FAILED = "scan-failed"
-
-#: ``unread`` reason: the file the section is read from does not exist, so the section is null.
-MISSING = "missing"
 
 
 def standalone_config(binary: Path) -> Any:

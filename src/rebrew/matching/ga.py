@@ -489,7 +489,7 @@ class BinaryMatchingGA:
         self.env = env
         self.compile_timeout = compile_timeout
         self.collect_pairs_path = collect_pairs_path
-        self._pairs_count = 0
+        self.pairs_count = 0
         # Content-addressed keys already present in collect_pairs_path (lazy).
         # Re-runs skip duplicates so the JSONL does not accumulate copies.
         self._pair_keys: set[str] | None = None
@@ -675,7 +675,7 @@ class BinaryMatchingGA:
     def _cache_key(self, src: str) -> str:
         """Disk-cache key for *src* under this run's compile configuration.
 
-        Single source of truth: ``_compile_source`` reads with it and
+        Single source of truth: ``compile_source`` reads with it and
         ``_compute_fitness`` stores with it, so a successful build is reused
         across processes.
         """
@@ -722,7 +722,7 @@ class BinaryMatchingGA:
             table.pop(next(iter(table)))
         table[key] = value
 
-    def _compile_source(self, src: str, *, use_memo: bool = True) -> BuildResult:
+    def compile_source(self, src: str, *, use_memo: bool = True) -> BuildResult:
         # Same-run memo (plain dict): elites persist across generations
         # unchanged, and a resumed run replays its population.  Only the
         # native raw path persists across runs (`self.compile_cache`); image
@@ -885,13 +885,13 @@ class BinaryMatchingGA:
         res.obj_bytes = None
         with self._memo_lock:
             self._lru_put(self._fitness_memo, src_hash, total)
-            # One memo store per candidate: _compile_source skipped the store on
+            # One memo store per candidate: compile_source skipped the store on
             # a miss (it defers to the scored result here), so this put persists
             # the scored result with fitness set — a later generation takes
             # the warm-cache skip.  Keyed on the compile configuration
             # (``_cache_key``), NOT the ``src_hash`` argument: the caller
             # passes the bare source digest for memoization, and a
-            # digest-keyed entry is never read by ``_compile_source``.
+            # digest-keyed entry is never read by ``compile_source``.
             self._lru_put(self.cache, self._cache_key(src), res)
         _log(
             f"[{src_hash[:8]}] SUCCESS. Score={total:.2f} (len_bytes={len(obj_bytes)}, excess={excess})"
@@ -1041,7 +1041,7 @@ class BinaryMatchingGA:
                 os.close(fd)
             self._pair_keys.add(key)
             self._pair_keys_stat = self._corpus_stat()
-            self._pairs_count += 1
+            self.pairs_count += 1
             self._pair_keys_dirty = True
 
     def _refresh_pair_keys_memo(self) -> None:
@@ -1126,7 +1126,7 @@ class BinaryMatchingGA:
                 scored_pop = []
                 # Consult the in-process fitness memo BEFORE
                 # submitting — elite/unchanged sources keep their score across
-                # generations, so skipping _compile_source entirely avoids a
+                # generations, so skipping compile_source entirely avoids a
                 # cache lookup per generation for every surviving member.
                 # Key on the full SHA-256 hex: a 32-bit truncation gives ~10
                 # collision pairs at ~300k unique sources (birthday bound),
@@ -1139,7 +1139,7 @@ class BinaryMatchingGA:
                     if memoized is not None:
                         scored_pop.append((memoized, src))
                         continue
-                    futures[executor.submit(self._compile_source, src)] = (src, src_hash)
+                    futures[executor.submit(self.compile_source, src)] = (src, src_hash)
                 # Collect in submission order, not completion order: scoring
                 # appends --collect-pairs lines and updates the LRU memo, so
                 # thread timing must not decide their order under one seed.

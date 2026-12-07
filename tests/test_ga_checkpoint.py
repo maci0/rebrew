@@ -258,7 +258,7 @@ class TestResume:
             )
 
         with (
-            patch.object(BinaryMatchingGA, "_compile_source", return_value=BuildResult(ok=False)),
+            patch.object(BinaryMatchingGA, "compile_source", return_value=BuildResult(ok=False)),
             patch.object(BinaryMatchingGA, "_compute_fitness", return_value=1.0),
             patch("rebrew.matching.ga._CHECKPOINT_INTERVAL", 1),
             make_run() as uninterrupted,

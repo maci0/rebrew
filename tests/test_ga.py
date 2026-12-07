@@ -533,7 +533,7 @@ class TestGADeadline:
             compiles["n"] += 1
             raise AssertionError("compiled past a deadline that had already passed")
 
-        monkeypatch.setattr(ga, "_compile_source", counting_compile)
+        monkeypatch.setattr(ga, "compile_source", counting_compile)
         # The injected clock is the only time source the loop reads.
         src, score = ga.run(deadline=99.0, clock=lambda: 100.0)
         assert compiles["n"] == 0
@@ -558,7 +558,7 @@ class TestGADeadline:
             pop_size=4,
             num_jobs=1,
         )
-        monkeypatch.setattr(ga, "_compile_source", lambda src: BuildResult(ok=False))
+        monkeypatch.setattr(ga, "compile_source", lambda src: BuildResult(ok=False))
         ticks = iter([100.0, 100.25, 100.75])
         ga.run(deadline=200.0, clock=lambda: next(ticks))
         # best_score starts as inf; the previous `or best_score == inf` branch
@@ -623,7 +623,7 @@ class TestGADeadline:
         )
         if score != 0.0:
             ga.best_score = score
-        monkeypatch.setattr(ga, "_compile_source", lambda src: BuildResult(ok=False))
+        monkeypatch.setattr(ga, "compile_source", lambda src: BuildResult(ok=False))
         monkeypatch.setattr(ga, "_compute_fitness", lambda *args: score)
         ticks = iter([100.0, 112.5])
         monkeypatch.setattr(match_ga, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
@@ -688,7 +688,7 @@ class TestGADeadline:
             stagnation_limit=1,
             verbose=0,
         )
-        monkeypatch.setattr(ga, "_compile_source", lambda src: BuildResult(ok=False))
+        monkeypatch.setattr(ga, "compile_source", lambda src: BuildResult(ok=False))
         monkeypatch.setattr(ga, "_compute_fitness", lambda *args: 10.0)
         ticks = iter([100.0, end])
         ga.run(clock=lambda: next(ticks))
@@ -719,7 +719,7 @@ def _mocked_ga(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **kw: Any) -> An
         rng_seed=1,
         **kw,
     )
-    monkeypatch.setattr(ga, "_compile_source", lambda src: BuildResult(ok=False))
+    monkeypatch.setattr(ga, "compile_source", lambda src: BuildResult(ok=False))
     monkeypatch.setattr(ga, "_compute_fitness", lambda res, h, src: float(len(src)))
     return ga
 
@@ -1075,7 +1075,7 @@ class TestRunAllParallel:
             scored.append(src)
             return 1.0
 
-        ga._compile_source = _compile  # type: ignore[method-assign]
+        ga.compile_source = _compile  # type: ignore[method-assign]
         ga._compute_fitness = _fitness  # type: ignore[method-assign]
         expected = list(ga.population)
         ga.run()
@@ -2652,8 +2652,8 @@ class TestGABuildCacheKey:
 
         src = "int f(void) { return 0; }"
         g = _ga("/O2")
-        g._compile_source(src)  # miss → compile
-        g._compile_source(src)  # hit (same instance, same flags)
+        g.compile_source(src)  # miss → compile
+        g.compile_source(src)  # hit (same instance, same flags)
         assert seen == ["/O2"]
         g.close()
 
@@ -2689,15 +2689,15 @@ class TestGABuildCacheKey:
                 num_jobs=1,
             )
 
-        _ga("_f")._compile_source("int f(void) { return 0; }")
-        _ga("_g")._compile_source("int f(void) { return 0; }")
+        _ga("_f").compile_source("int f(void) { return 0; }")
+        _ga("_g").compile_source("int f(void) { return 0; }")
         assert calls == ["_f", "_g"]
         assert _ga_cache_key("int f(void) { return 0; }", "/O2", "cl", "", symbol="_f") != (
             _ga_cache_key("int f(void) { return 0; }", "/O2", "cl", "", symbol="_g")
         )
 
     def test_success_writes_disk_cache_once(self, tmp_path: Path, monkeypatch: Any) -> None:
-        """One disk-cache write per scored candidate: _compile_source defers
+        """One disk-cache write per scored candidate: compile_source defers
         the store to _compute_fitness (failures still store on compile, they
         never reach the scoring put)."""
         from rebrew.matcher.core import BuildResult
@@ -2721,7 +2721,7 @@ class TestGABuildCacheKey:
         )
         src = "int f(void) { return 0; }"
         key = _ga_cache_key(src, "/O2", "cl", "", [], [], "_f")
-        ga._compile_source(src)  # miss: no store yet (no fitness attached)
+        ga.compile_source(src)  # miss: no store yet (no fitness attached)
         assert key not in ga.cache  # not stored before scoring
         ga._compute_fitness(BuildResult(ok=True, obj_bytes=b"\xc3"), key, src)
         assert key in ga.cache
@@ -2761,17 +2761,17 @@ class TestGABuildCacheKey:
             )
 
         ga = _ga()
-        res = ga._compile_source(src)
+        res = ga.compile_source(src)
         # Exactly how _run_inner calls it: the digest, not the compile key.
         ga._compute_fitness(res, source_digest(src), src)
 
-        ga._compile_source(src)  # must hit the same-run memo
+        ga.compile_source(src)  # must hit the same-run memo
         ga.close()
         assert calls == [src]
 
     def test_failure_still_cached_on_compile(self, tmp_path: Path, monkeypatch: Any) -> None:
         """Failed compiles never reach _compute_fitness's put — they must be
-        stored by _compile_source so the failure is not recompiled."""
+        stored by compile_source so the failure is not recompiled."""
         from rebrew.matching.ga import BinaryMatchingGA
 
         calls: list[str] = []
@@ -2795,8 +2795,8 @@ class TestGABuildCacheKey:
             num_jobs=1,
         )
         src = "int f(void) { return 0; }"
-        ga._compile_source(src)  # miss → compile → failure stored
-        ga._compile_source(src)  # hit: no recompile
+        ga.compile_source(src)  # miss → compile → failure stored
+        ga.compile_source(src)  # hit: no recompile
         assert calls == [src]
         ga.close()
 
@@ -2926,7 +2926,7 @@ def _fake_ga(champion: str) -> type:
     class FakeGA:
         elapsed_sec = 1.0
         stagnant_gens = 0
-        _pairs_count = 0
+        pairs_count = 0
         generation = 3
         rng_seed = 0
 
@@ -3582,7 +3582,7 @@ class TestPairKeysMemo:
         engine.symbol = "b"
         engine.target_bytes = b"\x90"
         engine._pair_keys = None
-        engine._pairs_count = 0
+        engine.pairs_count = 0
         engine._pair_keys_dirty = False
         engine._target_hex = None
         engine._write_pair("int f(void){return 0;}", b"\x90", 1.0)
@@ -3648,7 +3648,7 @@ class TestSingleCompileSeam:
             pop_size=2,
             num_jobs=1,
         )
-        ga._compile_source("int f(void) { return 0; }", use_memo=False)
+        ga.compile_source("int f(void) { return 0; }", use_memo=False)
         ga.close()
         assert len(built) == 1, "the GA must compile through the substituted seam"
         flag_sweep(

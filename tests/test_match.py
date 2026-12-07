@@ -355,7 +355,7 @@ class TestComputeFitness:
 
     def test_memo_hit_skips_compile_pool(self, tmp_path: Path, monkeypatch: Any) -> None:
         """A generation whose whole population is already in the process-local
-        fitness memo must NOT submit _compile_source — the
+        fitness memo must NOT submit compile_source — the
         old code always ran the disk BuildCache round-trip first and only then
         found the memo.  Prefill the memo for every member and make any
         compile call explode."""
@@ -370,7 +370,7 @@ class TestComputeFitness:
             calls.append(src)
             raise AssertionError("memoized source must not reach the compile pool")
 
-        monkeypatch.setattr(ga, "_compile_source", boom)
+        monkeypatch.setattr(ga, "compile_source", boom)
         best_src, best_score = ga.run()
         assert calls == []
         assert best_score == 5.0
@@ -421,7 +421,7 @@ class TestGAReplay:
                     time.sleep(0.002 * (sum(src.encode()) % 5))
                 return BuildResult(ok=True, obj_bytes=b"\x90", fitness=100.0)
 
-            monkeypatch.setattr(ga, "_compile_source", _compile)
+            monkeypatch.setattr(ga, "compile_source", _compile)
             if warm_cache:
                 ga._fitness_memo[source_digest(ga.population[-1])] = 100.0
 
@@ -473,7 +473,7 @@ class TestGAVirtualClockReplay:
         # ended by the deadline alone and never by stagnation or a match.
         monkeypatch.setattr(
             ga,
-            "_compile_source",
+            "compile_source",
             lambda src: BuildResult(ok=True, obj_bytes=b"\x90", fitness=100.0),
         )
         with ga:
@@ -569,7 +569,7 @@ ga = BinaryMatchingGA(
     rng_seed=42,
 )
 ga.population = [f"int f(void) {{ return {i}; }}" for i in range(8)]
-ga._compile_source = lambda src: BuildResult(ok=True, obj_bytes=b"\\x90", fitness=100.0)
+ga.compile_source = lambda src: BuildResult(ok=True, obj_bytes=b"\\x90", fitness=100.0)
 with ga:
     ga.run()
 print(json.dumps({
@@ -645,7 +645,7 @@ class TestGATournamentSelection:
 
         monkeypatch.setattr(ga, "_tournament", spy)
         monkeypatch.setattr(
-            ga, "_compile_source", lambda src: BuildResult(ok=True, obj_bytes=b"\x90")
+            ga, "compile_source", lambda src: BuildResult(ok=True, obj_bytes=b"\x90")
         )
         monkeypatch.setattr(ga, "_compute_fitness", lambda res, h, src: 100.0)
 
@@ -707,7 +707,7 @@ class TestGAStagnationRestart:
 
         ga = _make_ga(tmp_path, pop_size=8, num_generations=60, stagnation_limit=6)
         monkeypatch.setattr(
-            ga, "_compile_source", lambda src: BuildResult(ok=True, obj_bytes=b"\x90")
+            ga, "compile_source", lambda src: BuildResult(ok=True, obj_bytes=b"\x90")
         )
         monkeypatch.setattr(ga, "_compute_fitness", lambda res, h, src: 100.0)
 
@@ -726,7 +726,7 @@ class TestGAStagnationRestart:
 
         ga = _make_ga(tmp_path, pop_size=2, elitism=2, num_generations=60, stagnation_limit=6)
         monkeypatch.setattr(
-            ga, "_compile_source", lambda src: BuildResult(ok=True, obj_bytes=b"\x90")
+            ga, "compile_source", lambda src: BuildResult(ok=True, obj_bytes=b"\x90")
         )
         monkeypatch.setattr(ga, "_compute_fitness", lambda res, h, src: 100.0)
 
@@ -2364,7 +2364,7 @@ class TestGaCeiling:
         class _GA:
             cs_mode = "CS_MODE_32"
 
-            def _compile_source(self, src: str, *, use_memo: bool = True) -> Any:
+            def compile_source(self, src: str, *, use_memo: bool = True) -> Any:
                 self.use_memo_seen = use_memo
                 from rebrew.matcher.core import BuildResult
 
@@ -2397,7 +2397,7 @@ class TestGaCeiling:
         class _GA:
             cs_mode = "CS_MODE_32"
 
-            def _compile_source(self, src: str, *, use_memo: bool = True) -> Any:
+            def compile_source(self, src: str, *, use_memo: bool = True) -> Any:
                 self.use_memo_seen = use_memo
                 from rebrew.matcher.core import BuildResult
 
@@ -2444,7 +2444,7 @@ class TestGaCeiling:
         class _GA:
             cs_mode = "CS_MODE_32"
 
-            def _compile_source(self, src: str, *, use_memo: bool = True) -> Any:
+            def compile_source(self, src: str, *, use_memo: bool = True) -> Any:
                 return stripped if use_memo else full
 
         seen: dict[str, Any] = {}
@@ -2500,13 +2500,13 @@ class TestGaCeiling:
             return BuildResult(ok=True, obj_bytes=b"\x90", reloc_offsets={})
 
         monkeypatch.setattr("rebrew.matcher.compiler.build_candidate_obj_only", _fake_build)
-        res = engine._compile_source("int f(void){return 0;}", use_memo=False)
+        res = engine.compile_source("int f(void){return 0;}", use_memo=False)
         assert res.obj_bytes == b"\x90"
         assert built == ["int f(void){return 0;}"]
         # The memoized (stripped) entry is left alone.
         assert engine.cache["k"].obj_bytes is None
         # The default path still takes the warm hit and skips the build.
-        warm = engine._compile_source("int f(void){return 0;}")
+        warm = engine.compile_source("int f(void){return 0;}")
         assert warm.obj_bytes is None
         assert len(built) == 1
 
@@ -2557,7 +2557,7 @@ class TestLiveMutationFocus:
 
     def test_shares_the_ga_compile_seam(self, tmp_path: Path, monkeypatch: Any) -> None:
         """The live classification compiles through the same module binding
-        as `BinaryMatchingGA._compile_source`, so one substituted compile
+        as `BinaryMatchingGA.compile_source`, so one substituted compile
         covers every compile `rebrew match` makes and a simulated GA never
         reaches for a real compiler."""
         from rebrew.matcher import compiler as compile_seam
