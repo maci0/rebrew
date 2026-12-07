@@ -60,6 +60,7 @@ lazy from rebrew.utils import (
     read_source_text,
     rel_display_path,
     resolved_path,
+    split_source_lines,
 )
 lazy from rebrew.workspace.names import is_placeholder_name
 lazy from rebrew.workspace.status import MATCHED_STATUSES
@@ -1084,7 +1085,11 @@ def lint_file(
         result.error(0, "E000", f"Cannot read file: {e}")
         return result
 
-    lines = text.splitlines()
+    # split_source_lines (only ``\n`` ends a line), not ``str.splitlines``:
+    # the latter also breaks on U+2028/U+2029/NEL/U+000B/U+000C/U+0085, so a
+    # legacy string literal containing one would shift every later lint
+    # line number by one against the editor/compiler view.
+    lines = split_source_lines(text)
     result.lines = lines
 
     from rebrew.config import address_comments_for_file

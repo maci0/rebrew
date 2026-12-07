@@ -1493,6 +1493,8 @@ class TestProvenance:
     def test_status_canonicalized_and_vocabulary_enforced(self) -> None:
         from rebrew.metadata.functions import validate_metadata_field
 
+        # casefold, not lower: U+017F (ſ) folds to "s" only under casefold.
+        assert validate_metadata_field("ſtatus", "exact") == "EXACT"
         assert validate_metadata_field("status", "exact") == "EXACT"
         assert validate_metadata_field("status", " NEAR_MATCH ") == "NEAR_MATCHING"
         assert validate_metadata_field("status", "") == ""

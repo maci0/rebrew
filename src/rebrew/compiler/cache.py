@@ -844,6 +844,11 @@ def _scan_include_specs(text: str) -> Iterator[tuple[str, str]]:
     comments and ``#include``-shaped text outside directives are not matched
     (lines are scanned only at directive position).
     """
+    # A leading BOM is framing (``read_source_text``/``detect_source_encoding``
+    # strip it); compile paths that decode with surrogateescape keep it as
+    # U+FEFF, which ``lstrip()`` does not remove, so a first-line ``#include``
+    # after a BOM would be missed.  Only the first line can carry one.
+    text = text.removeprefix("\ufeff")
     for raw in split_source_lines(mask_preprocessor_comments(text)):
         line = raw.lstrip()
         if line.startswith("%:"):
@@ -1744,7 +1749,17 @@ def scan_include_closure(
                     if found_str in contents and contents[found_str] != raw:
                         consistent = False
                     contents[found_str] = raw
-                header_text = raw.decode("utf-8", errors="surrogateescape")
+                # utf-8-sig semantics on top of surrogateescape: a BOM is
+                # framing, not a leading U+FEFF code point.  Decoded as plain
+                # utf-8 it survives ``lstrip()`` (U+FEFF is not whitespace),
+                # so ``_scan_include_specs`` never sees a first-line
+                # ``#include`` in a BOM header and the closure drops it (the
+                # same miss ``read_source_text`` avoids for sources).
+                # ``utf-8-sig`` alone would reject legacy bytes; strip one
+                # BOM explicitly, then surrogateescape the rest as before.
+                header_text = (raw[3:] if raw.startswith(b"\xef\xbb\xbf") else raw).decode(
+                    "utf-8", errors="surrogateescape"
+                )
                 # Lazy: resolve only when a branch below needs it. A header whose
                 # parent cannot alias back (identities is None and alias_parent set)
                 # never resolves; resolving unconditionally here broke that saving.

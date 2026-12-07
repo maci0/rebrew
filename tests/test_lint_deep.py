@@ -16,6 +16,18 @@ def _write(tmp_path: Path, name: str, content: str) -> Path:
 
 
 class TestLintFileEdgeCases:
+    def test_unicode_line_separator_does_not_shift_line_numbers(self, tmp_path: Path) -> None:
+        """U+2028 inside a string literal is not a line break for lint.
+
+        ``str.splitlines`` breaks on U+2028/U+2029/NEL, so the E001 for the
+        missing annotation would be reported one line late; C editors and
+        ``split_source_lines`` count only ``\\n``.
+        """
+        f = _write(tmp_path, "sep.c", 'char *s = "a\u2028b";\nvoid f(void) {}\n')
+        result = lint_file(f)
+        assert result.lines == ['char *s = "a\u2028b";', "void f(void) {}"]
+        assert [line for line, code, _ in result.errors if code == "E001"] == [1]
+
     def test_unreadable_file(self, tmp_path: Path) -> None:
         """An unreadable file reports E000, not the E001 a plain missing
         annotation header would give. A directory named `unreadable.c` raises

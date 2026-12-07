@@ -205,9 +205,35 @@ class TestLocalAndRemoteAgree:
         assert b"wrong" not in Path(local).read_bytes(), "the source's own plant.h wins"
 
     @pytest.mark.usefixtures("host_toolchain")
+    def test_a_bom_header_is_reached_and_ships_without_the_bom(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A BOM on a nested header is framing, not a missed ``#include``.
+
+        ``scan_include_closure`` decodes headers with surrogateescape, which
+        keeps the BOM as U+FEFF; without stripping it the nested include is
+        invisible to the closure scanner and the shipped header text carries
+        a leading U+FEFF the service would compile as-is.
+        """
+        root = tmp_path / "project"
+        source = _project(root)
+        (root / "include/shared.h").write_bytes(
+            b"\xef\xbb\xbf" + b'#include "nested.h"\n#define SHARED 3\n'
+        )
+        service = _Recompile(tmp_path / "service")
+        service.install(monkeypatch)
+        _obj, error = _compile(_cfg(root, remote=True), source, tmp_path / "remote")
+        assert not error
+        (sent,) = service.compiles
+        shipped = {item["path"]: item["content"] for item in sent["includes"]}
+        assert "include/nested.h" in shipped, "the include past the BOM was missed"
+        assert not shipped["include/shared.h"].startswith("\ufeff")
+
+    @pytest.mark.usefixtures("host_toolchain")
     def test_the_bundle_is_the_closure_with_relative_include_dirs(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
+        # The closure is spelled relative to the project root.
         root = tmp_path / "project"
         source = _project(root)
         service = _Recompile(tmp_path / "service")

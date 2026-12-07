@@ -1508,7 +1508,11 @@ def remote_include_bundle(
             raise RecompileError(f"reads {path}, outside the project root", kind="validation")
         name = path.relative_to(root).as_posix()
         try:
-            includes[name] = contents[header].decode("utf-8")
+            # utf-8-sig: the BOM is framing (``read_source_text`` strips it
+            # the same way); shipping it would put a leading U+FEFF in the
+            # bundle text the service compiles.  Genuinely non-UTF-8 bytes
+            # still refuse below: the wire takes UTF-8 text only.
+            includes[name] = contents[header].decode("utf-8-sig")
         except UnicodeDecodeError:
             raise RecompileError(
                 f"reads {name}, which is not UTF-8 text", kind="validation"

@@ -540,7 +540,11 @@ def validate_metadata_field(key: str, value: Any) -> Any:
     Callers may pass mixed-case keys; they are normalized to lower-case for
     the type table (stored keys are always lower-case).
     """
-    key = key.lower()
+    # casefold, not lower: this is a case-insensitive comparison against a
+    # fixed ASCII vocabulary, and lower() misses spellings casefold folds
+    # (``ſtatus`` -> ``status``; lower() leaves U+017F intact, so the key
+    # reads as unknown).  Stored keys stay the ASCII table spelling.
+    key = key.casefold()
     if key.upper() not in METADATA_FIELDS:
         raise ValueError(
             f"unknown metadata field {key!r} (expected one of {sorted(METADATA_FIELDS)})"
