@@ -7660,6 +7660,49 @@ class TestCallerOpTable:
             caller.join(WAIT_SECONDS)
         assert replies == [(200, "", b'{"done": true}')]
 
+    def test_a_caller_that_has_its_answer_finds_the_slot_free(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One slot: the call after an answered call is admitted, however late the first
+        handler thread finishes after writing the answer (a 503 failed CI on main)."""
+        from rebrew.ops import OpsServer, WorkerConfig
+        from rebrew.ops.http import OpsHandler
+
+        written = threading.Event()
+        resume = threading.Event()
+        real_answer = OpsHandler._answer
+
+        def answer_then_linger(handler: OpsHandler, server: Any) -> None:
+            real_answer(handler, server)
+            if not written.is_set():
+                written.set()
+                assert resume.wait(WAIT_SECONDS)
+
+        monkeypatch.setattr(OpsHandler, "_answer", answer_then_linger)
+        with OpsServer(
+            ("127.0.0.1", 0),
+            WorkerConfig(),
+            TOKEN,
+            1,
+            ops={"engine.echo"},
+            answer=lambda _config, _name, _body: (200, b"{}"),
+        ) as server:
+            serving = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            serving.start()
+            port = server.server_address[1]
+            try:
+                first = self._call(port, "POST", "/engine.echo", b"{}")
+                assert written.wait(WAIT_SECONDS)
+                second = self._call(port, "POST", "/engine.echo", b"{}")
+            finally:
+                resume.set()
+                server.shutdown()
+                serving.join(WAIT_SECONDS)
+            assert server.drain(WAIT_SECONDS) == 0
+        assert (first[0], second[0]) == (200, 200), second
+
 
 class TestDecompilersOffered:
     """The engine offers only the decompilers that can run here, says so in

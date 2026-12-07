@@ -8130,8 +8130,9 @@ Serves `POST /<op>` until interrupted. Every request needs
 `Authorization: Bearer $REBREW_OPS_TOKEN`; the command exits 2 when the
 variable is unset or no workspace is given. A request needs a
 `Content-Length` of at most 16 MiB. Calls run on one thread each, at most
-`--concurrency` at once, counted from reading the body to writing the
-reply; an authenticated call that finds every slot busy is answered 503
+`--concurrency` at once, each holding its slot from admission until its
+reply starts (a caller that has read its reply finds its slot free); an
+authenticated call that finds every slot busy is answered 503
 `worker-busy` with `Retry-After: 5`.
 
 A caller whose `Accept` names `application/x-ndjson` gets the counts of a long

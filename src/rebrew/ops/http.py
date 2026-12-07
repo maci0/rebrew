@@ -452,6 +452,7 @@ class ProgressStream:
         if (retry := headers.get("Retry-After")) is not None:
             head["retry_after"] = int(retry)
         last = msgspec.json.encode(head)[:-1] + b', "reply": ' + reply + b"}\n"
+        self._handler._free_slot()
         self._handler.wfile.write(last)
         self._handler._record_answer(status)
 
@@ -463,6 +464,8 @@ class OpsHandler(BaseHTTPRequestHandler):
     request_id: str = "-"
     #: Wall-clock start of the request in flight, for the access line.
     _request_started: float = 0.0
+    #: This request holds one of ``OpsServer.slots``; see :meth:`_free_slot`.
+    _holds_slot: bool = False
 
     @override
     def handle_one_request(self) -> None:  # (http.server API)
@@ -591,6 +594,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         *,
         content_type: str = "application/json",
     ) -> None:
+        self._free_slot()
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
@@ -684,6 +688,7 @@ class OpsHandler(BaseHTTPRequestHandler):
             admitted = not server._draining and server.slots.acquire(blocking=False)
             if admitted:
                 server._active += 1
+                self._holds_slot = True
         if not admitted:
             with server._metrics_lock:
                 server._busy_refusals += 1
@@ -698,10 +703,22 @@ class OpsHandler(BaseHTTPRequestHandler):
         try:
             self._answer(server)
         finally:
+            self._free_slot()
+            # In flight until the answer is written: drain waits for this, not for the slot.
             with server._idle:
                 server._active -= 1
-                server.slots.release()
                 server._idle.notify_all()
+
+    def _free_slot(self) -> None:
+        """Give the worker slot back before the final answer is written, once.
+
+        A caller that has read its answer and calls again at once must find the
+        slot free; freed after the write, the next call raced this thread to it.
+        """
+        if not self._holds_slot:
+            return
+        self._holds_slot = False
+        typing.cast("OpsServer", self.server).slots.release()
 
     def _cross_origin_browser_post(self) -> bool:
         """Check for nonblank Origin, or nonblank Referer when Origin is absent.
