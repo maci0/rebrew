@@ -31,6 +31,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 from pathlib import Path
@@ -7532,6 +7533,36 @@ class TestImportArchive:
         status, reply = _import(config, filestore, bytes(data))
         assert (status, reply["error"]) == (422, "project-import-refused"), reply
         assert reply["detail"] == f"archive member {name!r} {why}"
+
+    @pytest.mark.parametrize(
+        ("method", "error"),
+        [
+            (zipfile.ZIP_LZMA, "LZMAError"),
+            (zipfile.ZIP_BZIP2, "OSError"),
+            (zipfile.ZIP_ZSTANDARD, "ZstdError"),
+        ],
+    )
+    def test_refuses_a_zip_member_whose_compressed_data_is_damaged(
+        self, analysed_project: tuple[WorkerConfig, Path, Path], method: int, error: str
+    ) -> None:
+        """A damaged LZMA, bzip2 or zstd member is the upload's fault, answered as the same
+        damage inside a compressed tar is: 422 naming the codec error, not 500 with its text
+        (D-engines12-301, which D-engines10-1001's fix did not reach)."""
+        import io
+
+        config, filestore, project = analysed_project
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", method) as archive:
+            for member, data, _kind in _project_members(project):
+                archive.writestr(member, data or b"")
+        data = bytearray(buffer.getvalue())
+        name_len, extra_len = struct.unpack_from("<HH", data, 26)  # the first local header
+        start = 30 + name_len + extra_len + 8
+        for at in range(start, min(start + 64, len(data))):
+            data[at] ^= 0x5A
+        status, reply = _import(config, filestore, bytes(data))
+        assert (status, reply["error"]) == (422, "project-import-refused"), reply
+        assert reply["detail"] == f"the archive is damaged ({error})"
 
     def test_refuses_a_file_where_an_earlier_member_has_a_directory(
         self, analysed_project: tuple[WorkerConfig, Path, Path]

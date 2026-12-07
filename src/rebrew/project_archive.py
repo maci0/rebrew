@@ -62,7 +62,21 @@ class ProjectArchiveError(RebrewError):
     """The archive is not one this module unpacks; the message names the member and is safe to show."""
 
 
-class _BoundedReader(io.RawIOBase):
+class _DecodedReader(io.RawIOBase):
+    """A decompressing stream that refuses the archive when its compressed data is damaged."""
+
+    def __init__(self, stream: io.BufferedIOBase | IO[bytes]) -> None:
+        self._stream = stream
+
+    @override
+    def read(self, size: int = -1) -> bytes:
+        try:
+            return self._stream.read(size)
+        except (OSError, EOFError, zlib.error, lzma.LZMAError, zstd.ZstdError) as exc:
+            raise ProjectArchiveError(f"the archive is damaged ({type(exc).__name__})") from None
+
+
+class _BoundedReader(_DecodedReader):
     """A decompressed tar stream that refuses the archive once it has read past ``limit``.
 
     :func:`_members` sets ``limit`` per member: its headers' allowance plus, for
@@ -70,16 +84,13 @@ class _BoundedReader(io.RawIOBase):
     """
 
     def __init__(self, stream: io.BufferedIOBase | IO[bytes]) -> None:
-        self._stream = stream
+        super().__init__(stream)
         self.position = 0
         self.limit = ARCHIVE_MAX_HEADER_BYTES
 
     @override
     def read(self, size: int = -1) -> bytes:
-        try:
-            data = self._stream.read(size)
-        except (OSError, EOFError, zlib.error, lzma.LZMAError, zstd.ZstdError) as exc:
-            raise ProjectArchiveError(f"the archive is damaged ({type(exc).__name__})") from None
+        data = super().read(size)
         self.position += len(data)
         if self.position > self.limit:
             raise ProjectArchiveError(
@@ -111,7 +122,9 @@ def _open_tar(bounded: _BoundedReader) -> tarfile.TarFile:
         raise ProjectArchiveError("the archive is neither a tar nor a zip file") from None
 
 
-def _members(archive: Path) -> Iterator[tuple[str, bool, int, IO[bytes] | None, str]]:
+def _members(
+    archive: Path,
+) -> Iterator[tuple[str, bool, int, _DecodedReader | IO[bytes] | None, str]]:
     """Yield ``(name, is_dir, declared size, reader, refusal)`` per member; refusal is "" for an allowed type."""
     if zipfile.is_zipfile(archive):
         with zipfile.ZipFile(archive) as zipped:
@@ -135,7 +148,7 @@ def _members(archive: Path) -> Iterator[tuple[str, bool, int, IO[bytes] | None, 
                         " which rebrew cannot read"
                     ) from None
                 with reader:
-                    yield info.filename, False, info.file_size, reader, ""
+                    yield info.filename, False, info.file_size, _DecodedReader(reader), ""
         return
     with archive.open("rb") as raw, _decompressed(raw) as stream:
         bounded = _BoundedReader(stream)
