@@ -10,7 +10,8 @@ description: >-
   "rebrew binary asm show", "what next", "rebrew todo", "rebrew status",
   "status accounting", "split or merge this file", "rename this function",
   "round-trip splice", "recover structs", "rebrew types recover",
-  "reorganize sources", "call graph", "rebrew help", "rebrew doctor".
+  "reorganize sources", "call graph", "rebrew help", "rebrew doctor",
+  "rebrew lint", "rebrew orphans", "coverage dashboard", "show progress".
   Use rebrew-init for new-project scaffolding, rebrew-intake for first-time
   binary onboarding, rebrew-matching for stalled byte matches,
   rebrew-data-analysis for globals, rebrew-ghidra-sync for sync.
@@ -147,11 +148,8 @@ rebrew binary asm show 0x<VA> --size 128 --json # structured JSON output
 > for blocker edits. See [annotation format](references/annotation-format.md) for
 > store ownership, locking, permissions, and migration.
 
-Function metadata field identifiers used by the CLI and validation:
-STATUS, SIZE, CFLAGS, TOOLCHAIN, BLOCKER, BLOCKER_DELTA, NOTE, GHIDRA, ANALYSIS,
-SOURCE, SKIP, GLOBALS, LOCALS, COMMENTS, STRUCT, CALLERS, PROVE_CONSTRAINTS,
-ORIGINS, VERIFICATION, SIMILARITY, STATUS_HISTORY, BINDING_HISTORY,
-NATIVE_IDENTITY, UPDATED_BY, UPDATED_AT. TOML uses lowercase keys.
+Function metadata fields: see [annotation format](references/annotation-format.md#managed-stores).
+TOML uses lowercase keys.
 
 `ORIGINS` records the external source of each imported field; `VERIFICATION`
 records comparison evidence independently of ordinary edits. Note edits preserve

@@ -213,9 +213,11 @@ class TestSkillFacts:
     def test_workflow_lists_every_metadata_field(self) -> None:
         from rebrew.metadata.functions import METADATA_FIELDS
 
-        text = (_SRC / "rebrew-workflow" / "SKILL.md").read_text(encoding="utf-8")
+        text = (_SRC / "rebrew-workflow/references/annotation-format.md").read_text(
+            encoding="utf-8"
+        )
         missing = sorted(f for f in METADATA_FIELDS if f not in text)
-        assert missing == [], f"rebrew-workflow SKILL.md metadata key list lacks {missing}"
+        assert missing == [], f"rebrew-workflow annotation-format.md metadata key list lacks {missing}"
 
     def test_workflow_lists_every_todo_category(self) -> None:
         from rebrew.todo import CATEGORY_COLORS

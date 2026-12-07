@@ -56,28 +56,20 @@ Content agreement is separate from placement, ownership and STATUS.
 
 Use `rebrew library review-native 0x401000 f.obj --symbol _f --reason proof --dry-run`
 to preview strict complete code/operand/literal evidence for an existing LIBRARY
-row. Review its input digest, then apply with `--expected-digest`. This establishes
-only the exact native symbol, independently of source/archive providers. Changed
-binary, source claim, extent or operand dependencies disable the stored trust.
-Do not turn an attribution name or a masked body into a trusted native identity.
+row; apply with `--expected-digest` after reviewing the digest. It establishes
+only the exact native symbol. Never turn an attribution name or masked body into
+a trusted native identity.
 
 ## Source contracts and canonical headers
 
 `rebrew types contracts --name queue --all-targets --json` audits definition,
-declaration and caller contexts separately from byte matches. It includes unmarked
-globals, context-specific typedefs and return/argument/ABI disagreements. Pointer
-views and unresolved evidence are distinct; it does not preprocess or compile C.
-
-`rebrew types reconcile queue src/api.h --prototype 'int queue(int id)' --dry-run`
-previews one reviewed canonical signature across every target, preserving definition
-parameter names and bodies. Review full diffs, caller conversion expressions and
-all affected contexts. Apply with `--expected-digest`. Add `--verify` to require
-unchanged native measurements and roll back on failure. With it, `--link-check`
-runs an existing project linked-image check. Then reverify the affected
-definitions and callers to refresh their verdicts. External headers,
-conditional/static/variadic or unresolved contracts, incompatible calls and
-bodies needing return edits require explicit repair. The command never guesses
-an argument conversion or earns STATUS.
+declaration and caller contexts (unmarked globals, typedefs, ABI disagreements)
+without preprocessing/compiling. `rebrew types reconcile queue src/api.h
+--prototype 'int queue(int id)' --dry-run` previews one canonical signature across
+targets; review diffs/callers, apply with `--expected-digest` (`--verify` requires
+unchanged measurements and rolls back; `--link-check` adds a linked-image check).
+External/conditional/static/variadic/unresolved contracts need explicit repair;
+it never guesses a conversion or earns STATUS. Reverify affected definitions.
 
 ## Commands
 
@@ -85,54 +77,37 @@ Run from the project root (config discovery walks up to `rebrew-project.toml`). 
 `--target NAME` for non-default targets in multi-target projects.
 
 ```bash
-rebrew data status # naming coverage for the target's data identities
-rebrew data list --link-map build/server.map --json # explicit MSVC map for library owners
-rebrew data list --json # full inventory: globals, data_annotations, type_conflicts, summary, sections
-rebrew data list --summary --json # per-section progress: summary.sections + summary.conflicts
-rebrew data list --conflicts --json # only globals with type conflicts (same name, different types across files)
-rebrew data resolve 0x10025000 --width 4 --json # named allocation containing an operand address
-rebrew data dispatch --json # detect dispatch tables / vtables in .data/.rdata
-rebrew data dispatch --min-table-len 5 --json # require >= 5 entries per table
-rebrew data dispatch --max-pointer-stride 8 # allow 8-byte stride between slots (sparse tables)
-rebrew data bss --json # report uncovered spans of 4+ bytes before or between known entries
-rebrew data fix-bss --dry-run # preview bss_padding.c + metadata changes, write nothing
-rebrew data fix-bss # generate bss_padding.c and record each new gap's size/section/note through the locked writers (run --dry-run first)
-rebrew data mark-literals --dry-run --json # rows at ??_C@/__real@ map VAs -> storage_kind=literal + link_symbol
-rebrew build check-tu-data --json # per-object [data][literals] order: TU boundaries, s_* literal pools
-rebrew data header --dry-run # report the planned output path and declaration counts
-rebrew data header # write rebrew_globals.h from scanned globals (address bindings and rebrew-data.toml rows)
-rebrew data header --output preview_globals.h # generate declarations at a new path for inspection
-rebrew data header --force # overwrite existing file without prompting
-rebrew data layout audit --section .rdata # per-TU span/order audit for .rdata (default .data)
-rebrew data set --type '0x10025000=unsigned char *' --dry-run --json # preview the type update
-rebrew data set --type '0x10025000=unsigned char *' --expected-digest DIGEST # use the digest from the preview
-rebrew data set --section 0x10025000=.rdata --dry-run --json # preview: write section (.data / .rdata / .bss); this fixes W016
-rebrew data set --section 0x10025000=.rdata --expected-digest DIGEST # apply the previewed section write
-rebrew data layout fix-ownership --dry-run # re-partition defs; fixes layout-audit SPAN/ORDER
-rebrew data layout fill # emit _dpad_<addr>[N] for uncovered .data runs (preview with --dry-run first)
-rebrew data layout own --dry-run # materialize link_stubs.c globals into owner TUs
-rebrew data layout converge --dry-run # adjust _dlead_<tu> pads vs build/bench; does not rebuild
-rebrew verify --data --built build/bench     # compare built data bytes and placement per symbol
-rebrew todo --category data-drift --json                # DRIFT (built bytes differ) and DISPLACED (linked away from the reference VA) symbols
+rebrew data status
+rebrew data list [--link-map build/server.map] [--summary|--conflicts] --json
+rebrew data resolve 0x10025000 --width 4 --json
+rebrew data dispatch --json [--min-table-len 5] [--max-pointer-stride 8]
+rebrew data bss --json
+rebrew data fix-bss --dry-run   # preview first; then without --dry-run writes bss_padding.c + rows
+rebrew data mark-literals --dry-run --json
+rebrew build check-tu-data --json
+rebrew data header --dry-run    # planned path/counts; --output FILE inspects; --force overwrites
+rebrew data layout audit [--section .rdata]   # default .data; reports SPAN/ORDER
+rebrew data set --type '0x10025000=unsigned char *' --dry-run --json # then apply with --expected-digest DIGEST
+rebrew data set --section 0x10025000=.rdata --dry-run --json        # fixes W016; apply as above
+rebrew data layout fix-ownership --dry-run
+rebrew data layout fill [--dry-run]  # preview first
+rebrew data layout own --dry-run
+rebrew data layout converge --dry-run # does not rebuild; rebuild, then verify
+rebrew verify --data --built build/bench
+rebrew todo --category data-drift --json
 ```
 
 `verify --data` writes verdicts only for an acknowledged raw link. See
-[raw-link verification and residue](../rebrew-workflow/references/verify-and-progress.md#core)
-for `--raw-link`, configured `raw_link`, and reference-supplied data.
+[raw-link verification and residue](../rebrew-workflow/references/verify-and-progress.md#core).
 
-`data header` emits externs grouped by physical section, not game/CRT ownership.
-Use `--dry-run` for counts or `--output` to inspect declarations before merging
-them into canonical subsystem headers. `--force` replaces an existing header. `rebrew sync pull-data`
-can replace the default header without prompting. Follow the
-[header consolidation rules](references/global-ownership.md#consolidate-headers).
+`data header` emits externs grouped by physical section, not game/CRT ownership:
+inspect via `--dry-run`/`--output` before merging into canonical headers
+([consolidation rules](references/global-ownership.md#consolidate-headers)).
+`rebrew sync pull-data` can replace the default header without prompting.
 
-`data layout audit` reports SPAN/ORDER and unowned symbols. `data layout fix-ownership`
-re-partitions definitions; `data layout own` materializes stub-file storage. Neither a
-reference count nor physical adjacency establishes a library or subsystem owner.
-`data layout fill` and `data fix-bss` emit padding; use only for proven uncovered storage,
-not aliases or bytes already emitted by stock libraries. Preview every mutation
-with `--dry-run`. `rebrew data layout converge` adjusts leading pads against the
-current build; it does not build or prove the resulting data: rebuild, then verify.
+Emit padding (`layout fill`, `fix-bss`) only for proven uncovered storage, not
+aliases or stock-library bytes. Preview every mutation with `--dry-run`. Neither
+a reference count nor physical adjacency establishes a library/subsystem owner.
 
 JSON response shapes and failure-mode table: `references/json-and-failures.md`.
 
