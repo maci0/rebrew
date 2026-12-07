@@ -1722,15 +1722,12 @@ class _Handler(BaseHTTPRequestHandler):
             # is a screen long.  A rejected Host is not a client mistake: it is
             # someone reaching for this server by name (DNS rebinding, a copied
             # URL, a scan), so it gets a WARNING carrying the id an operator can
-            # pivot from and the Host value that was refused.
-            # getattr: like ``requestline`` above, a handler built without a
-            # socket (tests) has no peer to name.
-            peer = getattr(self, "client_address", None)
+            # pivot from and the Host value that was refused.  No peer address:
+            # the request id gives the same pivot without retaining a client IP.
             log.warning(
-                "%s rejected request with Host %r from %s trace_id=%s",
+                "%s rejected request with Host %r trace_id=%s",
                 self._request_id,
                 escape_log_text(self.headers.get("Host", "")) or "-",
-                escape_log_text(str(peer[0]) if peer else "-"),
                 _trace_id(),
             )
             status, content_type, body = self.dashboard._error(
@@ -2234,10 +2231,11 @@ class _DashboardServer(ThreadingHTTPServer):
             # refusal the client holds points at the line the log carries.
             request_id = _next_request_id()
             _stamp_request(request_id, "")
+            # No peer address, as in ``log_message``: an IP in a retained log is
+            # personal data the request id and trace id already replace.
             log.warning(
-                "%s refusing connection from %s trace_id=%s: %d already in flight (cap %d)",
+                "%s refusing connection trace_id=%s: %d already in flight (cap %d)",
                 request_id,
-                escape_log_text(str(client_address)),
                 _trace_id(),
                 active,
                 self._max_active_connections,
@@ -2312,10 +2310,9 @@ class _DashboardServer(ThreadingHTTPServer):
         with _Handler._stats_lock:
             _Handler._server_errors += 1
         log.error(
-            "%s unhandled %s from %s serving %s trace_id=%s\n%s",
+            "%s unhandled %s serving %s trace_id=%s\n%s",
             request_id,
             type(exc).__name__,
-            escape_log_text(str(client_address)),
             line,
             _trace_id(),
             escape_log_text(traceback.format_exc().rstrip()),

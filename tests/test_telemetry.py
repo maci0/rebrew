@@ -236,6 +236,7 @@ class _Resp:
 
     def __init__(self, body: Any) -> None:
         self._body = body
+        self.headers: dict[str, str] = {}
 
     def json(self) -> Any:
         return self._body

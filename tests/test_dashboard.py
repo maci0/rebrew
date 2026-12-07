@@ -4592,7 +4592,7 @@ class TestThreadFaults:
         errors = [r for r in caplog.records if r.levelno == logging.ERROR]
         assert len(errors) == 1
         text = errors[0].getMessage()
-        assert text.startswith("r42 unhandled RuntimeError from ('127.0.0.1', 51234) serving ")
+        assert text.startswith("r42 unhandled RuntimeError serving ")
         assert " trace_id=-\n" in text
         assert "/api/targets HTTP/1.1\\x1b" in text
         assert "RuntimeError: boom" in text

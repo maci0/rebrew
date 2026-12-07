@@ -265,9 +265,8 @@ class OpsServer(ThreadingHTTPServer):
             self._busy_refusals += 1
         self.record_request(503, 0.0, "/unknown")
         logger.warning(
-            "%s refusing connection from %s trace_id=%s: %d already in flight (cap %d)",
+            "%s refusing connection trace_id=%s: %d already in flight (cap %d)",
             request_id,
-            escape_log_text(str(client_address)),
             trace_id(),
             active,
             self._max_connections,
@@ -375,7 +374,6 @@ class OpsServer(ThreadingHTTPServer):
         """
         exc = sys.exc_info()[1]
         req_id = request_id()
-        peer = escape_log_text(str(client_address))
         if isinstance(exc, ConnectionError):
             logger.info(
                 "%s client disconnected trace_id=%s: %s",
@@ -387,19 +385,17 @@ class OpsServer(ThreadingHTTPServer):
         if isinstance(exc, TimeoutError):
             self.record_timeout()
             logger.warning(
-                "%s handler timed out serving %s trace_id=%s: %s",
+                "%s handler timed out trace_id=%s: %s",
                 req_id,
-                peer,
                 trace_id(),
                 type(exc).__name__,
             )
             return
         self.record_unhandled()
         logger.error(
-            "%s unhandled %s serving %s trace_id=%s\n%s",
+            "%s unhandled %s trace_id=%s\n%s",
             req_id,
             type(exc).__name__,
-            peer,
             trace_id(),
             escape_log_text(traceback.format_exc().rstrip()),
         )
@@ -662,12 +658,10 @@ class OpsHandler(BaseHTTPRequestHandler):
     def _check_host(self, server: OpsServer) -> bool:
         if fold_host(self.headers.get("Host", "").strip()) in server.allowed_hosts:
             return True
-        peer = getattr(self, "client_address", None)
         logger.warning(
-            "%s rejected request with Host %r from %s trace_id=%s",
+            "%s rejected request with Host %r trace_id=%s",
             self.request_id,
             escape_log_text(self.headers.get("Host", "")) or "-",
-            escape_log_text(str(peer[0]) if peer else "-"),
             trace_id(),
         )
         self._refuse(
