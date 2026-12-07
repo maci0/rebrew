@@ -346,20 +346,50 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="Machine-readable output")
+    parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
     if BUILD_MODE != "standard":
         parser.error(
             "refusing to benchmark under -O: asserts are stripped, so figures "
             "cannot stand in for the shipped (standard) interpreter; re-run without -O"
         )
+    fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    saved: dict[str, Any] | None = None
+    if args.compare:
+        from tools.bench_hotpaths import validate_compare_baseline
+
+        before = json.loads(args.compare.read_text(encoding="utf-8"))
+        saved = before.get("workloads") if isinstance(before, dict) else None
+        rows = {
+            name: (
+                row.get("cpu_median_seconds"),
+                row.get("cpu_samples_seconds"),
+                row.get("wall_median_seconds"),
+                row.get("wall_samples_seconds"),
+            )
+            for name, row in (saved or {}).items()
+            if isinstance(row, dict)
+        }
+        try:
+            validate_compare_baseline(
+                before,
+                fingerprint=fingerprint,
+                workload_names=("archive_warm", "omf16"),
+                rows=rows,
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
     scratch = _REPO_ROOT / ".scratch"
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch, prefix="bench-perf10-formats-") as tmp:
         work = Path(tmp)
         results = {w["workload"]: w for w in (_bench_archive(work), _bench_omf16(work))}
+    if saved is not None:
+        for name, row in results.items():
+            row["speedup"] = saved[name]["cpu_median_seconds"] / row["cpu_median_seconds"]
     report = {
         "benchmark": "bench_perf10_formats",
-        "benchmark_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "benchmark_sha256": fingerprint,
         "python": sys.version,
         "build_mode": BUILD_MODE,
         "native_threads": 1,
@@ -372,9 +402,10 @@ def main() -> int:
         print(json.dumps(report, indent=2, allow_nan=False))
     else:
         for name, w in results.items():
+            suffix = f"  {w['speedup']:.2f}x" if "speedup" in w else ""
             print(
                 f"{name:18s} cpu {w['cpu_median_seconds'] * 1e3:9.2f} ms/sample"
-                f"  wall {w['wall_median_seconds'] * 1e3:9.2f} ms/sample  [{BUILD_MODE}]"
+                f"  wall {w['wall_median_seconds'] * 1e3:9.2f} ms/sample  [{BUILD_MODE}]{suffix}"
             )
     return 0
 

@@ -163,7 +163,15 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
         source = "typedef struct ITEM { int value; } Item;\nint table[] = {"
         source += ",".join(map(str, range(5000))) + "};\n"
         variants = [f"/* {i} */\n" + source for i in range(5)]
-        return lambda: [sorted(struct_definition_names(s)) for s in variants]
+
+        def run_struct() -> Any:
+            # Cold claim travels with the workload, as in anchor_comments:
+            # parse_c_source memoizes per source text, so a repeat call
+            # without this clear times memo hits, not the scan.
+            c_parser.clear_parse_caches()
+            return [sorted(struct_definition_names(s)) for s in variants]
+
+        return run_struct
     if case == "named_string_reuse":
         from rebrew.source.inline_strings import inline_named_strings
 
@@ -200,12 +208,52 @@ def main() -> None:
     """Emit one report with medians, raw samples, output identity and profiled work."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", choices=CASES)
+    parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
     if sys.flags.optimize:
         parser.error(
             "refusing to benchmark under -O: asserts are stripped, so figures "
             "cannot stand in for the shipped (standard) interpreter; re-run without -O"
         )
+    fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    saved: dict[str, Any] | None = None
+    if args.compare:
+        from tools.bench_hotpaths import validate_compare_baseline
+
+        before = json.loads(args.compare.read_text(encoding="utf-8"))
+        if not isinstance(before, dict) or before.get("case") != args.case:
+            parser.error(
+                "--compare baseline names a different case "
+                f"({before.get('case') if isinstance(before, dict) else None!r} != {args.case!r});"
+                " re-measure the baseline for this case"
+            )
+        # This runner emits one flat case report, not a workloads map.
+        # Adapt it to the shared validator's shape so the fingerprint,
+        # build-mode, platform and median-recompute refusals match every
+        # other runner's.
+        before = {
+            **before,
+            "benchmark_sha256": before.get("runner_sha256"),
+            "workloads": {args.case: before},
+        }
+        saved = before["workloads"]
+        rows = {
+            args.case: (
+                saved[args.case].get("cpu_seconds"),
+                saved[args.case].get("cpu_samples"),
+                saved[args.case].get("wall_seconds"),
+                saved[args.case].get("wall_samples"),
+            )
+        }
+        try:
+            validate_compare_baseline(
+                before,
+                fingerprint=fingerprint,
+                workload_names=(args.case,),
+                rows=rows,
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
     with tempfile.TemporaryDirectory() as directory:
         run = workload(args.case, Path(directory))
         first = run()
@@ -242,6 +290,17 @@ def main() -> None:
             f"{args.case}: timed repeat output differs from first run"
         )
         cpu_median = timing["cpu_seconds"]
+        # A compare baseline from a different input edition measures a
+        # different workload, not a speedup: refuse before printing one.
+        if saved is not None and saved[args.case].get("output_sha256") != (
+            hashlib.sha256(output).hexdigest()
+        ):
+            parser.error(
+                "--compare baseline output_sha256 differs from this run "
+                f"({saved[args.case].get('output_sha256')!r});"
+                " the inputs or the measured output changed, so the figures"
+                " do not describe the same work"
+            )
         if not cpu_median or not math.isfinite(cpu_median):
             raise RuntimeError(
                 f"{args.case}: non-positive CPU median ({cpu_median!r}); refusing to report a rate"
@@ -269,8 +328,9 @@ def main() -> None:
                     "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, labeled column only)",
                     "native_threads": 1,
                     "output_sha256": hashlib.sha256(output).hexdigest(),
-                    "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                    "runner_sha256": fingerprint,
                     **timing,
+                    **({"speedup": saved[args.case]["cpu_seconds"] / cpu_median} if saved else {}),
                     "calls": calls,
                 },
                 indent=2,

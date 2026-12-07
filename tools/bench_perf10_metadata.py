@@ -323,12 +323,20 @@ def bench_binding_resolution() -> dict[str, Any]:
 
         def before() -> None:
             from rebrew.c_syntax.parser import clear_parse_caches
+            from rebrew.metadata.data import clear_data_index
 
             clear_parse_caches()
-            # Public clear, not the module-private index dicts: it also drops
-            # the module index, which the timed inventory path can rebuild
-            # from. Leaving it warm timed index hits under the cold claim.
+            # Public clears, not the module-private index dicts: they also
+            # drop the module index, which the timed inventory path can
+            # rebuild from. Leaving either warm timed index hits under the
+            # cold claim. The data index is keyed on the cached data
+            # document, so it needs its own clear: without it the first
+            # sample rebuilds the data index and every later sample times
+            # data-index hits under the rebuild claim, and a data-index
+            # regression reads as flat (median over mixed cold/warm
+            # samples). The documents themselves stay warm, as claimed.
             clear_metadata_indexes()
+            clear_data_index()
 
         sink: list[Any] = []
 
@@ -385,16 +393,43 @@ _BENCHES: dict[str, Callable[[], dict[str, Any]]] = {
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
+    parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
     if BUILD_MODE != "standard":
         parser.error(
             "refusing to benchmark under -O: asserts are stripped, so figures "
             "cannot stand in for the shipped (standard) interpreter; re-run without -O"
         )
+    fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    saved: dict[str, Any] | None = None
+    if args.compare:
+        from tools.bench_hotpaths import validate_compare_baseline
+
+        before = json.loads(args.compare.read_text(encoding="utf-8"))
+        saved = before.get("workloads") if isinstance(before, dict) else None
+        rows = {
+            name: (
+                row.get("cpu_seconds_median"),
+                row.get("cpu_samples"),
+                row.get("wall_seconds_median"),
+                row.get("wall_samples"),
+            )
+            for name, row in (saved or {}).items()
+            if isinstance(row, dict)
+        }
+        try:
+            validate_compare_baseline(
+                before,
+                fingerprint=fingerprint,
+                workload_names=_BENCHES,
+                rows=rows,
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
     report: dict[str, Any] = {
         "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, labeled column only)",
         "wall_clock": "perf_counter_ns (wall, labeled column only)",
-        "benchmark_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "benchmark_sha256": fingerprint,
         "seed": SEED,
         "samples": SAMPLES,
         "python": sys.version,
@@ -403,14 +438,18 @@ def main() -> int:
         "native_threads": 1,
         "workloads": {name: bench() for name, bench in _BENCHES.items()},
     }
+    if saved is not None:
+        for name, row in report["workloads"].items():
+            row["speedup"] = saved[name]["cpu_seconds_median"] / row["cpu_seconds_median"]
     if args.json:
         json.dump(report, sys.stdout, indent=2, allow_nan=False)
         sys.stdout.write("\n")
     else:
         for name, row in report["workloads"].items():
+            suffix = f"  {row['speedup']:.2f}x" if "speedup" in row else ""
             print(
                 f"{name:34s} cpu {row['cpu_seconds_median'] * 1000:9.2f} ms"
-                f"  wall {row['wall_seconds_median'] * 1000:9.2f} ms  [{BUILD_MODE}]"
+                f"  wall {row['wall_seconds_median'] * 1000:9.2f} ms  [{BUILD_MODE}]{suffix}"
             )
     return 0
 

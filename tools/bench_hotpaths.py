@@ -955,6 +955,96 @@ _BENCHES: dict[str, Callable[[], dict[str, Any]]] = {
 }
 
 
+def validate_compare_baseline(
+    before: Any,
+    *,
+    fingerprint: str,
+    workload_names: Any,
+    rows: dict[str, Any],
+) -> dict[str, Any]:
+    """Refuse a saved report that cannot verdict against this runner.
+
+    Returns the saved workload rows. *rows* maps each saved workload name to
+    ``(cpu_median, cpu_samples, wall_median, wall_samples)`` as stored by
+    the calling runner, so each runner keeps its own JSON shape. Raises
+    ``ValueError`` with the refusal reason; callers surface it as a usage
+    error before timing anything, so a mismatched baseline costs no run
+    and prints no speedup.
+    """
+    if not isinstance(before, dict):
+        raise ValueError("comparison baseline is not a JSON object")
+    if before.get("benchmark_sha256") != fingerprint:
+        raise ValueError(
+            "comparison requires the same benchmark runner"
+            f" ({before.get('benchmark_sha256')!r} != {fingerprint!r});"
+            " re-measure the baseline with this runner"
+        )
+    if before.get("build_mode") != BUILD_MODE:
+        raise ValueError(
+            "comparison requires the same build mode"
+            f" ({before.get('build_mode')!r} != {BUILD_MODE!r}); re-measure the baseline"
+            " in the current mode: a report without a build_mode label cannot be"
+            " shown to be the shipped (standard) mode"
+        )
+    if before.get("native_threads") != 1:
+        raise ValueError(
+            "comparison requires the same native thread count (1)"
+            f" ({before.get('native_threads')!r} != 1); re-measure the baseline"
+            " with this runner"
+        )
+    for field, current in (("platform", platform.platform()), ("python", sys.version)):
+        if before.get(field) != current:
+            raise ValueError(
+                f"comparison baseline {field} differs"
+                f" ({before.get(field)!r} != {current!r});"
+                " re-measure the baseline on this machine and interpreter"
+            )
+    saved = before.get("workloads")
+    if not isinstance(saved, dict) or not saved:
+        raise ValueError("comparison baseline carries no workload results")
+    current_names = set(workload_names)
+    missing = sorted(current_names - set(saved))
+    if missing:
+        raise ValueError(
+            "comparison baseline is missing workloads: "
+            + ", ".join(missing)
+            + " (fewer results than cases; refusing to compare a short baseline)"
+        )
+    dropped = sorted(set(saved) - current_names)
+    if dropped:
+        raise ValueError(
+            "comparison baseline lists workloads the current runner dropped: "
+            + ", ".join(dropped)
+            + " (a dropped or renamed scenario must not pass silently)"
+        )
+    for name, (cpu_median, cpu_samples, wall_median, wall_samples) in rows.items():
+        for label, median, samples in (
+            ("CPU", cpu_median, cpu_samples),
+            ("wall", wall_median, wall_samples),
+        ):
+            if (
+                not isinstance(median, int | float)
+                or isinstance(median, bool)
+                or not math.isfinite(median)
+                or median <= 0
+                or not isinstance(samples, list)
+                or not samples
+                or not all(
+                    isinstance(s, int | float)
+                    and not isinstance(s, bool)
+                    and math.isfinite(s)
+                    and s > 0
+                    for s in samples
+                )
+                or median != statistics.median(samples)
+            ):
+                raise ValueError(
+                    f"{name}: baseline {label} samples do not recompute its median"
+                    f" ({median!r}); refusing to compare against an unverifiable baseline"
+                )
+    return saved
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="Machine-readable output")

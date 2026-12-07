@@ -313,15 +313,45 @@ WORKLOADS: dict[str, Callable[[], dict[str, Any]]] = {
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
+    parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
     if BUILD_MODE != "standard":
         parser.error(
             "refusing to benchmark under -O: asserts are stripped, so figures "
             "cannot stand in for the shipped (standard) interpreter; re-run without -O"
         )
+    fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    saved: dict[str, Any] | None = None
+    if args.compare:
+        from tools.bench_hotpaths import validate_compare_baseline
+
+        before = json.loads(args.compare.read_text(encoding="utf-8"))
+        saved = before.get("workloads") if isinstance(before, dict) else None
+        rows = {
+            name: (
+                row.get("cpu_median_seconds"),
+                row.get("cpu_samples"),
+                row.get("wall_median_seconds"),
+                row.get("wall_samples"),
+            )
+            for name, row in (saved or {}).items()
+            if isinstance(row, dict)
+        }
+        try:
+            validate_compare_baseline(
+                before,
+                fingerprint=fingerprint,
+                workload_names=WORKLOADS,
+                rows=rows,
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
     results = {name: fn() for name, fn in WORKLOADS.items()}
+    if saved is not None:
+        for name, row in results.items():
+            row["speedup"] = saved[name]["cpu_median_seconds"] / row["cpu_median_seconds"]
     doc = {
-        "benchmark_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "benchmark_sha256": fingerprint,
         "seed": SEED,
         "repeat": REPEAT,
         "python": sys.version,
@@ -335,9 +365,10 @@ def main() -> None:
         print(json.dumps(doc, indent=2, allow_nan=False))
         return
     for name, r in results.items():
+        suffix = f"  {r['speedup']:.2f}x" if "speedup" in r else ""
         print(
             f"{name:26} cpu {r['cpu_median_seconds'] * 1000:9.2f} ms  "
-            f"wall {r['wall_median_seconds'] * 1000:9.2f} ms  [{BUILD_MODE}] {r['dimensions']}"
+            f"wall {r['wall_median_seconds'] * 1000:9.2f} ms  [{BUILD_MODE}]{suffix} {r['dimensions']}"
         )
 
 

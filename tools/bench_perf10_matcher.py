@@ -344,22 +344,55 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+WORKLOAD_NAMES = ("binary_similarity_aggregate", "score_candidate_heuristic")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
+    parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args(argv)
     if BUILD_MODE != "standard":
         parser.error(
             "refusing to benchmark under -O: asserts are stripped, so figures "
             "cannot stand in for the shipped (standard) interpreter; re-run without -O"
         )
+    fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    saved: dict[str, Any] | None = None
+    if args.compare:
+        from tools.bench_hotpaths import validate_compare_baseline
+
+        before = json.loads(args.compare.read_text(encoding="utf-8"))
+        saved = before.get("workloads") if isinstance(before, dict) else None
+        rows = {
+            name: (
+                (row.get("cpu_ns") or {}).get("median"),
+                (row.get("cpu_ns") or {}).get("samples"),
+                (row.get("wall_ns") or {}).get("median"),
+                (row.get("wall_ns") or {}).get("samples"),
+            )
+            for name, row in (saved or {}).items()
+            if isinstance(row, dict)
+        }
+        try:
+            validate_compare_baseline(
+                before,
+                fingerprint=fingerprint,
+                workload_names=WORKLOAD_NAMES,
+                rows=rows,
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
 
     results: dict[str, Any] = {}
     for build in WORKLOADS:
         wl = build()
         results[wl["name"]] = _measure(wl)
+    if saved is not None:
+        for name, row in results.items():
+            row["speedup"] = saved[name]["cpu_ns"]["median"] / row["cpu_ns"]["median"]
     doc = {
-        "benchmark_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "benchmark_sha256": fingerprint,
         "python": sys.version,
         "platform": platform.platform(),
         "build_mode": BUILD_MODE,
@@ -371,9 +404,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(doc, indent=2, allow_nan=False))
     else:
         for name, r in results.items():
+            suffix = f", speedup {r['speedup']:.2f}x" if "speedup" in r else ""
             print(
                 f"{name}: cpu median {r['cpu_ns']['median'] / 1e6:.1f} ms, "
-                f"wall median {r['wall_ns']['median'] / 1e6:.1f} ms  [{BUILD_MODE}]"
+                f"wall median {r['wall_ns']['median'] / 1e6:.1f} ms  [{BUILD_MODE}]{suffix}"
             )
     return 0
 

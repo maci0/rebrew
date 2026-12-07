@@ -268,6 +268,22 @@ class TestBenchmarkWorkloads:
             assert len(row["cpu_samples"]) == len(row["wall_samples"]) == 2
             assert row["cache_state"] and row["dimensions"]
 
+    def test_binding_reset_clears_data_index(self, tmp_path: Path) -> None:
+        # The cache_state claim says each sample rebuilds both file
+        # indexes. Without the data-index clear only the first sample
+        # rebuilt the data index; later samples timed warm hits under
+        # the rebuild claim.
+        import rebrew.metadata.data as data_mod
+
+        fixture, _sources = bench.build_binding_fixture(tmp_path)
+        data_mod.data_file_index(tmp_path)
+        assert data_mod._DATA_FILE_INDEX, "data index must be warm before the reset"
+        data_mod.clear_data_index()
+        assert not data_mod._DATA_FILE_INDEX
+        assert not data_mod._DATA_FILE_INDEX_OWNER
+        row = bench.bench_binding_resolution()
+        assert row["dimensions"] == fixture.dims
+
 
 class TestParsedMemberReset:
     """The cold-benchmark reset must drop the parsed-TOML memo, not only doc caches."""

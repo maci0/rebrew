@@ -84,6 +84,13 @@ def clear_data_cache() -> None:
         _DATA_FILE_INDEX_OWNER.clear()
 
 
+def clear_data_index() -> None:
+    """Drop only the file index; next lookups re-index the cached store."""
+    with _DATA_FILE_INDEX_LOCK:
+        _DATA_FILE_INDEX.clear()
+        _DATA_FILE_INDEX_OWNER.clear()
+
+
 def _invalidate_data_cache(path: Path) -> None:
     """Drop the cached parse for *path* (resolved) after a write."""
     pop_metadata_doc_cache(_data_metadata_cache, path.resolve())
@@ -325,6 +332,7 @@ __all__ = [
     "DATA_METADATA_FILENAME",
     "DATA_STORAGE_KINDS",
     "clear_data_cache",
+    "clear_data_index",
     "data_address_owners",
     "data_definition_hash",
     "data_file_index",

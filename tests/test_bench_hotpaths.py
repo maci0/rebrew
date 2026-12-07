@@ -473,6 +473,66 @@ class TestMeasurement:
         assert exc.value.code == 2
 
 
+class TestSharedCompareValidator:
+    def _baseline(self) -> tuple[dict[str, Any], dict[str, tuple[Any, ...]]]:
+        import platform as _platform
+
+        row = {
+            "cpu_seconds_median": 2.0,
+            "cpu_samples": [2.0],
+            "wall_seconds_median": 4.0,
+            "wall_samples": [4.0],
+        }
+        before = {
+            "benchmark_sha256": "fp",
+            "build_mode": bench.BUILD_MODE,
+            "native_threads": 1,
+            "platform": _platform.platform(),
+            "python": sys.version,
+            "workloads": {"unit": row},
+        }
+        rows: dict[str, tuple[Any, ...]] = {"unit": (2.0, [2.0], 4.0, [4.0])}
+        return before, rows
+
+    def test_accepts_matching_baseline(self) -> None:
+        before, rows = self._baseline()
+        saved = bench.validate_compare_baseline(
+            before, fingerprint="fp", workload_names=("unit",), rows=rows
+        )
+        assert saved == before["workloads"]
+
+    def test_refuses_other_runner_fingerprint(self) -> None:
+        before, rows = self._baseline()
+        with pytest.raises(ValueError, match="same benchmark runner"):
+            bench.validate_compare_baseline(
+                before, fingerprint="other", workload_names=("unit",), rows=rows
+            )
+
+    def test_refuses_missing_workload(self) -> None:
+        before, rows = self._baseline()
+        with pytest.raises(ValueError, match="missing workloads"):
+            bench.validate_compare_baseline(
+                before, fingerprint="fp", workload_names=("unit", "extra"), rows=rows
+            )
+
+    def test_refuses_dropped_workload(self) -> None:
+        before, rows = self._baseline()
+        before["workloads"]["gone"] = dict(before["workloads"]["unit"])
+        rows["gone"] = (2.0, [2.0], 4.0, [4.0])
+        with pytest.raises(ValueError, match="dropped"):
+            bench.validate_compare_baseline(
+                before, fingerprint="fp", workload_names=("unit",), rows=rows
+            )
+
+    def test_refuses_samples_not_recomputing_median(self) -> None:
+        before, rows = self._baseline()
+        rows["unit"] = (9.0, [2.0], 4.0, [4.0])
+        with pytest.raises(ValueError, match="do not recompute"):
+            bench.validate_compare_baseline(
+                before, fingerprint="fp", workload_names=("unit",), rows=rows
+            )
+
+
 class TestSinkCountPins:
     def test_annotation_parsing_rejects_short_sink_on_timed_repeats(
         self, monkeypatch: pytest.MonkeyPatch
