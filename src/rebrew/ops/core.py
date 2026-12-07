@@ -1048,11 +1048,17 @@ class Cancellation:
 
     def check(self) -> None:
         """Raise the refusal once the call is cancelled or past its deadline."""
-        if self._refusal is not None:
-            detail, code, status = self._refusal
+        # Snapshot both fields under the lock the writers hold: the watcher
+        # thread cancels while the handler thread checks, and two unlocked
+        # reads could pair one cancel with a deadline the other thread
+        # superseded, or miss both on a free-threaded interpreter.
+        with self._lock:
+            refusal, deadline = self._refusal, self._deadline
+        if refusal is not None:
+            detail, code, status = refusal
             raise OpsError(detail, code=code, status=status)
-        if self._deadline is not None and time.monotonic() >= self._deadline[0]:
-            raise OpsError(self._deadline[1], code=DEADLINE_EXCEEDED, status=504)
+        if deadline is not None and time.monotonic() >= deadline[0]:
+            raise OpsError(deadline[1], code=DEADLINE_EXCEEDED, status=504)
 
 
 #: The running call's cancellation, set around every op by the dispatcher (with
@@ -1279,6 +1285,9 @@ class CallScans:
         if len(encoded) > self._max_bytes:
             return
         with self._lock:
+            # Subtract a replaced answer for the same key, or _bytes drifts
+            # above the held total and eviction fires on phantom weight.
+            self._bytes -= len(self._entries.get(key, b""))
             self._entries[key] = encoded
             self._bytes += len(encoded)
             while len(self._entries) > self._max_entries or self._bytes > self._max_bytes:
