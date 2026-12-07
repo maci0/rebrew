@@ -7613,6 +7613,10 @@ with missing fields, unknown fields, or incorrect JSON types. Refusal replies ca
 | `analysis-capture-failed` | 500 | `rebrew.analyse` generated a report site it will not retain (over the file/byte caps, empty, or holding a symlink). |
 | `idempotency-key-reused` | 409 | `serve` only: an `Idempotency-Key` reused with a different request body. |
 | `idempotency-key-in-progress` | 409 | `serve` only: an `Idempotency-Key` whose first call is still running. |
+| `decompme-context-changed` | 409 | A project-context upload whose `context_sha256` does not match the context the retained export would send; refused before contacting decomp.me. |
+| `readset-too-large` | 422 | A retained source capture over the readset bounds (see `rebrew.import_archive` below). |
+| `report-output-invalid` | 500 | `rebrew.analyse` generated a report site it will not retain (over the file/byte caps, empty, or holding a symlink), and the output directory is removed. |
+| `supervision-unavailable` | 501 | The worker cannot supervise this op here (a resource-ceiling or process-supervision prerequisite is missing); the reason is in the detail and other ops remain available. |
 
 For `compiler-not-offered`, the detail gives the local registry's withdrawal
 reason or a fixed message for a remote registry refusal. Nothing is compiled
