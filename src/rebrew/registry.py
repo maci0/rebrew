@@ -99,6 +99,9 @@ def _sys_path_fingerprint() -> tuple[tuple[Any, ...], ...]:
     Stat each import path, listing it only when its directory changes. Adding,
     removing or replacing distribution metadata invalidates discovery; creating
     a report or a cache file beside it does not re-read every installed package.
+    A rename of a distribution directory keeps the parent's stamp (same size,
+    link count and tick), so the listing's names are part of the fingerprint
+    and a cached listing is rechecked by name before reuse.
 
     The directory stamp includes the directory's size and link count, and the
     listing records each entry's size as well: a distribution installed or
@@ -122,9 +125,30 @@ def _sys_path_fingerprint() -> tuple[tuple[Any, ...], ...]:
             continue
         with _IMPORT_DIRECTORY_LOCK:
             cached = _IMPORT_DIRECTORY_CONTENTS.get(path)
-        if cached is not None and cached[0] == stamp:
-            members = cached[1]
-        else:
+        members: tuple[Any, ...] = ()
+        if cached is not None and cached[0] != stamp:
+            cached = None
+        if cached is not None:
+            # A dist-info rename inside one tick leaves the parent stamp
+            # unchanged; only a name recheck catches it without listing on
+            # every call (the members themselves still avoid a rescan).
+            try:
+                with os.scandir(path) as entries:
+                    names = tuple(
+                        sorted(
+                            item.name
+                            for item in entries
+                            if item.name.lower().endswith((".dist-info", ".egg-info"))
+                            or item.name.lower() == "egg-info"
+                        )
+                    )
+            except OSError:
+                names = ()
+            if names == tuple(member[0] for member in cached[1]):
+                members = cached[1]
+            else:
+                cached = None
+        if cached is None:
             # The scan and both stats stay outside the lock: a directory on a
             # slow or network filesystem would otherwise stall every other
             # fingerprint reader for the whole listing, and the lock is also
@@ -152,7 +176,12 @@ def _sys_path_fingerprint() -> tuple[tuple[Any, ...], ...]:
                 # cap the oldest path goes, not the whole map: a clear drops
                 # every directory a peer just scanned.
                 raced = _IMPORT_DIRECTORY_CONTENTS.get(path)
-                if raced is not None and raced[0] == stamp:
+                if (
+                    raced is not None
+                    and raced[0] == stamp
+                    and tuple(member[0] for member in raced[1])
+                    == tuple(member[0] for member in members)
+                ):
                     members = raced[1]
                 else:
                     _IMPORT_DIRECTORY_CONTENTS[path] = (stamp, members)

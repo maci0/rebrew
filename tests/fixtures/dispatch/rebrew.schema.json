@@ -3221,6 +3221,14 @@
                 "error": {
                   "additionalProperties": false,
                   "properties": {
+                    "cost": {
+                      "enum": [
+                        "billed",
+                        "free",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
                     "error_code": {
                       "oneOf": [
                         {
@@ -14961,6 +14969,14 @@
           "error": {
             "additionalProperties": false,
             "properties": {
+              "cost": {
+                "enum": [
+                  "billed",
+                  "free",
+                  "unknown"
+                ],
+                "type": "string"
+              },
               "error_code": {
                 "oneOf": [
                   {
@@ -16104,6 +16120,14 @@
                 "error": {
                   "additionalProperties": false,
                   "properties": {
+                    "cost": {
+                      "enum": [
+                        "billed",
+                        "free",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
                     "error_code": {
                       "oneOf": [
                         {

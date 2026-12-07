@@ -238,6 +238,7 @@ class NotRunError(TypedDict, total=False):
     group: str | None
     error_code: str | None
     retry_after: float | None
+    cost: Literal["billed", "free", "unknown"]
 
 
 class FileDigest(TypedDict):
