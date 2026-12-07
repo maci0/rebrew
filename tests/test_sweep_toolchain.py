@@ -173,6 +173,37 @@ def test_toolchain_flag_sweep_reports_per_toolchain(monkeypatch, capsys) -> None
     assert by_name["bad"]["best_score"] == 42.0
 
 
+def test_toolchain_flag_sweep_threads_virtual_clock(monkeypatch, capsys) -> None:
+    """`match toolchains --flags --timeout-min` bounds each profile sweep by
+    the injected clock: the deadline is stamped off the same clock the sweep
+    reads, so a replay sweeps the same virtual budget on any machine."""
+    from rebrew.matching.sweep import run_single_toolchain_flag_sweep
+
+    monkeypatch.setattr(
+        "rebrew.matching.sweep._vendored_msvc_toolchains",
+        lambda cfg, cl, inc, *a, **k: [("good", "wine good", "/good"), ("bad", "wine bad", "/bad")],
+    )
+    seen: list[dict[str, object]] = []
+
+    def _fake_flag_sweep(src, target, cl_cmd, inc_dir, cflags, symbol, jobs, tier=None, **kw):
+        seen.append(kw)
+        return [(0.0, "/O1")] if "good" in cl_cmd else [(42.0, "")]
+
+    monkeypatch.setattr("rebrew.matching.sweep.flag_sweep", _fake_flag_sweep)
+    ticks = iter([100.0, 200.0])
+
+    def clock() -> float:
+        return next(ticks)
+
+    run_single_toolchain_flag_sweep(
+        _make_params(), tier="quick", jobs=2, json_output=True, timeout_min=2, clock=clock
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert out["best"] == "good"
+    assert [kw["deadline"] for kw in seen] == [220.0, 320.0]
+    assert all(kw["clock"] is clock for kw in seen)
+
+
 def test_flag_combos_msvc_line_share_msvc_6_0_flags() -> None:
     """msvc-4.0/msvc-4.2/msvc-5.0/6.3/6.6 all fall back to the msvc-6.0 flag set in
     the sweep (they are MSVC-style compilers) — a future profile-specific

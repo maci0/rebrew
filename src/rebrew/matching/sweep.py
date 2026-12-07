@@ -850,6 +850,9 @@ def run_single_toolchain_flag_sweep(
     json_output: bool,
     only: str = "",
     exclude: str = "",
+    *,
+    timeout_min: int = 0,
+    clock: Callable[[], float] | None = None,
 ) -> None:
     """Flag-sweep with each registered MSVC profile; report per-profile best.
 
@@ -859,12 +862,22 @@ def run_single_toolchain_flag_sweep(
     project's cflags; ``match flags`` alone only tries the project's
     compiler).  A profile the remote compile service has not installed is left
     out and named in the report's ``not_installed``.
+
+    *timeout_min* bounds each per-profile sweep (0 = unbounded, matching
+    :func:`run_single_flag_sweep`); any non-positive value is unbounded so a
+    negative budget cannot become an already-past deadline that reports an
+    empty sweep as "no match".  *clock* is the time source both the deadline
+    and the sweep's own budget checks read from (the default is
+    :func:`time.monotonic`), so a replayed sweep is bounded by virtual time
+    instead of by however long the compiles happen to take.
     """
+    now = clock if clock is not None else time.monotonic
     toolchains, not_installed = _installed_toolchains(
         p.cfg, _vendored_msvc_toolchains(p.cfg, only, exclude)
     )
     rows: list[dict[str, Any]] = []
     for profile, cl_cmd, inc_dir in toolchains:
+        sweep_deadline = now() + timeout_min * 60 if timeout_min > 0 else None
         results = flag_sweep(
             p.seed_src,
             p.target_bytes,
@@ -880,6 +893,8 @@ def run_single_toolchain_flag_sweep(
             extra_include_dirs=[str(p.seed_c.parent.resolve())],
             profile=profile,
             cfg=p.cfg,
+            deadline=sweep_deadline,
+            clock=clock,
             section_va=p.va_int,
         )
         best_score, best_flags = results[0] if results else (float("inf"), "")

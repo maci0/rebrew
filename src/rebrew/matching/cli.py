@@ -564,7 +564,13 @@ def execute_search(
     if flag_sweep_only and flag_sweep_toolchains:
         # Both dimensions at once: flag-sweep with each vendored MSVC version.
         run_single_toolchain_flag_sweep(
-            params, tier, jobs, json_output, sweep_toolchains, sweep_exclude_toolchains
+            params,
+            tier,
+            jobs,
+            json_output,
+            sweep_toolchains,
+            sweep_exclude_toolchains,
+            timeout_min=timeout_min,
         )
         return
 

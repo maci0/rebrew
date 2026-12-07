@@ -2291,6 +2291,33 @@ class TestGaCeiling:
         entry = get_entry(tmp_path, 0x10001000, "SERVER")
         assert (entry or {}).get("blocker", "").startswith("GA_CEILING:")
 
+    def test_injected_now_stamps_the_blocker(self, tmp_path: Path, monkeypatch: Any) -> None:
+        """A replayed run's ceiling blocker carries the injected instant, not
+        the wall clock — otherwise two replays of one seed write different
+        store bytes in ``updated_at``."""
+        from datetime import UTC, datetime
+
+        from rebrew.matching.run import _maybe_document_ga_ceiling
+        from rebrew.metadata.functions import get_entry
+
+        ga = SimpleNamespace(cs_mode="CS_MODE_32")
+        monkeypatch.setattr("rebrew.matching.run._classify_ga_ceiling", lambda *a, **k: "register")
+        instant = datetime(2030, 1, 2, 3, 4, 5, tzinfo=UTC)
+        text = _maybe_document_ga_ceiling(
+            self._cfg(tmp_path),
+            "SERVER",
+            0x10001000,
+            b"\x55\x8b\xec",
+            ga,
+            "int f(void){return 0;}",
+            0.42,
+            100,
+            now=lambda: instant,
+        )
+        assert text is not None and text.startswith("GA_CEILING: register-only")
+        entry = get_entry(tmp_path, 0x10001000, "SERVER")
+        assert (entry or {}).get("updated_at") == instant.isoformat()
+
     def test_document_never_clobbers_existing_blocker(
         self, tmp_path: Path, monkeypatch: Any
     ) -> None:

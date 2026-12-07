@@ -139,9 +139,10 @@ def run_single_ga(
     *clock* is the time source the GA loop reads (the default is the wall
     clock), so an injected virtual clock makes ``elapsed_sec`` and the
     generation count a function of the seed alone.  *now* is the wall-clock
-    source of the solution entry's ``solved_at`` stamp (the default is the
+    source of every persisted stamp (the solution entry's ``solved_at`` and
+    a documented GA-ceiling blocker's ``updated_at``; the default is the
     current UTC instant), so a replayed run writes the same
-    ``.rebrew/ga_runs.jsonl``.
+    ``.rebrew/ga_runs.jsonl`` and the same metadata store bytes.
     """
     out_dir_path = Path(out_dir)
     if not out_dir_path.is_absolute():
@@ -354,6 +355,7 @@ def run_single_ga(
                     best_src,
                     best_score,
                     ga.generation,
+                    now=now,
                 )
     finally:
         ga.close()
@@ -796,6 +798,7 @@ def _run_one_stub_ga(
                 best_src,
                 best_score,
                 ga.generation,
+                now=now,
             )
             if ceiling:
                 output_summary += " [GA ceiling documented]"
@@ -896,6 +899,8 @@ def _maybe_document_ga_ceiling(
     best_src: str,
     best_score: float,
     generations_run: int,
+    *,
+    now: Callable[[], datetime] | None = None,
 ) -> str | None:
     """Write a ``GA_CEILING`` blocker when the champion is at a wall.
 
@@ -907,6 +912,10 @@ def _maybe_document_ga_ceiling(
     a run cut short by ``--timeout-min`` would otherwise leave a blocker
     claiming a ceiling it never reached, and ``rebrew prove --all --ceiling``
     and ``todo`` both select on that text.
+
+    *now* is the wall-clock source of the blocker's ``updated_at`` stamp
+    (the default is the current UTC instant), so a replayed run lands the
+    same store bytes instead of dating the ceiling to whenever it ran.
     """
     if not best_src:
         return None
@@ -924,7 +933,15 @@ def _maybe_document_ga_ceiling(
         + " "
         + _CEILING_TEXTS[kind].format(generations=generations_run, score=best_score)
     )
-    update_field(meta_root, va_int, "blocker", text, module=module, updated_by="match")
+    update_field(
+        meta_root,
+        va_int,
+        "blocker",
+        text,
+        module=module,
+        updated_by="match",
+        now=now() if now is not None else None,
+    )
     return text
 
 
