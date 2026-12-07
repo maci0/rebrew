@@ -1889,17 +1889,23 @@ def run_toolchain(
     capture_image: bool = False,
     session: list[str] | None = None,
 ) -> RunResult:
-    """Invoke a toolchain's compiler through its container image (uniform backend).
+    """Invoke a toolchain's compiler on the local backend.
 
-    Execution is container-only for every Windows/DOS toolchain (docker,
-    podman, or experimental unshare): the images
-    encapsulate the runtime (MSVC under wine, DCC/TCC under DOSBox) and the
+    This is the local entry point only: the remote recompile service
+    (``[compiler] recompile_url`` / ``REBREW_RECOMPILE_URL``) is selected
+    higher up, in :func:`rebrew.compiler.compile.compile_to_obj`, and never
+    reaches this function.  A withdrawn spec is refused before dispatch.
+
+    Execution is container-only for every Windows/DOS toolchain that carries
+    an image (docker, podman, or experimental unshare): the image
+    encapsulates the runtime (MSVC under wine, DCC/TCC under DOSBox) and the
     host never calls CL.EXE / DCC.EXE / TCC.EXE / bcc32.exe directly.  A
     missing image is a hard error (run `rebrew toolchain build <name>`) —
-    there is deliberately no wine/wibo/dosbox host fallback anymore.
+    there is deliberately no wine/wibo/dosbox host fallback.
 
-    Image-less specs (a plugin toolchain with no image) exec the
-    vendored binary directly — no wine glue is involved.
+    Image-less specs (a plugin toolchain with no image) and native-runtime
+    specs exec the vendored binary directly on the host — no wine glue is
+    involved.  Those are the only paths that run a host process.
 
     The container runs with ``--network=none`` and ``--pull=never``.
     Compilation is strictly local (source in, object out). A missing image
@@ -1913,19 +1919,19 @@ def run_toolchain(
         args: Compiler arguments (flags, source, output).
         workdir: Host directory mounted into the container (docker) or the
             process cwd (native).  Defaults to the current working directory.
+        timeout: Subprocess timeout.
         mounts: Extra ``(host_dir, container_dir)`` bind mounts, used to
             expose project include trees to the container (each host dir is
             mounted read-only at the container path).
-        timeout: Subprocess timeout.
         image_id: When set, ``docker run`` executes this image id instead of
             ``spec.image``.  It must be ``sha256:`` plus 64 lowercase hex.
             Tag presence is not checked.  When omitted, the run uses the tag
-            after :func:`image_present`.  Both paths pass ``--pull=never``.
+            chosen by :func:`image_present`.  Both paths pass ``--pull=never``.
             The tag remains the name in errors on the unpinned path.
-
-        project_cwd: CMake cwd inside workdir; unshare mounts that project at its host path.
         execution_backend: docker, podman, unshare, edera, or sbx. None uses
             the runtime environment. Unsupported setup never falls back.
+        project_cwd: CMake cwd inside workdir; requires the unshare backend,
+            which mounts that project at its host path.
         capture_image: Read the actual container's image ID before removing it.
         session: With project_cwd under unshare, the argv that starts state
             later runs may share; ``rebrew build warm-sessions`` then runs this

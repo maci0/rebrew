@@ -3384,6 +3384,9 @@ def compile_and_compare(
         _precompiled_obj: Path to an already-built ``.obj`` (verify's batch
             precompile hands one back here), skipping both the compile and the
             per-call workdir.  Ignored when the path is not an existing file.
+        _precompiled_image: Image ID of the batch compile that produced
+            ``_precompiled_obj``.  Appended to ``image_receipts`` alongside
+            the object (only when both are set); empty for untracked builds.
         image_receipts: Optional sink for the actual image ID of the compile
             producing the selected object.
 

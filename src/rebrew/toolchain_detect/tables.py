@@ -284,6 +284,7 @@ class ToolchainInfo:
     codegen: str | None = None  # VC6 code generator: processor-pack | plain | mixed
 
     def add(self, text: str) -> None:
+        """Record one detection evidence line."""
         self.evidence.append(text)
 
 
@@ -311,6 +312,7 @@ class CodegenSignals:
 
     @property
     def rep_string_ops(self) -> int:
+        """Total of the four ``rep`` string-operation pattern counts."""
         return self.rep_stosd + self.rep_movsd + self.rep_stosb + self.rep_movsb
 
 

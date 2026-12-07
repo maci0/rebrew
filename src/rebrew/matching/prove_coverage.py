@@ -8,6 +8,7 @@ def track_address_coverage(state: Any, incomplete: list[str]) -> None:
     import angr
 
     def check(current: Any) -> None:
+        """Append the first omission found; does nothing once one is recorded."""
         event = current.inspect.attrs
         selected = event.address_concretization_result
         if incomplete or selected is None:

@@ -14,6 +14,12 @@ class JsonRpcError:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any] | str | Any) -> JsonRpcError:
+        """Build from a decoded error object, a bare message string, or anything else.
+
+        Unrecognized shapes degrade to code -1 rather than raising: the
+        caller reports the failure, and a malformed error payload must not
+        mask the original RPC failure.
+        """
         if isinstance(d, str):
             return cls(code=-1, message=d, data=None)
         if not isinstance(d, dict):
@@ -40,6 +46,11 @@ class JsonRpcResponse:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> JsonRpcResponse:
+        """Build from a decoded JSON-RPC response object.
+
+        Raises:
+            ValueError: *d* is not a JSON object.
+        """
         if not isinstance(d, dict):
             raise ValueError("JSON-RPC response must be an object")
         err = d.get("error")
@@ -62,6 +73,7 @@ class McpToolContent:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> McpToolContent:
+        """Build from one decoded MCP tool-result content item."""
         return cls(type=str(d.get("type", "")), text=str(d.get("text", "")))
 
 
@@ -74,6 +86,11 @@ class McpToolResult:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> McpToolResult:
+        """Build from a decoded MCP tool result, keeping dict-shaped content items.
+
+        Raises:
+            ValueError: its ``content`` is not a list.
+        """
         content = d.get("content", [])
         if not isinstance(content, list):
             raise ValueError("MCP tool content must be a list")
