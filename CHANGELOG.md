@@ -2,6 +2,12 @@
 
 ### Fixed
 
+- A damaged project archive now refuses as `ProjectArchiveError` instead of
+  leaking zipfile's `OSError`/`NotImplementedError`/`UnicodeDecodeError` to
+  the ops worker, whose `import_archive` handler catches only
+  `ProjectArchiveError`; `tests/fuzz_project_archive.py` (with its Hypothesis
+  sibling `tests/test_property_project_archive.py`) fuzzes the unpacker over
+  committed tar/zip seeds.
 - Metadata backups now carry the SQLite `.before-transfer` destination
   snapshots (`extra_durable_sources`, validated on restore like a database
   backup), refuse a backup destination inside the project tree

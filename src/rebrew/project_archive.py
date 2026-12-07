@@ -349,11 +349,17 @@ def unpack_project_archive(archive: Path, into: Path) -> tuple[Path, int]:
         OSError,
         NotImplementedError,
         UnicodeError,
+        RuntimeError,
+        struct.error,
     ) as exc:
-        # zipfile/tarfile on untrusted bytes also escape as OSError (a member
-        # offset past EOF), NotImplementedError (an unknown zip version) and
-        # UnicodeError (a UTF-8-flagged filename that is not UTF-8); the
-        # caller maps only ProjectArchiveError to a refusal.
+        # Damaged archives surface every downstream parser failure here:
+        # zipfile seeks to a forged header offset (OSError), refuses an
+        # unsupported extract version (NotImplementedError), reads a
+        # truncated record (struct.error), or decodes a UTF-8-flagged
+        # filename that is not UTF-8 (UnicodeError).  Callers catch only
+        # ProjectArchiveError, so none of those may escape; a plain
+        # ValueError is not caught here, so ``_unpack``'s own "into is not
+        # empty" verdict propagates unchanged.
         raise ProjectArchiveError(f"the archive is damaged ({type(exc).__name__})") from None
     if (into / PROJECT_CONFIG).is_file():
         return into, skipped
