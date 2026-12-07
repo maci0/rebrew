@@ -24,6 +24,8 @@ TEXT_VA = 0x1000
 
 # Optional-header field offsets, relative to the start of the optional header.
 _DATA_DIRECTORIES = 0x60
+_DATA_DIRECTORIES_PE32_PLUS = 0x70
+_PE32_PLUS_MAGIC = 0x20B
 _DATA_DIRECTORY_ENTRY = 8
 _FILE_ALIGNMENT = 0x24
 
@@ -73,7 +75,9 @@ def _patch_directory(pe: bytes, index: int, rva: int, size: int) -> bytes:
     """Point data directory *index* at ``(rva, size)``."""
     out = bytearray(pe)
     lfanew = struct.unpack_from("<I", out, 0x3C)[0]
-    offset = lfanew + 24 + _DATA_DIRECTORIES + index * _DATA_DIRECTORY_ENTRY
+    magic = struct.unpack_from("<H", out, lfanew + 24)[0]
+    directories = _DATA_DIRECTORIES_PE32_PLUS if magic == _PE32_PLUS_MAGIC else _DATA_DIRECTORIES
+    offset = lfanew + 24 + directories + index * _DATA_DIRECTORY_ENTRY
     struct.pack_into("<II", out, offset, rva, size)
     return bytes(out)
 
@@ -119,21 +123,28 @@ def _load_config_pe(
 
 
 def _delay_import_pe(
-    tmp_path: Path, *, rva_based: bool = False, module: bytes = b"DELAYDLL.dll"
+    tmp_path: Path,
+    *,
+    rva_based: bool = False,
+    module: bytes = b"DELAYDLL.dll",
+    pe32_plus: bool = False,
 ) -> tuple[Path, list[int]]:
-    """A PE32 with a delay-import descriptor for one DLL and three slots.
+    """A PE32 (or PE32+) with a delay-import descriptor for one DLL and three slots.
 
     The descriptor's ``Attributes`` word selects the field encoding: 0 means
     VAs (what MSVC writes and what LIEF misreads), 1 means RVAs.  The slots are
-    two named imports and one ordinal.
+    two named imports and one ordinal; a PE32+ thunk is 8 bytes with the
+    ordinal flag in bit 63.
     """
-    base = make_pe(b"\x90" * 16, image_base=IMAGE_BASE, text_va=TEXT_VA)
+    base = make_pe(b"\x90" * 16, image_base=IMAGE_BASE, text_va=TEXT_VA, pe32_plus=pe32_plus)
 
+    thunk, thunk_format = (8, "<Q") if pe32_plus else (4, "<I")
+    ordinal_flag = 1 << (thunk * 8 - 1)
     descriptor_size = 32
     int_table = descriptor_size
-    int_size = 3 * 4
+    int_size = 3 * thunk
     iat_table = int_table + int_size
-    iat_size = 3 * 4
+    iat_size = 3 * thunk
     names = iat_table + iat_size
     first_name = names + 2
     second_name = first_name + 2 + len(b"DelayApiA") + 1
@@ -166,9 +177,9 @@ def _delay_import_pe(
         0,  # TimeDateStamp
     )
     # Name table: two hint/name RVAs then an ordinal entry.
-    struct.pack_into("<I", blob, int_table, field(names))
-    struct.pack_into("<I", blob, int_table + 4, field(second_name))
-    struct.pack_into("<I", blob, int_table + 8, 0x80000000 | 7)
+    struct.pack_into(thunk_format, blob, int_table, field(names))
+    struct.pack_into(thunk_format, blob, int_table + thunk, field(second_name))
+    struct.pack_into(thunk_format, blob, int_table + 2 * thunk, ordinal_flag | 7)
     blob[names : names + 2] = struct.pack("<H", 0)
     blob[names + 2 : names + 2 + len(b"DelayApiA")] = b"DelayApiA"
     blob[second_name : second_name + 2] = struct.pack("<H", 0)
@@ -180,7 +191,7 @@ def _delay_import_pe(
     pe = _patch_directory(bytes(written), _DIR_DELAY_IMPORT, section_rva, descriptor_size)
     path = tmp_path / "delay.exe"
     path.write_bytes(pe)
-    slots = [IMAGE_BASE + section_rva + iat_table + 4 * index for index in range(3)]
+    slots = [IMAGE_BASE + section_rva + iat_table + thunk * index for index in range(3)]
     return path, slots
 
 
@@ -268,6 +279,14 @@ class TestPeDirectories:
         assert [record.name for record in records] == ["DelayApiA", "DelayApiB", ""]
         assert records[2].ordinal == 7
         assert all(record.dll == "DELAYDLL.dll" for record in records)
+
+    def test_delay_imports_of_pe32_plus(self, tmp_path: Path) -> None:
+        """A PE32+ name table holds 8-byte thunks, the ordinal flag in bit 63."""
+        path, slots = _delay_import_pe(tmp_path, rva_based=True, pe32_plus=True)
+        records = pe_directories(path).delay_imports
+        assert [record.va for record in records] == slots
+        assert [record.name for record in records] == ["DelayApiA", "DelayApiB", ""]
+        assert records[2].ordinal == 7
 
     def test_delay_imports_from_rva_descriptor(self, tmp_path: Path) -> None:
         path, slots = _delay_import_pe(tmp_path, rva_based=True)

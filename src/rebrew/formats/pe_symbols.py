@@ -24,8 +24,9 @@ raising, so one malformed structure never costs the whole symbol set.
 
 Scope: rebrew builds 32-bit PE targets, so PE32+ ``.pdata`` unwind records
 (``RUNTIME_FUNCTION`` / ``UNWIND_INFO``) and the CLR (``.NET``) header are out
-of scope, as is the COFF symbol table.  A PE32+ image still parses; only its
-unwind records are ignored.
+of scope, as is the COFF symbol table.  A PE32+ image still parses, its
+delay-load name tables read as 8-byte thunks; its unwind records are ignored,
+and its IAT and cookie symbols keep the 32-bit ``u32`` kind and size.
 
 Determinism: the same image yields the same records in the same order (sorted
 by address, then name).  Nothing here reads the clock or the environment.
@@ -42,6 +43,7 @@ lazy from typing import Any
 
 lazy from rebrew.formats.binary_loader import decode_binary_name, extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
+lazy from rebrew.formats.pe_headers import PE32_PLUS_MAGIC
 lazy from rebrew.utils import ascii_fold_preserve_case, ascii_slug
 
 # ---------------------------------------------------------------------------
@@ -77,8 +79,11 @@ _DELAY_ATTR_RVA = 0x1
 #: would otherwise turn one bad dword into an unbounded read.
 _MAX_TABLE_ENTRIES = 65536
 
-#: High bit of an import name-table entry: the value is an ordinal, not an RVA.
-_IMPORT_ORDINAL_FLAG = 0x80000000
+#: Bytes of one import name-table entry in a PE32+ image (``IMAGE_THUNK_DATA64``).
+_PE32_PLUS_THUNK_SIZE = 8
+
+#: Low 31 bits of a name-table entry: the hint/name RVA.  The entry's top bit
+#: (bit 31, or bit 63 in a PE32+ image) says it is an ordinal instead.
 _IMPORT_NAME_MASK = 0x7FFFFFFF
 
 #: Cap on a hint/name or DLL-name string read.  The hint/name length byte is a
@@ -184,8 +189,9 @@ def _inside(spans: list[tuple[int, int]], va: int) -> bool:
 class _Image:
     """A parsed PE's section spans and image base, for pointer resolution."""
 
-    def __init__(self, info: BinaryInfo, image_base: int) -> None:
+    def __init__(self, info: BinaryInfo, image_base: int, thunk_size: int) -> None:
         self.image_base = image_base
+        self.thunk_size = thunk_size
         self.spans = [
             (sec.va, sec.va + max(sec.size, sec.raw_size))
             for sec in info.sections.values()
@@ -270,11 +276,12 @@ def _delay_slots(image: _Image, module: str, iat_va: int, int_va: int) -> Iterat
     The name table's entries follow the descriptor's own encoding, so each is
     resolved through the section table rather than assumed to be one form.
     """
+    ordinal_flag = 1 << (image.thunk_size * 8 - 1)
     for slot, entry in enumerate(_iter_name_table(image, int_va)):
-        va = iat_va + slot * _SLOT_SIZE
+        va = iat_va + slot * image.thunk_size
         if not _inside(image.spans, va):
             break
-        if entry & _IMPORT_ORDINAL_FLAG:
+        if entry & ordinal_flag:
             yield PeImport(dll=module, name="", ordinal=entry & 0xFFFF, va=va)
             continue
         entry_va = image.resolve(entry & _IMPORT_NAME_MASK)
@@ -285,12 +292,13 @@ def _delay_slots(image: _Image, module: str, iat_va: int, int_va: int) -> Iterat
 
 
 def _iter_name_table(image: _Image, table_va: int) -> Iterator[int]:
-    """Yield 32-bit name entries, including one beyond the caller's slot limit."""
+    """Yield name entries of the image's thunk size, including one beyond the caller's slot limit."""
+    size = image.thunk_size
     for index in range(_MAX_TABLE_ENTRIES + 1):
-        raw = image.read(table_va + index * _SLOT_SIZE, _SLOT_SIZE)
-        if len(raw) < _SLOT_SIZE:
+        raw = image.read(table_va + index * size, size)
+        if len(raw) < size:
             return
-        entry = struct.unpack_from("<I", raw, 0)[0]
+        entry = int.from_bytes(raw, "little")
         if entry == 0:
             return
         yield entry
@@ -524,8 +532,10 @@ def pe_directories(path: str | Path, *, pe: Any | None = None) -> PeDirectories:
     except (OSError, ValueError, KeyError) as exc:
         return PeDirectories(notes=(f"cannot load {target.name}: {exc}",))
 
-    image_base = _int_or_none(getattr(getattr(pe, "optional_header", None), "imagebase", 0)) or 0
-    image = _Image(info, image_base)
+    optional_header = getattr(pe, "optional_header", None)
+    image_base = _int_or_none(getattr(optional_header, "imagebase", 0)) or 0
+    pe32_plus = _int_or_none(getattr(optional_header, "magic", None)) == PE32_PLUS_MAGIC
+    image = _Image(info, image_base, _PE32_PLUS_THUNK_SIZE if pe32_plus else _SLOT_SIZE)
 
     exports, export_notes = _read_exports(pe, image_base)
     callbacks, callback_notes = _read_tls_callbacks(pe)

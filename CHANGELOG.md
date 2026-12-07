@@ -46,6 +46,11 @@
 
 ### Fixed
 
+- `rebrew binary pe`, op `rebrew.pe_info` and `rebrew export symbols --pe-symbols` read a
+  PE32+ delay-load name table as 8-byte thunks with the ordinal flag in
+  bit 63. Read as 4-byte entries, the first thunk's zero high dword ended
+  the table, so each delay-loaded DLL of an x64 image reported one slot.
+  (D-engines10-1406)
 - A DOS MZ executable's VA 0 is file offset `e_cparhdr * 16`, where DOS
   starts the load module, also when the relocation table runs past the
   header paragraphs. Rebrew started VA 0 at the table's end in that case,
