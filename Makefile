@@ -1,4 +1,4 @@
-.PHONY: help doctor setup clean test test-one lint format format-check check build sbom all pr-check \
+.PHONY: help doctor setup clean test test-one platforms lint format format-check check build sbom all pr-check \
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
@@ -163,6 +163,7 @@ help:
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
 		'  make cli-contract       # help and schema checks (CI cli-contract job)' \
+		'  make platforms          # module-import + ops-serve probe, serial (CI platforms job)' \
 		'  make build              # reproducible sdist+wheel + dist/rebrew.buildinfo' \
 		'  make sbom               # CycloneDX 1.5 JSON from uv.lock (offline)' \
 		'  make sdist-check        # build a wheel from the sdist and diff it against dist/*.whl' \
@@ -170,7 +171,7 @@ help:
 		'  make verify-dist        # re-check dist/rebrew.buildinfo against the artifacts actually in dist/' \
 		'  make smoke-wheel        # install dist/*.whl into .venv-pkg and smoke-import it (CI package job)' \
 		'  make all                # local mirror of CI lint+test(+coverage floor)+cli-contract gates' \
-		'  make pr-check           # full local CI verification (all + check + build + sdist-check + smoke-wheel + build-repro + verify-dist + sbom)' \
+		'  make pr-check           # full local CI verification (all + check + platforms + build + sdist-check + smoke-wheel + build-repro + verify-dist + sbom)' \
 		'  make gen-fixtures       # regenerate tests/fixtures/ from tools/gen_fixtures.py' \
 		'  make gen-fixtures-check # tools/gen_fixtures.py --check' \
 		'  make gen-dispatch-schema # write the closed sets rebrew enforces into the dispatch schema' \
@@ -669,6 +670,15 @@ cli-contract: ensure-uv
 	uv run --frozen pytest -q tests/test_clispec.py; \
 	echo 'cli-contract OK'
 
+# CI platforms job, spelled as a target so the local command matches the
+# after-push one: serial (-p no:xdist) under PYTHONHASHSEED=0, the exact
+# invocation ci.yml runs on macOS/Windows. The full suite collects the same
+# file under xdist workers, which can hide a serial-only import or
+# supervision failure until push.
+platforms: ensure-uv
+	PYTHONHASHSEED=0 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+		uv run --frozen python -m pytest tests/test_platforms.py -v -rP -p no:xdist
+
 # Clean build artifacts, distribution packages, and local tool/test caches.
 # .sdist-check is the scratch tree sdist-check builds the comparison wheel in;
 # a failed run leaves it behind, so clean it like .venv-pkg.  .scratch/rebuild
@@ -1062,7 +1072,7 @@ all: format-check lint mypy audit coverage gen-fixtures-check gen-skills-check c
 # dist/rebrew.buildinfo file rule. `smoke-wheel` installs the built wheel,
 # then `build-repro` checks reproducibility and `verify-dist` checks dist/.
 # Generate the final SBOM last because `build` clears dist/*.cdx.json.
-pr-check: all check build sdist-check smoke-wheel build-repro verify-dist sbom
+pr-check: all check platforms build sdist-check smoke-wheel build-repro verify-dist sbom
 
 # Regenerate checked-in binary fixtures (run after editing tools/gen_fixtures.py).
 gen-fixtures: ensure-uv

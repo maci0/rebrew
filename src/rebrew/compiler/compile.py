@@ -1249,7 +1249,9 @@ def local_include_order(
     lead = [str(src_parent), *(d for d in extra_include_dirs or [] if d)]
     inc_path = compiler_dir(getattr(cfg, "compiler_includes", None))
     tail = [inc_path] if inc_path and not _is_vendored_toolchain_tree(Path(inc_path)) else []
-    known = known_include_dirs if known_include_dirs is not None else set(extract_include_dirs(flags))
+    known = (
+        known_include_dirs if known_include_dirs is not None else set(extract_include_dirs(flags))
+    )
     return [d for d in lead if d not in known], [d for d in tail if d not in known]
 
 

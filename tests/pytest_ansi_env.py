@@ -173,9 +173,43 @@ def _refuse_lief_bytes() -> None:
         setattr(module, name, guarded)
 
 
-def pytest_configure() -> None:
+def _warn_missing_test_extras(config: Any) -> None:
+    """Warn on a bare full-suite run whose venv lacks CI's test extras.
+
+    ``make test`` refuses this venv via ``ensure-test-extras``; the documented
+    bare ``uv run --frozen pytest`` reaches the same suite through this plugin
+    without that check, and the prove/similarity tests then skip green — a run
+    that looks like CI's but never exercised that code. Probe with
+    ``find_spec`` (no angr import cost), once, in the controller only.
+    """
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        return
+    if not _full_suite(config):
+        return
+    import importlib.util
+
+    missing = [
+        label
+        for label, modules in (
+            ("'prove' extra (angr)", ("angr",)),
+            ("'similarity' group (resembl)", ("resembl",)),
+        )
+        if any(importlib.util.find_spec(name) is None for name in modules)
+    ]
+    if missing:
+        print(
+            "WARNING: full-suite pytest without "
+            + ", ".join(missing)
+            + ": those tests skip, so a green run here is not CI coverage."
+            " Run 'make setup' (or 'uv sync --locked --all-extras --group similarity'),"
+            " then re-run; 'make test' refuses this venv instead of warning."
+        )
+
+
+def pytest_configure(config: Any) -> None:
     """Re-assert guards if an earlier plugin cleared them."""
     _refuse_lief_bytes()
+    _warn_missing_test_extras(config)
     os.environ["NO_COLOR"] = "1"
     os.environ["TERM"] = "dumb"
     os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"

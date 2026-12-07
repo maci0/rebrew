@@ -1,5 +1,19 @@
 ## [Unreleased]
 
+### Fixed
+
+- Format `src/rebrew/compiler/compile.py` so `make format-check` (and
+  `make all`) passes on a clean tree.
+- Add `make platforms` (the CI platforms job's serial, `PYTHONHASHSEED=0`
+  probe) and include it in `make pr-check`, so the local before-PR gate
+  covers every required CI job.
+
+### Changed
+
+- Warn on a bare full-suite `uv run --frozen pytest` whose venv lacks the
+  `prove` extra or `similarity` group, instead of reporting green with
+  those tests skipped (`make test` already refused such a venv).
+
 ## [6.112.0] - 2026-12-07
 
 ### Changed
