@@ -16,7 +16,7 @@ lazy from typing import Any
 import typer
 
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
-lazy from rebrew.utils import untrusted_ident
+lazy from rebrew.utils import is_library_header_name, untrusted_ident
 
 app = typer.Typer(
     help="Point function and data rows at the source file that now defines them.",
@@ -52,7 +52,7 @@ def _defines(path: Path, defined: set[str], name: str, entry: dict[str, Any]) ->
     A ``library_*.h`` header declares no bodies (the linker supplies them), so a
     LIBRARY row moves to one without a definition check.
     """
-    library_header = path.name.startswith("library_") and path.name.endswith(".h")
+    library_header = is_library_header_name(path.name)
     return name in defined or (entry.get("kind") == "LIBRARY" and library_header)
 
 

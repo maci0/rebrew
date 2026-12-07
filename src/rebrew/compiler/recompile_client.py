@@ -42,6 +42,7 @@ from rebrew.utils import (
     read_capped_body,
     retry_backoff_delay,
     retry_log_detail,
+    truncate_text,
 )
 lazy from rebrew import telemetry
 
@@ -995,7 +996,7 @@ def _download_artifact(
             )
         code = art.error_code()
         raise _answered(
-            f"recompile artifact download returned HTTP {art.status_code}: {detail[:200]}",
+            f"recompile artifact download returned HTTP {art.status_code}: {truncate_text(detail, 200)}",
             _answer_rule("artifact", art.status_code, code),
             kind="http",
             status_code=art.status_code,
@@ -1069,7 +1070,7 @@ def _check_bundle(includes: Mapping[str, str], source_dir: str) -> None:
         _require_utf8(path, "include path")
         if len(path.encode("utf-8")) > MAX_INCLUDE_PATH_BYTES:
             raise RecompileError(
-                f"include path longer than {MAX_INCLUDE_PATH_BYTES} UTF-8 bytes: {path[:60]}",
+                f"include path longer than {MAX_INCLUDE_PATH_BYTES} UTF-8 bytes: {truncate_text(path, 60)}",
                 kind="validation",
             )
     for path, text in includes.items():
@@ -1422,7 +1423,7 @@ def compile_source(
         if flag_bytes > _MAX_FLAG_BYTES:
             shown = flag.replace(configured_key, "[redacted]") if configured_key else flag
             raise RecompileError(
-                f"flag too long ({flag_bytes} > {_MAX_FLAG_BYTES} UTF-8 bytes): {shown[:40]}",
+                f"flag too long ({flag_bytes} > {_MAX_FLAG_BYTES} UTF-8 bytes): {truncate_text(shown, 40)}",
                 kind="validation",
             )
     _require_utf8(compiler, "compiler")

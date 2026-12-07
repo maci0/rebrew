@@ -611,7 +611,7 @@ def find_neighbor_file(
 
     def _is_appendable(name: str) -> bool:
         """A `.c` source, not a `library_*.h` header file."""
-        return Path(name).suffix.lower() not in (".h", ".hpp")
+        return Path(name).suffix.casefold() not in (".h", ".hpp")
 
     covered = _sorted_keys if _sorted_keys is not None else sorted(existing_vas)
     idx = bisect.bisect_left(covered, va)

@@ -589,9 +589,9 @@ def test_raw_reads_reuse_parsing_without_sharing_mutations(
     calls = []
     original = files._load_member
 
-    def counted(member: Path) -> dict[str, Any]:
+    def counted(member: Path, raw: bytes | None = None) -> dict[str, Any]:
         calls.append(member)
-        return original(member)
+        return original(member, raw)
 
     monkeypatch.setattr(files, "_load_member", counted)
     store = files.TomlStore(path, tmp_path)

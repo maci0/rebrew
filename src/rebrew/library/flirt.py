@@ -495,7 +495,7 @@ def _follow_renames(repo: Path, dest: Path, installed: dict[str, dict[str, Any]]
         old, new = line.split("\t")
         source = _local_signature_path(dest, old)
         target = _local_signature_path(dest, new)
-        if source.suffix != target.suffix:
+        if source.suffix.casefold() != target.suffix.casefold():
             raise ConfigError(f"signature rename {old!r} to {new!r} changes the format")
         if source.is_file() and not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)

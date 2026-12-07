@@ -86,8 +86,8 @@ def _is_toml_metadata(path: Path) -> bool:
     """A TOML store file or one of its ``.d`` drop-ins."""
     names = managed_metadata_filenames()
     return path.name in names or (
-        path.suffix == ".toml"
-        and path.parent.suffix == ".d"
+        path.suffix.casefold() == ".toml"
+        and path.parent.suffix.casefold() == ".d"
         and path.parent.with_suffix(".toml").name in names
     )
 

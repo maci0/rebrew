@@ -104,7 +104,7 @@ lazy from rebrew.metadata.functions import (
 )
 lazy from rebrew.present import bar_plain
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS
-lazy from rebrew.utils import floor_pct, untrusted_ident
+lazy from rebrew.utils import floor_pct, truncate_text, untrusted_ident
 
 log = logging.getLogger(__name__)
 
@@ -2321,7 +2321,7 @@ def _test_multi(
                             "va": f"0x{ann.va:08x}",
                             "size": ann.size,
                             "status": "EXTRACT_ERROR",
-                            "error": str(exc)[:200],
+                            "error": truncate_text(str(exc), 200),
                         }
                     )
                 else:

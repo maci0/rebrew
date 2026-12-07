@@ -16,7 +16,7 @@ lazy from collections.abc import Callable, Sequence
 lazy from pathlib import Path
 
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.utils import path_is_relative_to, resolved_path
+lazy from rebrew.utils import is_library_header_name, path_is_relative_to, resolved_path
 
 logger = logging.getLogger(__name__)
 
@@ -150,7 +150,7 @@ def _library_headers_under(
     """
     return _files_matching(
         directory,
-        lambda p: p.name.startswith("library_") and p.name.endswith(".h"),
+        lambda p: is_library_header_name(p.name),
         scanned=scanned,
     )
 

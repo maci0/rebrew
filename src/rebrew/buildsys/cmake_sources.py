@@ -107,7 +107,7 @@ def main(
         for name in ("rebrew-functions.toml", "rebrew-data.toml")
     ]
     for dependency in sorted(
-        {p for store in metadata_stores for p in store.inputs() if p.suffix != ".d"}
+        {p for store in metadata_stores for p in store.inputs() if p.suffix.casefold() != ".d"}
     ):
         metadata = dependency.relative_to(cfg.root).as_posix()
         lines.append(f'  "${{CMAKE_CURRENT_SOURCE_DIR}}/{metadata}"\n')

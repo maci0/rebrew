@@ -2863,7 +2863,7 @@ def prepare_entries(
     for entry in selected:
         if entry.is_data:
             data_count += 1
-        elif entry.filepath.endswith(".h"):
+        elif Path(entry.filepath).suffix.casefold() == ".h":
             library_header_count += 1
         else:
             unique_entries.append(entry)

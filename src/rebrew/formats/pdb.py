@@ -17,7 +17,7 @@ lazy from itertools import chain, pairwise
 lazy from pathlib import Path
 lazy from typing import Any
 
-lazy from rebrew.utils import run_process_group
+lazy from rebrew.utils import run_process_group, truncate_text
 
 log = logging.getLogger(__name__)
 
@@ -83,7 +83,7 @@ def _run_pdbutil(
             " ".join(args),
             r.returncode,
             pdb,
-            (r.stderr or r.stdout or "").strip()[:200],
+            truncate_text((r.stderr or r.stdout or "").strip(), 200),
         )
         return ""
     return (r.stdout or "") + (r.stderr or "")

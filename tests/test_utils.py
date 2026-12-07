@@ -591,6 +591,16 @@ class TestFoldIdent:
         assert fold_ident("stra\u00dfe") == fold_ident("STRASSE") == "strasse"
         assert fold_ident("SERVER") == fold_ident("server")
 
+    def test_library_header_name_is_ascii_case_insensitive(self) -> None:
+        from rebrew.utils import is_library_header_name
+
+        assert is_library_header_name("library_foo.h")
+        assert is_library_header_name("LIBRARY_FOO.H")
+        assert is_library_header_name("Library_Foo.H")
+        assert not is_library_header_name("library_foo.c")
+        assert not is_library_header_name("foo.h")
+        assert not is_library_header_name("xlibrary_foo.h")
+
 
 class TestFoldHost:
     def test_trailing_dot_before_port_matches_without_dot(self) -> None:
@@ -1465,7 +1475,7 @@ class TestRemoveTempDir:
         rmtree = shutil.rmtree
         calls = 0
 
-        def remove_then_fail(path: Path) -> None:
+        def remove_then_fail(path: Path, **kwargs: object) -> None:
             nonlocal calls
             calls += 1
             rmtree(path)
@@ -1507,7 +1517,7 @@ class TestRemoveTempDir:
         rmtree = shutil.rmtree
         calls = 0
 
-        def busy_once_then_free(path: Path) -> None:
+        def busy_once_then_free(path: Path, **kwargs: object) -> None:
             nonlocal calls
             calls += 1
             if calls == 1:

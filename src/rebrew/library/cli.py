@@ -89,7 +89,7 @@ def headers_cmd(
                 )
         outputs = {}
         for path in paths:
-            if path.suffix != ".h" or path.resolve() != path or not path.is_relative_to(cfg.root):
+            if path.suffix.casefold() != ".h" or path.resolve() != path or not path.is_relative_to(cfg.root):
                 raise ValueError(f"select a regular project-local header: {path}")
             relative = unicodedata.normalize("NFC", path.relative_to(cfg.root).as_posix())
             before = path.read_text(encoding="utf-8") if path.is_file() else None

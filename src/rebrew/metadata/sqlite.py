@@ -1225,8 +1225,8 @@ def _validate_extra(source: Path) -> None:
             if not isinstance(parsed, dict):
                 raise MetadataStorageError(f"{source}: corrupt backup line {lineno}")
     elif (
-        source.suffix == ".orig"
-        or source.suffix in (".sig", ".pat")
+        source.suffix.casefold() == ".orig"
+        or source.suffix.casefold() in (".sig", ".pat")
         or source.name == "best.c"
         or source.name.endswith(".best.c")
         or ".corrupt" in source.name
@@ -1246,7 +1246,7 @@ def _validate_extra(source: Path) -> None:
         except OSError as exc:
             raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
         if (
-            source.suffix in (".orig", ".sig", ".pat")
+            source.suffix.casefold() in (".orig", ".sig", ".pat")
             or source.name == "best.c"
             or source.name.endswith(".best.c")
             or ".corrupt" in source.name
@@ -1262,7 +1262,7 @@ def _validate_extra(source: Path) -> None:
         finally:
             check.close()
         return
-    elif source.suffix == ".json":
+    elif source.suffix.casefold() == ".json":
         # All JSON extras must parse as JSON objects. The uploads ledger
         # reader validates claim-token entries when it reads the ledger.
         if source.name == "decompme-uploads.json":
@@ -1697,7 +1697,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
             sources.extend(sorted(p for p in doc_cache_dir.iterdir() if _kept(p)))
     sync_dir = root / _SYNC_DIR_REL
     if sync_dir.is_dir():
-        sources.extend(sorted(p for p in sync_dir.iterdir() if p.suffix == ".toml" and _kept(p)))
+        sources.extend(sorted(p for p in sync_dir.iterdir() if p.suffix.casefold() == ".toml" and _kept(p)))
     pgsql_snapshots = root / _PGSQL_SNAPSHOT_DIR_REL
     if pgsql_snapshots.is_dir():
         # ``*.toml`` is the latest snapshot; ``*.toml.<n>`` are the copies a
@@ -1818,7 +1818,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
                 if _kept(p)
                 and (
                     (p.name == "best.c" or p.name.endswith(".best.c"))
-                    or (p.parent.name == "checkpoints" and p.suffix == ".json")
+                    or (p.parent.name == "checkpoints" and p.suffix.casefold() == ".json")
                 )
             )
         )
@@ -1871,7 +1871,7 @@ def metadata_paths(path: Path) -> tuple[Path, ...]:
         members = list(path.with_suffix(".d").iterdir())
     except FileNotFoundError, NotADirectoryError:
         members = []
-    paths.extend(sorted(p for p in members if p.suffix == ".toml" and p.is_file()))
+    paths.extend(sorted(p for p in members if p.suffix.casefold() == ".toml" and p.is_file()))
     return tuple(paths)
 
 

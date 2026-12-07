@@ -51,7 +51,7 @@ def metadata_paths(path: Path) -> tuple[Path, ...]:
         members = list(path.with_suffix(".d").iterdir())
     except FileNotFoundError, NotADirectoryError:
         members = []
-    paths.extend(sorted(p for p in members if p.suffix == ".toml" and p.is_file()))
+    paths.extend(sorted(p for p in members if p.suffix.casefold() == ".toml" and p.is_file()))
     return tuple(paths)
 
 

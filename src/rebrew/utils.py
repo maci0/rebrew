@@ -2029,6 +2029,21 @@ def fold_ident(value: str) -> str:
     return unicodedata.normalize("NFC", value).casefold()
 
 
+def is_library_header_name(name: str) -> bool:
+    """True when *name* is a ``library_*.h`` header file name.
+
+    The prefix and extension are protocol tokens (rebrew writes them), so
+    the comparison is ASCII case-insensitive via :func:`fold_ident`:
+    ``LIBRARY_FOO.H`` from a case-insensitive volume is the same file kind
+    as ``library_foo.h``, matching how source discovery already treats a
+    ``.H`` suffix.  An exact ``startswith``/``endswith`` check split one
+    header's annotations across the scan that saw it and the scan that
+    did not.
+    """
+    folded = fold_ident(name)
+    return folded.startswith("library_") and folded.endswith(".h")
+
+
 def fold_host(value: str) -> str:
     """Case-insensitive identity of a DNS host name: NFC, casefold, then IDNA.
 

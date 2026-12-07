@@ -44,7 +44,13 @@ from rebrew.errors import RebrewError
 lazy import rebrew.ghidra as ghidra
 lazy from rebrew.config import KUNA_SPECS_ENV, expand_env_path, warn_env_dir
 lazy from rebrew.registry import RegistryError
-lazy from rebrew.utils import binary_fingerprint, console, run_process_group, untrusted_literal
+lazy from rebrew.utils import (
+    binary_fingerprint,
+    console,
+    run_process_group,
+    truncate_text,
+    untrusted_literal,
+)
 
 # Auto-probe order when backend="auto" (ghidra is available for explicit
 # use but not auto-probed; use backend='ghidra' with MCP configuration).
@@ -73,7 +79,7 @@ def _timeout_detail(exc: subprocess.TimeoutExpired, *, verb: str) -> str:
             captured = value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value)
             break
     if captured.strip():
-        detail += f"; partial output: {captured.strip()[:200]}"
+        detail += f"; partial output: {truncate_text(captured.strip(), 200)}"
     return detail
 
 

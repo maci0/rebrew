@@ -67,6 +67,7 @@ lazy from rebrew.utils import (
     fold_ident,
     pe_name_token,
     run_process_group,
+    truncate_text,
 )
 
 _EPILOG = (
@@ -276,7 +277,7 @@ def _import_lib_symbols_from_image(dll_stem: str) -> set[str]:
             name,
             r.returncode,
             dll_stem,
-            (r.stderr or "").strip()[:200],
+            truncate_text((r.stderr or "").strip(), 200),
         )
         return set()
     return set(r.stdout.split())

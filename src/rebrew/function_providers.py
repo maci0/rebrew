@@ -43,7 +43,7 @@ def select_source_bindings(
         """Resolve source paths only when a duplicate needs disambiguation."""
         filepath = getattr(entry, "filepath", "")
         if entry.kind in DATA_KINDS or counts[entry.va] < 2:
-            return entry.va, False, False, False, filepath.endswith(".h")
+            return entry.va, False, False, False, Path(filepath).suffix.casefold() == ".h"
         row = managed.get((preset_module_key(entry.module or target_module(cfg)), entry.va), {})
         path = contained_path(source_roots(cfg), filepath)
         bound = bool(
@@ -56,7 +56,7 @@ def select_source_bindings(
             not bound,
             bound and entry.kind != row.get("kind", entry.kind),
             bound and bool(row.get("symbol")) and entry.symbol != row["symbol"],
-            filepath.endswith(".h"),
+            Path(filepath).suffix.casefold() == ".h",
         )
 
     selected: list[SourceBinding] = []

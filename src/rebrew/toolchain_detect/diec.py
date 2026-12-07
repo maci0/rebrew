@@ -9,7 +9,7 @@ lazy import os
 lazy import shutil
 lazy import subprocess
 
-from rebrew.utils import SOURCE_CHECKOUT, run_process_group
+from rebrew.utils import SOURCE_CHECKOUT, run_process_group, truncate_text
 
 from .tables import MSVC_VERSION_HINTS, ToolchainInfo, resolve_pkg_hook
 
@@ -91,7 +91,10 @@ def run_diec(path: Path, diec: Path | None = None) -> list[dict[str, object]] | 
         return None
     if r.returncode != 0:
         logger.warning(
-            "diec exited %d on %s: %s", r.returncode, path, (r.stderr or "").strip()[:200]
+            "diec exited %d on %s: %s",
+            r.returncode,
+            path,
+            truncate_text((r.stderr or "").strip(), 200),
         )
         return None
     raw = (r.stdout or "") + (r.stderr or "")
@@ -101,7 +104,9 @@ def run_diec(path: Path, diec: Path | None = None) -> list[dict[str, object]] | 
         # the same as one that recognised nothing; both mean the primary
         # detector never contributed.
         logger.warning(
-            "diec printed no JSON for %s: %s", path, raw.strip()[:200] or "(empty output)"
+            "diec printed no JSON for %s: %s",
+            path,
+            truncate_text(raw.strip(), 200) or "(empty output)",
         )
         return None
     try:

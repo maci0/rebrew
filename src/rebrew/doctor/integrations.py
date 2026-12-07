@@ -213,7 +213,11 @@ def check_flirt_sigs(cfg: ProjectConfig, *, parse_signature_fn: Any = None) -> C
             ),
         )
 
-    sig_files = sorted(sig_dir.rglob("*.pat")) + sorted(sig_dir.rglob("*.sig"))
+    # rglob is case-sensitive on POSIX: a `FOO.PAT` from a case-insensitive
+    # volume must count like `foo.pat` (discovery elsewhere casefolds suffixes).
+    sig_files = sorted(
+        p for p in sig_dir.rglob("*") if p.is_file() and p.suffix.casefold() in (".pat", ".sig")
+    )
     if not sig_files:
         return CheckResult(
             name="FLIRT signatures",
@@ -246,7 +250,7 @@ def check_flirt_sigs(cfg: ProjectConfig, *, parse_signature_fn: Any = None) -> C
     problems: list[str] = []
     for filepath in sig_files:
         try:
-            if filepath.suffix == ".pat":
+            if filepath.suffix.casefold() == ".pat":
                 # Strict: rebrew writes .pat as UTF-8, so an undecodable
                 # byte is corruption (the scan paths would show it as U+FFFD).
                 filepath.read_bytes().decode("utf-8")

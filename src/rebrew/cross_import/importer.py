@@ -12,6 +12,7 @@ lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.utils import (
     atomic_write_text,
+    fold_ident,
     preset_module_key,
     read_source_text,
     rel_display_path,
@@ -583,7 +584,7 @@ def import_shared_function(
 
     # Managed identities can bind another definition in this same file.
     name, symbol = symbol_for_va(text, src_module, src_va, target_path.stem, syntax=syntax)
-    if name == target_path.stem:
+    if fold_ident(name) == fold_ident(target_path.stem):
         for ann in read_source_bindings(
             target_path, target_name=src_module, metadata_dir=getattr(cfg_src, "metadata_dir", None)
         ):

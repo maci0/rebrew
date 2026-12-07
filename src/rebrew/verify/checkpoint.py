@@ -64,7 +64,7 @@ def _base_rows(root: Path, directory: Path, revision: str) -> Rows:
             continue
         info, path = entry.split("\t", 1)
         member = Path(path)
-        if member != main and (member.parent != dropins or member.suffix != ".toml"):
+        if member != main and (member.parent != dropins or member.suffix.casefold() != ".toml"):
             continue
         mode, _, sha = info.split()
         if mode not in {"100644", "100755"}:

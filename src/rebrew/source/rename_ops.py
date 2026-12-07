@@ -69,7 +69,13 @@ lazy from rebrew.source.c_rename import (
     rewrite,
 )
 lazy from rebrew.source.discovery import iter_sources_and_headers
-lazy from rebrew.utils import atomic_write_text, is_safe_c_ident, read_source_text, resolved_path
+lazy from rebrew.utils import (
+    atomic_write_text,
+    fold_ident,
+    is_safe_c_ident,
+    read_source_text,
+    resolved_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1641,7 +1647,7 @@ def _plan_file_move(
     if multi and not new_filename:
         return
     if new_filename:
-        if Path(new_filename).suffix != filepath.suffix:
+        if fold_ident(Path(new_filename).suffix) != fold_ident(filepath.suffix):
             new_filename = new_filename + filepath.suffix
         if "/" in new_filename or "\\" in new_filename:
             candidate = (Path(cfg.reversed_dir) / new_filename).resolve()
@@ -1652,7 +1658,7 @@ def _plan_file_move(
             target = candidate
         else:
             target = filepath.with_name(new_filename)
-    elif filepath.stem == old_name:
+    elif fold_ident(filepath.stem) == fold_ident(old_name):
         target = filepath.with_name(f"{new_name}{filepath.suffix}")
     else:
         return

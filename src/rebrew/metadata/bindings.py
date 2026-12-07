@@ -22,6 +22,7 @@ lazy from rebrew.metadata.anchors import metadata_comments, parse_address_anchor
 lazy from rebrew.metadata.document import copy_file_index
 lazy from rebrew.utils import (
     fold_ident,
+    is_library_header_name,
     preset_module_key,
     read_source_text,
     rel_display_path,
@@ -1484,7 +1485,7 @@ def library_inventory_bindings(
             continue
         stored = str(entry.get("file", "")).replace("\\", "/")
         name = Path(stored).name
-        if not name.startswith("library_") or not name.endswith(".h"):
+        if not is_library_header_name(name):
             continue
         if (base_dir / stored).is_file() or (base_dir / name).is_file():
             continue
