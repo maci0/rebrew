@@ -1271,6 +1271,47 @@ class TestChromeTokens:
         assert ".mermaid-scroll{" in graph
         assert ".table-scroll" not in graph
 
+    def test_plain_table_and_note_stylesheets_drop_unmatched_rules(self) -> None:
+        """Strings/imports and note pages carry only rules their body matches.
+
+        The full stylesheet paid 429 gzip B on every strings/imports page
+        for card/legend/status rules those tables never match, and 810
+        gzip B on every note page for table/pager rules a heading plus
+        note matches none of (measured against the full 1733 gzip B).
+        Index continuation pages (2+) drop only the card rules, which
+        ride page 1 only; their legend stays.  Comma lists keep their
+        surviving half (``td.mono,code`` keeps ``code``).
+        """
+        from rebrew.compression import precompress
+        from rebrew.coverage.report import _stylesheet
+
+        plain_table = _stylesheet(plain_table=True)
+        assert ".cards" not in plain_table
+        assert ".legend" not in plain_table
+        assert ".s-EXACT" not in plain_table
+        assert "table{" in plain_table
+        assert ".pager{" in plain_table
+        assert "code{" in plain_table
+        assert ".note{" in plain_table
+
+        note_only = _stylesheet(note_only=True)
+        assert ".cards" not in note_only
+        assert "table{" not in note_only
+        assert ".pager{" not in note_only
+        assert ".note{" in note_only
+        assert "code{" in note_only
+
+        continuation = _stylesheet(continuation=True)
+        assert ".cards" not in continuation
+        assert ".legend" in continuation
+        assert ".s-EXACT" in continuation
+
+        full_gzip = len(precompress(_stylesheet().encode(), "gzip") or b"")
+        assert len(precompress(plain_table.encode(), "gzip") or b"") < full_gzip
+        assert len(precompress(note_only.encode(), "gzip") or b"") < len(
+            precompress(plain_table.encode(), "gzip") or b""
+        )
+
     def test_legend_stacks_on_narrow_viewports_on_both_surfaces(self) -> None:
         """At phone width the status reference is one column on both shells.
 

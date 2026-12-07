@@ -217,6 +217,39 @@ _TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
     ".visually-hidden",
 )
 
+#: Selector prefixes no plain table page matches: strings/imports tables
+#: render no cards, status legend, or status marks, so those rules paid
+#: 429 gzip B on every such page (measured: full 1733 vs plain-table
+#: 1304 gzip).  Dropped comma-aware by :func:`_stylesheet`'s ``plain_table``
+#: path.  Index pages keep them: their body carries cards and the legend.
+_PLAIN_TABLE_DROP_PREFIXES: tuple[str, ...] = (".cards", ".card", ".legend", ".s-", ".st")
+
+#: Selector prefixes a note page matches none of (heading + note only):
+#: the full stylesheet paid 810 gzip B there for table, card, legend,
+#: status, and pager rules (measured: note-only 923 vs full 1733 gzip).
+#: A note page carrying a stub table (``extra``) instead takes the
+#: plain-table variant, which keeps the table rules.
+_NOTE_DROP_PREFIXES: tuple[str, ...] = (
+    *_PLAIN_TABLE_DROP_PREFIXES,
+    ".table-scroll",
+    "table",
+    "th,td",
+    "th",
+    "tbody",
+    "caption",
+    "tr:last-child",
+    "td.",
+    "td ",
+    ".pager",
+    ".visually-hidden",
+)
+
+#: Selector prefixes index continuation pages match none of: cards ride
+#: page 1 only (``index_body.html.j2``), so pages 2+ paid 99 gzip B for
+#: ``.cards``/``.card`` rules.  The legend and status marks stay: every
+#: continuation page carries them.
+_INDEX_CONTINUATION_DROP_PREFIXES: tuple[str, ...] = (".cards", ".card")
+
 #: Selector fragments only ``graph.html`` can match: every other report page
 #: renders no ``pre.mermaid`` block or ``.mermaid-scroll`` region, yet the
 #: stylesheet is inlined in every page head, so those rules were paid on
@@ -230,8 +263,29 @@ _GRAPH_ONLY_CSS_MARKERS: tuple[str, ...] = (".mermaid-scroll", "pre.mermaid")
 
 
 # The report shares theme tokens and status colors with the dashboard.
+def _drop_prefix_rules(css: str, prefixes: tuple[str, ...]) -> str:
+    """Drop rules whose selector starts with a dropped prefix, comma-aware.
+
+    A comma list keeps its surviving alternatives (``td.mono,code`` keeps
+    ``code`` when ``td.`` drops), and a rule with none left drops whole.
+    Works on the squeezed stylesheet like :func:`_reduce_rules`.
+    """
+
+    def _keep(selector: str) -> str | None:
+        kept = [part for part in selector.split(",") if not part.startswith(prefixes)]
+        return ",".join(kept) if kept else None
+
+    return _reduce_rules(css, _keep)
+
+
 @cache
-def _stylesheet(*, graph_only: bool = False) -> str:
+def _stylesheet(
+    *,
+    graph_only: bool = False,
+    plain_table: bool = False,
+    note_only: bool = False,
+    continuation: bool = False,
+) -> str:
     """The inlined report stylesheet with comments and line breaks stripped.
 
     The template keeps its comments for the people editing it; the served
@@ -241,6 +295,10 @@ def _stylesheet(*, graph_only: bool = False) -> str:
     breaks collapse the same way, joined on one space so descendant
     combinators keep their required whitespace; the stylesheet rides in
     every page head, so each break is paid per page.
+
+    ``plain_table`` drops the card/legend/status rules no strings or
+    imports table matches; ``note_only`` additionally drops the table
+    and pager rules a heading-plus-note page matches none of.
     """
     css = inline(
         _render_template(
@@ -251,6 +309,12 @@ def _stylesheet(*, graph_only: bool = False) -> str:
     )
     css = _CSS_COMMENT_RE.sub("", css)
     squeezed = squeeze_css(" ".join(line.strip() for line in css.splitlines() if line.strip()))
+    if note_only:
+        return _drop_prefix_rules(_reduce_css(squeezed), _NOTE_DROP_PREFIXES)
+    if plain_table:
+        return _drop_prefix_rules(_reduce_css(squeezed), _PLAIN_TABLE_DROP_PREFIXES)
+    if continuation:
+        return _drop_prefix_rules(_reduce_css(squeezed), _INDEX_CONTINUATION_DROP_PREFIXES)
     if not graph_only:
         return _reduce_css(squeezed)
     # graph.html renders no table, card, legend, or pager: drop the rules
@@ -604,11 +668,25 @@ def _status_legend(statuses: set[str]) -> str:
     return _render_template("status_legend.html.j2", rows=styled_rows)
 
 
-def _page(title: str, target: str, active: str, body: str, *, graph: bool = False) -> str:
+def _page(
+    title: str,
+    target: str,
+    active: str,
+    body: str,
+    *,
+    graph: bool = False,
+    plain_table: bool = False,
+    note_only: bool = False,
+    continuation: bool = False,
+) -> str:
     """Wrap *body* in the shared page skeleton (inline CSS, no external assets).
 
     ``graph`` selects the trimmed stylesheet for ``graph.html``, whose body
     has no table, card, legend, or pager for the dropped rules to match.
+    ``plain_table`` (strings/imports tables) drops the card/legend/status
+    rules those bodies never match; ``note_only`` (heading plus note)
+    drops the table and pager rules too.  ``continuation`` (index pages
+    2+) drops only the card rules, which ride page 1 only.
     """
     return _render_template(
         "base.html.j2",
@@ -616,7 +694,12 @@ def _page(title: str, target: str, active: str, body: str, *, graph: bool = Fals
         target=target,
         active=active,
         pages=_PAGES,
-        css=_stylesheet(graph_only=graph),
+        css=_stylesheet(
+            graph_only=graph,
+            plain_table=plain_table,
+            note_only=note_only,
+            continuation=continuation,
+        ),
         body=body,
     )
 
@@ -957,7 +1040,12 @@ def _render_index(
             table=table,
             pager_end=pager_end,
         )
-        pages.append((_paged_href("index", page_num), _page(title, target, "index.html", body)))
+        pages.append(
+            (
+                _paged_href("index", page_num),
+                _page(title, target, "index.html", body, continuation=page_num > 1),
+            )
+        )
     return pages
 
 
@@ -969,14 +1057,19 @@ def _note_page(
     note: str | Markup,
     extra: str = "",
 ) -> str:
-    """Render a full page whose body is a heading plus a single explanatory note."""
+    """Render a full page whose body is a heading plus a single explanatory note.
+
+    A page carrying a table in ``extra`` takes the plain-table stylesheet
+    (table rules kept, card/legend/status rules dropped); a bare note
+    takes the note-only stylesheet.
+    """
     body = _render_template(
         "note_body.html.j2",
         heading=heading,
         note=note,
         extra=extra,
     )
-    return _page(title, target, active, body)
+    return _page(title, target, active, body, plain_table=bool(extra), note_only=not extra)
 
 
 def _render_strings(cfg: ProjectConfig) -> list[tuple[str, str]]:
@@ -1084,7 +1177,12 @@ def _render_strings(cfg: ProjectConfig) -> list[tuple[str, str]]:
             table=table,
             pager_end=pager_end,
         )
-        pages.append((_paged_href("strings", page_num), _page(title, target, "strings.html", body)))
+        pages.append(
+            (
+                _paged_href("strings", page_num),
+                _page(title, target, "strings.html", body, plain_table=True),
+            )
+        )
     return pages
 
 
@@ -1176,7 +1274,12 @@ def _paginate_rows(
             extra_first=extra_first if page_num == 1 else "",
             extra_all=extra_all,
         )
-        pages.append((_paged_href(stem, page_num), _page(page_title, target, active, body)))
+        pages.append(
+            (
+                _paged_href(stem, page_num),
+                _page(page_title, target, active, body, plain_table=True),
+            )
+        )
     return pages
 
 
