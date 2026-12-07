@@ -374,9 +374,12 @@ def load_metadata_doc(
     # Cache entries are keyed on the fingerprint plus the digest part (see
     # the store below), so the hit test builds the same composite key.  The
     # digest rides as a one-str part; the cast admits it past the element
-    # type (a digest is opaque, like the sixth stat element).
+    # type (a digest is opaque, like the sixth stat element).  The known-field
+    # set joins the key too: it changes which rows parse_metadata_doc rejects,
+    # so a hit parsed under a broader set must not answer a narrower reader.
+    fields_key = ",".join(sorted(known_fields)) if known_fields is not None else ""
     cache_key: Fingerprint = Fingerprint(
-        current_fp + (((digest,),) if digest else ())  # type: ignore[operator]
+        current_fp + (((digest, fields_key),) if digest else ())  # type: ignore[operator]
     )
     with _METADATA_DOC_CACHE_LOCK:
         cached = cache.get(path)

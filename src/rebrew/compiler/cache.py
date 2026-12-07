@@ -818,17 +818,50 @@ def mask_preprocessor_comments(text: str) -> str:
     return "".join(out)
 
 
-@lru_cache(maxsize=128)
+#: Byte-bounded (by character count) memo for include specs.  An entry-count
+#: cap of 128 with 256 Ki-char texts pinned ~32 Mi characters of source for the
+#: process life; the real bound was the heap, not the count.  8 Mi chars
+#: retains the hot working set of repeated GA/verify texts.
+_INCLUDE_SPECS_MAX_CHARS = 8 * BYTES_PER_MIB
+_INCLUDE_SPECS_MAX_TEXT = 256 * 1024
+_include_specs_memo: OrderedDict[str, tuple[tuple[str, str], ...]] = OrderedDict()
+_include_specs_chars = 0
+_include_specs_lock = threading.Lock()
+
+
 def _cached_include_specs(text: str) -> tuple[tuple[str, str], ...]:
     """Reuse lexical results only; resolution and file/race checks stay fresh."""
-    return tuple(_scan_include_specs(text))
+    with _include_specs_lock:
+        hit = _include_specs_memo.get(text)
+        if hit is not None:
+            _include_specs_memo.move_to_end(text)
+            return hit
+    result = tuple(_scan_include_specs(text))
+    global _include_specs_chars
+    with _include_specs_lock:
+        raced = _include_specs_memo.get(text)
+        if raced is not None:
+            _include_specs_memo.move_to_end(text)
+            return raced
+        _include_specs_memo[text] = result
+        _include_specs_chars += len(text)
+        while _include_specs_chars > _INCLUDE_SPECS_MAX_CHARS and len(_include_specs_memo) > 1:
+            oldest, _ = _include_specs_memo.popitem(last=False)
+            _include_specs_chars -= len(oldest)
+    return result
+
+
+def _clear_include_specs_cache() -> None:
+    global _include_specs_chars
+    with _include_specs_lock:
+        _include_specs_memo.clear()
+        _include_specs_chars = 0
 
 
 def _iter_include_specs(text: str) -> Iterator[tuple[str, str]]:
     if "#" not in text and "??=" not in text and "%:" not in text:
         return
-    # Retain at most 128 texts of 256 Ki characters each.
-    if len(text) <= 256 * 1024:
+    if len(text) <= _INCLUDE_SPECS_MAX_TEXT:
         yield from _cached_include_specs(text)
     else:
         yield from _scan_include_specs(text)
