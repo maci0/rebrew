@@ -115,9 +115,15 @@ def _section_diffs(
             continue
         _, _, pr_r, rs_r = sr[name]
         _, _, pr_p, rs_p = sp[name]
-        span = min(rs_r, rs_p)
-        ref_arr = np.frombuffer(reference, dtype=np.uint8, count=span, offset=pr_r)
-        built_arr = np.frombuffer(built, dtype=np.uint8, count=span, offset=pr_p)
+        # Clip to bytes both buffers actually hold: a negative span would
+        # wrap ``count`` to the buffer tail, and a span past either end
+        # would raise. ``_sections`` clips, but this stays safe standalone.
+        span = max(
+            0,
+            min(rs_r, rs_p, len(reference) - pr_r, len(built) - pr_p),
+        )
+        ref_arr = np.frombuffer(reference, dtype=np.uint8, count=span, offset=max(pr_r, 0))
+        built_arr = np.frombuffer(built, dtype=np.uint8, count=span, offset=max(pr_p, 0))
         diff = int(np.count_nonzero(ref_arr != built_arr))
         sections[name] = {"ref_raw": rs_r, "built_raw": rs_p, "differing": diff, "span": span}
 

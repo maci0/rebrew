@@ -92,6 +92,34 @@ class TestSmartRelocCompareEdgeCases:
         assert matched is True
         assert len(valid) == 1
 
+    @pytest.mark.parametrize(
+        ("relocs", "expected_valid", "expected_count"),
+        [
+            ([0], [0], 4),
+            ([4], [4], 4),
+            ([5], [], 0),
+            ([6], [], 0),
+            ([7], [], 0),
+            ([8], [], 0),
+            ([-1], [], 0),
+            ([100], [], 0),
+        ],
+    )
+    def test_plain_offset_tail_matches_scalar_mask(
+        self, relocs: list[int], expected_valid: list[int], expected_count: int
+    ) -> None:
+        """Only a whole 4-byte slot inside the prefix masks; tail/negative mask nothing."""
+        matched, count, total, valid, invalid = smart_reloc_compare(
+            b"\x01" * 8, b"\x02" * 8, relocs
+        )
+        assert (matched, count, total, valid, invalid) == (
+            False,
+            expected_count,
+            8,
+            expected_valid,
+            [],
+        )
+
     def test_zero_span_fallback(self) -> None:
         """Without COFF relocs, zero-span detection kicks in (aligned slot)."""
         obj = b"\x90\x90\x90\x90\x00\x00\x00\x00\x91\x91\x91\x91"

@@ -110,6 +110,8 @@ _WINDOW_HASH_PRIMES = (4_294_967_291, 4_294_967_279)
 
 def _powers(base: int, count: int, prime: int) -> np.ndarray[Any, Any]:
     """``base**k % prime`` for ``k`` in ``range(count)``, filled by doubling."""
+    if count <= 0:
+        return np.empty(0, dtype=np.uint64)
     out = np.empty(count, dtype=np.uint64)
     out[0] = 1
     filled, step = 1, base % prime

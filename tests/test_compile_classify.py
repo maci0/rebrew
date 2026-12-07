@@ -176,6 +176,14 @@ class TestClassifyCompareResult:
         assert r.status == "NEAR_MATCHING"  # 100% after masking the only mismatch
         assert r.delta == 0
 
+    def test_negative_reloc_offset_masks_nothing(self) -> None:
+        # Scalar parity: a negative reloc covers no bytes, so every differing
+        # byte counts (a wrapping slice would mask the tail instead).
+        r = classify_compare_result(False, "diff", b"\x01" * 8, b"\x02" * 8, [-1])
+        assert r.match_percent == 0.0
+        assert r.delta == 8
+        assert r.status == "STUB"
+
     def test_short_obj_penalized(self) -> None:
         r = classify_compare_result(False, "diff", b"\x55\x89\xe5", b"\x55", None)
         assert r.match_percent < 60.0

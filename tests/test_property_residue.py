@@ -20,6 +20,7 @@ from hypothesis import strategies as st
 from rebrew.buildsys.residue import (
     ResidueError,
     _name_column,
+    _section_diffs,
     _sections,
     layout_map_gate_note,
     residue_report,
@@ -264,3 +265,21 @@ def test_name_column_keeps_a_wide_name_and_cuts_a_long_one() -> None:
     assert _name_column("日本語テスト").startswith("日本語")
     assert cell_len(_name_column("🎮" * 40)) == 40
     assert len(_name_column("🎮" * 40)) < 40
+
+
+def test_section_diffs_clips_span_to_available_bytes() -> None:
+    """Vector diff span is clipped: negative wraps no tail, overruns compare prefix only.
+
+    Scalar definition: span is bytes present on both sides; differing counts
+    mismatched bytes in that prefix.
+    """
+    built, reference = b"abce", b"abcd"
+    assert _section_diffs(
+        built, reference, {".text": (0, 0, 0, 4)}, {".text": (0, 0, 0, -2)}
+    ) == {".text": {"ref_raw": -2, "built_raw": 4, "differing": 0, "span": 0}}
+    assert _section_diffs(
+        built, reference, {".text": (0, 0, 0, 4)}, {".text": (0, 0, 2, 4)}
+    ) == {".text": {"ref_raw": 4, "built_raw": 4, "differing": 2, "span": 2}}
+    assert _section_diffs(
+        built, reference, {".text": (0, 0, 0, 4)}, {".text": (0, 0, 0, 3)}
+    ) == {".text": {"ref_raw": 3, "built_raw": 4, "differing": 0, "span": 3}}

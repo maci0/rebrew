@@ -103,6 +103,45 @@ class TestNeComparison:
         )
         assert WindowIndex(image, window).starts(data) == expected
 
+    @pytest.mark.parametrize(
+        ("base", "count", "prime"),
+        [(2, 0, 4294967291), (2, 1, 4294967291), (3, 9, 97), (12345, 50, 4294967279)],
+    )
+    def test_powers_match_scalar_definition(self, base: int, count: int, prime: int) -> None:
+        """Vectorised ``_powers`` equals ``base**k % prime`` lane for lane, incl. empty."""
+        from rebrew.formats.ne_analysis import _powers
+
+        assert _powers(base, count, prime).tolist() == [
+            pow(base, k, prime) for k in range(count)
+        ]
+
+    @pytest.mark.parametrize("window", [1, 3, 5])
+    def test_window_keys_match_direct_polynomial_hash(self, window: int) -> None:
+        """Every key lane is the direct polynomial hash modulo each prime (high=first)."""
+        from rebrew.formats.ne_analysis import _WINDOW_HASH_PRIMES, _window_keys
+
+        image = b"hello world hello"
+        bases = (257, 263)
+        keys = _window_keys(image, window, bases)
+        expected = [
+            (parts[0] << 32) | parts[1]
+            for parts in zip(
+                *(
+                    [
+                        sum(
+                            image[i + m] * pow(base, window - 1 - m, prime)
+                            for m in range(window)
+                        )
+                        % prime
+                        for i in range(len(image) - window + 1)
+                    ]
+                    for base, prime in zip(bases, _WINDOW_HASH_PRIMES, strict=True)
+                ),
+                strict=True,
+            )
+        ]
+        assert keys.tolist() == expected
+
     def test_fixups_and_truncation(self, tmp_path: Path) -> None:
         path = tmp_path / "a.exe"
         data = bytearray(make_ne(segments=[(bytes(16), 0x100)]))
