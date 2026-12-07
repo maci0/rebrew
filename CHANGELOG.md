@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+## [6.113.0] - 2026-12-07
+
+### Changed
+
+- Publish a minor release from the existing main tree. All local branches were already merged.
+
 ## [6.112.0] - 2026-12-07
 
 ### Changed
