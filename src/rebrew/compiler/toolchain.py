@@ -49,6 +49,7 @@ lazy from rebrew.compiler.toolchain_spec import (
     ToolchainSpec,
     arg_style_from_str,
     flags_style_from_str,
+    toolchain_runtime_from_str,
 )
 lazy from rebrew.config import (
     PE_RUNNERS,
@@ -251,12 +252,21 @@ def toolchain_from_toml(name: str, table: dict[str, Any], source: str) -> Toolch
                 name=name,
                 origin=source,
             ) from None
+    try:
+        runtime = toolchain_runtime_from_str(table.get("runtime"))
+    except ValueError as exc:
+        raise RegistryError(
+            f"bad toolchain {name!r} in {source}: {exc}",
+            group="rebrew.toolchains",
+            name=name,
+            origin=source,
+        ) from None
     return ToolchainSpec(
         name=name,
         image=table.get("image"),
         binary=str(table.get("binary") or ""),
         image_entrypoint=table.get("image_entrypoint"),
-        runtime=str(table.get("runtime") or "native"),
+        runtime=runtime,
         flags_style=flags_style,
         arg_style=arg_style,
         obj_ext=str(table.get("obj_ext") or ".obj"),

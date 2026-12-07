@@ -1998,6 +1998,67 @@ class TestEffectiveArgStyle:
         assert TOOLCHAINS["watcom-2.0-win16"].effective_arg_style == "watcom"
 
 
+class TestToolchainRuntime:
+    """``runtime`` gates switch on the exact string (PE-runner override, KVM,
+    wine); a typo must fail at the declaration boundary, not be skipped."""
+
+    def test_toml_rejects_unknown_runtime(self) -> None:
+        from rebrew.compiler.toolchain import toolchain_from_toml
+        from rebrew.registry import RegistryError
+
+        for bad in ("win", "WINE", "bogus-runner", ""):
+            with pytest.raises(RegistryError, match="runtime must be one of"):
+                toolchain_from_toml("probe-1.0", {"runtime": bad}, "test.toml")
+
+    def test_toml_normalizes_manifest_exec_spelling(self) -> None:
+        from rebrew.compiler.toolchain import toolchain_from_toml
+
+        spec = toolchain_from_toml("probe-1.0", {"runtime": "exec"}, "test.toml")
+        assert spec.runtime == "native"
+        assert toolchain_from_toml("probe-1.0", {}, "test.toml").runtime == "native"
+
+    def test_direct_construction_rejects_unknown_runtime(self) -> None:
+        with pytest.raises(ValueError, match="runtime must be one of"):
+            ToolchainSpec(name="probe-1.0", image=None, runtime="win")  # type: ignore[arg-type]
+        # The recompile-toolchains manifest spelling normalizes, never stores.
+        assert ToolchainSpec(name="probe-1.0", image=None, runtime="exec").runtime == "native"  # type: ignore[arg-type]
+
+    def test_direct_construction_rejects_unknown_styles(self) -> None:
+        # Entry-point providers bypass toolchain_from_toml's validators; the
+        # spec itself must refuse axes it would silently misdrive compiles with.
+        with pytest.raises(ValueError, match="flags_style must be"):
+            ToolchainSpec(name="probe-1.0", image=None, flags_style="posixx")  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="arg_style must be one of"):
+            ToolchainSpec(name="probe-1.0", image=None, arg_style="bogus")  # type: ignore[arg-type]
+        spec = ToolchainSpec(name="probe-1.0", image=None, flags_style="posix", arg_style="dos")
+        assert spec.effective_arg_style == "dos"
+
+    def test_direct_construction_rejects_unknown_bits(self) -> None:
+        for bad in (0, 7, 61, -1):
+            with pytest.raises(ValueError, match="bits must be 8, 16, 32, or 64"):
+                ToolchainSpec(name="probe-1.0", image=None, bits=bad)
+        for good in (8, 16, 32, 64, None):
+            assert ToolchainSpec(name="probe-1.0", image=None, bits=good).bits == good
+
+    def test_shipped_runtimes_are_recognized(self) -> None:
+        from rebrew.compiler.toolchain_spec import TOOLCHAIN_RUNTIMES
+
+        assert {spec.runtime for spec in TOOLCHAINS.values()} <= TOOLCHAIN_RUNTIMES
+        assert "zine" in TOOLCHAIN_RUNTIMES  # PE_RUNNERS member with no packaged spec yet
+
+    def test_source_layout_rejects_unknown(self) -> None:
+        # The vendor extractor falls through to plain tar for any layout it
+        # does not name; a typo must fail at construction, before download.
+        from rebrew.compiler.toolchain_data import pinned_sources
+        from rebrew.compiler.toolchain_spec import SOURCE_LAYOUTS_KNOWN, ToolchainSource
+
+        for bad in ("tar_strip1", "7z", "zip", ""):
+            with pytest.raises(ValueError, match="layout must be one of"):
+                ToolchainSource(layout=bad)  # type: ignore[arg-type]
+        assert ToolchainSource().layout == "tar"
+        assert {src.layout for src in pinned_sources().values()} <= SOURCE_LAYOUTS_KNOWN
+
+
 class TestProfileFamily:
     """Callers branch on the registry family, not on a profile-name match."""
 

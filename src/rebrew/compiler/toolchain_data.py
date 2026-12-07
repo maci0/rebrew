@@ -17,7 +17,7 @@ lazy from collections.abc import Mapping
 lazy from types import MappingProxyType
 
 from rebrew.compiler.toolchain_paths import vendored_path
-from rebrew.compiler.toolchain_spec import ToolchainSource, ToolchainSpec
+from rebrew.compiler.toolchain_spec import SourceLayout, ToolchainSource, ToolchainSpec
 
 #: recompile-toolchains' generated consumer manifest, vendored byte for byte from
 #: release :data:`TOOLCHAINS_RELEASE` (``toolchains.json``): every profile's
@@ -31,7 +31,7 @@ TOOLCHAINS_MANIFEST_SHA256 = "ee424b349bdbc0185a280f9933bc0df018595cff1ea7a60885
 #: unpacks each one's pinned archive: the shape the image's own install recipe
 #: extracts (``tar-strip1`` drops the archive's one top directory, as codeload
 #: tarballs carry).  The pins come from :func:`pinned_sources`.
-SOURCE_LAYOUTS: dict[str, str] = {
+SOURCE_LAYOUTS: dict[str, SourceLayout] = {
     "gcc-16.2.0": "tar-strip1",
     "clang-23.1.4": "tar-strip1",
     "msvc-6.0": "tar-strip1",
