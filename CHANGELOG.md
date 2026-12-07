@@ -9,6 +9,15 @@
 
 ### Fixed
 
+- Clamp oversized `[project] jobs`, `[compiler] timeout` /
+  `recompile_concurrency`, and `[cache] size_limit_mib` at config load
+  (with a warning) instead of letting values like `10**400` overflow
+  `float()` conversions, thread-pool sizes, `rebrew cache stats`, and
+  diskcache's SQLite `INTEGER` cap far from the config that caused it.
+  `ProjectConfig.validate()` rejects the same ranges for hand-built
+  configs. Batch-GA per-stub sub-seeds are now masked to 63 bits so they
+  keep the drawn-seed contract (fit a signed 64-bit int, round-trip
+  through JSON and `--seed`).
 - **Breaking:** the experimental SQLite metadata store
   (`src/rebrew/metadata/sqlite.py`) is now at schema version 3: it adds
   expression indexes on the last `len(name) + 1` characters of

@@ -167,6 +167,12 @@ from rebrew.config.constants import (
     LLM_PROJECT_ENDPOINT_TRUST_ENV as LLM_PROJECT_ENDPOINT_TRUST_ENV,
 )
 from rebrew.config.constants import (
+    MAX_CACHE_SIZE_LIMIT_MIB as MAX_CACHE_SIZE_LIMIT_MIB,
+)
+from rebrew.config.constants import (
+    MAX_COMPILE_TIMEOUT as MAX_COMPILE_TIMEOUT,
+)
+from rebrew.config.constants import (
     MAX_LLM_MAX_REQUESTS as MAX_LLM_MAX_REQUESTS,
 )
 from rebrew.config.constants import (
@@ -174,6 +180,12 @@ from rebrew.config.constants import (
 )
 from rebrew.config.constants import (
     MAX_LLM_TIMEOUT as MAX_LLM_TIMEOUT,
+)
+from rebrew.config.constants import (
+    MAX_PROJECT_JOBS as MAX_PROJECT_JOBS,
+)
+from rebrew.config.constants import (
+    MAX_RECOMPILE_CONCURRENCY as MAX_RECOMPILE_CONCURRENCY,
 )
 from rebrew.config.constants import (
     MAX_RECOMPILE_RETRIES as MAX_RECOMPILE_RETRIES,

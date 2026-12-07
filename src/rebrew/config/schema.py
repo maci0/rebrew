@@ -306,14 +306,24 @@ def safe_int(value: Any, default: int, field_name: str = "integer") -> int:
     return parsed
 
 
-def positive_int(value: Any, default: int, field_name: str) -> int:
-    """Parse a positive integer config value, falling back to *default*."""
+def positive_int(value: Any, default: int, field_name: str, *, maximum: int | None = None) -> int:
+    """Parse a positive integer config value, falling back to *default*.
+
+    *maximum* clamps with a warning, matching :func:`non_negative_int`: an
+    unbounded int feeds ``float()`` conversions and thread-pool sizes whose
+    overflow raises instead of degrading.
+    """
     parsed = safe_int(value, default, field_name)
     if parsed < 1:
         config_warn(
             f"Expected positive integer for {field_name}, got {value!r}; using default {default}"
         )
         return default
+    if maximum is not None and parsed > maximum:
+        config_warn(
+            f"Expected at most {maximum} for {field_name}, got {value!r}; clamping to {maximum}"
+        )
+        return maximum
     return parsed
 
 

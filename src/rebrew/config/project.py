@@ -38,7 +38,11 @@ from rebrew.config.constants import (
     KNOWN_PROJECT_KEYS,
     KNOWN_TARGET_KEYS,
     KNOWN_TOP_KEYS,
+    MAX_CACHE_SIZE_LIMIT_MIB,
+    MAX_COMPILE_TIMEOUT,
     MAX_CONTENT_WINDOW,
+    MAX_PROJECT_JOBS,
+    MAX_RECOMPILE_CONCURRENCY,
     MAX_RECOMPILE_RETRIES,
     METADATA_FILENAME,
     LinkConfig,
@@ -533,18 +537,29 @@ class ProjectConfig:
                     f"cache_backend {self.cache_backend!r} is not a registered backend "
                     f"(known: {', '.join(known_backends)})"
                 )
-        if self.default_jobs is not None and self.default_jobs < 1:
-            raise ConfigError(f"project.jobs ({self.default_jobs}) must be >= 1")
-        if self.compile_timeout is not None and self.compile_timeout < 1:
-            raise ConfigError(f"compiler.timeout ({self.compile_timeout}) must be >= 1")
+        if self.default_jobs is not None and not 1 <= self.default_jobs <= MAX_PROJECT_JOBS:
+            raise ConfigError(f"project.jobs ({self.default_jobs}) must be 1..{MAX_PROJECT_JOBS}")
+        if (
+            self.compile_timeout is not None
+            and not 1 <= self.compile_timeout <= MAX_COMPILE_TIMEOUT
+        ):
+            raise ConfigError(
+                f"compiler.timeout ({self.compile_timeout}) must be 1..{MAX_COMPILE_TIMEOUT}"
+            )
+        if not 0 <= self.cache_size_limit_mib <= MAX_CACHE_SIZE_LIMIT_MIB:
+            raise ConfigError(
+                f"cache.size_limit_mib ({self.cache_size_limit_mib}) must be "
+                f"0..{MAX_CACHE_SIZE_LIMIT_MIB}"
+            )
         if not 1 <= self.content_window <= MAX_CONTENT_WINDOW:
             raise ConfigError(
                 f"targets.{self.target_name}.content_window ({self.content_window}) must be "
                 f"1..{MAX_CONTENT_WINDOW}, the largest NE segment"
             )
-        if self.recompile_concurrency < 1:
+        if not 1 <= self.recompile_concurrency <= MAX_RECOMPILE_CONCURRENCY:
             raise ConfigError(
-                f"compiler.recompile_concurrency ({self.recompile_concurrency}) must be >= 1"
+                f"compiler.recompile_concurrency ({self.recompile_concurrency}) must be "
+                f"1..{MAX_RECOMPILE_CONCURRENCY}"
             )
         if not 0 <= self.recompile_retries <= MAX_RECOMPILE_RETRIES:
             raise ConfigError(
@@ -800,6 +815,12 @@ def apply_compile_cache_config(cfg: ProjectConfig, raw: dict[str, Any]) -> None:
         size_mib = safe_int(cache_raw.get("size_limit_mib"), 0, "cache.size_limit_mib")
         if size_mib < 0:
             raise ConfigError("rebrew-project.toml [cache].size_limit_mib must be >= 0")
+        if size_mib > MAX_CACHE_SIZE_LIMIT_MIB:
+            config_warn(
+                f"Expected at most {MAX_CACHE_SIZE_LIMIT_MIB} for cache.size_limit_mib, "
+                f"got {size_mib!r}; clamping to {MAX_CACHE_SIZE_LIMIT_MIB}"
+            )
+            size_mib = MAX_CACHE_SIZE_LIMIT_MIB
         cfg.cache_size_limit_mib = size_mib
 
 
@@ -1157,7 +1178,10 @@ def load_config(
         # project-level defaults
         project_name=as_str(project_raw.get("name"), "", "project.name"),
         default_jobs=positive_int(
-            project_raw.get("jobs", DEFAULT_PROJECT_JOBS), DEFAULT_PROJECT_JOBS, "project.jobs"
+            project_raw.get("jobs", DEFAULT_PROJECT_JOBS),
+            DEFAULT_PROJECT_JOBS,
+            "project.jobs",
+            maximum=MAX_PROJECT_JOBS,
         ),
         output_dir=output_dir,
         raw_link=(
@@ -1193,6 +1217,7 @@ def load_config(
             compiler.get("timeout", DEFAULT_COMPILE_TIMEOUT),
             DEFAULT_COMPILE_TIMEOUT,
             "compiler.timeout",
+            maximum=MAX_COMPILE_TIMEOUT,
         ),
         recompile_url=recompile_url_val,
         recompile_emit_assembly=_as_bool(
@@ -1208,6 +1233,7 @@ def load_config(
             compiler.get("recompile_concurrency", DEFAULT_RECOMPILE_CONCURRENCY),
             DEFAULT_RECOMPILE_CONCURRENCY,
             "compiler.recompile_concurrency",
+            maximum=MAX_RECOMPILE_CONCURRENCY,
         ),
         # project-specific
         iat_thunks=parse_int_list(tgt.get("iat_thunks", []), "iat_thunks"),

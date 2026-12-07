@@ -197,6 +197,21 @@ DEFAULT_RECOMPILE_RETRIES = 2
 #: transient 503 into a compile that retries for about 44 hours before
 #: reporting the error it could have reported in seconds.
 MAX_RECOMPILE_RETRIES = 20
+#: Highest ``[project] jobs`` honored before clamping.  The pool size is a
+#: thread count, so a mistyped 10**400 overflows thread creation; 1024 is far
+#: above any useful compile parallelism on one host.
+MAX_PROJECT_JOBS = 1024
+#: Highest ``[compiler] timeout`` honored before clamping, in seconds (one
+#: day).  Consumers convert it with ``float()`` for elapsed-time math, so an
+#: unbounded int raises ``OverflowError`` there instead of timing out.
+MAX_COMPILE_TIMEOUT = 86_400
+#: Highest ``[compiler] recompile_concurrency`` honored before clamping.
+MAX_RECOMPILE_CONCURRENCY = 1024
+#: Highest ``[cache] size_limit_mib`` honored before clamping.  The byte cap
+#: lands in diskcache's SQLite ``INTEGER`` column, so it must fit a signed
+#: 64-bit int; past that the store fails to open and every compile degrades
+#: to a cache miss.  The bound leaves headroom for the MiB-to-bytes multiply.
+MAX_CACHE_SIZE_LIMIT_MIB = (2**63 - 1) // (1024 * 1024)
 
 #: Remote compiles one process runs at once, the single source for
 #: ``ProjectConfig.recompile_concurrency``, its ``[compiler]`` fallback, and

@@ -1393,8 +1393,11 @@ def run_all(
             stub_weights = dict.fromkeys(seed_mutations, MUTATION_FOCUS_WEIGHT)
         # Deterministic per-stub sub-seed: same --seed + same VA ⇒ same GA.
         # (VA collisions are impossible within one batch; across batches the
-        # VA is stable, so runs stay reproducible.)
-        stub_seed = None if seed is None else seed + int(stub.va, 16)
+        # VA is stable, so runs stay reproducible.)  Masked to 63 bits so the
+        # sub-seed keeps the drawn-seed contract (fits a signed 64-bit int,
+        # round-trips through JSON and ``--seed``); an unmasked sum past
+        # 2**63-1 corrupts in JSON consumers that read numbers as doubles.
+        stub_seed = None if seed is None else (seed + int(stub.va, 16)) & ((1 << 63) - 1)
         sweep_flags: str | None = None
         if flag_sweep_then_ga:
             try:

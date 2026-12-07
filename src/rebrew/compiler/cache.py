@@ -128,6 +128,19 @@ DEFAULT_CACHE_SIZE_LIMIT_MIB = 500
 _DEFAULT_SIZE_LIMIT = DEFAULT_CACHE_SIZE_LIMIT_MIB * BYTES_PER_MIB
 
 
+def _mib_or_zero(byte_count: int) -> float:
+    """MiB readout that saturates to 0.0 past float range instead of raising.
+
+    ``round(huge_int / BYTES_PER_MIB, 2)`` raises ``OverflowError`` when a
+    hand-built store carries a size past float max; a stats report must not
+    crash on the value it exists to display.
+    """
+    try:
+        return round(byte_count / BYTES_PER_MIB, 2)
+    except OverflowError:
+        return 0.0
+
+
 class NoPickleDisk(diskcache.Disk):  # type: ignore[misc]
     """diskcache Disk that never pickle-deserializes keys or values.
 
@@ -334,8 +347,8 @@ class CompileCache:
         return {
             "entries": self.count,
             "volume_bytes": volume,
-            "volume_mib": round(volume / BYTES_PER_MIB, 2),
-            "size_limit_mib": round(size_limit / BYTES_PER_MIB, 2),
+            "volume_mib": _mib_or_zero(volume),
+            "size_limit_mib": _mib_or_zero(size_limit),
             "session_hits": hits,
             "session_misses": misses,
             "session_hit_rate_pct": hit_rate,

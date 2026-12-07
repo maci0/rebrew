@@ -13,8 +13,12 @@ from rebrew.config import (
     DEFAULT_LLM_MAX_REQUESTS,
     DEFAULT_LLM_MAX_TOKENS,
     DEFAULT_LLM_TIMEOUT,
+    MAX_CACHE_SIZE_LIMIT_MIB,
+    MAX_COMPILE_TIMEOUT,
     MAX_LLM_MAX_REQUESTS,
     MAX_LLM_MAX_TOKENS,
+    MAX_PROJECT_JOBS,
+    MAX_RECOMPILE_CONCURRENCY,
     MAX_RECOMPILE_RETRIES,
     ConfigError,
     ConfigKeyError,
@@ -1284,6 +1288,51 @@ binary = "test.exe"
         assert cfg.recompile_retries == MAX_RECOMPILE_RETRIES
         assert not [w for w in caught if "at most" in str(w.message)]
 
+    def test_oversized_numeric_limits_clamp(self, tmp_path: Path) -> None:
+        """Huge ints clamp at load instead of overflowing float/thread/SQLite.
+
+        ``10**400`` jobs/timeout/concurrency/cache-MiB each crashed a
+        downstream consumer (``float(timeout)``, pool creation, SQLite
+        ``INTEGER``) far from the config that caused it; the loader clamps
+        them like ``recompile_retries`` already did.
+        """
+        huge = 10**400
+        toml = f"""\
+[project]
+default_target = "main"
+jobs = {huge}
+
+[compiler]
+timeout = {huge}
+recompile_concurrency = {huge}
+
+[cache]
+size_limit_mib = {huge}
+
+[targets.main]
+binary = "test.exe"
+"""
+        root = _make_project(tmp_path, toml)
+        with pytest.warns(UserWarning, match=r"Expected at most"):
+            cfg = load_config(root)
+        assert cfg.default_jobs == MAX_PROJECT_JOBS
+        assert cfg.compile_timeout == MAX_COMPILE_TIMEOUT
+        assert cfg.recompile_concurrency == MAX_RECOMPILE_CONCURRENCY
+        assert cfg.cache_size_limit_mib == MAX_CACHE_SIZE_LIMIT_MIB
+        assert cfg.cache_size_limit <= 2**63 - 1
+
+    def test_handbuilt_oversized_limits_rejected(self, tmp_path: Path) -> None:
+        """``ProjectConfig.validate`` rejects oversized values built in code."""
+        cfg = ProjectConfig(root=tmp_path, default_jobs=10**400)
+        with pytest.raises(ConfigError, match=r"project\.jobs"):
+            cfg.validate()
+        cfg = ProjectConfig(root=tmp_path, compile_timeout=10**400)
+        with pytest.raises(ConfigError, match=r"compiler\.timeout"):
+            cfg.validate()
+        cfg = ProjectConfig(root=tmp_path, cache_size_limit_mib=10**400)
+        with pytest.raises(ConfigError, match=r"cache\.size_limit_mib"):
+            cfg.validate()
+
     def test_dead_config_keys_warn(self, tmp_path: Path) -> None:
         """Reserved/no-op keys ([compiler.profiles]) must warn at load — a user
         configuring them gets zero effect, so the no-op must be visible, not
@@ -2488,8 +2537,8 @@ profile = "msvc-6.0"
                 "invalid_cache",
                 r"cache_backend 'invalid_cache' is not a registered backend",
             ),
-            ("default_jobs", 0, r"project\.jobs \(0\) must be >= 1"),
-            ("compile_timeout", 0, r"compiler\.timeout \(0\) must be >= 1"),
+            ("default_jobs", 0, r"project\.jobs \(0\) must be 1\.\.1024"),
+            ("compile_timeout", 0, r"compiler\.timeout \(0\) must be 1\.\.86400"),
             ("content_window", 0, r"targets\.main\.content_window \(0\) must be 1\.\.65536"),
             (
                 "content_window",
