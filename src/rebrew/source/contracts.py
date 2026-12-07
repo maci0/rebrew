@@ -39,7 +39,12 @@ lazy from rebrew.source.c_rename import (
 lazy from rebrew.source.rename_ops import FileChange, RenamePlan, SourceEdit, apply_rename_plan
 lazy from rebrew.source.rewrite_gate import reviewed_link_check, rewrite_diff
 lazy from rebrew.source.selection import collect_target_sources
-lazy from rebrew.utils import detect_source_encoding, read_source_text, source_newline
+lazy from rebrew.utils import (
+    detect_source_encoding,
+    read_source_bytes_text,
+    read_source_text,
+    source_newline,
+)
 
 # Incomplete contexts named in a reconcile refusal; the rest are counted.
 _UNKNOWN_SHOWN = 5
@@ -69,12 +74,6 @@ def _nodes(node: Any) -> Any:
         current = pending.pop()
         yield current
         pending.extend(reversed(current.named_children))
-
-
-def _read_text(path: Path) -> tuple[bytes, str, str]:
-    raw = path.read_bytes()
-    encoding = detect_source_encoding(raw)
-    return raw, raw.decode(encoding), encoding
 
 
 def _header_guard(node: Any, path: Path) -> bool:
@@ -182,16 +181,15 @@ def contract_contexts(
     # resolution and fingerprinting per source.
     function_entries = load_metadata(metadata_dir, deepcopy=False)
     for source in sources:
-        # read_source_text feeds the batch memo read_source_bindings uses, so
-        # the source is read once instead of once here and once there.
-        source_bytes = source.read_bytes() if observed_contents is not None else None
-        text, encoding = read_source_text(source)
-        if source_bytes is not None and observed_contents is not None:
-            if source_bytes.decode(encoding, errors="replace") != text:
-                raise ValueError(f"{source}: source changed while scanning includes")
+        # One read serves the race guard; read_source_bytes_text also
+        # publishes the source-text memo read_source_bindings reuses.
+        if observed_contents is not None:
+            source_bytes, text, encoding = read_source_bytes_text(source)
             previous = observed_contents.setdefault(source.resolve(), source_bytes)
             if previous != source_bytes:
                 raise ValueError(f"{source}: source changed while scanning includes")
+        else:
+            text, encoding = read_source_text(source)
         annotations = read_source_bindings(
             source,
             target_name=module_name,
@@ -570,9 +568,7 @@ def _audit_contracts(
     source_texts: dict[Path, str] = {}
     direct_includes: dict[tuple[str, str], int] = {}
     for path, units in contexts.items():
-        before, text, _encoding = _read_text(path)
-        if path.read_bytes() != before:
-            raise ValueError(f"source changed while auditing: {path}")
+        before, text, _encoding = read_source_bytes_text(path)
         input_hashes[str(path)] = hashlib.sha256(before).hexdigest()
         source_texts[path] = text
         parsed = ParsedSource.parse(text)
@@ -922,7 +918,7 @@ def _reconcile_contract(
         for site in report["sites"]
         if site["kind"] == "function"
     }
-    header_raw, header_text, _header_encoding = _read_text(header)
+    header_raw, header_text, _header_encoding = read_source_bytes_text(header)
     if ParsedSource.parse(header_text).tree.root_node.has_error:
         raise ValueError("canonical header contains C parse errors or missing tokens")
     for header_site in _functions(header, header, header_text):
@@ -985,10 +981,10 @@ def _reconcile_contract(
     if expected_digest is not None and digest != expected_digest:
         raise ValueError("contract inputs changed; review a new preview")
     edits: dict[Path, list[tuple[int, int, bytes]]] = {}
-    texts = {
-        path: (raw.decode(detect_source_encoding(raw)), detect_source_encoding(raw))
-        for path, raw in original.items()
-    }
+    texts: dict[Path, tuple[str, str]] = {}
+    for path, raw in original.items():
+        encoding = detect_source_encoding(raw)
+        texts[path] = (raw.decode(encoding), encoding)
     canonical = prototype.rstrip().rstrip(";") + ";"
     for site in sites.values():
         path = Path(site["file"])

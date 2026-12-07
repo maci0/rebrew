@@ -1383,23 +1383,25 @@ def _merge_include_inputs(
         watched.update(
             resolved for path in closure if (resolved := resolved_path(path)) not in selected
         )
+        verified: set[Path] = set()
         for path, resolved in lexical:
             if identities[path]["links"]:
                 raise ValueError(f"{path}: symlinked include search context requires manual review")
+            identity = json.dumps(identities[path], sort_keys=True)
             if (
                 resolved_path(path) != resolved
-                or resolved.read_bytes() != observed[resolved]
-                or path_identity_digest(path) != json.dumps(identities[path], sort_keys=True)
+                or resolved.read_bytes() != observed.get(resolved)
+                or path_identity_digest(path) != identity
             ):
                 raise ValueError(f"{path}: include changed while loading closure")
+            verified.add(resolved)
             watched.add(path.absolute())
             key = "path-identity:" + str(path.absolute())
-            identity = json.dumps(identities[path], sort_keys=True)
             if key in observed_inputs and observed_inputs[key] != identity:
                 raise ValueError(f"{path}: include identity differs across target contexts")
             observed_inputs[key] = identity
         for path, content in observed.items():
-            if path.read_bytes() != content:
+            if path not in verified and path.read_bytes() != content:
                 raise ValueError(f"{path}: include changed while loading closure")
             key = str(resolved_path(path))
             digest = hashlib.sha256(content).hexdigest()

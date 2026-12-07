@@ -505,12 +505,15 @@ def _write_changed_records(path: Path, content: str) -> bool:
     except tomllib.TOMLDecodeError:
         return False
     texts: dict[Path, str] = {}
+    raws_bytes: dict[Path, bytes] = {}
     preambles: dict[Path, str] = {}
     keys: dict[Path, list[str]] = {}
     raws: dict[Path, list[str]] = {}
     owner: dict[str, tuple[Path, int]] = {}
     for member in metadata_paths(path):
-        texts[member] = read_toml_text(member)
+        raw_bytes = member.read_bytes()
+        raws_bytes[member] = raw_bytes
+        texts[member] = raw_bytes.decode("utf-8-sig")
         split = split_records(texts[member])
         if split is None:
             return False
@@ -562,8 +565,10 @@ def _write_changed_records(path: Path, content: str) -> bool:
         ):
             return False
         rendered.append((member, text))
+    # raw member bytes captured above serve rollback; no second read per member.
     _publish(
-        rendered, {member: member.read_bytes() for member, _text in rendered if member in texts}
+        rendered,
+        {member: raws_bytes[member] for member, _text in rendered if member in texts},
     )
     return True
 

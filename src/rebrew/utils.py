@@ -1409,6 +1409,30 @@ def cached_source_bytes(
         return hit[2] if hit is not None else None
 
 
+def read_source_bytes_text(path: Path) -> tuple[bytes, str, str]:
+    """One read -> ``(raw_bytes, text, encoding)`` for race guards needing both.
+
+    Decodes strictly with the detected encoding; on UTF-8 this equals
+    :func:`read_source_text`.  Publishes the same memo entry
+    ``read_source_text`` would (unless racily clean), so a following
+    ``read_source_text``/``read_source_bindings`` reuses it instead of
+    re-reading.  Callers only use it where they previously paid a second
+    ``read_bytes`` plus a lossy re-decode of the same file.
+    """
+    raw = path.read_bytes()
+    encoding = detect_source_encoding(raw)
+    text = raw.decode(encoding, errors="replace") if encoding != "utf-8" else raw.decode(encoding)
+    try:
+        st = resolved_path(path).stat()
+    except OSError:
+        return raw, text, encoding
+    if not is_racy_stat(st.st_mtime_ns):
+        key = (str(resolved_path(path)), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+        with _SOURCE_TEXT_MEMO_LOCK:
+            _memo_store(key, (text, encoding, raw))
+    return raw, text, encoding
+
+
 def read_toml_text(path: Path) -> str:
     """Read a TOML file as text, tolerating a leading UTF-8 BOM.
 
