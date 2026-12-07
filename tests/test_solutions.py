@@ -465,6 +465,21 @@ class TestFindSimilar:
         results = find_similar(project_root, 100, top_k=100)
         assert len(results) == 5  # all 5 seeded entries
 
+    def test_tie_break_independent_of_caller_order(self, project_root: Path) -> None:
+        """Equal-similarity entries rank by content, not list order: the
+        batch seeding loop merges local and cross-project solutions in
+        caller order, so a stable-only sort lets that order pick the seed."""
+        zebra = SolutionEntry("_zebra", "/O2", 64, "z.c", target="SERVER")
+        alpha = SolutionEntry("_alpha", "/O2", 64, "a.c", target="SERVER")
+        fwd = find_similar(
+            project_root, size=64, cflags="/O2", target="SERVER", top_k=2, entries=[zebra, alpha]
+        )
+        rev = find_similar(
+            project_root, size=64, cflags="/O2", target="SERVER", top_k=2, entries=[alpha, zebra]
+        )
+        assert [e.symbol for e in fwd] == ["_alpha", "_zebra"]
+        assert fwd == rev
+
 
 class TestNormalizeCflags:
     def test_strips_noise(self) -> None:

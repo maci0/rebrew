@@ -498,13 +498,28 @@ def find_similar(
     # Normalize cflags for comparison
     cflags_norm = _normalize_cflags(cflags)
 
-    def _sort_key(e: SolutionEntry) -> tuple[int, int, int]:
+    def _sort_key(e: SolutionEntry) -> tuple[Any, ...]:
         size_diff = abs(e.size - size)
         # Cflags similarity: 0 if exact match, 1 otherwise
         e_cflags = _normalize_cflags(e.cflags)
         cflags_match = 0 if e_cflags == cflags_norm else 1
         same_target = 0 if e.target == target else 1
-        return (same_target, size_diff, cflags_match)
+        # Total tie-break on content: entries equal on similarity must not
+        # keep caller order (local-then-cross-project merges, parallel batch
+        # completion), or the same seed picks a different seeding source.
+        return (
+            same_target,
+            size_diff,
+            cflags_match,
+            e.target,
+            e.symbol,
+            e.source_file,
+            e.cflags,
+            e.size,
+            e.score,
+            e.source_sha,
+            tuple(e.mutations),
+        )
 
     all_entries.sort(key=_sort_key)
     fresh: list[SolutionEntry] = []
