@@ -24,11 +24,13 @@ __all__ = [
     "TRACKED_META_PATTERNS",
     "abort_incomplete_vendor",
     "download_pinned_url",
+    "extract_7z",
     "flatten_wrapper_dir",
     "probe_vendored",
     "safe_extract_tar",
     "trusted_toolchain_download_host",
     "trusted_toolchain_download_url",
+    "validate_7z_listing",
     "vendor_tree_complete",
 ]
 
@@ -140,6 +142,99 @@ def safe_extract_tar(archive: Path, dest: Path, *, strip_components: int = 0) ->
             if not target.is_relative_to(dest_root):
                 raise ToolchainError(f"refusing path escape in tar member: {name!r}")
             tf.extract(member, dest, filter="data")
+
+
+def validate_7z_listing(text: str, dest_root: Path, archive: Path | None = None) -> None:
+    """Refuse any 7z entry that could escape *dest_root* or plant a link.
+
+    ``7z x`` honors ``../``, absolute, backslash, and symlink entries, so the
+    listing is checked before extraction, not after. Entries are plain files
+    or directories only; links are refused outright (toolchain trees carry
+    none the build needs). ``Path`` is checked raw, not resolved, so a
+    ``..`` segment is seen as written.
+    """
+    path: str | None = None
+    attrs: str | None = None
+
+    def _flush(current_path: str | None, current_attrs: str | None) -> None:
+        if current_path is None:
+            return
+        # `7z l` opens with the archive's own path (often absolute); skip it.
+        if archive is not None and current_path == str(archive):
+            return
+        name = current_path.replace("\\", "/")
+        if name.startswith("/") or (len(name) > 1 and name[1] == ":"):
+            raise ToolchainError(f"refusing absolute 7z member: {current_path!r}")
+        parts = [part for part in name.split("/") if part not in ("", ".")]
+        if ".." in parts:
+            raise ToolchainError(f"refusing unsafe 7z member: {current_path!r}")
+        if parts and not (dest_root / Path(*parts)).resolve().is_relative_to(dest_root):
+            raise ToolchainError(f"refusing 7z member escape: {current_path!r}")
+        # 7z attributes: D=directory, l=symbolic link; a symlink entry would
+        # let later file entries (even contained names) write through it.
+        if current_attrs is not None and "l" in current_attrs:
+            raise ToolchainError(f"refusing 7z symlink member: {current_path!r}")
+
+    for line in text.splitlines():
+        if line.startswith("Path = "):
+            _flush(path, attrs)
+            path, attrs = line.removeprefix("Path = "), None
+        elif line.startswith("Attributes = "):
+            attrs = line.removeprefix("Attributes = ")
+        elif not line.strip():
+            _flush(path, attrs)
+            path, attrs = None, None
+    _flush(path, attrs)
+
+
+def extract_7z(archive: Path, dest: Path, *, timeout: float = 600) -> None:
+    """Extract *archive* into *dest* after validating its listing.
+
+    Mirrors :func:`safe_extract_tar` for the ``7z`` tool: validate every
+    entry first, then extract with links stored as plain files
+    (``-snl-``) so nothing can redirect a later write outside *dest*.
+    The caller runs this on a sha256-pinned download; a compromised pin
+    must not gain writes outside *dest*.
+    """
+    import subprocess
+
+    from rebrew.utils import run_process_group
+
+    dest.mkdir(parents=True, exist_ok=True)
+    dest_root = dest.resolve()
+    try:
+        listed = run_process_group(
+            ["7z", "l", "-slt", str(archive)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ToolchainError(f"7z listing timed out: {exc}") from exc
+    except OSError as exc:
+        raise ToolchainError(f"7z not available to list {archive.name}: {exc}") from exc
+    if listed.returncode != 0:
+        detail = (listed.stderr or listed.stdout or "").strip()[-500:]
+        raise ToolchainError(f"7z could not list {archive.name}: {detail}")
+    validate_7z_listing(listed.stdout or "", dest_root, archive)
+    try:
+        done = run_process_group(
+            ["7z", "x", "-y", "-snl-", str(archive), f"-o{dest}"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ToolchainError(f"7z extraction timed out: {exc}") from exc
+    except OSError as exc:
+        raise ToolchainError(f"7z not available to extract {archive.name}: {exc}") from exc
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout or "").strip()[-500:]
+        raise ToolchainError(f"7z could not extract {archive.name}: {detail}")
 
 
 def download_pinned_url(

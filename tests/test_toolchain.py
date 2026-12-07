@@ -2363,6 +2363,31 @@ class TestSafeArchiveExtract:
         _safe_extract_tar(archive, dest)
         assert (dest / "Bin" / "CL.EXE").read_bytes() == b"mz"
 
+    @pytest.mark.parametrize(
+        "listing",
+        [
+            "Path = mingw64/../../evil\nAttributes = A\n",
+            "Path = mingw64\\..\\..\\evil\nAttributes = A\n",
+            "Path = /etc/passwd\nAttributes = A\n",
+            "Path = C:/evil\nAttributes = A\n",
+            "Path = mingw64/link\nAttributes = l\n",
+        ],
+    )
+    def test_7z_listing_rejects_escapes_and_links(self, tmp_path: Path, listing: str) -> None:
+        from rebrew.compiler.toolchain import ToolchainError
+        from rebrew.toolchain_cli.vendor import validate_7z_listing
+
+        with pytest.raises(ToolchainError):
+            validate_7z_listing(listing, tmp_path.resolve())
+
+    def test_7z_listing_allows_safe_entries(self, tmp_path: Path) -> None:
+        from rebrew.toolchain_cli.vendor import validate_7z_listing
+
+        validate_7z_listing(
+            "Path = mingw64/bin/gcc.exe\nAttributes = A\n\nPath = mingw64/bin\nAttributes = D\n",
+            tmp_path.resolve(),
+        )
+
 
 class TestTrustedToolchainDownload:
     """Pinned media downloads must not follow redirects off the allow-list."""
