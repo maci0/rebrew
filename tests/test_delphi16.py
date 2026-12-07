@@ -200,6 +200,17 @@ class TestCompileNe:
             compile_ne(source, tmp_path / "work")
         assert compile_ne(source, tmp_path / "work", stage_siblings=False).exe_path.is_file()
 
+    def test_default_sandbox_discarded_explicit_workdir_retained(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        source = tmp_path / "HELLO.DPR"
+        source.write_text("program Hello; begin end.")
+        _fake_runner(monkeypatch)
+        default_result = compile_ne(source)
+        assert not default_result.exe_path.exists()
+        explicit_result = compile_ne(source, tmp_path / "work")
+        assert explicit_result.exe_path.is_file()
+
     def test_refuses_case_colliding_units(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

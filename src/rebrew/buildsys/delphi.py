@@ -82,7 +82,7 @@ def main(
             log_path = output.with_suffix(".dcc.log")
             log_path.write_text(result.log, encoding="utf-8", newline="")
         finally:
-            if workdir is None and result.exe_path.parent.name.startswith("build-"):
+            if workdir is None and result.exe_path.parent.name.startswith("delphi16-build-"):
                 shutil.rmtree(result.exe_path.parent, ignore_errors=True)
     except (OSError, ValueError, Delphi16Error) as exc:
         error_exit(str(exc), json_mode=json_output)
