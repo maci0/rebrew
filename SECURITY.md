@@ -23,7 +23,12 @@ channel. Acknowledgement and fix timing depend on maintainer availability.
 ## Security model (summary)
 
 Rebrew runs locally and processes project code, native binaries, and compiler
-and decompiler inputs. Its Python CLI provides two HTTP listeners.
+and decompiler inputs. Its Python CLI provides two HTTP listeners, plus a
+local Unix-socket control listener for the opt-in warm-sessions build path
+(`rebrew build warm-sessions`, unshare backend only): any process that can
+reach that socket can request runs in pooled warm sandboxes — socket
+reachability is the only gate, with no token or peer check (see the
+[warm-sessions boundary](docs/THREAT_MODEL.md#2-trust-boundaries-and-data-flow)).
 `rebrew ops serve` gates operations, health, and metrics with a bearer token.
 The coverage dashboard defaults to loopback and serves coverage to reachable
 clients that pass the Host check. The separate experimental `rebrew-jobs`
@@ -171,6 +176,18 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   and `_unshare_run`). The bound is the project root, not a narrower build
   directory, so a regular file already inside the tree can still be read
   and rewritten into that staging directory.
+- No claim that the warm-sessions control socket is authenticated:
+  `rebrew build warm-sessions` (`serve_sessions` in
+  `src/rebrew/compiler/unshare.py`) binds an `AF_UNIX` socket under a
+  per-run temp directory and exports its path to the wrapped command as
+  `REBREW_UNSHARE_SESSIONS`. Any local process that can reach the socket
+  can submit runs (admitted image, mounts, env, argv, timeout) that the
+  server executes in namespace-confined warm sandboxes as its own user;
+  `_decode_request` bounds the request shape, but there is no token,
+  peer-credential check, connection cap, or per-request audit log. Safe
+  on a single-user host; on a multi-user host treat socket reachability
+  as compile authority. See the
+  [warm-sessions threats](docs/THREAT_MODEL.md#4-threats-per-boundary-stride-concrete).
 - Metadata `file` checks depend on the consumer. `validate_identity_file`
   rejects absolute paths, drive spellings, and `..` components on write
   and in both compiled-source binders. `rebrew lint` W034 reports those
