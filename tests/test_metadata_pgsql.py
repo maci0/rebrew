@@ -442,6 +442,54 @@ class TestPgsqlConfig:
                 root_row,
             )
 
+    def test_fresh_transaction_creates_root_index(self, tmp_path: Path) -> None:
+        # A first-use transaction (no table yet) must create both indexes
+        # ``_ensure_prefix_index`` maintains.  Creating only the prefix
+        # index left the root-level listing scanning until a later
+        # present-branch transaction repaired it.
+        import contextlib
+
+        from rebrew.metadata import pgsql
+
+        store = PgsqlStore.__new__(PgsqlStore)
+        store.path = tmp_path / "rebrew-functions.toml"
+        store.root = tmp_path
+        store.project = "proj"
+        store.dsn = "x"
+        store.identity = ("x", "proj")
+        seen: list[str] = []
+
+        class _Transaction:
+            def __enter__(self) -> Any:
+                return None
+
+            def __exit__(self, *args: Any) -> None:
+                return None
+
+        class _Connection:
+            def execute(self, sql: str, params: Any = None) -> Any:
+                seen.append(sql)
+                return None
+
+            def transaction(self) -> Any:
+                return _Transaction()
+
+        connection = _Connection()
+
+        @contextlib.contextmanager
+        def _fake_connection() -> Any:
+            yield connection
+
+        store._connection = _fake_connection  # type: ignore[method-assign]
+        store._present = lambda _connection: False  # type: ignore[method-assign]
+        with store.transaction():
+            pass
+        creates = [sql for sql in seen if sql.startswith("CREATE INDEX")]
+        assert len(creates) == 2
+        assert any(pgsql._INDEX_NAME in sql for sql in creates)
+        assert any(pgsql._ROOT_INDEX_NAME in sql for sql in creates)
+        assert any(sql.startswith("CREATE TABLE") for sql in seen)
+
     def test_documents_filters_in_sql(self, tmp_path: Path) -> None:
         # ``documents`` must push the parent filter into SQL (PK prefix
         # project=) instead of fetching every project row; the fake

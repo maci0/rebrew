@@ -503,7 +503,12 @@ class PgsqlStore:
                     # Serialize first-use DDL across projects sharing the same database.
                     connection.execute("SELECT pg_advisory_xact_lock(%s)", (7354829341,))
                     connection.execute(_DDL)
+                    # Both indexes ``_ensure_prefix_index`` maintains: the
+                    # prefix index alone leaves the root listing
+                    # (``position('/' in path) = 0``) scanning until the
+                    # next present-branch transaction repairs it.
                     connection.execute(_INDEX)
+                    connection.execute(_ROOT_INDEX)
                     # Clear any connection-local schema validation after DDL.
                     try:
                         cache = getattr(connection, "_rebrew_present_cache", None)
