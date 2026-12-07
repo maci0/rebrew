@@ -21,7 +21,7 @@ flowchart LR
     end
 
     C --> ANNOT["metadata/bindings.py<br/>read_source_bindings"]
-    META --> FACADE["metadata/functions.py + metadata/model.py<br/>store, typed facade, merge_into_binding"]
+    META --> FACADE["metadata/functions.py<br/>store, merge_into_binding"]
     TOML --> CFG["config/project.py<br/>ProjectConfig"]
 
     ANNOT --> MERGED["SourceBinding"]
@@ -106,7 +106,7 @@ See [compile backends](TOOLCHAIN.md#compile-backends) for execution and
 ## Metadata routing and provenance
 
 [`metadata/functions.py`](../src/rebrew/metadata/functions.py) owns `METADATA_FIELD_TYPES`,
-`METADATA_FIELDS`, and `SYNC_FIELD_RULES`. The typed facade, data-field schemas,
+`METADATA_FIELDS`, and `SYNC_FIELD_RULES`. Data-field schemas, the
 linter, and integration projections reuse those definitions. Keep field shapes
 and native sync permissions there rather than copying catalogs into callers.
 

@@ -2,6 +2,13 @@
 
 ### Changed
 
+- **Breaking:** `rebrew.metadata.model.MetadataEntry` and `FIELD_TO_ATTR` are
+  removed: nothing in rebrew called them. Read entries with
+  `rebrew.metadata.functions.get_entry`, write STATUS with
+  `update_source_status` / `update_statuses_batch` and other fields with
+  `set_fields` / `update_field` / `remove_field`. `rebrew.metadata.model` keeps
+  `MetadataValidationError` (also `rebrew.errors.MetadataValidationError`).
+  (D-engines10-1810)
 - **Breaking:** `rebrew.binary.sections` no longer re-exports `iter_sources`;
   import it from `rebrew.source.discovery`. (D-engines10-1411)
 - A signature directory's `index.json` key that is not a portable relative path inside that directory is refused, where a FLIRT scan logged a warning and reported no FLIRT candidates, a partial answer that looked whole. Each key is checked before anything is opened, walks through no symlink under its directory, and the joined path is never resolved. Op `rebrew.identify_library` answers 400 `invalid-request` with the detail `flirt_sigs/index.json: key '<key as written>' is not a path inside its directory`, the same whether the named file exists, and `rebrew library identify` raises the new `rebrew.errors.SignatureIndexKeyError` (a `ConfigError`). (D-engines10-2002)

@@ -26,10 +26,6 @@ _SRC = Path(__file__).resolve().parent.parent / "src" / "rebrew"
 #: round-trip below.
 _LITERAL = re.compile(r"""["']?updated_by["']?[=:]\s*["']([a-z0-9-]+)["']""")
 
-#: ``metadata.model`` maps the store key to the attribute of the same name, so
-#: the pair's key appears as its own value there.
-_NOT_A_TAG = frozenset({"updated_by"})
-
 
 @cache
 def _stamped_tags() -> set[str]:
@@ -64,7 +60,7 @@ def _stamped_tags() -> set[str]:
                         and isinstance(value.value, str)
                     ):
                         found.add(value.value)
-    return found - _NOT_A_TAG
+    return found
 
 
 class TestProvenanceVocabulary:
@@ -103,7 +99,7 @@ class TestProvenanceVocabulary:
     def test_literal_scan_agrees_with_the_ast_scan(self) -> None:
         """The AST scan is the one under test; a regex backs it up cheaply."""
         text = "\n".join(p.read_text(encoding="utf-8") for p in sorted(_SRC.rglob("*.py")))
-        assert set(_LITERAL.findall(text)) - _NOT_A_TAG == _stamped_tags()
+        assert set(_LITERAL.findall(text)) == _stamped_tags()
 
 
 class TestBatchWriterStampsProvenance:

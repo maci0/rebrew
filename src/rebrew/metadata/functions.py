@@ -1564,9 +1564,8 @@ def update_statuses_batch(
             new_status = canonical_status(str(u["new_status"]))
             if not new_status:
                 raise ValueError(f"STATUS update for {module!r} resolved to an empty STATUS: {u!r}")
-            # Same gate as MetadataEntry.apply: refuse to persist a STATUS the
-            # vocabulary does not know.  Without this, verify/test/lint could
-            # write a typo that problems()/lint E004 then rejects.
+            # Refuse to persist a STATUS the vocabulary does not know.  Without
+            # this, verify/test/lint could write a typo that lint E004 then rejects.
             if new_status not in KNOWN_STATUSES:
                 raise ValueError(
                     f"unknown STATUS {new_status!r} (expected one of {sorted(KNOWN_STATUSES)})"
@@ -1814,16 +1813,6 @@ def apply_metadata_entry(ann: SourceBinding, entry: dict[str, Any]) -> None:
     if "updated_at" in entry:
         ann.updated_at = str(entry["updated_at"])
 
-
-# ---------------------------------------------------------------------------
-# Typed facade
-# ---------------------------------------------------------------------------
-#
-# The typed entry layer is ``metadata.model.MetadataEntry``; it is the only
-# entry model, so status checks go through it rather than through a second
-# facade here.  The status vocabulary is owned by :mod:`rebrew.workspace.status`;
-# import it from there (or ``rebrew.workspace``).  ``metadata.model`` validates
-# against KNOWN_STATUSES.
 
 #: Marks a GA run with a register-allocation or instruction-encoding residual.
 #: Matching batches skip these rows. ``rebrew prove --all --ceiling`` selects

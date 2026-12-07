@@ -584,8 +584,7 @@ supplies its own tag.
 - **Function store.** `update_source_status` / `update_statuses_batch` stamp on
   a status write; `update_field` and `set_fields` stamp on every other field, so
   a `BLOCKER` / `NOTE` / `CFLAGS` / `GHIDRA` edit names the tool that made it
-  instead of leaving the last status writer's tag standing.  `MetadataEntry.apply`
-  (the typed facade) forwards the same keyword.  A writer that passes no tag
+  instead of leaving the last status writer's tag standing.  A writer that passes no tag
   leaves the stored stamp alone, so an un-tagged programmatic write is never
   mistaken for a tool's work.
 - **The tag vocabulary is closed.**

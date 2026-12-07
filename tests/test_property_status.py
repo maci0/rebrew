@@ -227,6 +227,7 @@ class TestVocabularyCoverage:
         for table in (_STATUS_RANK, _STATUS_ORDER):
             missing = set(KNOWN_STATUSES) - set(table)
             assert not missing, f"statuses without gate rank: {missing}"
+        assert "INTERNAL_ERROR" not in KNOWN_STATUSES
         assert "INTERNAL_ERROR" in _STATUS_RANK and "INTERNAL_ERROR" in _STATUS_ORDER
 
     def test_earned_is_matched_plus_proven(self) -> None:

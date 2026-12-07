@@ -1164,8 +1164,8 @@ class TestUpdateStatusesBatchPromotionPolicy:
         assert self._read_status(tmp_path, 0x1000) == "NEAR_MATCHING"
 
     def test_unknown_status_rejected(self, tmp_path: Path) -> None:
-        """Batch writer must refuse statuses outside KNOWN_STATUSES — same
-        gate as MetadataEntry.apply, so verify cannot persist a typo."""
+        """Batch writer must refuse statuses outside KNOWN_STATUSES, so verify
+        cannot persist a typo."""
         import pytest
 
         from rebrew.metadata.functions import update_statuses_batch
@@ -1248,7 +1248,7 @@ class TestUpdateStatusesBatchPromotionPolicy:
         assert self._read_status(tmp_path, 0x1000) == "EXACT"
 
     def test_hand_edited_lowercase_skip_stays_parked(self, tmp_path: Path) -> None:
-        """Validation accepts any STATUS case (metadata.model uses .upper()),
+        """Validation accepts any STATUS case (canonical_status upper-cases it),
         so a hand-edited ``status = "skip"`` must stay parked: a case-sensitive
         comparison here would silently unpark it."""
         from rebrew.metadata.functions import update_statuses_batch
@@ -1434,18 +1434,6 @@ class TestProvenance:
         entry = get_entry(tmp_path, 0x1000, "SERVER")
         assert entry["updated_by"] == "blocker"
         assert entry["updated_at"]
-
-    def test_entry_apply_stamps_the_pair(self, tmp_path: Path) -> None:
-        """The typed facade routes through the same stamped writers."""
-        from rebrew.metadata.functions import get_entry
-        from rebrew.metadata.model import MetadataEntry
-
-        entry = MetadataEntry(module="SERVER", va=0x1000)
-        entry.apply(tmp_path, updated_by="blocker", blocker="needs vtable")
-        stored = get_entry(tmp_path, 0x1000, "SERVER")
-        assert stored["blocker"] == "needs vtable"
-        assert stored["updated_by"] == "blocker"
-        assert stored["updated_at"]
 
 
 class TestProvenanceReplay:
