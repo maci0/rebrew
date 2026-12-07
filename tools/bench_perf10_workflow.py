@@ -21,6 +21,7 @@ from __future__ import annotations
 lazy import argparse
 lazy import hashlib
 lazy import json
+lazy import math
 lazy import random
 lazy import statistics
 lazy import sys
@@ -110,9 +111,14 @@ def measure(
         fn()
         cpu.append((time.process_time_ns() - c0) / 1e9)
         wall.append((time.perf_counter_ns() - w0) / 1e9)
+    # A zero/non-finite median means the workload did no work or the clock
+    # failed; a ratio over it reads as infinite. Refuse, as bench_hotpaths does.
+    cpu_median = statistics.median(cpu)
+    if not cpu_median or not math.isfinite(cpu_median):
+        raise RuntimeError(f"non-positive CPU median ({cpu_median!r}); refusing to report a rate")
     return {
         "cache_state": cache_state,
-        "cpu_median_seconds": statistics.median(cpu),
+        "cpu_median_seconds": cpu_median,
         "wall_median_seconds": statistics.median(wall),
         "cpu_samples": cpu,
         "wall_samples": wall,
@@ -228,6 +234,8 @@ def bench_todo_rank() -> dict[str, Any]:
     rng = random.Random(SEED)
     existing, size_by_va, name_by_va, verify, callees = _make_todo_inputs(rng)
 
+    sink: list[list[Any]] = []
+
     def run() -> list[Any]:
         import copy
 
@@ -243,7 +251,9 @@ def bench_todo_rank() -> dict[str, Any]:
             effective_status_fn=effective_status,
             prover_available_fn=prover_available,
         )
-        return rank_by_impact([copy.copy(item) for item in collected])
+        ranked = rank_by_impact([copy.copy(item) for item in collected])
+        sink.append(ranked)
+        return ranked
 
     def summarize(ranked: list[Any]) -> tuple[int, dict[str, int], str]:
         counts: dict[str, int] = {}
@@ -273,9 +283,14 @@ def bench_todo_rank() -> dict[str, Any]:
         run,
         cache_state="warm: deferred imports and the angr probe primed by one untimed run",
     )
-    # Every timed repeat must reproduce the pinned ranking: a memo shortcut
-    # serving stale items would otherwise report a speedup for skipped work.
-    assert summarize(run()) == (items, categories, digest), "timed repeat ranking differs"
+    # Every run (pre-check + warm-up + timed) must reproduce the pinned
+    # ranking: checking one extra run after measure left the timed repeats
+    # themselves unverified, so a shortcut serving stale/empty items on
+    # exactly those repeats read as a speedup.
+    assert len(sink) == REPEAT + 2, "every timed run must reach rank_by_impact"
+    assert all(summarize(ranked) == (items, categories, digest) for ranked in sink), (
+        "timed repeat ranking differs"
+    )
     out["dimensions"] = {
         "metadata_rows": len(existing),
         "verify_entries": len(verify),
@@ -363,6 +378,7 @@ def bench_data_inventory() -> dict[str, Any]:
 
     rng = random.Random(SEED + 1)
     scan, sections = _make_scan(rng)
+    sink: list[tuple[int, int, int, int, int, str]] = []
 
     def run() -> tuple[list[dict[str, Any]], list[tuple[str, int]], Any, dict[str, Any]]:
         for entry in scan.globals.values():
@@ -379,12 +395,14 @@ def bench_data_inventory() -> dict[str, Any]:
             for n, g in scan.globals.items()
             if g.va and not any(lo <= g.va < hi for lo, hi in ranges)
         ]
-        return (
+        result = (
             section_summary(scan, sections),
             out_of_range,
             verify_bss_layout(scan, sections),
             scan.to_dict(),
         )
+        sink.append(summarize(result))
+        return result
 
     def summarize(
         result: tuple[list[dict[str, Any]], list[tuple[str, int]], Any, dict[str, Any]],
@@ -423,6 +441,10 @@ def bench_data_inventory() -> dict[str, Any]:
         ),
         reset=_reset_type_size_memo,
     )
+    # One pre-check run + one warm-up + REPEAT timed runs: a shortcut on the
+    # timed repeats alone must fail here, not read as a speedup.
+    assert len(sink) == REPEAT + 2, "every timed run must produce the full inventory"
+    assert all(entry == got for entry in sink), "timed run inventory differs from pinned result"
     out["dimensions"] = {
         "globals": DATA_GLOBALS,
         "sections": len(sections),
@@ -464,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
         "workloads": results,
     }
     if args.json:
-        print(json.dumps(document, indent=2))
+        print(json.dumps(document, indent=2, allow_nan=False))
     else:
         for name, r in results.items():
             print(

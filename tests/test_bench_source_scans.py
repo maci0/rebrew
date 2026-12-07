@@ -9,6 +9,7 @@ result by value.
 
 import sys
 lazy from pathlib import Path
+lazy from typing import Any
 
 import pytest
 
@@ -110,3 +111,44 @@ def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
             assert first.skipped == {}, case
         again = run()
         assert again == first, case
+
+
+class TestMainSink:
+    def test_main_rejects_emptied_timed_repeats(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Correct first run, emptied timed runs, correct post-measure probe:
+        # the old check-after-measure passed this as a speedup.
+        import rebrew.c_syntax.parser as parser_mod
+
+        orig = parser_mod.mask_msvc_syntax
+        calls = {"n": 0}
+
+        def fake(source: Any, *args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig(source, *args, **kwargs)
+            # mask_conventions: 20 variants per run; run 1 + profile run are
+            # correct, runs 2..11 (warm-up + timed) are emptied.
+            run_idx = (calls["n"] - 1) // 20 + 1
+            return "" if 2 <= run_idx <= 11 else result
+
+        monkeypatch.setattr(parser_mod, "mask_msvc_syntax", fake)
+        monkeypatch.setattr(scans, "measure", _measure_stub)
+        monkeypatch.setattr("sys.argv", ["bench", "mask_conventions"])
+        with pytest.raises(AssertionError, match="timed repeat output differs"):
+            scans.main()
+
+
+def _measure_stub(fn: Any, **kwargs: Any) -> dict[str, Any]:
+    fn()
+    for _ in range(kwargs.get("repeat", 9)):
+        reset = kwargs.get("reset")
+        if reset is not None:
+            reset()
+        fn()
+    return {
+        "cpu_seconds": 0.001,
+        "wall_seconds": 0.001,
+        "cpu_samples": [0.001],
+        "wall_samples": [0.001],
+    }

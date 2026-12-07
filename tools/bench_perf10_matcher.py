@@ -313,11 +313,16 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
         assert _canonical_digest(result) == digest, f"{wl['name']}: result changed between runs"
         cpu.append(c1 - c0)
         wall.append(w1 - w0)
+    cpu_median = int(statistics.median(cpu))
+    if cpu_median <= 0:
+        raise RuntimeError(
+            f"{wl['name']}: non-positive CPU median ({cpu_median!r}); refusing to report a rate"
+        )
     return {
         "dimensions": wl["dimensions"],
         "cache_state": wl["cache_state"],
         "result_sha256": digest,
-        "cpu_ns": {"median": int(statistics.median(cpu)), "samples": cpu},
+        "cpu_ns": {"median": cpu_median, "samples": cpu},
         "wall_ns": {"median": int(statistics.median(wall)), "samples": wall},
     }
 
@@ -343,7 +348,7 @@ def main(argv: list[str] | None = None) -> int:
         "workloads": results,
     }
     if args.json:
-        print(json.dumps(doc, indent=2))
+        print(json.dumps(doc, indent=2, allow_nan=False))
     else:
         for name, r in results.items():
             print(

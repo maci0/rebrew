@@ -11,6 +11,7 @@ lazy import argparse
 lazy import cProfile
 lazy import hashlib
 lazy import json
+lazy import math
 lazy import sys
 lazy import tempfile
 lazy from collections.abc import Callable
@@ -200,6 +201,16 @@ def main() -> None:
         run = workload(args.case, Path(directory))
         first = run()
         output = json.dumps(first, sort_keys=True, default=_serialize).encode()
+        # Sink every run so timed repeats themselves are verified: checking
+        # one extra run after measure verified none of them, so a workload
+        # emptied on exactly the timed repeats passed as a speedup.
+        observed: list[bytes] = []
+
+        def checked() -> Any:
+            result = run()
+            observed.append(json.dumps(result, sort_keys=True, default=_serialize).encode())
+            return result
+
         # Some workloads memoize per source text (parse, signature, extern,
         # mask). ``measure`` warms once untimed, which would fill those memos
         # and leave every timed sample a memo hit; clear them before each
@@ -212,11 +223,17 @@ def main() -> None:
             clear_parse_caches()
             clear_source_text_memo()
 
-        timing = measure(run, repeat=9, reset=_reset_caches)
-        # The timed runs must reproduce the untimed output exactly: a drifted
-        # or emptied repeat would otherwise pass as a speedup.
-        again = json.dumps(run(), sort_keys=True, default=_serialize).encode()
-        assert again == output, f"{args.case}: timed repeat output differs from first run"
+        timing = measure(checked, repeat=9, reset=_reset_caches)
+        # Warm-up + 9 timed runs inside measure must all match the first output.
+        assert len(observed) == 10, f"{args.case}: every timed run must produce output"
+        assert all(seen == output for seen in observed), (
+            f"{args.case}: timed repeat output differs from first run"
+        )
+        cpu_median = timing["cpu_seconds"]
+        if not cpu_median or not math.isfinite(cpu_median):
+            raise RuntimeError(
+                f"{args.case}: non-positive CPU median ({cpu_median!r}); refusing to report a rate"
+            )
         profile = cProfile.Profile()
         profile.runcall(run)
         calls: dict[str, int] = {}
@@ -238,6 +255,7 @@ def main() -> None:
                 },
                 indent=2,
                 sort_keys=True,
+                allow_nan=False,
             )
         )
 

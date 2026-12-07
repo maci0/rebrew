@@ -22,6 +22,7 @@ from __future__ import annotations
 from pathlib import Path
 lazy import argparse
 lazy import json
+lazy import math
 lazy import platform
 lazy import random
 lazy import statistics
@@ -216,8 +217,13 @@ def _measure(
             sample_wall += (time.perf_counter_ns() - w0) / 1e9
         cpu.append(sample_cpu)
         wall.append(sample_wall)
+    # A zero/non-finite median means the workload did no work or the clock
+    # failed; a ratio over it reads as infinite. Refuse, as bench_hotpaths does.
+    cpu_median = statistics.median(cpu)
+    if not cpu_median or not math.isfinite(cpu_median):
+        raise RuntimeError(f"non-positive CPU median ({cpu_median!r}); refusing to report a rate")
     return {
-        "cpu_median_seconds": statistics.median(cpu),
+        "cpu_median_seconds": cpu_median,
         "wall_median_seconds": statistics.median(wall),
         "cpu_samples_seconds": cpu,
         "wall_samples_seconds": wall,
@@ -323,7 +329,7 @@ def main() -> int:
         "workloads": results,
     }
     if args.json:
-        print(json.dumps(report, indent=2))
+        print(json.dumps(report, indent=2, allow_nan=False))
     else:
         for name, w in results.items():
             print(

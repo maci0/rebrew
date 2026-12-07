@@ -217,6 +217,29 @@ class TestBenchmarkWorkloads:
         assert len(pairs) == bench.BIND_SOURCES
         assert sum(len(a) for _, a in pairs) == fixture.expected["bindings"]
 
+    def test_cold_load_rejects_truncated_middle_timed_runs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Correct warm-up and last timed run, truncated middle runs: the old
+        # last-run-only check passed this as a speedup.
+        import rebrew.metadata.functions as functions_mod
+
+        monkeypatch.setattr(bench, "SAMPLES", 3)
+        monkeypatch.setattr(bench, "LOAD_MAIN_ROWS", 30)
+        monkeypatch.setattr(bench, "LOAD_DROPIN_ROWS", 4)
+        monkeypatch.setattr(bench, "LOAD_SOURCE_DEFINITIONS", 3)
+        orig = functions_mod.load_metadata
+        calls = {"n": 0}
+
+        def fake(root: Any, deepcopy: bool = True, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig(root, deepcopy=deepcopy, **kwargs)
+            return dict(list(result.items())[:2]) if calls["n"] == 3 else result
+
+        monkeypatch.setattr(functions_mod, "load_metadata", fake)
+        with pytest.raises(AssertionError):
+            bench.bench_cold_load_validate()
+
     def test_cli_emits_one_document_with_both_workloads(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

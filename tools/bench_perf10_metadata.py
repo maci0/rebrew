@@ -28,6 +28,7 @@ from pathlib import Path
 lazy import argparse
 lazy import hashlib
 lazy import json
+lazy import math
 lazy import platform
 lazy import random
 lazy import shutil
@@ -74,8 +75,13 @@ def measure(fn: Callable[[], Any], *, before: Callable[[], None]) -> dict[str, A
         fn()
         cpu.append((time.process_time_ns() - c0) / 1e9)
         wall.append((time.perf_counter_ns() - w0) / 1e9)
+    # A zero/non-finite median means the workload did no work or the clock
+    # failed; a ratio over it reads as infinite. Refuse, as bench_hotpaths does.
+    cpu_median = statistics.median(cpu)
+    if not cpu_median or not math.isfinite(cpu_median):
+        raise RuntimeError(f"non-positive CPU median ({cpu_median!r}); refusing to report a rate")
     return {
-        "cpu_seconds_median": statistics.median(cpu),
+        "cpu_seconds_median": cpu_median,
         "wall_seconds_median": statistics.median(wall),
         "cpu_samples": cpu,
         "wall_samples": wall,
@@ -248,22 +254,31 @@ def bench_cold_load_validate() -> dict[str, Any]:
         root = Path(tmp)
         fixture = build_load_fixture(root)
         disk_cache = root / ".rebrew"
-        result: dict[str, Any] = {}
+        sink: list[dict[tuple[str, int], dict[str, Any]]] = []
 
         def before() -> None:
             clear_metadata_cache()
             shutil.rmtree(disk_cache, ignore_errors=True)
 
         def run() -> None:
-            result["entries"] = load_metadata(root, deepcopy=False)
+            loaded = load_metadata(root, deepcopy=False)
+            sink.append(loaded)
 
         timing = measure(run, before=before)
-        entries = result["entries"]
-        assert len(entries) == fixture.expected["rows"], len(entries)
-        got = _digest(
-            [f"{m}:{va}:{e['name'].removeprefix('fn_')}" for (m, va), e in sorted(entries.items())]
-        )
-        assert got == fixture.expected["digest"], "loaded rows differ from the generated store"
+        # One warm-up + SAMPLES timed runs: the last run alone was checked
+        # before, so emptied middle runs passed as a speedup.
+        assert len(sink) == SAMPLES + 1, "every timed run must load the full store"
+        for entries in sink:
+            assert len(entries) == fixture.expected["rows"], len(entries)
+            digest = _digest(
+                [
+                    f"{m}:{va}:{e['name'].removeprefix('fn_')}"
+                    for (m, va), e in sorted(entries.items())
+                ]
+            )
+            assert digest == fixture.expected["digest"], (
+                "loaded rows differ from the generated store"
+            )
         return {
             "cache_state": "cold: in-memory document cache cleared and persisted parsed-document "
             "cache removed before each sample; every sample parses and validates the TOML",
@@ -308,20 +323,21 @@ def bench_binding_resolution() -> dict[str, Any]:
             result["pairs"] = pairs
 
         timing = measure(run, before=before)
-        pairs = result["pairs"]
-        assert len(pairs) == fixture.expected["sources"], len(pairs)
-        parts: list[str] = []
-        for _path, annos in pairs:
-            assert annos == sorted(annos, key=lambda a: a.va)
-            for a in annos:
-                tag = "F" if a.kind == "FUNCTION" else "D"
-                parts.append(f"{tag}:{a.module}:{a.va}:{a.name}:{a.filepath}")
-        assert len(parts) == fixture.expected["bindings"], len(parts)
-        assert _digest(sorted(parts)) == fixture.expected["digest"], (
-            "bindings differ from the store"
-        )
+        # Every run (warm-up + timed), not only the last: a right-sized but
+        # wrong/placeholder binding list on timed repeats must fail here.
         assert len(sink) == SAMPLES + 1, "every timed run must do the binding work"
-        assert all(len(p) == fixture.expected["sources"] for p in sink)
+        for timed_pairs in sink:
+            assert len(timed_pairs) == fixture.expected["sources"], len(timed_pairs)
+            parts: list[str] = []
+            for _path, annos in timed_pairs:
+                assert annos == sorted(annos, key=lambda a: a.va)
+                for a in annos:
+                    tag = "F" if a.kind == "FUNCTION" else "D"
+                    parts.append(f"{tag}:{a.module}:{a.va}:{a.name}:{a.filepath}")
+            assert len(parts) == fixture.expected["bindings"], len(parts)
+            assert _digest(sorted(parts)) == fixture.expected["digest"], (
+                "bindings differ from the store"
+            )
         return {
             "cache_state": "warm document caches (function and data stores already loaded); "
             "per-store file index and parse caches cleared before each sample, so each "
@@ -364,7 +380,7 @@ def main() -> int:
         "workloads": {name: bench() for name, bench in _BENCHES.items()},
     }
     if args.json:
-        json.dump(report, sys.stdout, indent=2)
+        json.dump(report, sys.stdout, indent=2, allow_nan=False)
         sys.stdout.write("\n")
     else:
         for name, row in report["workloads"].items():

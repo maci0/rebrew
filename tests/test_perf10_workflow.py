@@ -25,6 +25,17 @@ def test_main_refuses_optimized_mode(
     assert "refusing to benchmark under -O" in capsys.readouterr().err
 
 
+def _measure_once(fn: Any, **kwargs: Any) -> dict[str, Any]:
+    """Stub measure: one warm-up plus bench.REPEAT runs, untimed."""
+    fn()
+    reset = kwargs.get("reset")
+    for _ in range(bench.REPEAT):
+        if reset is not None:
+            reset()
+        fn()
+    return {"cache_state": kwargs.get("cache_state", "")}
+
+
 def _fns(probe: Any) -> dict[str, Any]:
     """The overlay and prover probe ``rebrew todo`` injects into the lane."""
     return {"effective_status_fn": effective_status, "prover_available_fn": probe}
@@ -133,6 +144,47 @@ class TestBenchmarkInputs:
         assert any(item.affected_functions > 1 for item in ranked)
         assert any("declared by" in item.description for item in ranked)
         assert any(item.mutations for item in ranked)
+
+    def test_todo_rank_rejects_shortcut_on_timed_repeats_only(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A shortcut emptied on exactly the warm-up/timed repeats (correct
+        # pre-check run) must fail, not read as a speedup. Full-size inputs
+        # keep the pinned digest; a stubbed measure bounds the run count.
+        import rebrew.todo as todo_mod
+
+        monkeypatch.setattr(bench, "REPEAT", 1)
+        monkeypatch.setattr(bench, "measure", _measure_once)
+        orig = todo_mod.rank_by_impact
+        calls = {"n": 0}
+
+        def fake(items: Any, *args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig(items, *args, **kwargs)
+            return [] if calls["n"] > 1 else result
+
+        monkeypatch.setattr(todo_mod, "rank_by_impact", fake)
+        with pytest.raises(AssertionError, match="timed repeat ranking differs"):
+            bench.bench_todo_rank()
+
+    def test_data_inventory_rejects_shortcut_on_timed_repeats_only(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.data.render as render_mod
+
+        monkeypatch.setattr(bench, "REPEAT", 1)
+        monkeypatch.setattr(bench, "measure", _measure_once)
+        orig = render_mod.section_summary
+        calls = {"n": 0}
+
+        def fake(*args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig(*args, **kwargs)
+            return [] if calls["n"] > 1 else result
+
+        monkeypatch.setattr(render_mod, "section_summary", fake)
+        with pytest.raises(AssertionError, match="timed run inventory differs"):
+            bench.bench_data_inventory()
 
     def test_data_inputs_reach_every_branch(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.data.render import section_summary
