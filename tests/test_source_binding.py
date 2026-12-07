@@ -1276,7 +1276,16 @@ def test_binding_storage_macro_definition(tmp_path: Path, source_text: str, acce
                 "--json",
             ],
         )
-    assert (result.exit_code == 0) is accepted, result.output
+    if accepted:
+        assert result.exit_code == 0, result.output
+        payload = cli_payload(result)
+        assert payload["dry_run"] is True
+        assert payload["action"] == "rebind"
+    else:
+        # A crash also exits nonzero; only the clean refusal proves the
+        # malformed definition was rejected for the stated reason.
+        assert result.exit_code == 2, result.output
+        assert "must compile one unambiguous definition of 'f'" in cli_payload(result)["error"]
 
 
 def test_binding_conditional_storage_macro_does_not_bypass_external_collision(

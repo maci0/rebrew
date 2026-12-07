@@ -627,8 +627,35 @@ class TestLoadVerifyCacheIdentity:
 
     def test_matching_identity(self, tmp_path: Path) -> None:
         cfg = _make_cfg(tmp_path)
-        cache_path = _write_cache(cfg)
-        assert load_verify_cache(cache_path, cfg) is not None
+        cache_path = _write_cache(
+            cfg,
+            entries={
+                "0x00002000": {
+                    "status": "EXACT",
+                    "va": "0x00002000",
+                    "size": 8,
+                    "filepath": "func_b.c",
+                    "name": "func_b",
+                    "passed": True,
+                    "delta": 0,
+                    "match_percent": 100.0,
+                }
+            },
+        )
+        loaded = load_verify_cache(cache_path, cfg)
+        # Not merely non-None: the loaded document must carry this project's
+        # identity and round-trip its entry, or a loader that accepts any
+        # well-formed TOML (ignoring target/compiler) passes here.
+        assert loaded is not None
+        assert loaded.version == 2
+        assert loaded.target == cfg.target_name
+        assert loaded.compiler_hash == compiler_config_hash(cfg)
+        assert loaded.headers_hash == headers_hash(cfg)
+        entry = loaded.entries["0x00002000"]
+        assert entry.status == "EXACT"
+        assert entry.passed is True
+        assert entry.filepath == "func_b.c"
+        assert entry.match_percent == 100.0
 
     def test_wrong_target_rejected(self, tmp_path: Path) -> None:
         cfg = _make_cfg(tmp_path)

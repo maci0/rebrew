@@ -2527,9 +2527,18 @@ class TestNoPickleDisk:
 
     def test_rejects_object_values_on_write(self, tmp_path: Path) -> None:
         cache = CompileCache(tmp_path / "cc")
-        assert cache._cache is not None
-        with pytest.raises(TypeError, match="NoPickleDisk"):
-            cache._cache.set("x", {"not": "bytes"})
+        assert cache.is_open()
+        # The public write path must refuse the object (NoPickleDisk raises,
+        # put() degrades it to a warning) and store nothing: a later read is
+        # a miss, not the planted dict. Poking the private store directly
+        # would skip put()'s degradation and break on any internal rename.
+        cache.put("x", {"not": "bytes"})  # type: ignore[arg-type]
+        assert cache.get("x") is None
+        assert cache.count == 0
+        assert cache.misses == 1
+        # The refusal must not poison the cache for honest bytes.
+        cache.put("ok", b"\x90\x90")
+        assert cache.get("ok") == b"\x90\x90"
         cache.close()
 
 

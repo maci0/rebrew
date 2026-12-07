@@ -233,10 +233,23 @@ class TestExternPlacement:
 
 
 class TestRebindGuards:
-    @pytest.mark.parametrize("parameter", ["int", "double", "long", "float *", "char *"])
-    def test_unprototyped_compatible_promoted_types(self, tmp_path: Path, parameter: str) -> None:
+    @pytest.mark.parametrize(
+        ("parameter", "expected_key"),
+        [
+            ("int", "int(int)"),
+            ("double", "int(double)"),
+            ("long", "int(long)"),
+            ("float *", "int(float*)"),
+            ("char *", "int(char*)"),
+        ],
+    )
+    def test_unprototyped_compatible_promoted_types(
+        self, tmp_path: Path, parameter: str, expected_key: str
+    ) -> None:
         key = prototype_type_key(f"int fcn_00405000({parameter})")
-        assert key is not None
+        # Pin the exact key: a key that collapsed every parameter to the same
+        # string would make the compatibility check below pass vacuously.
+        assert key == expected_key
         _refuse_conflicting_prototype(
             "extern int fcn_00405000();\n",
             "fcn_00405000",
@@ -257,7 +270,10 @@ class TestRebindGuards:
         self, tmp_path: Path, replacement: str
     ) -> None:
         key = prototype_type_key(replacement)
+        # Each replacement must key differently from the compatible int form
+        # ("int(int)"): an unkeyed (None) replacement would skip the refusal.
         assert key is not None
+        assert key != "int(int)", replacement
         with pytest.raises(ValueError, match="already declared"):
             _refuse_conflicting_prototype(
                 "extern int fcn_00405000();\n",

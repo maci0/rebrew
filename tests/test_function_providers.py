@@ -844,7 +844,21 @@ def test_bind_source_requires_complete_matching_c_definition(
     result = CliRunner().invoke(
         app, ["bind-source", "0x10001000", str(source), "--symbol", symbol, "--dry-run", "--json"]
     )
-    assert (result.exit_code == 0) is accepted, result.output
+    if accepted:
+        assert result.exit_code == 0, result.output
+        payload = cli_payload(result)
+        assert payload["symbol"] == symbol
+        assert payload["dry_run"] is True
+    else:
+        # Exit 1 (a crash) would also satisfy `not accepted`; only the clean
+        # refusal proves this input was rejected for a definition mismatch,
+        # not rejected incidentally (or accepted under a wrong symbol).
+        assert result.exit_code == 2, result.output
+        error = cli_payload(result)["error"]
+        if symbol == "_f" and "__stdcall" in text:
+            assert f"--symbol {symbol} does not match the definition's native symbol" in error
+        else:
+            assert "one complete definition with matching C symbol" in error
 
 
 @pytest.mark.parametrize(

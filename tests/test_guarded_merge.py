@@ -5,6 +5,7 @@ from typing import Any
 lazy from pathlib import Path
 
 import pytest
+from cli_json import cli_payload
 from source_util import SourceFixture, write_source
 from typer.testing import CliRunner
 
@@ -211,7 +212,16 @@ def test_guarded_interleave_refuses_implicit_call_convention_mismatch(
     script.write_text(script.read_text().replace("int walk(void)", f"int {modifier} walk(void)"))
     cfg.base_cflags = flag
     result = _invoke(paths, out, "--dry-run")
-    assert result.exit_code != 0
+    assert result.exit_code == 2, result.output
+    assert json.loads(result.stderr.splitlines()[-1])["error"]["kind"] == "usage"
+    # The explicit modifier mismatching the flags surfaces as an unresolved
+    # external call contract, not the bare "default convention" refusal.
+    expected = (
+        "cannot resolve an external call contract"
+        if modifier == "__stdcall"
+        else "default C calling convention"
+    )
+    assert expected in cli_payload(result)["error"]
     assert not out.exists()
 
 
@@ -222,7 +232,14 @@ def test_guarded_interleave_respects_compiler_calling_convention(
     paths, out, cfg = _project(tmp_path, monkeypatch)
     cfg.base_cflags = flag
     result = _invoke(paths, out, "--dry-run")
-    assert (result.exit_code == 0) is allowed, result.output
+    if allowed:
+        assert result.exit_code == 0, result.output
+    else:
+        # Exit 1 (a crash) would also satisfy `not allowed`; only the usage
+        # refusal below proves the calling-convention guard fired.
+        assert result.exit_code == 2, result.output
+        assert json.loads(result.stderr.splitlines()[-1])["error"]["kind"] == "usage"
+        assert "default C calling convention" in cli_payload(result)["error"]
     assert not out.exists()
 
 
@@ -235,7 +252,12 @@ def test_guarded_interleave_explicit_cdecl_requires_default_caller_flags(
     script.write_text(script.read_text().replace("int walk(void)", "int __cdecl walk(void)"))
     cfg.base_cflags = flag
     result = _invoke(paths, out, "--dry-run")
-    assert (result.exit_code == 0) is allowed, result.output
+    if allowed:
+        assert result.exit_code == 0, result.output
+    else:
+        assert result.exit_code == 2, result.output
+        assert json.loads(result.stderr.splitlines()[-1])["error"]["kind"] == "usage"
+        assert "default C calling convention" in cli_payload(result)["error"]
     assert not out.exists()
 
 
