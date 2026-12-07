@@ -341,6 +341,24 @@ def test_alternate_loader_uses_image_without_wine_init(
     assert cmake_tc._unshare_run(spec, mode, [], image_id="sha256:" + "a" * 64) == 0
 
 
+@pytest.mark.parametrize("runner", ["wibo", "zine"])
+def test_fixed_clock_rejects_non_wine_loader(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, runner: str
+) -> None:
+    """Non-wine loaders have no deterministic clock, so SDE must fail loudly."""
+    from rebrew.buildsys import cmake_tc
+    from rebrew.compiler import toolchain
+    from rebrew.errors import ConfigError
+
+    monkeypatch.setenv("REBREW_RUNNER", runner)
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1071482016")
+    spec = TOOLCHAINS["msvc-6.0"]
+    with pytest.raises(ConfigError, match="SOURCE_DATE_EPOCH clock requires the wine runner"):
+        toolchain.image_compile_env(spec)
+    with pytest.raises(ConfigError, match="SOURCE_DATE_EPOCH clock requires the wine runner"):
+        cmake_tc._tool_command(spec, "cl", wine=False, fixed_clock=True)
+
+
 def test_docker_run_timeout_kills_container(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -1338,7 +1338,9 @@ def image_msvc_env(spec: ToolchainSpec) -> dict[str, str]:
     Returns an empty mapping for specs that are not image-backed wine MSVC
     toolchains, so native and non-MSVC runtimes are untouched.
     """
-    if not (spec.image and spec.runtime == "wine" and spec.family == "msvc" and spec.tool_root):
+    if not (spec.image and spec.runtime == "wine" and spec.tool_root):
+        return {}
+    if not image_content_id(spec.image) and spec.family != "msvc":
         return {}
     root = Path(spec.tool_root).parent
     return {
@@ -1677,6 +1679,16 @@ def image_runner_override(spec: ToolchainSpec) -> str:
     return ""
 
 
+def image_pe_runner(spec: ToolchainSpec) -> str:
+    """Effective PE loader for an image spec: override, else its runtime."""
+    return image_runner_override(spec) or spec.runtime
+
+
+def image_uses_wine(spec: ToolchainSpec) -> bool:
+    """Whether the effective PE loader is wine (the only clock-capable runner)."""
+    return image_pe_runner(spec) == "wine"
+
+
 def select_host_pe_runner(runner: str) -> str:
     """Apply a loader override while retaining a configured path for that loader."""
     name = Path(runner).name.lower()
@@ -1694,7 +1706,7 @@ def image_compile_env(spec: ToolchainSpec) -> dict[str, str]:
         env["REBREW_RUNNER"] = runner
     epoch = source_date_epoch()
     if epoch is not None:
-        if (runner or spec.runtime) == "wibo":
+        if spec.runtime in PE_RUNNERS and image_pe_runner(spec) != "wine":
             raise ConfigError("SOURCE_DATE_EPOCH clock requires the wine runner")
         env.update(SOURCE_DATE_EPOCH=epoch, TZ="UTC0")
     return env
@@ -2156,8 +2168,10 @@ __all__ = [
     "image_content_id",
     "image_environment",
     "image_msvc_env",
+    "image_pe_runner",
     "image_present",
     "image_runner_override",
+    "image_uses_wine",
     "invalidate_toolchain_digest",
     "kill_container",
     "list_toolchains",

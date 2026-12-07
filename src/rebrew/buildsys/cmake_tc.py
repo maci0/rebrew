@@ -48,7 +48,7 @@ lazy from rebrew.compiler.toolchain import (
     containerd_image_id,
     docker_hardening_args,
     image_compile_env,
-    image_runner_override,
+    image_uses_wine,
     kill_container,
 )
 lazy from rebrew.config import (
@@ -502,7 +502,7 @@ def _docker_run(
     assert spec.tool_root is not None  # _resolve_spec validated it
     assert spec.image is not None  # _resolve_spec validated it
     env = image_compile_env(spec)
-    wine = (env.get("REBREW_RUNNER") or spec.runtime) == "wine"
+    wine = image_uses_wine(spec)
     entrypoint, command = _tool_command(spec, mode, wine, "SOURCE_DATE_EPOCH" in env)
     prefix = None
     if wine:
@@ -560,6 +560,8 @@ def _tool_command(
     spec: ToolchainSpec, mode: str, wine: bool, fixed_clock: bool
 ) -> tuple[str, list[str]]:
     assert spec.tool_root is not None
+    if fixed_clock and not wine:
+        raise ConfigError("SOURCE_DATE_EPOCH clock requires the wine runner")
     tool = str(Path(spec.tool_root) / _TOOL_EXES[mode])
     if wine:
         return (_CLOCK, [_WINE, tool]) if fixed_clock else (_WINE, [tool])
@@ -581,7 +583,7 @@ def _unshare_run(
     assert spec.image is not None
     assert spec.tool_root is not None
     epoch = source_date_epoch()
-    wine = (image_runner_override(spec) or spec.runtime) == "wine"
+    wine = image_uses_wine(spec)
     entrypoint, command = _tool_command(spec, mode, wine, epoch is not None)
     session = ([_CLOCK] if epoch is not None else []) + [_WINESERVER, "-p"] if wine else None
     with tempfile.TemporaryDirectory(prefix="rebrew-rsp-", dir=root) as rsp_dir:
@@ -640,7 +642,7 @@ def driver_main(
         error_exit(EXECUTION_BACKEND_ERROR)
     try:
         if backend == "unshare":
-            if mode == ToolMode.CL and (image_runner_override(spec) or spec.runtime) == "wine":
+            if mode == ToolMode.CL and image_uses_wine(spec):
                 from rebrew.buildsys.cmake_cache import run_cached_cl
 
                 rc = run_cached_cl(
