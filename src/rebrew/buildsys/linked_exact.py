@@ -24,7 +24,7 @@ lazy import stat
 lazy from pathlib import Path
 lazy from typing import Any
 
-lazy from rebrew.utils import is_racy_stat, last_change_ns, portable_path_parts
+lazy from rebrew.utils import is_racy_stat, last_change_ns, portable_path_parts, sha256_file
 
 __all__ = [
     "LINKED_MESSAGE",
@@ -52,8 +52,6 @@ _COMPILE_FIELDS = (
     "module",
     "va",
 )
-
-_HASH_CHUNK = 1 << 20
 
 #: Bounded: a long-lived process (verify --watch, the dashboard) checks one
 #: image per linked-evidence row, and a rebuilt image adds a key instead of
@@ -84,11 +82,7 @@ def image_sha256(path: Path) -> str:
             cached = _hash_memo.get(key)
         if cached is not None:
             return cached
-    digest = hashlib.sha256()
-    with resolved.open("rb") as fh:
-        while chunk := fh.read(_HASH_CHUNK):
-            digest.update(chunk)
-    value = digest.hexdigest()
+    value = sha256_file(resolved)
     if not racy:
         with _hash_lock:
             if key not in _hash_memo and len(_hash_memo) >= _HASH_MEMO_MAX:

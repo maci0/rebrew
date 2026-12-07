@@ -28,13 +28,6 @@ from rebrew.matcher.mutator import quick_validate
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-_RNG_SEED = 42
-
-
-def _rng() -> random.Random:
-    """A fresh RNG with a fixed seed for deterministic, order-independent tests."""
-    return random.Random(_RNG_SEED)
-
 
 def _first(
     fn: Callable[[str, random.Random], str | None],

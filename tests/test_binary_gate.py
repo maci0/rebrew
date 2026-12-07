@@ -8,11 +8,6 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-
-
 class TestCompareSections:
     def test_matching_sections(self) -> None:
         from rebrew.binary.gate import compare_sections
