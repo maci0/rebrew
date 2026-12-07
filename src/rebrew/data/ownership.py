@@ -17,7 +17,7 @@ lazy import json
 lazy from pathlib import Path, PureWindowsPath
 
 lazy from rebrew.formats.binary_loader import decode_binary_name
-lazy from rebrew.utils import fold_ident
+lazy from rebrew.utils import detect_source_encoding, fold_ident
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
@@ -76,6 +76,15 @@ def _map_sections(text: str) -> dict[int, list[tuple[int, int, str]]]:
             (begin, begin + int(length, 16), name.split("$", 1)[0])
         )
     return segments
+
+
+def decode_link_map(raw: bytes) -> str:
+    """Decode linker-map bytes with the same detection as legacy sources.
+
+    A CP1252/CP932 map decoded as UTF-8 with ``errors="replace"`` turns a
+    symbol name into U+FFFD, which then never matches the source spelling.
+    """
+    return raw.decode(detect_source_encoding(raw))
 
 
 def parse_link_map(text: str, *, include_imports: bool = False) -> list[LinkSymbol]:
@@ -308,7 +317,7 @@ def enrich_library_owners(
             resolve_backing_owners(scan)
             return
     map_bytes = link_map.read_bytes()
-    rows = parse_link_map(map_bytes.decode("utf-8", errors="surrogateescape"))
+    rows = parse_link_map(decode_link_map(map_bytes))
     map_hash = hashlib.sha256(map_bytes).hexdigest()
     symbols: dict[str, LinkSymbol | None] = {}
     for row in rows:

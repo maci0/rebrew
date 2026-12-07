@@ -128,13 +128,13 @@ def missing_relocations(
     function's start, so a build whose layout drifted is compared correctly.
     """
     from rebrew.config import target_module
-    from rebrew.data.ownership import parse_link_map
+    from rebrew.data.ownership import decode_link_map, parse_link_map
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
     from rebrew.formats.relocations import relocation_spans
     from rebrew.metadata.bindings import read_source_bindings
     from rebrew.source.rename_ops import c_name_from_symbol
 
-    symbols = parse_link_map(link_map.read_text(encoding="utf-8", errors="replace"))
+    symbols = parse_link_map(decode_link_map(link_map.read_bytes()))
     objects = object_names(source)
     built_functions = {
         sym.name: sym.va

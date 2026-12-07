@@ -277,7 +277,7 @@ def resolve_library_providers(
     prebuilt provider; an archive name alone does not mean it was prebuilt.
     An unmatched declaration stays unresolved; its name or VA is not evidence.
     """
-    from rebrew.data.ownership import parse_link_map
+    from rebrew.data.ownership import decode_link_map, parse_link_map
 
     rows: dict[int, dict[str, Any]] = {
         va: {"va": f"0x{va:08x}", "name": row.get("name", ""), "provider": "unresolved"}
@@ -301,9 +301,7 @@ def resolve_library_providers(
         if spec
     }
     if link_map is not None and link_map.is_file():
-        for symbol in parse_link_map(
-            link_map.read_text(encoding="utf-8", errors="surrogateescape")
-        ):
+        for symbol in parse_link_map(decode_link_map(link_map.read_bytes())):
             if symbol.is_function:
                 symbols.setdefault(symbol.name, set()).add(
                     (symbol.library, symbol.member, symbol.object)

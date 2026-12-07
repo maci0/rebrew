@@ -306,7 +306,9 @@ def main(
 
     map_path = link_map or built_path.with_suffix(".map")
     if map_path.is_file():
-        symbols = link_map_index(map_path.read_text(encoding="utf-8", errors="replace"))
+        from rebrew.data.ownership import decode_link_map
+
+        symbols = link_map_index(decode_link_map(map_path.read_bytes()))
     elif link_map is not None:
         error_exit(f"link map not found: {link_map}", json_mode=json_output)
     else:

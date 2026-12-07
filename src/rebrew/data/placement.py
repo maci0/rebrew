@@ -111,6 +111,7 @@ def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dic
     """Read selected project objects and cached archives, without compiling."""
     from rebrew.data.ownership import (
         cached_data_archives,
+        decode_link_map,
         library_key,
         parse_link_map,
         project_build_file,
@@ -121,7 +122,7 @@ def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dic
     image = load_binary(built)
     if image.format != "pe":
         return {}
-    rows = parse_link_map(map_path.read_text(encoding="utf-8", errors="replace"))
+    rows = parse_link_map(decode_link_map(map_path.read_bytes()))
     by_object: dict[str, list[LinkSymbol]] = defaultdict(list)
     by_library_member: dict[str, dict[str, list[LinkSymbol]]] = defaultdict(
         lambda: defaultdict(list)

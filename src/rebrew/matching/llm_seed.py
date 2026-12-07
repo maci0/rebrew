@@ -112,6 +112,7 @@ from rebrew.config import (
 lazy from rebrew.c_syntax.parser import normalize_function_prototype
 lazy from rebrew.utils import (
     declared_length_over_limit,
+    fold_ident,
     read_capped_body,
     retry_backoff_delay,
     strip_bidi_format,
@@ -1258,7 +1259,7 @@ def _warn_on_substituted_model(served: Any, requested: str) -> None:
     """
     if not isinstance(served, str) or not served.strip():
         return
-    if served.strip().lower() == requested.strip().lower():
+    if fold_ident(served.strip()) == fold_ident(requested.strip()):
         return
     logger.warning(
         "LLM provider served model %s, but %s was requested (pinned model "

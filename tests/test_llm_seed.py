@@ -964,6 +964,17 @@ class TestRequestSeeds:
             assert request_seeds(_cfg("https://llm/v1"), snippet, client=client) == [snippet]
         assert "served model" not in caplog.text
 
+    def test_served_model_casefold_and_nfc_match_is_silent(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # ``lower`` misses sharp-s folding and NFD spellings: a gateway
+        # echoing the pinned id in another case form must not warn.
+        from rebrew.matching.llm_seed import _warn_on_substituted_model
+
+        with caplog.at_level(logging.WARNING):
+            _warn_on_substituted_model("STRASSE-CAF\u00c9", "stra\u00dfe-cafe\u0301")
+        assert "served model" not in caplog.text
+
     def test_provider_failure_text_is_log_sanitized(self, caplog: pytest.LogCaptureFixture) -> None:
         """A provider error message can echo the response body: no forged lines."""
         snippet = "int f(void) { return 0; }"

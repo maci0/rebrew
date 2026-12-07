@@ -108,10 +108,10 @@ def collect_actual_vas(root: Path, binary: Path) -> dict[str, int]:
     text_base = built_text_va(binary)
     link_map = binary.with_suffix(".map")
     if link_map.is_file():
-        from rebrew.data.ownership import parse_link_map
+        from rebrew.data.ownership import decode_link_map, parse_link_map
 
         return map_function_vas(
-            parse_link_map(link_map.read_text(encoding="utf-8", errors="replace"))
+            parse_link_map(decode_link_map(link_map.read_bytes()))
         )
 
     try:

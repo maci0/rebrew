@@ -32,7 +32,12 @@ from rebrew.cli import (
     require_config,
     untrusted_ident,
 )
-lazy from rebrew.data.ownership import LinkSymbol, is_compiler_literal, parse_link_map
+lazy from rebrew.data.ownership import (
+    LinkSymbol,
+    decode_link_map,
+    is_compiler_literal,
+    parse_link_map,
+)
 lazy from rebrew.utils import TerminalTable
 
 _EPILOG = (
@@ -148,7 +153,7 @@ def main(
     if not map_path.is_absolute():
         map_path = root / map_path
     try:
-        text = map_path.read_bytes().decode("utf-8", errors="surrogateescape")
+        text = decode_link_map(map_path.read_bytes())
     except OSError as exc:
         error_exit(f"cannot read link map {map_path}: {exc}", json_mode=json_output)
     rows = tu_data_shapes(parse_link_map(text))

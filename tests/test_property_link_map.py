@@ -26,7 +26,7 @@ from pathlib import PureWindowsPath
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
-from rebrew.data.ownership import LinkSymbol, is_compiler_literal, parse_link_map
+from rebrew.data.ownership import LinkSymbol, decode_link_map, is_compiler_literal, parse_link_map
 
 _MAX_EXAMPLES = 250
 
@@ -225,6 +225,13 @@ class TestLinkMapInvariants:
         [row] = parse_link_map(r" 0003:00000008 _source 117663dc C:\game\source.obj" + "\n")
         assert (row.library, row.member) == ("", "")
         assert row.object == r"C:\game\source.obj"
+
+    def test_legacy_encoded_map_names_survive_decode(self) -> None:
+        # CP1252/CP932 bytes decoded as UTF-8/replace would become U+FFFD.
+        cp1252 = b" 0001:00000040 _caf\xe9 10001040 f lib.obj\n"
+        assert [r.name for r in parse_link_map(decode_link_map(cp1252))] == ["_caf\u00e9"]
+        cp932 = " 0001:00000040 _caf\u65e5 10001040 f lib.obj\n".encode("cp932")
+        assert [r.name for r in parse_link_map(decode_link_map(cp932))] == ["_caf\u65e5"]
 
     def test_compiler_literal_predicate_on_fuzzed_names(self) -> None:
         # is_compiler_literal is the companion predicate over the same names;

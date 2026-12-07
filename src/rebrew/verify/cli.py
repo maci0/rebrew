@@ -1300,9 +1300,10 @@ def main(
         map_path = link_map or built_path.with_suffix(".map")
         built_symbols = None
         if map_path.is_file():
+            from rebrew.data.ownership import decode_link_map
             from rebrew.data.verify import link_map_symbols
 
-            built_symbols = link_map_symbols(map_path.read_text(encoding="utf-8", errors="replace"))
+            built_symbols = link_map_symbols(decode_link_map(map_path.read_bytes()))
             if getattr(cfg, "arch", "x86_32") == "x86_32":
                 from rebrew.data.placement import private_data_symbols
 
@@ -1497,9 +1498,9 @@ def main(
         # plain concatenation in link order.
         text_map = link_map or built_path.with_suffix(".map")
         if text_map.is_file():
-            from rebrew.data.ownership import parse_link_map
+            from rebrew.data.ownership import decode_link_map, parse_link_map
 
-            symbols = parse_link_map(text_map.read_text(encoding="utf-8", errors="replace"))
+            symbols = parse_link_map(decode_link_map(text_map.read_bytes()))
             text_mapped = {(s.name, s.va) for s in symbols if s.is_function}
             actual = map_function_vas(symbols)
             placement_source = str(text_map)
