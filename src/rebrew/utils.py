@@ -1851,7 +1851,16 @@ def fold_host(value: str) -> str:
     not IDNA-encodable falls back to the casefolded NFC text so a bad value
     simply fails to match rather than raising.
     """
-    folded = strip_bidi_format(unicodedata.normalize("NFC", value)).casefold().rstrip(".")
+    folded = strip_bidi_format(unicodedata.normalize("NFC", value)).casefold()
+    # Trailing root dot: strip from the host part, not the whole
+    # ``host:port`` value (``example.com.:8080`` vs ``example.com:8080``).
+    # Bracketed IPv6 literals carry no trailing dot and no IDNA form.
+    if folded.startswith("["):
+        head, sep, tail = folded.partition("]:")
+        suffix = sep + tail if sep else ""
+        return head.rstrip(".") + suffix if sep else folded
+    host, sep, port = folded.rpartition(":")
+    folded = host.rstrip(".") + sep + port if sep and port.isdigit() else folded.rstrip(".")
     try:
         return folded.encode("idna").decode("ascii")
     except UnicodeError:

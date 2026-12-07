@@ -417,8 +417,12 @@ def main(
     try:
         if mode not in {"summary", "map", "data"}:
             raise ValueError("--mode must be summary, map, or data")
+        # stdin bypass would use the locale encoding (ASCII under C/POSIX,
+        # cp1252 on Windows): status JSON names are UTF-8, so read bytes.
         report = json.loads(
-            input_file.read_text(encoding="utf-8") if input_file else sys.stdin.read()
+            input_file.read_text(encoding="utf-8-sig")
+            if input_file
+            else sys.stdin.buffer.read().decode("utf-8-sig")
         )
         if not isinstance(report, dict):
             raise ValueError("status JSON must be an object")

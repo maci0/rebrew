@@ -1704,6 +1704,14 @@ class TestIdentityFileValidator:
         assert validate_identity_file("src/server/a.c") == "src/server/a.c"
         assert validate_identity_file("") == ""
 
+    def test_nfd_spelling_normalizes_to_nfc_identity(self) -> None:
+        from rebrew.metadata.functions import identity_file, validate_identity_file
+
+        nfd = "cafe\u0301.c"
+        nfc = "caf\u00e9.c"
+        assert validate_identity_file(nfd) == nfc
+        assert identity_file(Path("/tmp/meta") / nfd, "/tmp/meta") == nfc
+
     def test_identity_name_replacement_is_explicit(self, tmp_path: Path) -> None:
         from rebrew.metadata.functions import record_function_identity
 

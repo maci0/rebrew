@@ -1051,8 +1051,10 @@ def identity_file(filepath: Path | str, metadata_dir: Path | str) -> str:
     if rel.parts[:1] == ("..",):
         resolved = Path(os.path.relpath(Path(filepath).resolve(), Path(metadata_dir).resolve()))
         if resolved.parts[:1] != ("..",):
-            return resolved.as_posix()
-    return rel.as_posix()
+            return unicodedata.normalize("NFC", resolved.as_posix())
+    # NFC: an NFD filename from a decomposing volume must equal the NFC
+    # spelling validate_identity_file stores; see stored_file_matches.
+    return unicodedata.normalize("NFC", rel.as_posix())
 
 
 def stored_file_matches(stored: str, rel: str) -> bool:

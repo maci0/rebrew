@@ -527,6 +527,16 @@ class TestFoldIdent:
         assert fold_ident("SERVER") == fold_ident("server")
 
 
+class TestFoldHost:
+    def test_trailing_dot_before_port_matches_without_dot(self) -> None:
+        from rebrew.utils import fold_host
+
+        assert fold_host("Example.COM.:8080") == fold_host("example.com:8080")
+        assert fold_host("example.com.") == fold_host("example.com")
+        assert fold_host("[::1]:8080") == "[::1]:8080"
+        assert fold_host("stra\u00dfe.de") == fold_host("STRASSE.de")
+
+
 class TestAsciiSlug:
     def test_accents_keep_their_base_letter(self) -> None:
         from rebrew.utils import ascii_slug

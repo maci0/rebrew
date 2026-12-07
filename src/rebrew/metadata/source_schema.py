@@ -1,6 +1,7 @@
 """Strict schemas for addressless definitions and support files in the function store."""
 
 from dataclasses import dataclass
+lazy import unicodedata
 lazy from pathlib import PurePosixPath
 lazy from typing import Any
 
@@ -16,7 +17,11 @@ def validate_identity_file(value: str) -> str:
     skipped by ``record_function_rows``. Callers must check filesystem
     containment when resolving an identity for use.
     """
-    text = str(value).strip()
+    # NFC at ingestion: a macOS (NFD) filename and the same name spelled NFC
+    # in config/metadata are one file. Without this they store as two
+    # identities and every ``row["file"] == identity_file(...)`` lookup misses.
+    # Matches stored_file_matches / coverage readset paths, which are NFC-only.
+    text = unicodedata.normalize("NFC", str(value).strip())
     if not text:
         return ""
     normalised = text.replace("\\", "/")
