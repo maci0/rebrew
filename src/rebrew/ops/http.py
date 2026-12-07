@@ -652,7 +652,7 @@ class OpsHandler(BaseHTTPRequestHandler):
     #: Correlation id of the request in flight; stamped per request in
     #: ``handle_one_request`` so a keep-alive connection never reuses one.
     request_id: str = "-"
-    #: Wall-clock start of the request in flight, for the access line.
+    #: Monotonic start of the request in flight, for the access line.
     _request_started: float = 0.0
     #: This request holds one of ``OpsServer.slots``; see :meth:`_free_slot`.
     _holds_slot: bool = False

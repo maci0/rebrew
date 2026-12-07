@@ -1400,6 +1400,9 @@ class TestCheckBinsyncState:
         assert fresh.status == OK
         assert stale.status == WARN
         assert "not been committed" in stale.message
+        assert "30 days" in stale.message
+        nearly = check_binsync_state(cfg, now=last + dt.timedelta(days=30, hours=23))
+        assert "30 days" in nearly.message
         # The epoch pins the default the same way the other stamp writers do.
         monkeypatch.setenv("SOURCE_DATE_EPOCH", str(int(last.timestamp())))
         pinned = check_binsync_state(cfg)

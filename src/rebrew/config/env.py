@@ -577,6 +577,11 @@ def check_env_unix_time(raw: str, *, name: str) -> None:
         raise ConfigError(f"{name}={value!r} must be a finite Unix time") from exc
     if parsed != parsed or abs(parsed) == float("inf"):  # noqa: PLR0124 - NaN check
         raise ConfigError(f"{name}={value!r} must be a finite Unix time")
+    # A negative remaining budget (or a pre-1970 Unix time) names no usable
+    # deadline: writers clamp the remaining spelling at zero, so a negative
+    # value is a malformed knob, not an already-expired budget (that is 0).
+    if parsed < 0:
+        raise ConfigError(f"{name}={value!r} must not be negative")
 
 
 def check_env_progress_fd(raw: str, *, name: str = "REBREW_PROGRESS_FD") -> None:

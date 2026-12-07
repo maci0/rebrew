@@ -979,6 +979,8 @@ def call_deadline() -> float | None:
             ) from None
         if not math.isfinite(seconds):
             raise ConfigError(f"{CALL_REMAINING_ENV} must be finite seconds remaining")
+        if seconds < 0:
+            raise ConfigError(f"{CALL_REMAINING_ENV} must not be negative seconds remaining")
         return time.monotonic() + seconds
     raw = os.environ.get(CALL_DEADLINE_ENV)
     if raw is None:
