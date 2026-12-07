@@ -548,7 +548,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   (plugin/overlay) toolchains resolve vendored-only: `compiler/toolchain.py`
   `_resolve_binary` has no `shutil.which` fallback, and a binary name
   containing a path separator or NUL is rejected, so a hostile project cannot
-  plant `cl` on `PATH` to hijack the lookup.
+  plant `cl` on `PATH` to hijack the lookup. The matcher likewise ignores
+  an ambient `REBREW_COMPILER_RUNNER` entirely (`_compiler_cmd_parts` in
+  `src/rebrew/matcher/compiler.py`, commit 111254918): the runner comes
+  from `[compiler] runner` via `msvc_env_from_config`, never from a
+  forwarded process environment or a copy of it.
 - **Strict JSON and integer parsing.** `json_print` (`src/rebrew/cli.py`)
   passes `allow_nan=False` on both tty and pipe paths, so `NaN`/`Infinity`
   cannot emit non-strict JSON. `utils.parse_int_literal` treats `010` as
@@ -618,7 +622,18 @@ These are checked behaviors, not guarantees beyond their stated scope.
   the target instead of reporting no stubs in silence, and
   `matching/round_trip.py` warns via `_log()` when a compiled `.obj` cannot be
   read or its COFF/ELF parse fails, instead of degrading string/label
-  resolution in silence. The fallback COFF `parse is None` in
+  resolution in silence. Switch dispatch (`find_switches` in
+  `src/rebrew/binary/switch.py`), VA source-resolution skips
+  (`resolve_source_arg` in `src/rebrew/cli.py`), CRT linkage detection
+  (`_detect_crt_linkage` in `src/rebrew/library/flirt.py`), and lint W016
+  section-lookup disablement (`src/rebrew/lint/__init__.py`) likewise warn
+  rather than log at DEBUG, which the default level drops — a failed read
+  no longer masquerades as an exhaustive negative (commit 593c3b38c).
+  Unreadable local defines in binsync import (`_local_type_names` in
+  `src/rebrew/binsync/importer.py`) and unreadable splat bindings
+  (`_file_annotated_vas` in `src/rebrew/buildsys/splat_config.py`) warn and
+  skip the file instead of silently reading as empty (commit 1457db455).
+  The fallback COFF `parse is None` in
   `_extract_string_symbols` and `_extract_local_labels` still return `{}` silently.
 - **Untrusted terminal names.** One-line table cells/verdicts render
   symbol/module/file/status names through `untrusted_ident` in
@@ -688,4 +703,20 @@ These are checked behaviors, not guarantees beyond their stated scope.
   toolchain spec's declared `obj_ext` (mingw `.obj`, sdcc `.rel`) instead
   of guessing `.o` for every posix-style spec, which silently dropped
   every object those batches produced. A spec without the field keeps
-  the arg-style default (test doubles).
+  the arg-style default used by test doubles.
+- **Layout fingerprint fails closed.** `layout_fingerprint` in
+  `src/rebrew/binary/gate.py` raises `ValueError` when the reference
+  binary cannot be loaded or its PE layout cannot be read (no empty
+  sentinel), and `check_layout_freshness` reports a present-but-unreadable
+  stored fingerprint — or a stored fingerprint whose reference binary can
+  no longer be fingerprinted — as `unreadable`/`match=False`. Only a
+  genuinely absent fingerprint file is `unknown` (fresh) (commit
+  1457db455). The layout-package writer (`gen_layout.py`) catches that
+  `ValueError`, warns, and omits the fingerprint file rather than
+  aborting or silently losing freshness.
+- **Restored GA log stays appendable.** A restored `ga_runs.jsonl` is
+  written `0644` (`restore_ga_runs` in `src/rebrew/matcher/solutions.py`;
+  bundle restore via `_extra_mode`/`_GA_RUNS_MODE` in
+  `src/rebrew/metadata/sqlite.py`, commit 79cf2898c) because recording
+  appends to the restored log in place — a `0444` restore made every
+  later run fail with `PermissionError`.
