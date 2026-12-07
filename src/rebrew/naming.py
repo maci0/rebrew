@@ -32,6 +32,7 @@ lazy from rebrew.metadata.bindings import (
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, source_exts
 lazy from rebrew.utils import (
     RESERVED_WINDOWS_STEMS,
+    ascii_fold_preserve_case,
     clip_span,
     fold_ident,
     preset_module_key,
@@ -638,6 +639,12 @@ def sanitize_name(ghidra_name: str) -> str:
     - No leading digits (would be an invalid C identifier)
     - No consecutive underscores
     - Maximum 64 characters
+
+    Accented letters fold to their ASCII base (``café`` -> ``cafe``,
+    ``Über`` -> ``Uber``) via NFKD before the character restriction, so
+    dropping non-ASCII does not delete the letter; NFC and NFD spellings
+    yield the same name.  Sharp s expands to ``ss`` (casefold) before
+    decomposition, since NFKD leaves ``ß`` intact to be dropped.
     """
     ghidra_name = unicodedata.normalize("NFC", ghidra_name)
     if ghidra_name.startswith("FUN_"):
@@ -645,7 +652,8 @@ def sanitize_name(ghidra_name: str) -> str:
         # shared pipeline so the remainder gets the same guarantees (no
         # consecutive underscores, leading-digit guard, 64-char cap).
         ghidra_name = "func_" + ghidra_name[4:].lower()
-    name = _SANITIZE_NON_ALNUM_RE.sub("_", ghidra_name)
+    folded = ascii_fold_preserve_case(ghidra_name.replace("ß", "ss").replace("ẞ", "SS"))
+    name = _SANITIZE_NON_ALNUM_RE.sub("_", folded)
     name = _SANITIZE_MULTI_UNDERSCORE_RE.sub("_", name)
     name = name.strip("_")
     if name and name[0] in "0123456789":
@@ -674,10 +682,10 @@ def make_filename(
     # A user-supplied custom name gets the same character restriction so
     # it cannot carry path separators or dots into the output path.
     if custom_name:
-        base = (
-            _SANITIZE_NON_ALNUM_RE.sub("_", unicodedata.normalize("NFC", custom_name)).strip("_")
-            or "unnamed"
+        folded = ascii_fold_preserve_case(
+            unicodedata.normalize("NFC", custom_name).replace("ß", "ss").replace("ẞ", "SS")
         )
+        base = _SANITIZE_NON_ALNUM_RE.sub("_", folded).strip("_") or "unnamed"
     else:
         base = sanitize_name(ghidra_name)
 

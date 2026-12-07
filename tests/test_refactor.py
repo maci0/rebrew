@@ -113,6 +113,21 @@ def test_unreadable_file_is_reported_not_raised(tmp_path: Path) -> None:
     assert "too_long" not in info
 
 
+def test_non_utf8_and_bom_files_stay_in_scan(tmp_path: Path) -> None:
+    """A cp1252 byte or a BOM must not abort the scan: the file is counted."""
+    path = tmp_path / "mod.py"
+    path.write_bytes(b"# caf\xe9 TODO\nfor a in z:\n    pass\n")
+    info = _analyse_file(path, tmp_path)
+    assert "error" not in info
+    assert info["todos"] == 1
+    assert info["for_loops"] == 1
+    bom = tmp_path / "bom.py"
+    bom.write_bytes(b"\xef\xbb\xbf# TODO\nx = 1\n")
+    bom_info = _analyse_file(bom, tmp_path)
+    assert "error" not in bom_info
+    assert bom_info["todos"] == 1
+
+
 def test_a_readable_file_reports_no_error(tmp_path: Path) -> None:
     """The other side of the boundary: an error key appears only when the
     read actually failed."""

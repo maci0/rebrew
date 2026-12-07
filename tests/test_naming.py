@@ -114,10 +114,19 @@ class TestSanitizeName:
         assert sanitize_name("a__b") == "a_b"
 
     def test_unicode_nfc_nfd_sanitization(self) -> None:
-        # NFC and NFD spellings must yield the exact same sanitized ASCII name
+        # NFC and NFD spellings must yield the exact same sanitized ASCII name,
+        # with the accented letter folded to its base rather than deleted.
         nfc = "caf\u00e9"
         nfd = "caf\u0065\u0301"
-        assert sanitize_name(nfc) == sanitize_name(nfd) == "caf"
+        assert sanitize_name(nfc) == sanitize_name(nfd) == "cafe"
+
+    def test_accented_letters_fold_to_ascii_base(self) -> None:
+        assert sanitize_name("\u00dcber") == "Uber"
+        assert sanitize_name("na\u00efve") == "naive"
+        assert sanitize_name("\u65e5\u672c\u8a9e") == "unnamed"
+
+    def test_sharp_s_expands_before_decomposition(self) -> None:
+        assert sanitize_name("stra\u00dfe") == "strasse"
 
     def test_punctuation_run_becomes_one_underscore(self) -> None:
         # Every non-alphanumeric in a run collapses to a single underscore, so
@@ -162,6 +171,11 @@ class TestMakeFilename:
     def test_custom_extension(self) -> None:
         cfg = SimpleNamespace(source_ext=".cpp")
         assert make_filename("FUN_10001000", cfg=cfg) == "func_10001000.cpp"
+
+    def test_custom_name_accented_letters_fold(self) -> None:
+        assert make_filename("FUN_10001000", custom_name="caf\u00e9") == "cafe.c"
+        assert make_filename("FUN_10001000", custom_name="\u00dcber") == "Uber.c"
+        assert make_filename("FUN_10001000", custom_name="stra\u00dfe") == "strasse.c"
 
 
 class TestMakeFilenameWindowsReserved:

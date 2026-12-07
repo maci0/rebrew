@@ -47,7 +47,9 @@ def _analyse_file(path: Path, root: Path) -> dict[str, Any]:
     """Per-file line and loop counts for the suggestions."""
     relative = path.relative_to(root).as_posix()
     try:
-        text = path.read_text(encoding="utf-8")
+        # utf-8-sig strips a BOM; replace keeps a legacy-encoded file in the
+        # scan instead of aborting it on the first non-UTF-8 byte.
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError as exc:
         return {"file": relative, "error": f"cannot read: {exc}"}
 
