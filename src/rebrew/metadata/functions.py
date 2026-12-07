@@ -17,7 +17,6 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-lazy import contextlib
 lazy import copy
 lazy import math
 lazy import os
@@ -595,10 +594,27 @@ def validate_metadata_field(key: str, value: Any) -> Any:
                 f"unknown STATUS {canonical!r} (expected one of {sorted(KNOWN_STATUSES)})"
             )
         return canonical
-    if key == "blocker_delta" and isinstance(value, str):
-        with contextlib.suppress(ValueError):
-            return parse_int_literal(value.strip())
-        return value
+    if key == "blocker_delta":
+        # A byte delta is a magnitude (``rebrew blocker set --delta`` refuses
+        # a negative for the same reason): a stored negative renders as a
+        # ``-5B diff`` quick-win in batch/todo and only clamps to 0 in
+        # coverage, so refuse it here like ``size`` — bool included, since
+        # ``True`` is an ``int`` that would store as a 1-byte delta.
+        if isinstance(value, bool):
+            raise ValueError(f"blocker_delta must be an int, got {value!r}")
+        if isinstance(value, int):
+            if value < 0:
+                raise ValueError(f"blocker_delta must be non-negative, got {value!r}")
+            return value
+        if isinstance(value, str):
+            try:
+                parsed = parse_int_literal(value.strip())
+            except ValueError:
+                return value
+            if parsed < 0:
+                raise ValueError(f"blocker_delta must be non-negative, got {value!r}")
+            return parsed
+        raise ValueError(f"blocker_delta must be an int, got {value!r}")
     if key in {"origins", "verification"}:
         return validate_provenance_table(key, value)
     if key == "updated_at":

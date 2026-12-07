@@ -988,6 +988,21 @@ class TestMergeAnnotationEdges:
         merge_into_binding(ann, tmp_path)
         assert ann.blocker_delta is None
 
+    def test_blocker_delta_negative_rejected_by_writer(self) -> None:
+        """A byte delta is a magnitude: ``rebrew blocker set --delta -5`` is
+        refused, coverage clamps a stored negative to 0, and ``calculate_roi``
+        guards it as corrupt — the metadata writer must refuse it too, in
+        int and string spellings alike, instead of storing a value every
+        reader then misrenders (``-5B diff`` quick-win in todo/batch)."""
+        from rebrew.metadata.functions import validate_metadata_field
+
+        assert validate_metadata_field("blocker_delta", 0) == 0
+        assert validate_metadata_field("blocker_delta", 5) == 5
+        assert validate_metadata_field("blocker_delta", "0x10") == 16
+        for bad in (-5, "-5", "-0x5"):
+            with pytest.raises(ValueError, match="blocker_delta"):
+                validate_metadata_field("blocker_delta", bad)
+
     def test_size_non_integral_float_left_unset(self, tmp_path: Path) -> None:
         """Hand-edited ``size = 12.9`` must not truncate to 12 on merge."""
         from rebrew.metadata.bindings import SourceBinding
