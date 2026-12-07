@@ -1869,6 +1869,46 @@ class TestRestoreDrill:
         assert "backup-receipt.json" not in " ".join(verify_backup_manifest(bundle))
         assert not (bundle / ".rebrew" / "backup-receipt.json").exists()
 
+    def test_future_receipt_beyond_skew_tolerance_ages(self, tmp_path: Path) -> None:
+        # A receipt stamped a day+ ahead (wall clock stepped back after
+        # the backup, or the receipt restored onto a slow-clock host)
+        # must not clamp to age 0 forever: doctor's stale check reads
+        # age > BACKUP_RECEIPT_STALE_SECONDS, so a clamped future stamp
+        # would pass as a fresh backup indefinitely.  Within the skew
+        # tolerance the stamp still reads as just taken.
+        import time
+
+        from rebrew.metadata.sqlite import (
+            BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S,
+            BACKUP_RECEIPT_REL,
+            BACKUP_RECEIPT_STALE_SECONDS,
+        )
+
+        receipt = tmp_path / BACKUP_RECEIPT_REL
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        skew_ns = int(BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S / 2 * 1_000_000_000)
+        receipt.write_text(
+            json.dumps(
+                {
+                    "backend": "toml",
+                    "files": 1,
+                    "recorded_at_ns": time.time_ns() + skew_ns,
+                }
+            )
+        )
+        near = backup_receipt_age(tmp_path)
+        assert near is not None and near[1] == "toml" and near[0] < 60
+        far_ns = int(
+            (BACKUP_RECEIPT_STALE_SECONDS + BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S + 3600)
+            * 1_000_000_000
+        )
+        receipt.write_text(
+            json.dumps({"backend": "toml", "files": 1, "recorded_at_ns": time.time_ns() + far_ns})
+        )
+        aged = backup_receipt_age(tmp_path)
+        assert aged is not None
+        assert aged[0] > BACKUP_RECEIPT_STALE_SECONDS
+
     def test_verify_backup_bundle_sqlite(self, tmp_path: Path) -> None:
         _project(tmp_path, backend="sqlite")
         metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path).write(

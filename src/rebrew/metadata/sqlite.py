@@ -21,7 +21,9 @@ lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import file_transaction, project_transaction
 
 __all__ = [
+    "BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S",
     "BACKUP_RECEIPT_REL",
+    "BACKUP_RECEIPT_STALE_SECONDS",
     "DATABASE_FILENAME",
     "METADATA_TOML_BACKUP_DIRNAME",
     "TOML_BACKUP_DIRNAME",
@@ -1240,13 +1242,26 @@ def _record_backup_receipt(root: Path, *, backend: str, files: int) -> None:
         logger.warning("could not record backup receipt at %s", receipt, exc_info=True)
 
 
+#: A receipt stamped this far ahead of the wall clock reads as zero age:
+#: ordinary NTP/manual step-back between the backup and the doctor run
+#: must not make a fresh backup look future-dated.  Beyond it the stamp
+#: is not credible evidence of a recent backup, so the age counts the
+#: overshoot instead of clamping to zero — clamping would report a
+#: receipt dated a month ahead as age 0 forever, and doctor's stale
+#: check (age past ``BACKUP_RECEIPT_STALE_SECONDS``) could never fire.
+BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S = 24 * 60 * 60
+
+
 def backup_receipt_age(root: Path) -> tuple[float, str] | None:
     """Age and backend of the last recorded backup at *root*, or ``None``.
 
     ``None`` means no parseable receipt: doctor reports that as "no
     backup recorded" rather than passing a project nobody may have
-    backed up. A receipt from the future (clock step-back) clamps to
-    zero age instead of a negative one.
+    backed up. A receipt stamped within
+    ``BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S`` ahead of now (a clock
+    step-back after the backup) reads as zero age; further ahead it
+    counts the overshoot past the tolerance, so a far-future stamp
+    ages instead of reading fresh forever.
     """
     import json as _json
 
@@ -1261,7 +1276,9 @@ def backup_receipt_age(root: Path) -> tuple[float, str] | None:
     backend = parsed.get("backend")
     if not isinstance(recorded, int) or not isinstance(backend, str):
         return None
-    age = max(0.0, (time.time_ns() - recorded) / 1_000_000_000)
+    age = (time.time_ns() - recorded) / 1_000_000_000
+    if age < 0.0:
+        age = max(0.0, -age - BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S)
     return age, backend
 
 
