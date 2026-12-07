@@ -512,6 +512,22 @@ class TestCiPins:
         for name, job in sync["jobs"].items():
             assert ": write" not in str(job.get("permissions", "")), name
 
+    def test_package_job_waits_for_the_verification_jobs(self) -> None:
+        """The signed artifact must not publish for a commit that failed a gate.
+
+        The package job uploads dist/ and attests it under Sigstore
+        provenance — the record consumers verify. Without ``needs`` it ran
+        in parallel with lint/test, so a red run still produced a signed
+        wheel for that SHA and "attested" read as "passed". Gate it on
+        every verification job in the workflow.
+        """
+        import yaml
+
+        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        needs = ci["jobs"]["package"].get("needs")
+        assert needs == ["lint", "test", "platforms", "pre-commit", "cli-contract"], needs
+        assert set(needs) == set(ci["jobs"]) - {"package"}
+
     def test_sbom_outlives_every_later_build(self) -> None:
         """``make build`` clears dist/*.cdx.json and ``sdist-check`` rebuilds.
 

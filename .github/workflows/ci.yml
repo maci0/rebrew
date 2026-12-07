@@ -396,6 +396,12 @@ jobs:
   # make wheels byte-reproducible for a given commit. Smoke deps come from
   # uv.lock (--no-install-project + --no-deps wheel overlay), not live PyPI.
   package:
+    # Gate publication on the verification jobs: without `needs` this job
+    # built, uploaded and attested (Sigstore-signed) artifacts for a commit
+    # whose lint/test had already failed, so the signed dist/ did not mean
+    # "this commit passed". Coupling it costs wall-clock (jobs no longer run
+    # fully in parallel) but the artifact is the release input, not a cache.
+    needs: [lint, test, platforms, pre-commit, cli-contract]
     runs-on: ubuntu-24.04
     # Only the package job signs dist/, so only it gets the write grants:
     # attest-build-provenance records SLSA build provenance under
