@@ -1104,6 +1104,34 @@ class TestInitAgentSkills:
         assert not any(b"top-secret-host-bytes" in data for data in files.values())
 
 
+def test_iter_skill_tree_files_warns_on_unresolvable_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An entry whose resolve() fails is warned, not silently dropped."""
+    import logging
+
+    from rebrew import init as init_mod
+
+    root = tmp_path / "skill"
+    root.mkdir()
+    (root / "SKILL.md").write_text("# s\n", encoding="utf-8")
+    bad = root / "bad.md"
+    bad.write_text("# bad\n", encoding="utf-8")
+    real_resolve = Path.resolve
+
+    def flaky_resolve(self: Path, *args: object, **kwargs: object) -> Path:
+        if self == bad:
+            raise OSError("cannot resolve")
+        return real_resolve(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "resolve", flaky_resolve)
+    with caplog.at_level(logging.WARNING, logger="rebrew.init"):
+        found = init_mod._iter_skill_tree_files(root)
+    assert bad not in found
+    assert (root / "SKILL.md") in found
+    assert "skipping unreadable skill file" in caplog.text
+
+
 class TestInitCompletions:
     """rebrew init --write-completions writes bash/zsh/fish scripts."""
 

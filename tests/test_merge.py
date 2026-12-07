@@ -67,6 +67,29 @@ def _invoke(tmp_path: Path, monkeypatch: Any, *args: str) -> tuple[Any, Path]:
     return result, out
 
 
+def test_delete_inputs_reports_unlink_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed --delete unlink must exit nonzero, not claim inputs deleted."""
+    import typer
+
+    from rebrew.source.merge import _delete_inputs
+
+    victim = _write(tmp_path / "a.c", "int a;\n")
+    real_unlink = Path.unlink
+
+    def fake_unlink(self: Path, missing_ok: bool = False) -> None:
+        if self == victim:
+            raise OSError("denied")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", fake_unlink)
+    with pytest.raises(typer.Exit) as excinfo:
+        _delete_inputs([victim], tmp_path / "out.c")
+    assert excinfo.value.exit_code != 0
+    assert victim.exists()
+
+
 class TestMergeBasic:
     def test_merge_rejects_independent_static_objects(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

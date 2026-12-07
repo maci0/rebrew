@@ -1247,11 +1247,37 @@ def _commit_definitions(
         )
 
 
-def _delete_inputs(input_files: list[Path], output_path: Path) -> None:
+def _delete_inputs(
+    input_files: list[Path], output_path: Path, *, json_output: bool = False
+) -> None:
+    """Delete merged inputs; a failed unlink is a visible error, not success.
+
+    Every input is attempted even when one fails, so a transient failure on
+    one file does not strand the rest.  Failures are collected and reported
+    via :func:`error_exit` naming each undeleted path, because the
+    merge output and metadata already point at it — silently claiming
+    ``Deleted original input files`` while the input still exists would
+    leave duplicate definitions the next scan discovers.
+    """
+    import logging
+
+    failures: list[str] = []
     for file_path in input_files:
         if file_path.resolve() == output_path.resolve():
             continue
-        file_path.unlink(missing_ok=True)
+        try:
+            file_path.unlink(missing_ok=True)
+        except OSError as exc:
+            failures.append(f"{file_path}: {exc}")
+            logging.getLogger(__name__).warning(
+                "merge: could not delete input %s: %s", file_path, exc
+            )
+    if failures:
+        error_exit(
+            "merge succeeded but --delete could not remove "
+            f"{len(failures)} input file(s): {'; '.join(failures)}",
+            json_mode=json_output,
+        )
 
 
 def _report_merge(
@@ -1747,7 +1773,7 @@ def _merge_definitions(
             json_output=json_output,
         )
         if delete:
-            _delete_inputs(input_files, output_path)
+            _delete_inputs(input_files, output_path, json_output=json_output)
     else:
         from rebrew.metadata.coordinated import coordinated_transaction
         from rebrew.metadata.source_provenance import replace_source_metadata

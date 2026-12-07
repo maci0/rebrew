@@ -233,7 +233,7 @@ def _iter_skill_tree_files(root: Path) -> list[Path]:
     try:
         root_resolved = root.resolve()
     except OSError as exc:
-        logger.debug("cannot resolve skill tree root %s: %s", root, exc)
+        logger.warning("cannot resolve skill tree root %s: %s; no skill files read", root, exc)
         return []
     found: list[Path] = []
     for src in sorted(root.rglob("*")):
@@ -243,7 +243,12 @@ def _iter_skill_tree_files(root: Path) -> list[Path]:
         try:
             if not src.resolve().is_relative_to(root_resolved):
                 continue
-        except OSError:
+        except OSError as exc:
+            logger.warning(
+                "skipping unreadable skill file %s: %s; skill install will be incomplete",
+                src,
+                exc,
+            )
             continue
         found.append(src)
     return found
