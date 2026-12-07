@@ -626,6 +626,7 @@ files = [
     "tests/pe_layout_worker.py",
     "tests/fuzz_arch_coff.py",
     "tests/fuzz_binary_imports.py",
+    "tests/fuzz_binary_strings.py",
     "tests/fuzz_binsync_serial.py",
     "tests/fuzz_discover_eh.py",
     "tests/fuzz_flirt_pat.py",
