@@ -156,6 +156,8 @@ def test_configure_refuses_a_bad_endpoint() -> None:
         "collector:4318",
         "http://user:pw@host:4318",
         "http://:pw@host:4318",
+        # Plain http to a remote collector sends spans unencrypted.
+        "http://collector.example.com:4318",
     ):
         with pytest.raises(ValueError, match="REBREW_OTLP_ENDPOINT"):
             telemetry.configure(bad, "s", "v")
@@ -191,7 +193,7 @@ def test_export_worker_survives_http_protocol_errors(
             return
 
     monkeypatch.setattr(httpx, "Client", _FakeClient)
-    stop = telemetry.configure("http://collector.invalid", "relumea-rebrew", "1.2.3")
+    stop = telemetry.configure("https://collector.invalid", "relumea-rebrew", "1.2.3")
     exporter = telemetry._current_exporter()
     assert exporter is not None
     try:
@@ -236,7 +238,7 @@ def test_concurrent_close_closes_pooled_client_once(
             return
 
     monkeypatch.setattr(httpx, "Client", _CountingClient)
-    stop = telemetry.configure("http://collector.invalid", "relumea-rebrew", "1.2.3")
+    stop = telemetry.configure("https://collector.invalid", "relumea-rebrew", "1.2.3")
     exporter = telemetry._current_exporter()
     assert exporter is not None
     with telemetry.span("only"):

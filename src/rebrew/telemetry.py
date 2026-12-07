@@ -399,7 +399,8 @@ def configure(endpoint: str, service: str, version: str) -> Callable[[], None]:
     """Start exporting to the OTLP/HTTP collector at ``endpoint``; returns the shutdown.
 
     Raises :class:`ValueError` for an endpoint that is not an ``http(s)`` URL
-    with a host, or that carries userinfo credentials.
+    with a host, or that carries userinfo credentials, or that is plain
+    ``http://`` to a non-loopback host.
     """
     parts = urlsplit(endpoint)
     if (
@@ -411,12 +412,12 @@ def configure(endpoint: str, service: str, version: str) -> Callable[[], None]:
         raise ValueError(f"{ENDPOINT_ENV} must be an http(s) URL without credentials")
     if parts.scheme == "http" and parts.hostname not in ("localhost", "127.0.0.1", "::1"):
         # Spans carry op names, sizes and trace ids; plaintext to a remote
-        # collector exposes them on the wire. Loopback http stays allowed
-        # (local dev collector); anything else should be https.
-        logger.warning(
-            "%s uses http:// to a non-loopback host; spans will travel "
-            "unencrypted — prefer https://",
-            ENDPOINT_ENV,
+        # collector exposes them on the wire. Refuse, like the LLM and
+        # recompile endpoint gates: loopback http stays allowed (local dev
+        # collector), anything else must be https.
+        raise ValueError(
+            f"{ENDPOINT_ENV} must use https for a non-loopback host "
+            f"(got http://{parts.hostname}); plain http is refused"
         )
     exporter = _Exporter(endpoint.rstrip("/"), service, version)
     old: _Exporter | None
