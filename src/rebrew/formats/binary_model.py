@@ -136,6 +136,10 @@ class BinaryInfo:
     _cache_ctime_ns: int = field(default=0, repr=False)
     _cache_fsize: int = field(default=0, repr=False)
     _cache_ino: int = field(default=0, repr=False)
+    # SHA-256 of the bytes parsed, set only for a fresh (racy-stat) file:
+    # its stat identity can tie across an equal-size rewrite, so the memo
+    # key also carries this digest.  ``""`` outside the racy window.
+    _cache_content_sha256: str = field(default="", repr=False)
 
     @property
     def data(self) -> bytes:

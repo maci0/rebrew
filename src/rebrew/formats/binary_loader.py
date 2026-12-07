@@ -46,7 +46,7 @@ from rebrew.formats.binary_model import (
     SectionInfo,
     section_at_va,
 )
-from rebrew.utils import detect_source_encoding
+from rebrew.utils import detect_source_encoding, is_racy_stat
 lazy from rebrew.utils import atomic_write_bytes, xdg_cache_home
 
 if TYPE_CHECKING:
@@ -601,12 +601,16 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
 
     Note:
         The returned ``BinaryInfo`` is shared: a cache hit (same resolved
-        path, format, mtime, change time, size, and inode) hands back the
-        identical object, so a change one caller makes in place is visible to
-        every other holder.  A rebuilt binary re-parses on its own.  A replacement
+        path, format, mtime, change time, size, and inode — plus, while the
+        file is fresh, its content SHA-256) hands back the identical object,
+        so a change one caller makes in place is visible to every other
+        holder.  A rebuilt binary re-parses on its own.  A replacement
         during parsing or before the first lazy byte read raises ``ValueError``
         rather than combining one image's sections with another image's bytes.
-
+        Inside the racily-clean window the stat identity alone can tie
+        across an equal-size rewrite, so the content digest joins the key
+        (as in ``utils.binary_fingerprint``); an unchanged fresh file still
+        hits the memo, a rewritten one re-parses.
     """
     global _load_binary_cache_bytes
     path = Path(path)
@@ -621,7 +625,9 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     # mtime, change time, size, and inode invalidate a rebuilt binary.  Size
     # catches a same-ns rewrite that grew or shrank; inode catches a same-size
     # rename-over that lands in the same mtime tick; change time catches an
-    # in-place rewrite that restores the old mtime.
+    # in-place rewrite that restores the old mtime.  Inside the racily-clean
+    # window all four can tie across an equal-size rewrite, so the content
+    # digest joins the key there (and only there, to keep aged files cheap).
     resolved = str(path.resolve())
     cache_key = (resolved, fmt)
     try:
@@ -637,6 +643,15 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
         ino = 0
     if fsize > MAX_BINARY_SIZE:
         raise ValueError(f"Binary file too large ({fsize} bytes): {path}")
+    racy = bool(mtime_ns) and is_racy_stat(mtime_ns)
+    content_sha256 = ""
+    if racy:
+        # Hashing is the price of memoizing a fresh file at all; an
+        # unreadable one keeps "" and simply never matches a tagged entry.
+        try:
+            content_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            content_sha256 = ""
     with _load_binary_lock:
         cached = _load_binary_cache.get(cache_key)
         if cached is not None:
@@ -648,6 +663,13 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
                 and cached_fsize == fsize
                 and cached_ino == ino
                 and cached._cache_ctime_ns == ctime_ns
+                and (
+                    not racy
+                    or (
+                        content_sha256
+                        and getattr(cached, "_cache_content_sha256", "") == content_sha256
+                    )
+                )
             ):
                 _load_binary_cache.move_to_end(cache_key)
                 return cached
@@ -723,6 +745,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     result._cache_ctime_ns = ctime_ns
     result._cache_fsize = fsize
     result._cache_ino = ino
+    result._cache_content_sha256 = content_sha256
     with _load_binary_lock:
         existing = _load_binary_cache.get(cache_key)
         # A racing loader may have published an entry while we parsed.  Reuse
@@ -730,13 +753,21 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
         # build that started before ours carries a different fingerprint, and
         # returning it would hand the caller a pre-rebuild parse.  Our own
         # bytes were read after our stat, so they are at least as fresh as the
-        # fingerprint we publish with them.
+        # fingerprint we publish with them.  While racy the digest must also
+        # match, or a same-tick rewrite's parse could be handed to this caller.
         if (
             existing is not None
             and getattr(existing, "_cache_mtime_ns", None) == mtime_ns
             and existing._cache_ctime_ns == ctime_ns
             and getattr(existing, "_cache_fsize", None) == fsize
             and getattr(existing, "_cache_ino", None) == ino
+            and (
+                not racy
+                or (
+                    content_sha256
+                    and getattr(existing, "_cache_content_sha256", "") == content_sha256
+                )
+            )
         ):
             return existing
         stale = _load_binary_cache.pop(cache_key, None)
