@@ -121,6 +121,10 @@ class GlobalEntry:
         d["link_symbol"] = self.link_symbol
         d["generated_owners"] = self.generated_owners
         d["annotated"] = self.annotated
+        if self.module:
+            d["module"] = self.module
+        if self.declaration:
+            d["declaration"] = self.declaration
         if self.conflict:
             d["conflict"] = True
         return d

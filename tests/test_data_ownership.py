@@ -602,6 +602,15 @@ class TestStoreSnapshot:
                 "storage_kind": "object",
                 "backing": "",
                 "link_symbol": "",
+                "module": "GAME",
+                "declaration": {
+                    "g_shared": "extern int g_shared;",
+                }.get(
+                    name,
+                    f"int {name}[4];"
+                    if size == 16
+                    else f"int {name} = 1;",
+                ),
             }
 
         expected = {
