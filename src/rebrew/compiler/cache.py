@@ -969,12 +969,12 @@ def _folded_children(
         st = os.stat(directory)  # noqa: PTH116 -- include-walk hot path, no Path per stat
     identity = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
     key = directory
-    # Lock-free fast path: a hit is an immutable tuple published under the
-    # lock, so reading it without the lock is safe (dict get is atomic
-    # under the GIL); a stale read is re-validated against *identity*
-    # below.  This runs per include component per search dir, so the
-    # lock dominated the walk (see ``verify_cached`` profile).
-    cached = _DIR_INDEX.get(key)
+    # Read under the lock: writers pop/insert/evict under it, and an
+    # unlocked ``get`` races that mutation on a free-threaded interpreter
+    # (dict read concurrent with resize).  The tuple itself is immutable,
+    # so the critical section is just the lookup.
+    with _DIR_INDEX_LOCK:
+        cached = _DIR_INDEX.get(key)
     # An entry is trusted only while the directory's mtime has aged
     # out: inside the window a child created in the same tick leaves
     # the identity unchanged.  A rename that restores mtime is caught
