@@ -181,6 +181,9 @@ class TestReportCli:
             in index
         )
         assert "data:image/svg+xml," not in index
+        from rebrew.theme import TOKENS
+
+        assert f"<meta name='theme-color' content='{TOKENS['ink']}'>" in index
         assert (site / "favicon.svg").read_text(encoding="utf-8") == FAVICON_SVG
         # Dark-header link colors must not reach the pager nav on the light
         # body: white hover text and a pale focus ring fail 1.4.3 / 1.4.11.

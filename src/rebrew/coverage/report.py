@@ -81,7 +81,7 @@ lazy from rebrew.metadata.bindings import (
 )
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 lazy from rebrew.status import StatusReport, collect_status
-lazy from rebrew.theme import FAVICON_SVG, inline, squeeze_css
+lazy from rebrew.theme import FAVICON_SVG, TOKENS, inline, squeeze_css
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
@@ -677,6 +677,7 @@ def _page(
         "base.html.j2",
         title=title,
         target=target,
+        theme_color=TOKENS["ink"],
         active=active,
         pages=_PAGES,
         css=_stylesheet(

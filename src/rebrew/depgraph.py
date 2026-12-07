@@ -78,10 +78,10 @@ _MERMAID_INIT = (
     + "}%%"
 )
 
-# Graphviz resolves a font family by name, not by CSS stack, so the mono token
-# cannot be passed through; ``monospace`` is the family every fontconfig
-# resolves the stack to.
-_DOT_FONT = "monospace"
+# Graphviz resolves one font family by name, not a CSS stack, so the DOT
+# font is the mono token's first family: the same face the report mono
+# stack leads with, never a generic fallback shipped as the identity.
+_DOT_FONT = TOKENS["mono"].split(",", 1)[0].strip().strip('"')
 
 # Standard library / compiler intrinsics filtered out of the call graph to
 # reduce visual noise — they show up in nearly every reversed function and

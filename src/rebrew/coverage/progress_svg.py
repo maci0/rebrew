@@ -50,9 +50,10 @@ _TEXT = TOKENS["ink"]
 _MUTED = TOKENS["faint"]
 _MARK = TOKENS["mark"]
 _RADIUS = TOKENS["radius"][:-2]
-# The font stack's own quotes stay out of the attribute: one family name,
-# generic name only, so the SVG stays well-formed in any renderer.
-_FONT = "monospace"
+# The token mono stack, spliced bare into the attribute: quotes inside a
+# family name are doubled, so ``"JetBrains Mono"`` reads as one family and
+# the generic name stays last for renderers with none of the stack.
+_FONT = TOKENS["mono"].replace('"', "&quot;")
 
 
 def collect_map(report: dict[str, Any]) -> dict[str, list[tuple[int, str]]]:

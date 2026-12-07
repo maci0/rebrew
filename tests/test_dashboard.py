@@ -1053,6 +1053,9 @@ class TestHandle:
         assert 'href="#main"' in body
         assert "Skip to content" in body
         assert 'lang="en"' in body
+        from rebrew.theme import TOKENS
+
+        assert f'<meta name="theme-color" content="{TOKENS["ink"]}">' in html
         assert '<label for="q">Search name, symbol, or address</label>' in body
         assert '<label for="module">Module</label>' in body
         assert '<label for="gq">Search name or address</label>' in body
@@ -2884,7 +2887,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11922), ("gzip", None)],
+        [("zstd", 11935), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

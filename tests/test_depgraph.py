@@ -438,7 +438,8 @@ class TestRenderers:
         assert init["flowchart"]["htmlLabels"] is False
 
         dot = render_dot(nodes, edges)
-        assert 'fontname="monospace"' in dot
+        dot_font = TOKENS["mono"].split(",", 1)[0].strip().strip('"')
+        assert f'fontname="{dot_font}"' in dot
         assert f'edge [color="{TOKENS["line"]}"];' in dot
 
     def test_mermaid_dispatch_style(self) -> None:
