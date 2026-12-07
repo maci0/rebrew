@@ -131,6 +131,39 @@ class TestCommandExec:
     def test_safe_call_not_flagged(self) -> None:
         assert _scan("void f(void) {\n    MessageBoxA(h, msg, title, 0);\n}\n") == []
 
+    def test_shell_execute_ex_flagged(self) -> None:
+        for callee in ("ShellExecuteExA", "ShellExecuteExW"):
+            source = f"void f(void) {{\n    {callee}(&sei);\n}}\n"
+            assert [f["rule"] for f in _scan(source)] == ["command-exec"], callee
+
+    def test_create_process_variants_flagged(self) -> None:
+        for callee in (
+            "CreateProcessAsUserA",
+            "CreateProcessAsUserW",
+            "CreateProcessWithLogonW",
+        ):
+            source = f"void f(void) {{\n    {callee}(a, b, c, d, e, f, g, h, i, j);\n}}\n"
+            assert [f["rule"] for f in _scan(source)] == ["command-exec"], callee
+
+    def test_underscore_and_exec_family_flagged(self) -> None:
+        for callee in (
+            "_wsystem",
+            "_popen",
+            "execl",
+            "execv",
+            "execvp",
+            "execlp",
+            "_execv",
+            "_wexecv",
+            "_wexeclp",
+            "spawnv",
+            "spawnvp",
+            "_spawnlp",
+            "_wspawnlpe",
+        ):
+            source = f"void f(void) {{\n    {callee}(a);\n}}\n"
+            assert [f["rule"] for f in _scan(source)] == ["command-exec"], callee
+
 
 class TestUncheckedMemcpy:
     def test_variable_size_flagged(self) -> None:

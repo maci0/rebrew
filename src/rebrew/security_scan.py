@@ -166,7 +166,14 @@ _FORMAT_STRING = SecurityRule(
     ),
 )
 
-#: Command execution: the call spawns a shell or a process.
+#: Command execution: the call spawns a shell or a process.  The Win32
+#: family is listed in full: ``CreateProcessAsUser*`` and
+#: ``CreateProcessWithLogonW`` spawn under another token/logon, and
+#: ``ShellExecuteEx*`` is the struct-taking sibling of ``ShellExecute*``;
+#: the MSVC underscore forms (``_wsystem``, ``_popen``, ``_wexec*``,
+#: ``_spawn*``) and the POSIX ``exec*``/``execlp*`` family replace the
+#: current image.  Gaps here are false negatives, not precision: the
+#: reversed target is the Win32/CRT surface these names cover.
 _COMMAND_EXEC = SecurityRule(
     rule="command-exec",
     cwe="CWE-78",
@@ -176,12 +183,61 @@ _COMMAND_EXEC = SecurityRule(
     check=_CHECK_ALWAYS,
     functions=(
         RuleFunction("system"),
+        RuleFunction("_wsystem"),
         RuleFunction("popen"),
+        RuleFunction("_popen"),
         RuleFunction("WinExec"),
         RuleFunction("ShellExecuteA"),
         RuleFunction("ShellExecuteW"),
+        RuleFunction("ShellExecuteExA"),
+        RuleFunction("ShellExecuteExW"),
         RuleFunction("CreateProcessA"),
         RuleFunction("CreateProcessW"),
+        RuleFunction("CreateProcessAsUserA"),
+        RuleFunction("CreateProcessAsUserW"),
+        RuleFunction("CreateProcessWithLogonW"),
+        RuleFunction("execv"),
+        RuleFunction("execve"),
+        RuleFunction("execvp"),
+        RuleFunction("execl"),
+        RuleFunction("execle"),
+        RuleFunction("execlp"),
+        RuleFunction("_execv"),
+        RuleFunction("_execve"),
+        RuleFunction("_execvp"),
+        RuleFunction("_execl"),
+        RuleFunction("_execle"),
+        RuleFunction("_execlp"),
+        RuleFunction("_wexecv"),
+        RuleFunction("_wexecve"),
+        RuleFunction("_wexecvp"),
+        RuleFunction("_wexecl"),
+        RuleFunction("_wexecle"),
+        RuleFunction("_wexeclp"),
+        RuleFunction("spawnv"),
+        RuleFunction("spawnve"),
+        RuleFunction("spawnvp"),
+        RuleFunction("spawnve"),
+        RuleFunction("spawnl"),
+        RuleFunction("spawnle"),
+        RuleFunction("spawnlp"),
+        RuleFunction("spawnlpe"),
+        RuleFunction("_spawnv"),
+        RuleFunction("_spawnve"),
+        RuleFunction("_spawnvp"),
+        RuleFunction("_spawnve"),
+        RuleFunction("_spawnl"),
+        RuleFunction("_spawnle"),
+        RuleFunction("_spawnlp"),
+        RuleFunction("_spawnlpe"),
+        RuleFunction("_wspawnv"),
+        RuleFunction("_wspawnve"),
+        RuleFunction("_wspawnvp"),
+        RuleFunction("_wspawnve"),
+        RuleFunction("_wspawnl"),
+        RuleFunction("_wspawnle"),
+        RuleFunction("_wspawnlp"),
+        RuleFunction("_wspawnlpe"),
     ),
 )
 
