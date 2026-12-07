@@ -38,5 +38,9 @@ global-exclude *.cover
 global-exclude .env
 global-exclude .env.*
 global-exclude *.env
+# Root-level command-output dumps (``make clean`` deletes these names).
+# They carry builder paths and terminal state; never ship them even if a
+# stray copy is present in a release checkout.
+exclude e.txt err.txt err2.txt err3.txt err4.txt o.txt out.txt out2.txt out3.txt out4.txt stderr.txt
 # Subpackage contributor docs — runtime package-data is explicit in pyproject.
 recursive-exclude src/rebrew AGENTS.md

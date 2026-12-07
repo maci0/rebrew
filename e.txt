@@ -1,5 +1,0 @@
-Usage: rebrew status [OPTIONS]
-Try 'rebrew status --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ No such option: --show-completion                                            │
-╰──────────────────────────────────────────────────────────────────────────────╯

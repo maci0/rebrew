@@ -20,8 +20,11 @@ Podman, set `REBREW_CONTAINER_RUNTIME=podman` in the environment that runs Rebre
 
 Rebrew defaults to building `python-flirt` from source, which needs Rust
 (`cargo` and `rustc`). On qualified CPython 3.15 hosts (Linux glibc, macOS ARM64,
-Windows AMD64), a fixed-platform uv project can verify and pin a native wheel in
-`tool.uv.override-dependencies`. See the
+Windows AMD64), pin the matching native wheel from the binding release instead:
+in a uv project, set `tool.uv.override-dependencies` in that project's
+`pyproject.toml`; with `uv tool install`, pass an overrides requirements file
+via `--overrides` (or the `UV_OVERRIDE` environment variable), since a tool
+install has no project file. See the
 [binding release](https://github.com/maci0/lancelot/releases/tag/python-flirt-v0.10.2-relumea.1).
 
 Download a wheel from [GitHub Releases](https://github.com/maci0/rebrew/releases).

@@ -58,6 +58,22 @@ _PRUNED_DEV_TREES = (
     "src/rebrew.egg-info",
 )
 
+# Root-level command-output dumps ``make clean`` deletes.  A release build
+# from a dirty tree must not ship them even when present (see MANIFEST.in).
+_SCRATCH_DUMPS = (
+    "e.txt",
+    "err.txt",
+    "err2.txt",
+    "err3.txt",
+    "err4.txt",
+    "o.txt",
+    "out.txt",
+    "out2.txt",
+    "out3.txt",
+    "out4.txt",
+    "stderr.txt",
+)
+
 
 def _norm_changelog_line(line: str) -> str:
     """Ignore a Breaking label so a prefixed line still matches the tagged notes."""
@@ -739,6 +755,30 @@ class TestPackagingMetadata:
             for dep in deps:
                 assert "@" not in dep, f"extra {name!r} has direct URL: {dep}"
                 assert "git+" not in dep, f"extra {name!r} has git URL: {dep}"
+
+    def test_core_direct_url_dep_is_the_single_pinned_exception(self) -> None:
+        """Core carries exactly one direct-URL pin: hash-pinned python-flirt.
+
+        Warehouse rejects direct-URL requirements, so no new one may enter
+        ``[project].dependencies`` silently: the sole exception must stay a
+        versioned release archive carrying a sha256 fragment that matches
+        ``uv.lock``.  ``library/flirt.py`` already degrades without the
+        binding, so the pin is removable the day an upstream wheel exists.
+        """
+        core = _project()["dependencies"]
+        direct = [dep for dep in core if "@" in dep]
+        assert len(direct) == 1, direct
+        (dep,) = direct
+        assert dep.startswith("python-flirt @ https://"), dep
+        assert "git+" not in dep and "://" in dep.split("@", 1)[1], dep
+        url, _, fragment = dep.partition("#sha256=")
+        assert fragment and len(fragment) == 64, dep
+        int(fragment, 16)
+        lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
+        block = lock[lock.index('name = "python-flirt"') :]
+        block = block[: block.index("[[package]]")]
+        assert f"sha256:{fragment}" in block, dep
+        assert "python_flirt-" in url, dep
 
     def test_m2c_rev_is_pinned_everywhere(self) -> None:
         """The audited m2c commit must be the only one the tree can point at.
@@ -1501,6 +1541,10 @@ class TestSdistManifest:
         for tree in _PRUNED_DEV_TREES:
             assert f"prune {tree}" in text, tree
         assert "recursive-exclude src/rebrew AGENTS.md" in text
+        for dump in _SCRATCH_DUMPS:
+            assert dump in text, dump
+        for dump_path in _SCRATCH_DUMPS:
+            assert not (ROOT / dump_path).exists(), dump_path
         assert "global-exclude .coverage" in text
         # Local environment files carry credentials: the sdist is built from
         # a dirty tree, so they must stay out even when present.
@@ -1552,6 +1596,8 @@ class TestSdistManifest:
         pruned = tuple(f"{tree}/" for tree in _PRUNED_DEV_TREES if not tree.endswith("egg-info"))
         leaked = sorted(n for n in names if "/" in n and n.split("/", 1)[1].startswith(pruned))
         assert leaked == [], f"sdist ships dev-only files: {leaked[:10]}"
+        dumps = [n for n in names if n.rsplit("/", 1)[-1] in _SCRATCH_DUMPS]
+        assert dumps == [], f"sdist ships command-output dumps: {dumps[:10]}"
         residue = [n for n in names if n.endswith((".pyc", ".pyo")) or "__pycache__/" in n]
         assert residue == [], f"sdist ships bytecode: {residue[:10]}"
         # setuptools force-writes an empty egg_info stub into the sdist after
