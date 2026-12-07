@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import sys
 lazy from pathlib import Path
 
 import pytest
@@ -354,3 +355,84 @@ def test_junit_problems_pass_when_every_file_ran_once(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert junit_problems(tmp_path, tmp_path, [tmp_path / "tests" / "test_alpha.py"]) == []
+
+
+def test_main_balances_from_separate_timings_dir_without_clearing_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CI restores the previous run's records into a scratch dir and
+    # passes it as --timings-dir: they must balance this run and survive
+    # untouched (the next run still reads them), while build/coverage
+    # gets this run's records. Without the flag the old behaviour holds:
+    # read the previous run in --out-dir, then clear it.
+    import tools.coverage_shards as shards_mod
+
+    root = tmp_path
+    (root / "tests").mkdir()
+    for name in ("test_alpha.py", "test_beta.py"):
+        (root / "tests" / name).write_text("x = 1\n", encoding="utf-8")
+    timings = root / "prev"
+    timings.mkdir()
+    record = (
+        '<testsuites><testsuite><testcase classname="tests.test_alpha" '
+        'name="test_a" time="3"/></testsuite></testsuites>'
+    )
+    (timings / "junit-0.xml").write_text(record, encoding="utf-8")
+    out_dir = root / "build" / "coverage"
+    out_dir.mkdir(parents=True)
+    (out_dir / "junit-0.xml").write_text("stale", encoding="utf-8")
+    seen: dict[str, object] = {}
+
+    def fake_recorded_weights(_root: Path, directory: Path) -> dict[Path, float]:
+        seen["timings_dir"] = directory
+        return {root / "tests" / "test_alpha.py": 3.0}
+
+    monkeypatch.setattr(shards_mod, "recorded_weights", fake_recorded_weights)
+    monkeypatch.setattr(shards_mod, "_project_root", lambda: root)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "coverage_shards.py",
+            "--fail-under",
+            "0",
+            "--shards",
+            "1",
+            "--out-dir",
+            str(out_dir),
+            "--timings-dir",
+            str(timings),
+        ],
+    )
+    monkeypatch.setattr(
+        shards_mod,
+        "discover_test_files",
+        lambda _d: [root / "tests" / "test_alpha.py", root / "tests" / "test_beta.py"],
+    )
+
+    class _Proc:
+        returncode = 0
+
+        def wait(self) -> int:
+            return 0
+
+    # junit_problems re-reads build/coverage after the shards: a fake
+    # shard writes its record there, as a real pytest would.
+    def fake_popen(command: list[str], **_kwargs: object) -> _Proc:
+        junit = next(arg for arg in command if arg.startswith("--junitxml="))
+        Path(junit.split("=", 1)[1]).write_text(
+            '<testsuites><testsuite><testcase classname="tests.test_alpha" name="test_a" time="1"/>'
+            '<testcase classname="tests.test_beta" name="test_b" time="1"/></testsuite></testsuites>',
+            encoding="utf-8",
+        )
+        return _Proc()
+
+    monkeypatch.setattr(shards_mod.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(
+        shards_mod.subprocess,
+        "run",
+        lambda *a, **k: type("R", (), {"returncode": 0})(),
+    )
+    assert shards_mod.main() == 0
+    assert seen["timings_dir"] == timings
+    assert (timings / "junit-0.xml").read_text(encoding="utf-8") == record

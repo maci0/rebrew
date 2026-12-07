@@ -30,9 +30,14 @@ still leaves its record; CI uploads them (see ``.github/workflows/ci.yml``)
 rather than discarding the timings with the log.  Those records are read
 before the stale ones are cleared, so one run's timings balance the next;
 an unreadable record is named on stderr and ignored (the size fallback
-covers it), never treated as a zero load.
+covers it), never treated as a zero load.  ``--timings-dir`` reads the
+balancing records from a separate directory (CI restores the last run's
+upload artifact there, since a fresh runner has no previous run beside
+the output) and leaves them untouched; without it the previous run's
+records in ``--out-dir`` are read, then cleared for this run's.
 
 Usage: coverage_shards.py --fail-under PERCENT [--shards N] [--out-dir DIR]
+       [--timings-dir DIR]
 """
 
 # ruff: noqa: S314, S405 -- the only XML read is this gate's own junit output.
@@ -253,6 +258,12 @@ def main() -> int:
     parser.add_argument("--fail-under", type=float, required=True, help="line coverage floor")
     parser.add_argument("--shards", type=int, default=DEFAULT_SHARDS, help="parallel shards")
     parser.add_argument("--out-dir", type=Path, default=Path("build/coverage"))
+    parser.add_argument(
+        "--timings-dir",
+        type=Path,
+        default=None,
+        help="previous run's junit records to balance by; left untouched (default: --out-dir)",
+    )
     args = parser.parse_args()
     if args.shards < 1:
         parser.error("--shards must be at least 1")
@@ -260,12 +271,20 @@ def main() -> int:
     out_dir = args.out_dir if args.out_dir.is_absolute() else root / args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     # Read the previous run's timings before clearing them: they balance
-    # this run, and the cleared names are rewritten below.
-    weights = recorded_weights(root, out_dir)
+    # this run, and the cleared names are rewritten below.  With an
+    # explicit --timings-dir the restored records are read-only and the
+    # clear below only touches this run's --out-dir.
+    timings_dir = (
+        (args.timings_dir if args.timings_dir.is_absolute() else root / args.timings_dir)
+        if args.timings_dir is not None
+        else out_dir
+    )
+    weights = recorded_weights(root, timings_dir)
     for stale in out_dir.glob("shard-*"):
         stale.unlink()
-    for stale in out_dir.glob("junit-*.xml"):
-        stale.unlink()
+    if timings_dir == out_dir:
+        for stale in out_dir.glob("junit-*.xml"):
+            stale.unlink()
     files = discover_test_files(root / "tests")
     shards = partition(files, args.shards, weights or None)
     if weights:

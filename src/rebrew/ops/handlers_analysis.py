@@ -1342,9 +1342,7 @@ def capture_project(
     inventory = inventory_path_for(cfg.reversed_dir, cfg).resolve()
     scanned = scan_files(cfg.reversed_dir)
     source_paths = {p.resolve() for p in iter_sources(cfg.reversed_dir, cfg, scanned=scanned)}
-    source_paths.update(
-        p.resolve() for p in iter_headers(cfg.reversed_dir, cfg, scanned=scanned)
-    )
+    source_paths.update(p.resolve() for p in iter_headers(cfg.reversed_dir, cfg, scanned=scanned))
     paths = {Path(entry[0]) for entry in coverage_inputs(cfg)}
     entries: list[dict[str, Any]] = []
     total = 0

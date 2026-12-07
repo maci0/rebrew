@@ -617,6 +617,48 @@ class TestCiPins:
         coverage = next(i for i, step in enumerate(steps) if step.get("run") == "make coverage")
         assert steps.index(upload) > coverage
 
+    def test_coverage_timings_are_restored_to_balance_shards(self) -> None:
+        """The uploaded timings come back before the run they balance.
+
+        Uploading alone left every fresh runner balancing by byte size
+        (99-159 s shards in the tool's own history): no previous run sits
+        beside build/coverage to read, and the records died as a mere
+        archive. The restore step downloads the fixed-name artifact into
+        a scratch dir before `make coverage`, which passes it through
+        COVERAGE_TIMINGS_DIR only when junit records actually landed;
+        ``warn`` on the first-ever run (nothing uploaded yet) keeps that
+        a size-balanced run instead of a failed job. The upload keeps the
+        same fixed name so the download matches a previous run, and the
+        restored dir stays out of build/coverage, whose shard-* clear
+        would otherwise race the records being read.
+        """
+        import yaml
+
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
+        steps = job["steps"]
+        restore = next(
+            step for step in steps if step["name"] == "Restore previous per-test timings"
+        )
+        assert restore["uses"].startswith("dawidd6/action-download-artifact@")
+        assert restore["with"]["name"] == "coverage-timings"
+        assert restore["with"]["path"] == ".scratch/coverage-timings"
+        assert restore["with"]["if_no_artifact_found"] == "warn"
+        assert restore["with"]["search_artifacts"] is True
+        upload = next(step for step in steps if step["name"] == "Upload per-test timings")
+        assert upload["with"]["name"] == "coverage-timings"
+        coverage = next(step for step in steps if step.get("run") == "make coverage")
+        assert steps.index(restore) < steps.index(coverage) < steps.index(upload)
+        assert ".scratch/coverage-timings" in coverage["env"]["COVERAGE_TIMINGS_DIR"]
+        assert (
+            "hashFiles('.scratch/coverage-timings/junit-*.xml')"
+            in coverage["env"]["COVERAGE_TIMINGS_DIR"]
+        )
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        assert "COVERAGE_TIMINGS_DIR ?=" in makefile
+        assert "--timings-dir $(COVERAGE_TIMINGS_DIR)" in makefile
+        shards = (ROOT / "tools" / "coverage_shards.py").read_text(encoding="utf-8")
+        assert '"--timings-dir"' in shards
+
     def test_html_surfaces_are_validated_in_ci(self) -> None:
         """The W3C gate must run in the test job, not skip there.
 
@@ -2269,7 +2311,7 @@ unshare() {
             if block.splitlines()[0].strip().rstrip(":") == "pre-commit"
         )
         assert "shellcheck" in pre_commit_job
-        assert pre_commit_job.index("shellcheck") < pre_commit_job.index("make check")
+        assert pre_commit_job.index("shellcheck") < pre_commit_job.index("\n          make check")
 
     def test_yamllint_hook_is_installed_before_it_runs(self) -> None:
         """The YAML gate is only real if CI installs the binary it skips without.
@@ -2291,7 +2333,28 @@ unshare() {
             if block.splitlines()[0].strip().rstrip(":") == "pre-commit"
         )
         assert "yamllint" in pre_commit_job
-        assert pre_commit_job.index("yamllint") < pre_commit_job.index("make check")
+        assert pre_commit_job.index("yamllint") < pre_commit_job.index("\n          make check")
+
+    def test_make_check_names_skipped_hooks_and_c_checks(self) -> None:
+        """A skip inside `make check` prints what it skipped and why.
+
+        pre-commit reports a SKIP-env hook only under --verbose, and the
+        C targets warn-and-exit-0 without their tools, so a bare
+        `make check` log reads as every gate ran. The check recipe echoes
+        SKIPPED-hooks for a SKIP env and SKIPPED-* for each absent C tool
+        before running pre-commit, so the log names the skips CI does not
+        make. The pre-commit CI job echoes the same line for its own
+        SKIP, since its lint-job reason is not in the Makefile recipe.
+        """
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        recipe = makefile.split("\ncheck:", 1)[1].split("\n#", 1)[0]
+        assert "SKIPPED-hooks:" in recipe
+        assert "SKIPPED-clang-format:" in recipe
+        assert "SKIPPED-clang-tidy:" in recipe
+        assert "SKIPPED-c-unoptimized:" in recipe
+        ci = CI_YML.read_text(encoding="utf-8")
+        pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
+        assert "SKIPPED-hooks: ruff-check,ruff-format,mypy" in pre_commit_job
 
     def test_clang_format_is_installed_before_make_check(self) -> None:
         """`make check` skips the C format gate without clang-format.
@@ -2311,12 +2374,12 @@ unshare() {
         assert "clang-format" in pre_commit_job
         assert pre_commit_job.index(
             "bash tools/ci_apt_install.sh clang-format"
-        ) < pre_commit_job.index("run: make check")
+        ) < pre_commit_job.index("\n          make check")
         assert "bash tools/ci_apt_install.sh clang-format" in pre_commit_job
         assert "clang-tidy" in pre_commit_job
         assert pre_commit_job.index(
             "bash tools/ci_apt_install.sh clang-tidy"
-        ) < pre_commit_job.index("run: make check")
+        ) < pre_commit_job.index("\n          make check")
         assert "bash tools/ci_apt_install.sh clang-tidy" in pre_commit_job
 
     def test_shipped_c_compiles_unoptimized_in_a_gate(self) -> None:

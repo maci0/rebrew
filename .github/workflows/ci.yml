@@ -177,10 +177,33 @@ jobs:
           bin_dir="$(bash tools/ci_install_vnu.sh)"
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/vnu" --version
+      - name: Restore previous per-test timings
+        # A fresh runner has no previous run beside build/coverage, so
+        # coverage_shards.py would balance this run's shards by byte size
+        # alone (99-159 s shards). Restore the last run's uploaded junit
+        # records into a scratch dir (never build/coverage: the run's own
+        # records land there and --timings-dir leaves the restored ones
+        # untouched) and balance by those times instead. A stale record
+        # only misbalances: every file this run still runs exactly once,
+        # and unreadable or unresolvable cases are named on stderr and
+        # fall back to the median size load, never a guessed file.
+        if: matrix.python-version == '3.15.2'
+        uses: dawidd6/action-download-artifact@2536c51d3d126276eb39f74d6bc9c72ac6ef30d3 # v16
+        with:
+          name: coverage-timings
+          path: .scratch/coverage-timings
+          if_no_artifact_found: warn
+          search_artifacts: true
       - name: Run tests under the coverage floor
         # Same suite as `make test`, plus the COV_FLOOR fail-under gate
-        # (AGENTS.md: coverage ratchets).
+        # (AGENTS.md: coverage ratchets). The restored timings, when
+        # present, balance the shards; without them the run balances by
+        # byte size and this run's upload seeds the next one.
         if: matrix.python-version == '3.15.2'
+        env:
+          COVERAGE_TIMINGS_DIR: >-
+            ${{ hashFiles('.scratch/coverage-timings/junit-*.xml') != ''
+            && '.scratch/coverage-timings' || '' }}
         run: make coverage
       - name: Upload per-test timings
         # coverage_shards.py writes build/coverage/junit-*.xml (per-test
@@ -194,7 +217,9 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-timings-${{ github.sha }}-${{ matrix.python-version }}
+          # Fixed name: the restore step downloads by this name, and a
+          # per-sha name would match no previous run.
+          name: coverage-timings
           path: build/coverage/junit-*.xml
           if-no-files-found: warn
           retention-days: 14
@@ -313,9 +338,15 @@ jobs:
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/biome" --version
       - name: Run pre-commit hooks
+        # SKIP drops ruff/mypy because the lint job runs them. pre-commit
+        # reports a skipped hook only under --verbose, so echo the skip
+        # and its reason first: an unrecorded SKIP reads as every hook ran.
         env:
           SKIP: ruff-check,ruff-format,mypy
-        run: make check
+        run: |
+          set -eu
+          echo "SKIPPED-hooks: ruff-check,ruff-format,mypy (lint job runs them; see Lint job)"
+          make check
 
   # Package build: prove sdist/wheel build from a clean tree, install the wheel
   # (not the editable src tree), and smoke-import. SOURCE_DATE_EPOCH + C/UTC

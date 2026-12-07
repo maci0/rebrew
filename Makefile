@@ -705,10 +705,14 @@ test-one: warn-nasm warn-bun warn-patch warn-unshare-build ensure-uv warn-test-e
 # [tool.slipcover] fail_under, so the floor is passed on the command line.
 # tools/coverage_shards.py runs the shards concurrently, with one serial
 # pytest process per shard, and merges the results. Slipcover undercounts
-# coverage when pytest uses xdist inside a shard.
+# coverage when pytest uses xdist inside a shard. COVERAGE_TIMINGS_DIR,
+# when CI restored the previous run's junit records there, balances the
+# shards by those times instead of byte size; unset (local) reads and
+# clears the previous run in build/coverage as before.
+COVERAGE_TIMINGS_DIR ?=
 coverage: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-uv ensure-test-extras
 	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen python tools/coverage_shards.py --fail-under $(COV_FLOOR)
+		uv run --frozen python tools/coverage_shards.py --fail-under $(COV_FLOOR) $(if $(COVERAGE_TIMINGS_DIR),--timings-dir $(COVERAGE_TIMINGS_DIR),)
 
 # Run linting.  The path is `.` (ruff's default, the same scope the
 # pre-commit `ruff-check` hook resolves filenames against) rather than an
@@ -792,6 +796,20 @@ c-unoptimized-check:
 # Run pre-commit checks on all files.  Match CI workflow env so Rich/typer
 # ANSI cannot split option names when GITHUB_ACTIONS/FORCE_COLOR is set.
 check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check ensure-uv
+	@set -eu; \
+	if [ "$${SKIP:-}" ]; then \
+	  echo "SKIPPED-hooks: $$SKIP (from SKIP env; hooks skipped by pre-commit)"; \
+	fi; \
+	if ! command -v clang-format >/dev/null 2>&1; then \
+	  echo "SKIPPED-clang-format: not on PATH (C format check skipped; CI installs it)"; \
+	fi; \
+	if ! command -v clang-tidy >/dev/null 2>&1; then \
+	  echo "SKIPPED-clang-tidy: not on PATH (C analysis check skipped; CI installs it)"; \
+	fi; \
+	if ! command -v cc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 \
+	    || ! pkg-config --exists json-c; then \
+	  echo "SKIPPED-c-unoptimized: cc/pkg-config/json-c unavailable (unoptimized C check skipped; CI installs them)"; \
+	fi
 	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen pre-commit run --all-files
 
@@ -827,7 +845,7 @@ platforms: ensure-uv
 # mismatch and happy paths alike, but a SIGKILL or a lost terminal skips the
 # trap and leaves a full copy of the tree (and its dist/) behind.
 clean:
-	rm -rf dist build rebrew.egg-info src/rebrew.egg-info .sdist-check .coverage htmlcov .coverage.* .pytest_cache .ruff_cache .mypy_cache .scratch/rebrew-idem .scratch/rebrew-idem-write .scratch/rebuild .venv-pkg .hypothesis
+	rm -rf dist build rebrew.egg-info src/rebrew.egg-info .sdist-check .coverage htmlcov .coverage.* .pytest_cache .ruff_cache .mypy_cache .scratch/rebrew-idem .scratch/rebrew-idem-write .scratch/rebuild .scratch/coverage-timings .venv-pkg .hypothesis
 	find src tests tools -type d -name __pycache__ -prune -exec rm -rf {} +
 
 # Build sdist + wheel under a pinned umask/locale/timezone. umask 022 is set
