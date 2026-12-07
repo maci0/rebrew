@@ -737,10 +737,13 @@ def main() -> int:
             or before.get("benchmark_sha256") != fingerprint
         ):
             parser.error("comparison requires the same benchmark workloads and measurement schema")
-        if before.get("environment", {}).get("build_mode") not in (None, BUILD_MODE):
+        before_mode = before.get("environment", {}).get("build_mode")
+        if before_mode != BUILD_MODE:
             parser.error(
                 "comparison requires the same build mode "
-                f"({before['environment']['build_mode']} != {BUILD_MODE})"
+                f"({before_mode!r} != {BUILD_MODE!r}); re-measure the baseline "
+                "in the current mode: a report without a build_mode label "
+                "cannot be shown to be the shipped (standard) mode"
             )
         requested = args.bench or list(_BENCHES)
         saved = before.get("benchmarks") or {}

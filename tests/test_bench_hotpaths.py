@@ -43,6 +43,31 @@ class TestMeasurement:
         assert bench.main() == 0
         assert json.loads(capsys.readouterr().out)["benchmarks"]["unit"]["speedup"] == 1
 
+    def test_compare_rejects_baseline_without_build_mode(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A pre-label report carries no build_mode: accepting it (the old
+        # ``None`` carve-out) let an optimized (``-O``) run compare against
+        # an unknown-mode baseline and read a mode change as a speedup.
+        # The shipped mode is ``standard``; unknown is not standard.
+        def workload() -> dict[str, Any]:
+            return {"ops": 10, "cpu_seconds": 2.0, "wall_seconds": 4.0}
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        report = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
+        assert bench.main() == 0
+        capsys.readouterr()
+        labelled = json.loads(report.read_text())
+        assert labelled["environment"]["build_mode"] == bench.BUILD_MODE
+        del labelled["environment"]["build_mode"]
+        report.write_text(json.dumps(labelled))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "same build mode" in capsys.readouterr().err
+
     def test_rejects_unrelated_wall_time_baselines(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

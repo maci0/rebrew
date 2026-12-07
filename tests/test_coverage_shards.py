@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 lazy from pathlib import Path
 
 import pytest
@@ -45,6 +46,104 @@ def test_discovery_mirrors_pytest_collection(tmp_path: Path) -> None:
         "tests/sub/test_nested.py",
         "tests/test_top.py",
     ]
+
+
+def _is_test_def(node: ast.AST) -> bool:
+    return isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith(
+        "test_"
+    )
+
+
+def _uncollectable_declared_tests(path: Path) -> list[str]:
+    """``test_*`` definitions pytest collection from ``tests/`` cannot reach.
+
+    Discovery proves only that a file is handed to pytest.  A test method in
+    a class whose name does not start with ``Test``, a ``Test*`` class with
+    an ``__init__``, a nested ``test_*``, a duplicate name (the second
+    definition shadows the first), or a ``__test__ = False`` assignment is
+    declared in source yet collected nowhere, and no run goes red.  This
+    walks the same discovered files coverage shards hand to pytest, so a
+    new file enters the check without a hand-kept list.  Module-level
+    ``importorskip`` files are not violations: collection skips them whole
+    only when the declared extra is absent, and a landed gate name is
+    pinned separately in ``test_package_metadata``.
+    """
+    violations: list[str] = []
+
+    def walk(body: list[ast.stmt], ctx: str, qual: str = "") -> None:
+        seen: set[str] = set()
+        for node in body:
+            if _is_test_def(node):
+                assert isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+                if node.name in seen:
+                    violations.append(f"{path}: duplicate {qual}{node.name}")
+                seen.add(node.name)
+                if ctx not in {"module", "testclass"}:
+                    violations.append(
+                        f"{path}: test_ in {ctx} scope: {qual}{node.name} (line {node.lineno})"
+                    )
+                for sub in ast.walk(node):
+                    if sub is not node and _is_test_def(sub):
+                        assert isinstance(sub, ast.FunctionDef | ast.AsyncFunctionDef)
+                        violations.append(
+                            f"{path}: nested {sub.name} inside {node.name} (line {sub.lineno})"
+                        )
+            elif isinstance(node, ast.ClassDef):
+                methods = [n for n in node.body if _is_test_def(n)]
+                if ctx == "module" and node.name.startswith("Test"):
+                    if methods and any(
+                        isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
+                        and n.name == "__init__"
+                        for n in node.body
+                    ):
+                        violations.append(f"{path}: {node.name} has __init__ (pytest skips it)")
+                    walk(node.body, "testclass", f"{qual}{node.name}.")
+                elif methods:
+                    violations.append(
+                        f"{path}: test_ methods in non-collectable class "
+                        f"{qual}{node.name} (line {node.lineno})"
+                    )
+                else:
+                    walk(node.body, "class", f"{qual}{node.name}.")
+                for sub in node.body:
+                    if isinstance(sub, ast.Assign) and any(
+                        isinstance(t, ast.Name) and t.id == "__test__" for t in sub.targets
+                    ):
+                        violations.append(f"{path}: __test__ assignment in {node.name}")
+            elif isinstance(node, ast.If):
+                walk(node.body, ctx, qual)
+                walk(node.orelse, ctx, qual)
+            elif isinstance(node, ast.Try):
+                walk(node.body, ctx, qual)
+                for handler in node.handlers:
+                    walk(handler.body, ctx, qual)
+                walk(node.orelse, ctx, qual)
+                walk(node.finalbody, ctx, qual)
+            elif (
+                ctx == "module"
+                and isinstance(node, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "__test__" for t in node.targets)
+            ):
+                violations.append(f"{path}: module-level __test__ (line {node.lineno})")
+
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    walk(tree.body, "module")
+    return violations
+
+
+def test_every_declared_test_is_collectable() -> None:
+    # Every ``test_*`` the discovered files declare must be in the set
+    # pytest collection reaches.  File discovery alone cannot see a test
+    # method in a non-``Test`` class, a ``Test*`` class with ``__init__``,
+    # or a shadowed duplicate: each reads as a collected file while its
+    # tests run nowhere.
+    root = Path(__file__).resolve().parents[1]
+    files = discover_test_files(root / "tests")
+    assert files, "no test files discovered"
+    violations: list[str] = []
+    for path in files:
+        violations.extend(_uncollectable_declared_tests(path))
+    assert not violations, "declared tests pytest cannot collect:\n" + "\n".join(violations)
 
 
 def test_every_file_lands_in_exactly_one_shard(tmp_path: Path) -> None:
