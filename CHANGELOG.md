@@ -2,6 +2,11 @@
 
 ### Changed
 
+- **Breaking:** the module global `rebrew.buildsys.postlink.EXACT_LAYOUT` and
+  the branch it guarded are removed. Nothing in rebrew set it and
+  `rebrew build postlink` had no option for it; only a test reached it by
+  assigning the global. The postlink data fixer always writes `.reloc` at the
+  built file's own raw pointer and never trims the file. (D-engines10-1610)
 - **Breaking:** `rebrew.metadata.model.MetadataEntry` and `FIELD_TO_ATTR` are
   removed: nothing in rebrew called them. Read entries with
   `rebrew.metadata.functions.get_entry`, write STATUS with

@@ -417,25 +417,10 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     data_b = _built_raw_section(built, info_b, ".data")
     reloc_b = _built_raw_section(built, info_b, ".reloc")
     reloc_m = _meta_section(meta, ".reloc")
-    # Two contracts:
-    #  * default — keep the BUILT link's own raw pointer.  A layout that has
-    #    not converged (sections shifted, .data longer than the reference's)
-    #    must not have the reference's pointers copied over bytes the fixer
-    #    never wrote.
-    #  * EXACT_LAYOUT — write at the REFERENCE's raw pointer and trim the file
-    #    to the reference's section end.  A converged link can still sit one
-    #    FileAlignment block later (guild-rebrew: .reloc at 0x36000 against
-    #    0x35000), which makes the delivered file 4096 bytes too long and
-    #    shifts every byte after it in a whole-file compare.  Guarded: only
-    #    when the reference's offset is past every other built section's raw
-    #    extent, i.e. there is nothing to clobber.
+    # Keep the BUILT link's own raw pointer.  A layout that has not converged
+    # (sections shifted, .data longer than the reference's) must not have the
+    # reference's pointers copied over bytes the fixer never wrote.
     new_rptr = reloc_b.file_offset
-    if EXACT_LAYOUT:
-        others_end = max(s.raw_ptr + s.raw for s in meta.sections if s.name != ".reloc")
-        # Consider the reference's final geometry before moving the pointer.
-        # Check it against the built offsets below before writing anything.
-        if reloc_m.raw_ptr >= others_end and reloc_m.raw_ptr <= reloc_b.file_offset:
-            new_rptr = reloc_m.raw_ptr
     # The zero fill runs to the reference's SizeOfRawData.  extract_layout
     # holds that inside the reference file; a layout package has no file to
     # hold it to, so the binary size limit bounds the grown image.
@@ -571,10 +556,6 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     if new_rptr + len(reloc_raw) > len(built):
         built.extend(b"\x00" * (new_rptr + len(reloc_raw) - len(built)))
     built[new_rptr : new_rptr + len(reloc_raw)] = reloc_raw
-    if EXACT_LAYOUT:
-        ref_end = new_rptr + len(reloc_raw)
-        if len(built) > ref_end:
-            del built[ref_end:]
     h = _section_header_offset(info_b, ".reloc")
     struct.pack_into("<I", built, h + 8, reloc_m.vs)  # VirtualSize
     struct.pack_into("<I", built, h + 16, len(reloc_raw))
@@ -731,15 +712,6 @@ def _fix_pe_metadata(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo)
 # ---------------------------------------------------------------------------
 # Fixer registry + runner
 # ---------------------------------------------------------------------------
-
-#: When True, ``_fix_data`` writes ``.reloc`` at the REFERENCE's file offset and
-#: trims the file to the reference's section end, instead of preserving the
-#: built link's geometry.  The deliverable pipeline (which must reproduce the
-#: reference file byte-for-byte, size included) sets it; the default keeps the
-#: conservative behaviour that a non-converged built layout is never given the
-#: reference's raw pointers.
-EXACT_LAYOUT = False
-
 
 FIXERS: dict[str, Fixer] = {
     "imports": _fix_imports,
