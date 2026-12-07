@@ -91,7 +91,8 @@ const active = () => document.activeElement.id.replace("tab-", "");
 
 assert.equal(active(), "body", "focus starts outside the tablist");
 
-// Arrow keys move focus and switch the view in one step (WCAG 2.1.1, 2.4.3).
+// Manual activation (APG tabs): arrows move focus only; Enter/Space
+// activates the focused tab (WCAG 2.1.1, 3.2.1).
 let current = "functions";
 for (const [key, expected] of [
 	["ArrowRight", "sections"],
@@ -105,42 +106,58 @@ for (const [key, expected] of [
 ]) {
 	assert.ok(press(tabs[VIEWS.indexOf(current)], key), `${key} is handled`);
 	assert.equal(active(), expected, `${key} moves focus to ${expected}`);
+	// Focus moved, selection did not: the view stays on "functions" until
+	// the reader activates a tab.
 	assert.equal(
-		tabs[VIEWS.indexOf(expected)].attributes["aria-selected"],
+		tabs[0].attributes["aria-selected"],
 		"true",
-		expected,
+		"arrow navigation does not auto-select",
 	);
-	assert.equal(
-		tabs[VIEWS.indexOf(expected)].tabIndex,
-		0,
-		"the selected tab is the one tab stop",
+	assert.deepEqual(
+		tabs.map((t) => t.attributes["aria-selected"]),
+		["true", "false", "false", "false"],
+		`${key} does not change selection`,
 	);
 	current = expected;
 }
 
-// Roving tabindex puts exactly one tab in the tab order.
-press(tabs[3], "Home");
+// Roving tabindex follows focus, not selection, under manual activation.
 assert.deepEqual(
 	tabs.map((t) => t.tabIndex),
 	[0, -1, -1, -1],
+	"focus starts on the selected tab",
+);
+
+// Enter activates the focused tab.
+assert.ok(press(tabs[3], "Enter"), "Enter is handled");
+assert.equal(
+	tabs[3].attributes["aria-selected"],
+	"true",
+	"Enter selects the focused tab",
 );
 assert.deepEqual(
-	tabs.map((t) => t.attributes["aria-selected"]),
-	["true", "false", "false", "false"],
+	tabs.map((t) => t.tabIndex),
+	[-1, -1, -1, 0],
+	"the selected tab is the one tab stop",
+);
+
+// Space activates the focused tab too.
+press(tabs[3], "ArrowLeft");
+assert.equal(active(), "globals", "ArrowLeft moves focus to globals");
+assert.ok(press(tabs[2], " "), "Space is handled");
+assert.equal(
+	tabs[2].attributes["aria-selected"],
+	"true",
+	"Space selects the focused tab",
 );
 
 // Let the browser handle unowned keys.
-current = "functions";
+current = "globals";
 assert.equal(
 	press(tabs[VIEWS.indexOf(current)], "a"),
 	false,
 	"an unbound key is not swallowed",
 );
-assert.equal(
-	press(tabs[VIEWS.indexOf(current)], "Enter"),
-	false,
-	"Enter stays the button's own",
-);
-assert.equal(active(), "functions", "an unbound key does not move focus");
+assert.equal(active(), "globals", "an unbound key does not move focus");
 
 console.log("dashboard tablist keyboard: ok");

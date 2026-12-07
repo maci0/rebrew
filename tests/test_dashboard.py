@@ -2867,7 +2867,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12578), ("gzip", None)],
+        [("zstd", 12609), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
@@ -3017,7 +3017,7 @@ class TestEncodingNegotiation:
         assert "h1{position:sticky;top:0;z-index:1}" in _INDEX_HTML
         # The sticky band is about 3.5rem tall (1.5rem padding + title line):
         # focusing a control below it must scroll it clear (WCAG 2.4.11).
-        assert "html{scroll-padding-top:5rem}" in _INDEX_HTML
+        assert "html{scroll-padding-top:5rem;scroll-padding-bottom:5rem}" in _INDEX_HTML
 
     def test_page_hint_never_renders_an_absent_tip(self) -> None:
         """A view with no Show more button supplies no tip; the hint must omit it.

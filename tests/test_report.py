@@ -693,7 +693,7 @@ class TestReportPayloadShape:
         # report whose window reaches both ends shows no gap.
         long_middle = _pager_nav("index", 5, 10, _TABLE_PAGE_SIZE * 10, "functions")
         assert long_middle.count("class='gap'") == 2
-        assert "aria-hidden='true'>…</span>" in long_middle
+        assert "<span class='visually-hidden'>more pages, </span>…</span>" in long_middle
         long_first = _pager_nav("index", 1, 10, _TABLE_PAGE_SIZE * 10, "functions")
         assert long_first.count("class='gap'") == 1
         assert "<a href='index-p10.html'" in long_first

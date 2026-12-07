@@ -1082,16 +1082,24 @@ function bindControls() {
     const tabs = Array.from($("views").querySelectorAll("button[data-view]"));
     const current = tabs.indexOf(tab);
     if (current < 0) return;
+    // Manual activation (APG tabs): arrows move focus only, Enter/Space
+    // activates the focused tab. Automatic activation switched views (and
+    // fired a load) on every arrow press, so a keyboard or switch user
+    // passing through tabs had no way to inspect them without committing
+    // to each one (WCAG 2.1.1, 3.2.1). Native <button> Space/Enter click
+    // handling still fires onclick for the focused tab.
     let next = -1;
     if (ev.key === "ArrowRight" || ev.key === "ArrowDown") next = (current + 1) % tabs.length;
     else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") next = (current - 1 + tabs.length) % tabs.length;
     else if (ev.key === "Home") next = 0;
     else if (ev.key === "End") next = tabs.length - 1;
-    else return;
+    else if (ev.key === "Enter" || ev.key === " ") {
+      ev.preventDefault();
+      setView(tab.getAttribute("data-view"));
+      return;
+    } else return;
     ev.preventDefault();
-    const nextTab = tabs[next];
-    setView(nextTab.getAttribute("data-view"));
-    nextTab.focus();
+    tabs[next].focus();
   };
 }
 async function init() {
@@ -1307,7 +1315,7 @@ INDEX_HTML = """<!doctype html>
 <style>
   [hidden] { display: none !important; }
   :root { color-scheme: light; }
-  html { scroll-padding-top: 5rem; }
+  html { scroll-padding-top: 5rem; scroll-padding-bottom: 5rem; }
   body { font-family: var(--rb-sans); line-height: var(--rb-leading-body); margin: 1.5rem;
     background: var(--rb-sunken); color: var(--rb-ink); }
   ::selection { background: var(--rb-accent); color: var(--rb-surface); }
@@ -1358,7 +1366,7 @@ __STATUS_CSS__
     font-size: var(--rb-size-note); color: var(--rb-surface); font-weight: 600;
   }
   .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
   table { border-collapse: collapse; width: 100%; margin-top: 1rem;
     font-size: var(--rb-size-cell); background: var(--rb-surface); }
   th, td { border-bottom: 1px solid var(--rb-line); padding: .3rem .5rem; text-align: left;

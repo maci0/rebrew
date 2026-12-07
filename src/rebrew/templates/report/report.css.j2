@@ -47,7 +47,7 @@ caption { caption-side: top; text-align: start; padding: 0.5rem 0.75rem;
           font-size: var(--rb-size-cell); font-weight: 600; color: var(--rb-muted); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0;
                    margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0);
-                   white-space: nowrap; border: 0; }
+                   clip-path: inset(50%); white-space: nowrap; border: 0; }
 tr:last-child td { border-bottom: none; }
 td.mono, code { font-family: var(--rb-mono); }
 td.blocker { max-width: 28rem; overflow-wrap: anywhere; }
@@ -108,8 +108,7 @@ pre.mermaid { background: var(--rb-surface); border: 1px solid var(--rb-line);
 /* Skip layout/paint for off-screen rows on large result pages. */
 tbody tr { content-visibility: auto; contain-intrinsic-size: auto 2.2rem; }
 @media print {
-  .skip-link { display: none; }
-  header nav, footer { display: none; }
+  .skip-link, header, footer { display: none; }
   tbody tr { content-visibility: visible; }
   .table-scroll, .mermaid-scroll { overflow: visible; }
 }
