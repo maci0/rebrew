@@ -50,7 +50,7 @@ lazy import typer
 lazy from rich.console import Console
 lazy from rich.markup import escape
 
-from rebrew.errors import RebrewError
+from rebrew.errors import ComponentError
 lazy from rebrew.cli import EXIT_ERROR, error_exit, json_mode_active
 lazy from rebrew.registry import Registration, RegistryError, import_registration
 lazy from rebrew.utils import remove_identity
@@ -173,10 +173,6 @@ class Panel:
         EXPORT_SYNC,
         PLUGINS,
     )
-
-
-class ComponentError(RebrewError, RuntimeError):
-    """A component violates declaration, access, ownership, or lifecycle contracts."""
 
 
 @dataclass

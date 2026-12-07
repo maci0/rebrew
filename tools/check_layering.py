@@ -13,8 +13,7 @@ only allowed Rebrew dependency is ``rebrew.errors``.
 depends on them back.  A module that imports one at *module scope* joins the
 app's dependency graph and makes a leaf into a peer of the app, so only the
 layer itself may do it; a PEP 810 `lazy` import defers the load but not that
-edge. A ``TYPE_CHECKING`` re-export such as ``errors``' ``ComponentError``
-is allowed because it loads nothing at runtime.
+edge.
 
 **A subpackage reaches outward only through its declared externals.**  Every
 ``src/rebrew/<package>/AGENTS.md`` states the externals that package may

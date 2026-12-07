@@ -395,8 +395,8 @@ class TestPackageExternalsStayDocumented:
         agents = Path("src/rebrew") / package / "AGENTS.md"
         text = agents.read_text(encoding="utf-8")
         start = text.index("Externals (the only")
-        end = text.index("\n\n", start)
-        return text[start:end]
+        end = text.find("\n\n", start)
+        return text[start:] if end < 0 else text[start:end]
 
     def test_every_allowed_name_is_documented(self) -> None:
         undocumented: list[str] = []

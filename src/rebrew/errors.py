@@ -46,7 +46,6 @@ from typing import TYPE_CHECKING, Any, override
 # checker sees ``from rebrew.errors import ConfigError`` as that class.
 if TYPE_CHECKING:
     from rebrew.angr_analysis import AngrAnalysisError as AngrAnalysisError
-    from rebrew.app.plugin import ComponentError as ComponentError
     from rebrew.binary.analysis import CapstoneUnavailable as CapstoneUnavailable
     from rebrew.binary.fingerprints import FingerprintError as FingerprintError
     from rebrew.binary.pdb_export import PdbExportError as PdbExportError
@@ -260,11 +259,17 @@ class WorkerAddressCommentPatternError(ConfigError):
     """A project supplied custom address syntax to a shared worker."""
 
 
+class ComponentError(RebrewError, RuntimeError):
+    """A component violates declaration, access, ownership, or lifecycle contracts."""
+
+
 #: Every public error class in the package, keyed by the name a consumer
 #: imports from ``rebrew.errors``.  A new ``RebrewError`` subclass must be added
 #: here in the same change (``test_errors.py`` scans the package for strays).
 #: ``ConfigError`` and its subclasses are not lazy: they are defined in this
-#: module so leaf modules can raise them.
+#: module so leaf modules can raise them. ``ComponentError`` likewise lives
+#: here, not in ``rebrew.app.plugin``, so the leaf stays below the
+#: composition layer instead of re-exporting its exception upward.
 _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "AngrAnalysisError": ("rebrew.angr_analysis", "AngrAnalysisError"),
     "ConfigError": ("rebrew.errors", "ConfigError"),
@@ -275,7 +280,7 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "BindingConflictError": ("rebrew.metadata.bindings", "BindingConflictError"),
     "SourceRefusal": ("rebrew.metadata.bindings", "SourceRefusal"),
     "CatalogScanError": ("rebrew.compare.coff_reloc", "CatalogScanError"),
-    "ComponentError": ("rebrew.app.plugin", "ComponentError"),
+    "ComponentError": ("rebrew.errors", "ComponentError"),
     "DeclibUnavailable": ("rebrew.binsync.serial", "DeclibUnavailable"),
     "CompareResultError": ("rebrew.compiler.compile", "CompareResultError"),
     "CompilerNotOffered": ("rebrew.compiler.toolchain", "CompilerNotOffered"),
