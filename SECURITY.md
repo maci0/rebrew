@@ -31,7 +31,7 @@ reachability is the only gate, with no token or peer check (the socket is
 pinned owner-only at bind, `chmod(0o600)` in `serve_sessions`, so other
 local users cannot reach it even if its directory is widened) (see the
 [warm-sessions boundary](docs/THREAT_MODEL.md#2-trust-boundaries-and-data-flow)).
-`rebrew ops serve` gates operations, health, and metrics with a bearer token (≥32 bytes and ≥8 distinct characters — a repeated low-variety value is refused at startup; per-peer throttling answers 429 `auth-throttled` after 5 failures inside 60 s from one peer ([`ops/http.py`](src/rebrew/ops/http.py) `_auth_throttled`, [`ops/__init__.py`](src/rebrew/ops/__init__.py) `serve`). The bearer check runs before any 404/405 routing answer, so an unauthenticated request learns nothing about which paths exist.
+`rebrew ops serve` gates operations, health, and metrics with a bearer token (≥32 bytes, ≥8 distinct characters and no control/bidi characters — a repeated low-variety value is refused at startup by the single owner `check_env_ops_token` in [`config/env.py`](src/rebrew/config/env.py), also reported by `rebrew cfg effective` before bind, commit 863e56b6a; per-peer throttling answers 429 `auth-throttled` after 5 failures inside 60 s from one peer ([`ops/http.py`](src/rebrew/ops/http.py) `_auth_throttled`, [`ops/__init__.py`](src/rebrew/ops/__init__.py) `serve`). The bearer check runs before any 404/405 routing answer, so an unauthenticated request learns nothing about which paths exist.
 The coverage dashboard defaults to loopback and serves coverage to reachable
 clients that pass the Host check. The separate experimental `rebrew-jobs`
 service binds only to loopback. Its job routes require a bearer token and
@@ -462,7 +462,14 @@ These are checked behaviors, not guarantees beyond their stated scope.
   discarding trace context, failing the first presigned download, or
   orphaning a spawned Xvfb.
 - **Ops bearer throttling and supervised parsers.** `rebrew ops serve`
-  refuses a token under 32 bytes or under 8 distinct characters, and the
+  refuses a token under 32 bytes, under 8 distinct characters, or carrying
+  a control/bidi character (`check_env_ops_token` in
+  `src/rebrew/config/env.py`, the single owner called from `serve` and
+  reported by `rebrew cfg effective` via `env_knob_parsers`, so a token
+  serve would refuse is named at config time, commit 863e56b6a;
+  `REBREW_JOB_TOKEN` gets the same analyst-side rule via
+  `check_env_job_token` — the external Go jobs owner still enforces only
+  its own ≥32-byte floor, so config parity is not owner parity), and the
   HTTP layer (`src/rebrew/ops/http.py` `_auth_throttled`) answers 429
   `auth-throttled` with `Retry-After: 60` after 5 bearer
   failures from one peer inside 60 s (1 s delay, no compare run; table
@@ -598,5 +605,22 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `coveragePercent` is floored, not rounded (`floor_pct` in
   `src/rebrew/catalog/grid.py` / `src/rebrew/utils.py`); the LLM prompt
   token estimate ceils (`_request_token_ceiling` in
-  `src/rebrew/matching/llm_seed.py`), so a partial token is reserved,
-  not floored away.
+  `src/rebrew/matching/llm_seed.py`), so a partial token is reserved
+  rather than floored away.
+- **Coverage identity is lossless and NFC-pinned.** The portable-snapshot
+  ETag (`_coverage_etag` in `src/rebrew/coverage/dashboard.py`, commit
+  4f99d400d) hashes sorted snapshot names and stat tuples
+  (`mtime_ns`/`size`/`ino`/`ctime_ns`) NFC-normalized and encoded with
+  `surrogateescape`, so a legal undecodable filename byte hashes instead
+  of crashing the ETag and the NFC/NFD spellings of one name share one
+  tag; a retained-coverage `verification_id`
+  (`canonical_verification_records` in
+  `src/rebrew/coverage/input_contract.py`, same commit) must itself be
+  NFC, so the NFD spelling of one identity cannot mint a second digest.
+- **Batch objects collected by declared extension.** Batch and
+  precompile collection in `src/rebrew/compiler/compile.py`
+  (`compile_batch_objs`/`precompile_batch`, commit 4c2072c4d) uses the
+  toolchain spec's declared `obj_ext` (mingw `.obj`, sdcc `.rel`) instead
+  of guessing `.o` for every posix-style spec, which silently dropped
+  every object those batches produced. A spec without the field keeps
+  the arg-style default (test doubles).
