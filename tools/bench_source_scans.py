@@ -266,7 +266,7 @@ def main() -> None:
                     "build_mode": "optimized" if sys.flags.optimize else "standard",
                     "python": sys.version,
                     "platform": platform.platform(),
-                    "clock": "process_time_ns",
+                    "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, labeled column only)",
                     "native_threads": 1,
                     "output_sha256": hashlib.sha256(output).hexdigest(),
                     "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),

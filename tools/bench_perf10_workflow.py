@@ -424,7 +424,7 @@ def bench_data_inventory() -> dict[str, Any]:
 
     rng = random.Random(SEED + 1)
     scan, sections = _make_scan(rng)
-    sink: list[tuple[int, int, int, int, int, str]] = []
+    sink: list[tuple[list[dict[str, Any]], list[tuple[str, int]], Any, dict[str, Any]]] = []
 
     def run() -> tuple[list[dict[str, Any]], list[tuple[str, int]], Any, dict[str, Any]]:
         for entry in scan.globals.values():
@@ -447,7 +447,11 @@ def bench_data_inventory() -> dict[str, Any]:
             verify_bss_layout(scan, sections),
             scan.to_dict(),
         )
-        sink.append(summarize(result))
+        # Sink raw only: summarize() json-dumps every global (~46% of the
+        # timed window), so a timed sample read harness hashing speed as
+        # inventory speed and sank a regression in enrich/summary/BSS.
+        # Summaries are computed after timing from these raw results.
+        sink.append(result)
         return result
 
     def summarize(
@@ -488,9 +492,12 @@ def bench_data_inventory() -> dict[str, Any]:
         reset=_reset_type_size_memo,
     )
     # One pre-check run + one warm-up + REPEAT timed runs: a shortcut on the
-    # timed repeats alone must fail here, not read as a speedup.
+    # timed repeats alone must fail here, not read as a speedup. Raw results
+    # are summarized here, outside the timed window (see run()).
     assert len(sink) == REPEAT + 2, "every timed run must produce the full inventory"
-    assert all(entry == got for entry in sink), "timed run inventory differs from pinned result"
+    assert all(summarize(entry) == got for entry in sink), (
+        "timed run inventory differs from pinned result"
+    )
     out["dimensions"] = {
         "globals": DATA_GLOBALS,
         "sections": len(sections),
@@ -532,6 +539,7 @@ def main(argv: list[str] | None = None) -> int:
         "platform": platform.platform(),
         "build_mode": BUILD_MODE,
         "native_threads": 1,
+        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, labeled column only)",
         "workloads": results,
     }
     if args.json:

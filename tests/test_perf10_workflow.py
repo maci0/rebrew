@@ -1,5 +1,6 @@
 """Memoized type sizing and the single angr probe in todo (measured by tools/bench_perf10_workflow.py)."""
 
+import json
 import random
 from typing import Any
 
@@ -224,6 +225,36 @@ class TestBenchmarkInputs:
         monkeypatch.setattr(render_mod, "section_summary", fake)
         with pytest.raises(AssertionError, match="timed run inventory differs"):
             bench.bench_data_inventory()
+
+    def test_data_inventory_summarize_stays_outside_timed_window(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # summarize() json-dumps every global; inside run() it charged harness
+        # hashing (~half the sample) to the inventory kernel. Pin raw sink:
+        # no json.dumps at all may run while the workload callable runs.
+        monkeypatch.setattr(bench, "REPEAT", 1)
+        state = {"in_run": False, "dumps_in_run": 0}
+        real_dumps = json.dumps
+
+        def spy_dumps(*args: Any, **kwargs: Any) -> Any:
+            if state["in_run"]:
+                state["dumps_in_run"] += 1
+            return real_dumps(*args, **kwargs)
+
+        def measure_flagged(fn: Any, **kwargs: Any) -> dict[str, Any]:
+            def wrapped() -> Any:
+                state["in_run"] = True
+                try:
+                    return fn()
+                finally:
+                    state["in_run"] = False
+
+            return _measure_once(wrapped, **kwargs)
+
+        monkeypatch.setattr(json, "dumps", spy_dumps)
+        monkeypatch.setattr(bench, "measure", measure_flagged)
+        bench.bench_data_inventory()
+        assert state["dumps_in_run"] == 0, "summarize json ran inside timed run()"
 
     def test_data_inputs_reach_every_branch(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.data.render import section_summary

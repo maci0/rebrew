@@ -365,7 +365,7 @@ def main() -> int:
         "native_threads": 1,
         "rebrew_source": str(Path(rebrew.__file__).parent),
         "platform": platform.platform(),
-        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall)",
+        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, labeled column only)",
         "workloads": results,
     }
     if args.json:

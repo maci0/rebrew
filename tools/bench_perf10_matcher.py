@@ -308,13 +308,19 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
         assert digest == expected, f"{wl['name']}: result digest {digest} != {expected}"
     cpu: list[int] = []
     wall: list[int] = []
+    timed_results: list[Any] = []
     for _ in range(SAMPLES):
         c0, w0 = time.process_time_ns(), time.perf_counter_ns()
-        result = run()
+        # Sink raw only: canonicalizing inside the window charged harness
+        # json/sha256 over up to 1.5M pairs to the timed sample, so a
+        # kernel regression sank under digest speed. Digest check after.
+        timed_results.append(run())
         c1, w1 = time.process_time_ns(), time.perf_counter_ns()
-        assert _canonical_digest(result) == digest, f"{wl['name']}: result changed between runs"
         cpu.append(c1 - c0)
         wall.append(w1 - w0)
+    assert len(timed_results) == SAMPLES, f"{wl['name']}: every timed run must produce output"
+    for result in timed_results:
+        assert _canonical_digest(result) == digest, f"{wl['name']}: result changed between runs"
     cpu_median = int(statistics.median(cpu))
     wall_median = int(statistics.median(wall))
     if (
@@ -358,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
         "platform": platform.platform(),
         "build_mode": BUILD_MODE,
         "native_threads": 1,
-        "clock": "process_time_ns",
+        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, labeled column only)",
         "workloads": results,
     }
     if args.json:

@@ -303,6 +303,7 @@ def bench_cold_load_validate() -> dict[str, Any]:
             "cache_state": "cold: in-memory document cache, parsed-TOML-member memo, and persisted "
             "parsed-document cache cleared before each sample; every sample parses and validates the TOML",
             "dimensions": fixture.dims,
+            "timed_runs_checked": len(sink),
             **timing,
         }
 
@@ -391,8 +392,8 @@ def main() -> int:
             "cannot stand in for the shipped (standard) interpreter; re-run without -O"
         )
     report: dict[str, Any] = {
-        "clock": "process_time_ns",
-        "wall_clock": "perf_counter_ns",
+        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, labeled column only)",
+        "wall_clock": "perf_counter_ns (wall, labeled column only)",
         "benchmark_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "seed": SEED,
         "samples": SAMPLES,

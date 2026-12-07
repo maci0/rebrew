@@ -10,6 +10,7 @@ import pytest
 from rapidfuzz.distance import LCSseq
 
 from rebrew.matcher import scoring
+from tools import bench_perf10_matcher as matcher_bench
 
 _Sig = dict[str, Any]
 
@@ -183,6 +184,63 @@ class TestScoreMatrixParity:
         got = score_matrix([sig] * na, [sig] * nb)
         assert got.shape == (na, nb)
         assert (got == 100.0).all()
+
+
+class TestMatcherBenchmarkWindow:
+    def test_digest_check_stays_outside_timed_window(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Canonical digest (json+sha256 over large results) inside the timed
+        # window charges harness hashing to the kernel sample.
+        state = {"in_run": False, "inside": 0, "outside": 0}
+        orig_digest = matcher_bench._canonical_digest
+
+        def counting_digest(result: Any) -> Any:
+            state["inside" if state["in_run"] else "outside"] += 1
+            return orig_digest(result)
+
+        def run() -> Any:
+            state["in_run"] = True
+            try:
+                return {"v": [1, 2, 3]}
+            finally:
+                state["in_run"] = False
+
+        monkeypatch.setattr(matcher_bench, "_canonical_digest", counting_digest)
+        monkeypatch.setattr(matcher_bench, "SAMPLES", 3)
+        monkeypatch.setattr(matcher_bench, "WARMUP_RUNS", 1)
+        monkeypatch.setattr(matcher_bench, "EXPECTED_DIGEST", {"wl": ""})
+        out = matcher_bench._measure(
+            {
+                "name": "wl",
+                "run": run,
+                "verify": lambda _r: None,
+                "dimensions": {},
+                "cache_state": "x",
+            }
+        )
+        assert len(out["cpu_ns"]["samples"]) == 3
+        assert state["inside"] == 0, "digest ran inside timed window"
+        assert state["outside"] == 4  # first + 3 timed, after timing
+
+    def test_changed_timed_result_still_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls = {"n": 0}
+
+        def run() -> Any:
+            calls["n"] += 1
+            return {"v": calls["n"] if calls["n"] > 1 else 0}
+
+        monkeypatch.setattr(matcher_bench, "SAMPLES", 2)
+        monkeypatch.setattr(matcher_bench, "WARMUP_RUNS", 1)
+        monkeypatch.setattr(matcher_bench, "EXPECTED_DIGEST", {"wl": ""})
+        with pytest.raises(AssertionError, match="result changed between runs"):
+            matcher_bench._measure(
+                {
+                    "name": "wl",
+                    "run": run,
+                    "verify": lambda _r: None,
+                    "dimensions": {},
+                    "cache_state": "x",
+                }
+            )
 
 
 class TestNormalizationWork:
