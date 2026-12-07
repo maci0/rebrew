@@ -111,6 +111,11 @@ class TestCLISkillsList:
         result = runner.invoke(skills_app, ["list"])
         assert "rebrew-workflow" in result.output
 
+    def test_list_fields_require_json(self) -> None:
+        result = runner.invoke(skills_app, ["list", "--fields", "name"])
+        assert result.exit_code == 2
+        assert "--fields requires JSON" in result.output
+
     def test_list_json_output(self) -> None:
         result = runner.invoke(skills_app, ["list", "--json"])
         assert result.exit_code == 0

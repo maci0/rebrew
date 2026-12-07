@@ -1702,6 +1702,8 @@ def resolve_binary_arg(
             )
     if not binary.exists():
         error_exit(f"binary not found: {binary}", json_mode=json_mode)
+    if binary.is_dir():
+        error_exit(f"binary is a directory: {binary}", json_mode=json_mode)
     return binary
 
 

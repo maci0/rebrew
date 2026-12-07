@@ -200,6 +200,13 @@ class TestPagination:
         assert "'missing'" in error["message"]
         assert "va" in error["hint"]
 
+    def test_directory_binary_is_usage_error_not_traceback(self, tmp_path: Path) -> None:
+        result = runner.invoke(app, ["--json", str(tmp_path)])
+        assert result.exit_code == 2
+        assert "Traceback" not in result.stderr
+        error = json.loads(result.stderr.splitlines()[-1])["error"]
+        assert "directory" in error["message"]
+
     def test_unpaged_is_not_truncated(self, tmp_path: Path) -> None:
         code = b"Hello World\x00" + b"\xc3"
         path = _write_probe(tmp_path, code)

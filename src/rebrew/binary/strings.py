@@ -200,7 +200,7 @@ def main(
         )
     except re.error as exc:
         error_exit(f"invalid --filter regex: {exc}", json_mode=json_output, code=EXIT_ERROR)
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, KeyError, MemoryError) as exc:
         error_exit(f"cannot load binary: {exc}", json_mode=json_output, code=EXIT_ERROR)
     except RuntimeError as exc:
         # analysis.py surfaces a missing capstone as RuntimeError.

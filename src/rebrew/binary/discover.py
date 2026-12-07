@@ -86,6 +86,8 @@ def _requested_function_fields(fields: str | None, *, json_mode: bool) -> list[s
     """Validate a JSON field projection before resolving or scanning a binary."""
     if fields is None:
         return None
+    if not json_mode:
+        error_exit("--fields requires JSON output", kind="usage", hint="Pass --json.")
     selected = [name.strip() for name in fields.split(",") if name.strip()]
     unknown = sorted(set(selected) - set(_FUNCTION_FIELDS))
     if unknown:

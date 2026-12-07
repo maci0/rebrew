@@ -28,7 +28,7 @@ lazy from typing import Any
 import typer
 from rich.console import Console
 
-lazy from rebrew.cli import error_exit, json_print, require_non_negative
+lazy from rebrew.cli import console, error_exit, json_print, require_non_negative
 lazy from rebrew.config import REBREW_SKILLS_DIR_ENV, ConfigError, env_dir_path
 lazy from rebrew.utils import TerminalTable
 
@@ -232,6 +232,8 @@ def list_skills(
 ) -> None:
     """List all available agent skills with a short description."""
     available = ("name", "description", "origin")
+    if fields is not None and not json_output:
+        error_exit("--fields requires JSON output", kind="usage", hint="Pass --json.")
     selected = tuple(field.strip() for field in fields.split(",")) if fields else available
     if unknown := sorted(set(selected) - set(available)):
         error_exit(
@@ -255,7 +257,7 @@ def list_skills(
         return
 
     if not skills:
-        _stdout_console.print("[yellow]No skills found under agent-skills/.[/yellow]")
+        console.print("[yellow]No skills found under agent-skills/.[/yellow]")
         return
 
     table = TerminalTable(show_header=True, header_style="bold")
@@ -264,7 +266,7 @@ def list_skills(
     for s in page:
         name = f"{s['name']} [dim](user)[/dim]" if s["origin"] == "user" else s["name"]
         table.add_row(name, s["first_line"] or s["description"][:80])
-    _stdout_console.print(table)
+    console.print(table)
 
 
 @app.command(

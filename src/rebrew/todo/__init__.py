@@ -230,6 +230,8 @@ def _requested_item_fields(fields: str | None, *, json_mode: bool) -> list[str] 
     """Validate ``--fields`` before any project work and preserve request order."""
     if fields is None:
         return None
+    if not json_mode:
+        error_exit("--fields requires JSON output", kind="usage", hint="Pass --json.")
     selected = [name.strip() for name in fields.split(",") if name.strip()]
     unknown = sorted(set(selected) - set(TODO_FIELDS))
     if unknown:
