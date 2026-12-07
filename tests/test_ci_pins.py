@@ -1031,6 +1031,16 @@ class TestCiPins:
         assert any("--wheel" in flags for flags in invocations), invocations
         # Neither call may name an sdist as its input.
         assert not any(".tar.gz" in flags for flags in invocations), invocations
+        # Hermetic build env: `--offline` keeps a cold cache from fetching
+        # build deps from live PyPI (the constraints already pin them),
+        # `--no-sources` stops the build from resolving the sibling
+        # `resembl` path dep out of this checkout, and
+        # `--no-create-gitignore` keeps `uv` from dropping a `.gitignore`
+        # side effect into `dist/`.
+        for flags in invocations:
+            assert "--offline" in flags, flags
+            assert "--no-sources" in flags, flags
+            assert "--no-create-gitignore" in flags, flags
 
     def test_sdist_check_does_not_rebuild_over_the_sbom(self) -> None:
         """`sdist-check` must not re-run `build` and wipe dist/.
@@ -1409,7 +1419,7 @@ class TestCiPins:
         # Clean before building too: setuptools packs leftover build/lib files
         # into the wheel.
         assert text.index("rm -rf build rebrew.egg-info") < text.index(
-            "uv build --sdist --out-dir dist --build-constraints"
+            "uv build --sdist --offline --no-sources --no-create-gitignore --out-dir dist"
         )
         # setuptools pin must be read from pyproject.toml, not hardcoded —
         # otherwise bumping build-system.requires leaves a lying buildinfo.

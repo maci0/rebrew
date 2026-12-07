@@ -9,12 +9,14 @@ and leaves both on disk 0644 whatever the caller's umask.  File contents are
 untouched.
 
 Sdists: entries sorted by name, mtime set to ``SOURCE_DATE_EPOCH``, owner
-``0:0`` with no names, mode ``0644`` (``0755`` for directories), and a gzip
-header with no timestamp or file name.
+``0:0`` with no names, mode ``0644`` (``0755`` for directories and for any
+entry that carried an execute bit), and a gzip header with no
+timestamp or file name.
 
 Wheels: entries sorted by name, mtime set to ``SOURCE_DATE_EPOCH`` (clamped
 to 1980-2107, the range the ZIP date field can hold, and floored to the
-format's two-second resolution), mode ``0644``.  ``RECORD`` hashes cover file
+format's two-second resolution), mode ``0644`` (``0755`` for directories and
+for any entry that carried an execute bit).  ``RECORD`` hashes cover file
 bytes, not zip metadata, so they stay valid.
 
 Usage::
@@ -40,6 +42,11 @@ lazy from pathlib import Path
 
 _EXEC_MODE = 0o755
 _FILE_MODE = 0o644
+# Any execute bit (owner, group, or other) marks an entry the source
+# intended as executable; Git tracks exactly that distinction and nothing
+# finer, so the normalizer collapses to _EXEC_MODE on it instead of
+# preserving the builder's full umask-derived mode.
+_ANY_EXECUTE = 0o111
 # ZIP local headers cannot store dates before 1980-01-01 UTC, nor after
 # 2107-12-31 23:59:58 UTC (the DOS date field is 7 bits of year offset from
 # 1980).  An out-of-range epoch is clamped rather than wrapped: a 2200 epoch
@@ -107,7 +114,16 @@ def normalize(path: Path, epoch: int) -> None:
                 member.mtime = epoch
                 member.uid = member.gid = 0
                 member.uname = member.gname = ""
-                member.mode = _EXEC_MODE if member.isdir() else _FILE_MODE
+                # Git records only the executable bit; the rest of the mode
+                # follows the checkout umask.  Collapsing every entry to
+                # _FILE_MODE would silently drop that bit and ship a
+                # non-executable script entry point, so an entry that
+                # carried any execute bit keeps _EXEC_MODE and every other
+                # regular file normalizes to _FILE_MODE.
+                if member.isdir() or member.mode & _ANY_EXECUTE:
+                    member.mode = _EXEC_MODE
+                else:
+                    member.mode = _FILE_MODE
                 member.pax_headers = {}
                 dst.addfile(member, io.BytesIO(data) if data is not None else None)
 
@@ -128,10 +144,13 @@ def _zip_date(epoch: int) -> tuple[int, int, int, int, int, int]:
 
 
 def normalize_wheel(path: Path, epoch: int) -> None:
-    """Rewrite the wheel at *path* with sorted entries, fixed mtimes, and mode 0644."""
+    """Rewrite the wheel at *path* with sorted entries, fixed mtimes, and modes 0644/0755."""
     with zipfile.ZipFile(path) as src:
-        entries = [(info.filename, src.read(info.filename)) for info in src.infolist()]
-    entries.sort(key=lambda item: item[0])
+        entries = [
+            (info.filename, src.read(info.filename), (info.external_attr >> 16) & 0o7777)
+            for info in src.infolist()
+        ]
+    entries.sort(key=lambda entry: entry[0])
     date_time = _zip_date(epoch)
 
     def _write(tmp: Path) -> None:
@@ -141,13 +160,16 @@ def normalize_wheel(path: Path, epoch: int) -> None:
             compression=zipfile.ZIP_DEFLATED,
             compresslevel=_ZIP_COMPRESS_LEVEL,
         ) as dst:
-            for name, data in entries:
+            for name, data, source_mode in entries:
                 is_dir = name.endswith("/")
                 info = zipfile.ZipInfo(filename=name, date_time=date_time)
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.create_system = _ZIP_CREATE_UNIX
                 kind = stat.S_IFDIR if is_dir else stat.S_IFREG
-                mode = _EXEC_MODE if is_dir else _FILE_MODE
+                # Same collapsing rule as the sdist: keep the executable
+                # bit an entry carried, drop every other mode bit that
+                # follows the builder's umask.
+                mode = _EXEC_MODE if is_dir or source_mode & _ANY_EXECUTE else _FILE_MODE
                 info.external_attr = (kind | mode) << 16
                 payload = b"" if is_dir else data
                 dst.writestr(

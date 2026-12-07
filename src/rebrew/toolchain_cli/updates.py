@@ -16,12 +16,14 @@ __all__ = [
     "GITHUB_SHA_MEDIA_TYPE",
     "MAX_LIVE_SHA_BYTES",
     "MOVING_RELEASE",
+    "MOVING_RELEASE_URL_MARKERS",
     "SHA_REPLY_EXCERPT_CHARS",
     "STATUS_CURRENT",
     "STATUS_STATIC_ASSET",
     "codeload_pattern",
     "codeload_ref",
     "github_auth_headers",
+    "is_moving_release_url",
     "live_commit_sha",
 ]
 
@@ -58,6 +60,28 @@ _CODELOAD_PATTERN: re.Pattern[str] | None = None
 _CODELOAD_PATTERN_LOCK = threading.Lock()
 
 MOVING_RELEASE = "Last-CI-build"
+
+#: URL fragments naming a ref upstream can republish in place: a moving
+#: release tag (``Last-CI-build``, GitHub ``/latest/``, a release under a
+#: branch name), or a codeload tag ref (``refs/tags/…`` — tags are mutable
+#: where a 40-hex commit pin is not). A sha256 pin on one of these still
+#: verifies bytes at download time, but the upstream can move to different
+#: bytes under the same URL, so ``check-updates`` must re-download and
+#: re-hash instead of reporting the source static. The branch-named
+#: releases present in the vendored manifest (``download/main/``,
+#: ``download/master/``) are the same shape.
+MOVING_RELEASE_URL_MARKERS = (
+    MOVING_RELEASE,
+    "/releases/download/latest/",
+    "/releases/download/main/",
+    "/releases/download/master/",
+    "/tar.gz/refs/tags/",
+)
+
+
+def is_moving_release_url(url: str) -> bool:
+    """True when *url* names a ref upstream can republish under the same URL."""
+    return any(marker in url for marker in MOVING_RELEASE_URL_MARKERS)
 
 
 def codeload_pattern() -> re.Pattern[str]:

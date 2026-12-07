@@ -67,9 +67,6 @@ lazy from rebrew.toolchain_cli.smoke import (
     object_target as _object_target,
 )
 lazy from rebrew.toolchain_cli.updates import (
-    MOVING_RELEASE as _MOVING_RELEASE,
-)
-lazy from rebrew.toolchain_cli.updates import (
     STATUS_CURRENT as STATUS_CURRENT,
 )
 lazy from rebrew.toolchain_cli.updates import (
@@ -80,6 +77,9 @@ lazy from rebrew.toolchain_cli.updates import (
 )
 lazy from rebrew.toolchain_cli.updates import (
     codeload_ref as _codeload_ref,
+)
+lazy from rebrew.toolchain_cli.updates import (
+    is_moving_release_url as _is_moving_release_url,
 )
 lazy from rebrew.toolchain_cli.updates import (
     live_commit_sha as _live_commit_sha,
@@ -887,7 +887,7 @@ def check_updates_cmd(
 ) -> None:
     """Detect upstream drift in pinned toolchain sources.
 
-    GitHub-codeload sources (archaic-msvc, archaic-toolchains): compares the live head (the pinned branch's, or the default branch's for a pin that names a commit; GitHub API, no download) against the commit the pin was taken from.  The Open Watcom snapshot (a moving 'Last-CI-build' release tag) is re-downloaded and re-hashed.  Immutable release assets (decomp.me, archive.org) are reported as static.
+    GitHub-codeload sources (archaic-msvc, archaic-toolchains): compares the live head (the pinned branch's, or the default branch's for a pin that names a commit; GitHub API, no download) against the commit the pin was taken from.  A source whose URL names a ref upstream can republish in place (a moving release tag such as `Last-CI-build` or `latest`, a branch-named release, or a codeload `refs/tags/` ref) is re-downloaded and re-hashed.  Immutable release assets (decomp.me, archive.org) are reported as static.
     """
     import tempfile
 
@@ -917,7 +917,7 @@ def check_updates_cmd(
                 rows[name] = f"DRIFTED {src.commit[:12]} -> {live[:12]}"
                 drifted.append(name)
             continue
-        if _MOVING_RELEASE in url:
+        if _is_moving_release_url(url):
             try:
                 with tempfile.TemporaryDirectory() as td:
                     path = Path(td) / "src.bin"

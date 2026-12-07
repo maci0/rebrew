@@ -123,7 +123,13 @@ BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.loc
 # sdist and the wheel with tools/normalize_sdist.py (sorted entries, fixed
 # mtimes, fixed modes; sdist owner 0:0). Wheel modes otherwise follow the
 # checkout umask: setuptools copies each source file's mode, and git fills
-# the non-executable bits from umask.  Every `uv build` / normalizer line also
+# the non-executable bits from umask.  Every `uv build` line also passes
+# `--offline --no-sources --no-create-gitignore`: the build must not fetch
+# build deps from live PyPI when the constraints already pin them, must not
+# resolve the sibling `resembl` path dep from this checkout (`--no-sources`
+# locks against the publishable metadata instead), and must not let `uv`
+# drop a `.gitignore` into `dist/` as a side effect.  Every `uv build` /
+# normalizer line also
 # sets PYTHONDONTWRITEBYTECODE=1: with .pyc files already beside the sources
 # (a prior test run) setuptools would ship host-compiled bytecode a clean
 # checkout never produces. Resolve the timestamp once so repeated expansions
@@ -617,16 +623,20 @@ doctor:
 # emit ANSI, which splits numbers and option names and breaks assertions on
 # help/status text.  The pytest plugin ``pytest_ansi_env`` sets the same
 # trio for bare ``uv run pytest``; export here too so the recipe stays
-# self-documenting and covers any non-pytest child processes.
+# self-documenting and covers any non-pytest child processes.  Pin
+# SOURCE_DATE_EPOCH to the Makefile-resolved committer timestamp (or 0):
+# tests that compile C embed `__DATE__`/`__TIME__` expansions whose bytes
+# otherwise depend on the wall clock and the host timezone, so a bare run
+# here would cache different objects than CI's pinned run.
 test: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-uv ensure-test-extras
-	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen pytest tests/ -v --tb=short --durations=50
 
 # Fast edit-test loop: one file or pytest node id.  Only warns about the host
 # deps (nasm, bun, patch, cc/json-c): their tests skip without those binaries,
 # so unrelated files still run.
 test-one: warn-nasm warn-bun warn-patch warn-unshare-build ensure-uv warn-test-extras
-	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen pytest $(T) $(FLAGS) -v --tb=short
 
 # Coverage floor (AGENTS.md: ratchet up, never down).  slipcover ignores
@@ -635,7 +645,7 @@ test-one: warn-nasm warn-bun warn-patch warn-unshare-build ensure-uv warn-test-e
 # pytest process per shard, and merges the results. Slipcover undercounts
 # coverage when pytest uses xdist inside a shard.
 coverage: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-uv ensure-test-extras
-	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen python tools/coverage_shards.py --fail-under $(COV_FLOOR)
 
 # Run linting.  The path is `.` (ruff's default, the same scope the
@@ -768,9 +778,9 @@ build: warn-uv-version
 	  exit 1; \
 	fi
 	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 \
-		uv build --sdist --out-dir dist --build-constraints build-constraints.txt --require-hashes
+		uv build --sdist --offline --no-sources --no-create-gitignore --out-dir dist --build-constraints build-constraints.txt --require-hashes
 	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 \
-		uv build --wheel --out-dir dist --build-constraints build-constraints.txt --require-hashes
+		uv build --wheel --offline --no-sources --no-create-gitignore --out-dir dist --build-constraints build-constraints.txt --require-hashes
 	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 $(UV_RUN_TOOLS) python tools/normalize_sdist.py dist/*.tar.gz dist/*.whl
 	@rm -rf build rebrew.egg-info src/rebrew.egg-info
 	@umask 022; set -eu; \
@@ -1042,7 +1052,7 @@ sdist-check: ensure-uv dist/rebrew.buildinfo
 	wheel=$$1; \
 	rm -rf .sdist-check; mkdir .sdist-check; \
 	umask 022 && SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 \
-	  uv build --wheel --out-dir .sdist-check --build-constraints build-constraints.txt \
+	  uv build --wheel --offline --no-sources --no-create-gitignore --out-dir .sdist-check --build-constraints build-constraints.txt \
 	  --require-hashes "$$sdist"; \
 	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 $(UV_RUN_TOOLS) python tools/check_sdist_wheel.py "$$wheel" .sdist-check/*.whl; \
 	rm -rf .sdist-check
