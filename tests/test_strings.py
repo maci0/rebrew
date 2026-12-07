@@ -308,3 +308,23 @@ class TestCollectStrings:
         payload = collect_strings(path, json_output=True)
         assert payload["count"] == 0
         assert payload["strings"] == []
+
+
+class TestPascalStrings:
+    def test_string_at_segment_start(self, tmp_path: Path) -> None:
+        """A length byte at offset 0 of an NE data segment is printable (0x20),
+        so its run starts at 0; the scan must still try that byte."""
+        from bin_util import make_ne
+
+        body = bytes([0x20]) + b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef"
+        code = bytes.fromhex("55 8b ec 5d c3")
+        path = tmp_path / "lead0.exe"
+        path.write_bytes(make_ne(segments=[(code, 0x00), (body + b"\x00" * 8, 0x01)], autodata=2))
+        result = runner.invoke(app, ["--json", str(path)])
+        assert result.exit_code == 0
+        pascal = [
+            (s["va"], s["size"], s["text"])
+            for s in cli_payload(result)["strings"]
+            if s["kind"] == "pascal"
+        ]
+        assert pascal == [(0x10000, 33, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef")]

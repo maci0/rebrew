@@ -1186,9 +1186,9 @@ def _scan_pascal(raw: bytes, va: int, section: str, min_len: int) -> list[String
         s, e = match.start(), match.end()
         if e - s < min_len:
             continue
-        i = s - 1
+        i = max(s - 1, 0)
         last = e - min_len
-        while 0 <= i <= last:
+        while i <= last:
             ln = raw[i]
             if min_len <= ln <= _PASCAL_MAX_LEN and i + 1 + ln <= e:
                 out.append(

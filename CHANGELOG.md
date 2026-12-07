@@ -46,6 +46,10 @@
 
 ### Fixed
 
+- `rebrew binary strings` and op `rebrew.strings` report a Pascal string
+  whose length byte is the first byte of an NE data segment. A printable
+  length byte (0x20 and up) at offset 0 started the scan at offset -1, so
+  no Pascal string in that run was found. (D-engines10-1404)
 - `test_binding_storage_macro_definition` preprocesses with the host `cc`
   under a GCC profile. Its refusal cases needed the `msvc-6.0` toolchain
   image, which CI runners do not build, so the test job failed with
