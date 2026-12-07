@@ -171,7 +171,7 @@ class TestReportCli:
         assert "content-visibility:auto" in index  # defer rendering off-screen rows
         # Skip-link target lands clear of the viewport edge (WCAG 2.4.11).
         assert "html{scroll-padding-block-start:1rem}" in index
-        from rebrew.theme import FAVICON_SVG
+        from rebrew.theme import FAVICON_SVG, SOCIAL_SVG
 
         # Prevent per-load /favicon.ico 404, and ship the mark rather than a
         # blank icon.  Linked, not inlined: a data URI would put 443 B of
@@ -189,8 +189,11 @@ class TestReportCli:
         assert "<meta name='description' content='0x " in index
         assert "<meta property='og:title' content='0x " in index
         assert "Byte-matched function verdicts" in index
-        assert "<meta name='twitter:card' content='summary'>" in index
+        assert "<meta name='twitter:card' content='summary_large_image'>" in index
+        assert "<meta property='og:image' content='og.svg'>" in index
+        assert "<meta name='twitter:image' content='og.svg'>" in index
         assert (site / "favicon.svg").read_text(encoding="utf-8") == FAVICON_SVG
+        assert (site / "og.svg").read_text(encoding="utf-8") == SOCIAL_SVG
         # Dark-header link colors must not reach the pager nav on the light
         # body: white hover text and a pale focus ring fail 1.4.3 / 1.4.11.
         assert "\nnav a" not in index

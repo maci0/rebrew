@@ -198,6 +198,43 @@ paths:
         "503": { $ref: "#/components/responses/ServerBusy" }
         "406": { $ref: "#/components/responses/HeadRefusal" }
 
+  /og.svg:
+    get:
+      tags: [assets]
+      operationId: getSocialCard
+      summary: The share card for link previews.
+      description: |
+        The `og:image` the shell names: the title band at card size, painted
+        from the shared chrome tokens. A matching `?v=<content hash>` gets
+        `private, max-age=31536000, immutable`. Otherwise clients revalidate
+        under `private, no-cache`.
+      parameters:
+        - $ref: "#/components/parameters/CacheBuster"
+      responses:
+        "200":
+          $ref: "#/components/responses/SocialCardOk"
+        "304": { $ref: "#/components/responses/NotModified" }
+        "403": { $ref: "#/components/responses/HostNotAllowed" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "500": { $ref: "#/components/responses/DatabaseError" }
+        "503": { $ref: "#/components/responses/ServerBusy" }
+        "406": { $ref: "#/components/responses/NotAcceptable" }
+    head:
+      tags: [assets]
+      operationId: headSocialCard
+      summary: Headers for the share card.
+      parameters:
+        - $ref: "#/components/parameters/CacheBuster"
+      responses:
+        "200":
+          $ref: "#/components/responses/TimedHeadOk"
+        "304": { $ref: "#/components/responses/NotModified" }
+        "403": { $ref: "#/components/responses/HeadRefusal" }
+        "405": { $ref: "#/components/responses/HeadMethodNotAllowed" }
+        "500": { $ref: "#/components/responses/HeadRefusal" }
+        "503": { $ref: "#/components/responses/ServerBusy" }
+        "406": { $ref: "#/components/responses/HeadRefusal" }
+
   /api/health:
     get:
       tags: [database]
@@ -724,7 +761,7 @@ components:
       in: query
       required: false
       description: |
-        The asset's content hash. The shell links `/app.js`, `/views.js`, and `/favicon.svg` at
+        The asset's content hash. The shell links `/app.js`, `/views.js`, `/favicon.svg`, and `/og.svg` at
         `?v=<content hash>`, and that exact value is the one served
         `immutable`; any other value revalidates.  A repeated parameter takes
         its first value.
@@ -1357,6 +1394,18 @@ components:
         Server-Timing: { $ref: "#/components/headers/ServerTiming" }
         X-Request-Id: { $ref: "#/components/headers/XRequestId" }
 
+    SocialCardOk:
+      description: The share card.
+      headers:
+        Server-Timing: { $ref: "#/components/headers/ServerTiming" }
+        ETag: { $ref: "#/components/headers/ETag" }
+        Cache-Control: { $ref: "#/components/headers/CacheControl" }
+        Vary: { $ref: "#/components/headers/Vary" }
+        X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+      content:
+        image/svg+xml:
+          schema: { type: string }
+
     FaviconOk:
       description: The mark.
       headers:
@@ -1508,7 +1557,7 @@ components:
   headers:
     ETag:
       description: |
-        The dashboard page, `/app.js`, `/views.js`, and `/favicon.svg` use strong content
+        The dashboard page, `/app.js`, `/views.js`, `/favicon.svg`, and `/og.svg` use strong content
         hashes. Cacheable JSON responses use a weak tag based on the input
         version. Requests with a query string also include the path and query
         in that tag. In snapshot mode, the input version tracks each document's
@@ -1519,8 +1568,8 @@ components:
       description: |
         `private, no-cache` on a revalidated response, `no-store` on
         `/api/health` and `/api/metrics` and on every error, and
-        `private, max-age=31536000, immutable` on `/app.js`, `/views.js`, or
-        `/favicon.svg` at its `?v=` content-hash URL.
+        `private, max-age=31536000, immutable` on `/app.js`, `/views.js`,
+        `/favicon.svg`, or `/og.svg` at its `?v=` content-hash URL.
       schema: { type: string }
     Vary:
       description: '`Accept-Encoding`. The body can be uncompressed, zstd, or gzip.'

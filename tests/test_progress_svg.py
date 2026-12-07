@@ -264,6 +264,23 @@ def test_progress_svg_paints_from_the_shared_chrome_tokens() -> None:
     namespace = "{http://www.w3.org/2000/svg}"
     fills = {el.attrib["fill"] for el in root.iter() if "fill" in el.attrib}
     assert fills <= allowed, fills - allowed
+    # Every step comes from the shared type scale (rem x 16), no near-miss
+    # literals between the caption and heading steps.
+    scale = {
+        round(float(TOKENS[key][:-3]) * 16)
+        for key in (
+            "size-title",
+            "size-value",
+            "size-heading",
+            "size-note",
+            "size-cell",
+            "size-caption",
+            "size-code",
+        )
+    }
+    assert {el.attrib["font-size"] for el in root.iter(f"{namespace}text")} <= {
+        str(size) for size in scale
+    }
     # The shared 2px radius, and the mono stack: no 16px filler, no sans.
     assert {el.attrib["rx"] for el in root.iter(f"{namespace}rect") if "rx" in el.attrib} == {"2"}
     assert {el.attrib["font-family"] for el in root.iter(f"{namespace}g")} == {TOKENS["mono"]}

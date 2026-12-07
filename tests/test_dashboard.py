@@ -38,6 +38,7 @@ from rebrew.coverage.dashboard import (
     _BOOTSTRAP_FUNCTION_LIMIT,
     _DEFAULT_LIMIT,
     _FAVICON_VERSION,
+    _SOCIAL_VERSION,
     _VIEWS_JS_VERSION,
     _VIEWS_JS_WIRE,
     Dashboard,
@@ -1067,7 +1068,9 @@ class TestHandle:
         assert '<meta name="description" content="0x Rebrew coverage dashboard' in html
         assert '<meta property="og:title" content="0x Rebrew coverage dashboard">' in html
         assert "Byte-matched function verdicts per target" in html
-        assert '<meta name="twitter:card" content="summary">' in html
+        assert '<meta name="twitter:card" content="summary_large_image">' in html
+        assert f'<meta property="og:image" content="/og.svg?v={_SOCIAL_VERSION}">' in html
+        assert '<meta name="twitter:image" content="/og.svg?v=' in html
         assert '<label for="q">Search name, symbol, or address</label>' in body
         assert '<label for="module">Module</label>' in body
         assert '<label for="gq">Search name or address</label>' in body
@@ -2906,7 +2909,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11943), ("gzip", None)],
+        [("zstd", 12005), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
@@ -3447,6 +3450,9 @@ class TestHostValidation:
             (f"/favicon.svg?v={_FAVICON_VERSION}", "private, max-age=31536000, immutable"),
             ("/favicon.svg?v=stale", "private, no-cache"),
             ("/favicon.svg", "private, no-cache"),
+            (f"/og.svg?v={_SOCIAL_VERSION}", "private, max-age=31536000, immutable"),
+            ("/og.svg?v=stale", "private, no-cache"),
+            ("/og.svg", "private, no-cache"),
             ("/", "private, no-cache"),
         ],
     )
@@ -3518,6 +3524,20 @@ class TestHostValidation:
         status, content_type, body = dashboard.handle("GET", "/favicon.svg", {})
         assert (status, content_type) == (200, "image/svg+xml")
         assert body == FAVICON_SVG
+
+    def test_social_card_route_serves_the_theme_card(self, dashboard: Dashboard) -> None:
+        """The route serves the same card the report writes beside its pages."""
+        from rebrew.theme import SOCIAL_SVG
+
+        status, content_type, body = dashboard.handle("GET", "/og.svg", {})
+        assert (status, content_type) == (200, "image/svg+xml")
+        assert body == SOCIAL_SVG
+
+    def test_social_card_hash_matches_the_served_bytes(self, dashboard: Dashboard) -> None:
+        """The version in the og:image URL is the hash of the body behind it."""
+        from rebrew.coverage.dashboard import _SOCIAL_SVG_BYTES
+
+        assert hashlib.sha256(_SOCIAL_SVG_BYTES).hexdigest()[:16] == _SOCIAL_VERSION
 
     def test_favicon_hash_matches_the_served_bytes(self, dashboard: Dashboard) -> None:
         """The version in the icon URL is the hash of the body behind it, so
@@ -5906,6 +5926,7 @@ class TestOpenApiSpec:
         from rebrew.coverage.dashboard import (
             _APP_JS_VERSION,
             _CACHE_IMMUTABLE,
+            _SOCIAL_VERSION,
             _success_cache_control,
         )
 
@@ -5914,6 +5935,7 @@ class TestOpenApiSpec:
             ("/app.js", _APP_JS_VERSION),
             ("/views.js", _VIEWS_JS_VERSION),
             ("/favicon.svg", _FAVICON_VERSION),
+            ("/og.svg", _SOCIAL_VERSION),
         ):
             assert _success_cache_control(path, {"v": [version]}) == _CACHE_IMMUTABLE, path
             for method in ("get", "head"):
@@ -6573,6 +6595,7 @@ class TestHumanReadableContract:
             ("/app.js", _APP_JS_VERSION),
             ("/views.js", _VIEWS_JS_VERSION),
             ("/favicon.svg", _FAVICON_VERSION),
+            ("/og.svg", _SOCIAL_VERSION),
         ):
             assert _success_cache_control(path, {"v": [version]}) == _CACHE_IMMUTABLE, path
             assert path in sentence, path

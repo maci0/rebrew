@@ -43,6 +43,18 @@ _TEXT = TOKENS["ink"]
 _MUTED = TOKENS["faint"]
 _MARK = TOKENS["mark"]
 _RADIUS = TOKENS["radius"][:-2]
+
+
+def _px(token: str) -> int:
+    """A type token as SVG user units (1rem = 16px), so exported figures
+    step on the same scale as the HTML surfaces instead of near-miss sizes."""
+    return round(float(TOKENS[token][:-3]) * 16)
+
+
+_HEADING = _px("size-heading")  # 19 (18.75): figure titles, bar percentages
+_VALUE = _px("size-value")  # 15: per-target names beside their counts
+_CELL = _px("size-cell")  # 14: bar labels
+_CAPTION = _px("size-caption")  # 13: chip text, dates, footnotes
 # Mono stack with quotes doubled for the attribute.
 _FONT = TOKENS["mono"].replace('"', "&quot;")
 
@@ -117,18 +129,18 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         f'<rect width="715" height="{height}" rx="{_RADIUS}" fill="{_GROUND}"/>',
         f'<g font-family="{_FONT}">',
         f'<rect x="24" y="16" width="26" height="18" rx="{_RADIUS}" fill="{_TEXT}"/>',
-        f'<text x="37" y="32" font-size="13" font-weight="bold" text-anchor="middle" letter-spacing="-0.6" fill="{_MARK}">0x</text>',
-        f'<text x="58" y="32" font-size="18" fill="{_TEXT}">Function map</text>',
-        f'<text x="691" y="32" text-anchor="end" font-size="12" fill="{_MUTED}">{_svg_text(date)}</text>',
-        f'<text x="24" y="55" font-size="12" fill="{_MUTED}">One block per function · left to right, in address order</text>',
+        f'<text x="37" y="32" font-size="{_CAPTION}" font-weight="bold" text-anchor="middle" letter-spacing="-0.6" fill="{_MARK}">0x</text>',
+        f'<text x="58" y="32" font-size="{_HEADING}" fill="{_TEXT}">Function map</text>',
+        f'<text x="691" y="32" text-anchor="end" font-size="{_CAPTION}" fill="{_MUTED}">{_svg_text(date)}</text>',
+        f'<text x="24" y="55" font-size="{_CAPTION}" fill="{_MUTED}">One block per function · left to right, in address order</text>',
     ]
     y = 76
     for name, items in rows.items():
         parts.append(
-            f'<text x="24" y="{y + 16}" font-size="15" fill="{_TEXT}">{_svg_text(name)}</text>'
+            f'<text x="24" y="{y + 16}" font-size="{_VALUE}" fill="{_TEXT}">{_svg_text(name)}</text>'
         )
         parts.append(
-            f'<text x="691" y="{y + 16}" text-anchor="end" font-size="12" '
+            f'<text x="691" y="{y + 16}" text-anchor="end" font-size="{_CAPTION}" '
             f'fill="{_MUTED}">{len(items):,} blocks, including libraries</text>'
         )
         paths: dict[str, list[str]] = {state: [] for state in MAP_COLORS}
@@ -148,10 +160,10 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         cy = y + index // 5 * 22
         parts.append(f'<rect x="{x}" y="{cy}" width="9" height="9" fill="{color}"/>')
         parts.append(
-            f'<text x="{x + 15}" y="{cy + 9}" font-size="11" fill="{_MUTED}">{label}</text>'
+            f'<text x="{x + 15}" y="{cy + 9}" font-size="{_CAPTION}" fill="{_MUTED}">{label}</text>'
         )
     parts.append(
-        f'<text x="24" y="{y + 55}" font-size="11" fill="{_MUTED}">Library and PROVEN blocks do not count as C byte matches. Blocks do not measure code size.</text>'
+        f'<text x="24" y="{y + 55}" font-size="{_CAPTION}" fill="{_MUTED}">Library and PROVEN blocks do not count as C byte matches. Blocks do not measure code size.</text>'
     )
     parts.extend(["</g>", "</svg>"])
     return "\n".join(parts) + "\n"
@@ -190,7 +202,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
     ]
 
     def text(
-        x: int, y: int, value: str, size: int = 13, color: str = _MUTED, anchor: str = "start"
+        x: int, y: int, value: str, size: int = _CAPTION, color: str = _MUTED, anchor: str = "start"
     ) -> None:
         parts.append(
             f'<text x="{x}" y="{y}" font-size="{size}" fill="{color}" '
@@ -209,8 +221,8 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             if percent is not None
             else f"{label}: {detail} (N/A)."
         )
-        text(40, y, f"{label} · {detail}", 12)
-        text(675, y, f"{percent:.1f}%" if percent is not None else "N/A", 17, color, "end")
+        text(40, y, f"{label} · {detail}", _CELL)
+        text(675, y, f"{percent:.1f}%" if percent is not None else "N/A", _HEADING, color, "end")
         parts.append(f'<rect x="40" y="{y + 9}" width="635" height="10" fill="{_TRACK}"/>')
         if total and count:
             parts.append(
@@ -218,8 +230,8 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
                 f'height="10" fill="{color}"/>'
             )
 
-    text(24, 33, "Data verification" if data else "Reconstruction metrics", 19, _TEXT)
-    text(691, 32, date, 12, anchor="end")
+    text(24, 33, "Data verification" if data else "Reconstruction metrics", _HEADING, _TEXT)
+    text(691, 32, date, _CAPTION, anchor="end")
     text(
         24,
         57,
@@ -234,7 +246,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             f'rx="{_RADIUS}" fill="{_PANEL}" stroke="{TOKENS["line"]}"/>'
         )
         alt.append(f"{name}:")
-        text(40, y + 27, name, 16, _TEXT)
+        text(40, y + 27, name, _VALUE, _TEXT)
         if data:
             metrics = target.get("data", {})
             total = metrics.get("total", 0)
@@ -291,13 +303,13 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
                 40,
                 y + 176,
                 f"{displaced:,} displaced · {drift - displaced:,} other drift · {unchecked:,} unchecked records",
-                11,
+                _CAPTION,
             )
             text(
                 40,
                 y + 192,
                 f"Bytes: {buckets.get('drift', 0):,} drift · {buckets.get('unchecked', 0):,} unchecked · {buckets.get('untracked', 0):,} untracked",
-                11,
+                _CAPTION,
             )
             continue
         total = target["functions"]["total"]
@@ -346,7 +358,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             y + 176,
             f"{assembly:,} assembly matches · {total - matched:,} "
             f"function{'s' if total - matched != 1 else ''} still to match",
-            11,
+            _CAPTION,
         )
         equal = bool(image.get("total_bytes")) and (
             image.get("matched_bytes") == image["total_bytes"]
@@ -362,7 +374,11 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         )
         alt.append(f"{label}.")
         text(
-            40, y + 192, label, 11, MAP_COLORS["EXACT"][0] if equal else STATUS_HEX["NEAR_MATCHING"]
+            40,
+            y + 192,
+            label,
+            _CAPTION,
+            MAP_COLORS["EXACT"][0] if equal else STATUS_HEX["NEAR_MATCHING"],
         )
 
     y = 80 + 216 * len(targets)
@@ -372,7 +388,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         "Byte bar covers initialized .data + .rdata; excludes BSS and copied imports."
         if data
         else "Code accounting includes libraries and padding; C counts exclude whole-function assembly.",
-        11,
+        _CAPTION,
     )
     text(
         24,
@@ -380,14 +396,14 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         "Stored verdicts; records include BSS/views. Content checks do not establish storage ownership."
         if data
         else "Stored verdicts and existing images; not fresh verification. PROVEN is not a byte match.",
-        11,
+        _CAPTION,
     )
     if data:
         text(
             24,
             y + 49,
             "Placement: map/COFF symbols, bounded aliases and section-relative layout spans.",
-            11,
+            _CAPTION,
         )
     parts[2] = f'<desc id="description">{_svg_text(description + " " + " ".join(alt))}</desc>'
     parts.extend(["</g>", "</svg>"])

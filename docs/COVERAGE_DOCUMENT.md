@@ -462,10 +462,10 @@ revalidation, and response headers. Advance pagination by the returned
 `count`.
 
 > [!NOTE]
-> A successful response for `/`, `/app.js`, `/views.js`, or `/favicon.svg` carries an `ETag`
+> A successful response for `/`, `/app.js`, `/views.js`, `/favicon.svg`, or `/og.svg` carries an `ETag`
 > derived from the asset's bytes. `Cache-Control` is
-> `private, max-age=31536000, immutable` for the versioned `/app.js`, `/views.js`, and
-> `/favicon.svg` URLs. Cacheable JSON responses use a weak ETag derived from
+> `private, max-age=31536000, immutable` for the versioned `/app.js`, `/views.js`,
+> `/favicon.svg`, and `/og.svg` URLs. Cacheable JSON responses use a weak ETag derived from
 > the coverage version. A nonempty query also scopes that tag to the path and query.
 >
 > Access and error logs share stderr. They use UTC timestamps, the request

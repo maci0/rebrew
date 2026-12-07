@@ -164,6 +164,24 @@ FAVICON_SVG = (
     ' text-anchor="middle" letter-spacing="-0.6" fill="' + TOKENS["mark"] + '">0x</text></svg>'
 )
 
+#: The share card both HTML surfaces name: the title band at card size, so a
+#: link preview is painted by the same tokens instead of crawlers falling
+#: back to a blank or auto-generated image. ``font-family="monospace"`` keeps
+#: the card legible on a crawler with no ``JetBrains Mono`` installed.
+SOCIAL_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" lang="en" width="1200" height="630" viewBox="0 0 1200 630">'
+    "<title>Rebrew coverage</title>"
+    "<desc>0x Rebrew: byte-matched function verdicts per target.</desc>"
+    f'<rect width="1200" height="630" fill="{TOKENS["ink"]}"/>'
+    f'<text x="96" y="290" font-family="monospace" font-size="110" font-weight="bold"'
+    f' letter-spacing="-0.02em" fill="{TOKENS["mark"]}">0x</text>'
+    f'<text x="96" y="420" font-family="monospace" font-size="96" font-weight="bold"'
+    f' letter-spacing="-0.02em" fill="{TOKENS["surface"]}">Rebrew coverage</text>'
+    f'<text x="96" y="510" font-family="monospace" font-size="40"'
+    f' fill="{TOKENS["nav"]}">Byte-matched function verdicts per target.</text>'
+    "</svg>"
+)
+
 _VAR = re.compile(r"var\(--rb-([a-z-]+)\)")
 
 _CSS_STRING = re.compile(r'("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\')')

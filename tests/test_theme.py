@@ -191,6 +191,17 @@ class TestTypeTokens:
         assert squeeze_css("a > b { padding: .5rem 1rem; }") == "a>b{padding:.5rem 1rem}"
 
 
+class TestSocialCard:
+    def test_is_a_complete_card_painted_from_chrome_tokens(self) -> None:
+        """No blank or auto-generated preview: the tokens paint the card."""
+        from rebrew.theme import SOCIAL_SVG
+
+        for token in ("ink", "mark", "surface", "nav"):
+            assert TOKENS[token] in SOCIAL_SVG
+        assert 'width="1200" height="630"' in SOCIAL_SVG
+        assert "0x" in SOCIAL_SVG and "Rebrew coverage" in SOCIAL_SVG
+
+
 class TestFavicon:
     """The mark is a standalone SVG document both surfaces serve as a file."""
 

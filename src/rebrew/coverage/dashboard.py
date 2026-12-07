@@ -12,6 +12,7 @@ Endpoints
 ``GET /app.js``                 → deferred dashboard client
 ``GET /views.js``               → lazy Sections/Globals/History chunk, imported on first use
 ``GET /favicon.svg``            → content-hashed favicon
+``GET /og.svg``                 → content-hashed share card
 ``GET /api/bootstrap``          → targets, failures and first target summary/functions
 ``GET /api/health``             → uncached liveness, readable target count and server totals
 ``GET /api/metrics``            → uncached Prometheus text exposition of the server totals
@@ -100,6 +101,10 @@ from rebrew.coverage.dashboard_assets import (
     INDEX_ETAG,
     INDEX_HTML,
     INDEX_HTML_BYTES,
+    SOCIAL_ETAG,
+    SOCIAL_SVG,
+    SOCIAL_SVG_BYTES,
+    SOCIAL_VERSION,
     VIEWS_JS_BYTES,
     VIEWS_JS_ETAG,
     VIEWS_JS_VERSION,
@@ -110,6 +115,8 @@ from rebrew.coverage.dashboard_assets import (
     favicon_zstd,
     index_html_gzip,
     index_html_zstd,
+    social_gzip,
+    social_zstd,
     views_js_gzip,
     views_js_zstd,
 )
@@ -152,6 +159,10 @@ _FAVICON_ETAG = FAVICON_ETAG
 _FAVICON_SVG = FAVICON_SVG
 _FAVICON_SVG_BYTES = FAVICON_SVG_BYTES
 _FAVICON_VERSION = FAVICON_VERSION
+_SOCIAL_ETAG = SOCIAL_ETAG
+_SOCIAL_SVG = SOCIAL_SVG
+_SOCIAL_SVG_BYTES = SOCIAL_SVG_BYTES
+_SOCIAL_VERSION = SOCIAL_VERSION
 _INDEX_ETAG = INDEX_ETAG
 _INDEX_HTML = INDEX_HTML
 _INDEX_HTML_BYTES = INDEX_HTML_BYTES
@@ -163,6 +174,8 @@ _app_js_gzip = app_js_gzip
 _app_js_zstd = app_js_zstd
 _favicon_gzip = favicon_gzip
 _favicon_zstd = favicon_zstd
+_social_gzip = social_gzip
+_social_zstd = social_zstd
 _index_html_gzip = index_html_gzip
 _index_html_zstd = index_html_zstd
 _views_js_gzip = views_js_gzip
@@ -326,11 +339,14 @@ _TARGET_ROUTES = frozenset(
         "/api/history",
     }
 )
-#: Same-origin path the shell links for the mark.
+#: Same-origin paths the shell links for the mark and the share card.
 _FAVICON_PATH = "/favicon.svg"
+_SOCIAL_PATH = "/og.svg"
 #: Paths ``Dashboard.handle`` serves; only these may short-circuit to 304.
 _ROUTES = (
-    frozenset({"/", "/app.js", "/views.js", _FAVICON_PATH, "/api/bootstrap", "/api/targets"})
+    frozenset(
+        {"/", "/app.js", "/views.js", _FAVICON_PATH, _SOCIAL_PATH, "/api/bootstrap", "/api/targets"}
+    )
     | _TARGET_ROUTES
 )
 #: Routes that answer 200 but must carry no validator and no cache directive.
@@ -1099,6 +1115,8 @@ class Dashboard:
             return _VIEWS_JS_ETAG
         if parsed.path == _FAVICON_PATH:
             return _FAVICON_ETAG
+        if parsed.path == _SOCIAL_PATH:
+            return _SOCIAL_ETAG
         scope = _query_scope(f"{parsed.path}?{parsed.query}" if parsed.query else "")
         if self.portable:
             stamp = _coverage_etag(self.source)
@@ -1131,6 +1149,8 @@ class Dashboard:
             return 200, "application/javascript; charset=utf-8", _VIEWS_JS_WIRE
         if parsed.path == _FAVICON_PATH:
             return 200, "image/svg+xml", _FAVICON_SVG
+        if parsed.path == _SOCIAL_PATH:
+            return 200, "image/svg+xml", _SOCIAL_SVG
         if parsed.path == "/api/bootstrap":
             return self._json(200, self._bootstrap_payload())
         if parsed.path == "/api/health":
@@ -1577,6 +1597,8 @@ def _success_cache_control(path: str, query: dict[str, list[str]]) -> str:
     if path == "/views.js" and _opt_query(query, "v") == _VIEWS_JS_VERSION:
         return _CACHE_IMMUTABLE
     if path == _FAVICON_PATH and _opt_query(query, "v") == _FAVICON_VERSION:
+        return _CACHE_IMMUTABLE
+    if path == _SOCIAL_PATH and _opt_query(query, "v") == _SOCIAL_VERSION:
         return _CACHE_IMMUTABLE
     return _CACHE_REVALIDATE
 
@@ -2070,6 +2092,13 @@ class _Handler(BaseHTTPRequestHandler):
                     zstd_blob=_favicon_zstd,
                     gzip_blob=_favicon_gzip,
                     raw=_FAVICON_SVG_BYTES,
+                )
+            elif body is _SOCIAL_SVG:
+                body_bytes, encoding = _precompressed_static(
+                    accept,
+                    zstd_blob=_social_zstd,
+                    gzip_blob=_social_gzip,
+                    raw=_SOCIAL_SVG_BYTES,
                 )
             else:
                 body_bytes, encoding = _maybe_compress(
@@ -2765,7 +2794,7 @@ app = typer.Typer(
         "  / · · · · · · · · · · · · · HTML shell (targets, summary, function search)\n\n"
         "  /app.js · · · · · · · · · · Deferred dashboard client\n\n"
         "  /views.js · · · · · · · · · Lazy Sections/Globals/History chunk (imported on first use)\n\n"
-        "  /favicon.svg · · · · · · ·  The rebrew mark\n\n"
+        "  /favicon.svg · · · · · · ·  The rebrew mark\n\n  /og.svg · · · · · · · · · · ·  Share card (link previews)\n\n"
         "  /api/bootstrap · · · · · ·  Targets + first target summary/functions\n\n"
         "  /api/health · · · · · · · · Liveness: server up + coverage readable\n\n"
         "  /api/metrics · · · · · · · Prometheus text exposition of the server totals\n\n"

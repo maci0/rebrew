@@ -5607,7 +5607,8 @@ of its rows in the pager.
 A Mermaid call graph larger than 32 KB is written to `callgraph.mmd`;
 `graph.html` keeps the opening lines and links that file. The rebrew mark
 is written once as `favicon.svg` beside the pages rather than inlined in
-every head. Each text file
+every head, alongside `og.svg`, the share card every page names as its
+`og:image`. Each text file
 also gets `.gz` and `.zst` sidecars when those are smaller. Regenerating
 the site deletes pages and sidecars the new report does not write.
 
@@ -5700,7 +5701,7 @@ Failed live targets appear in `failures` beside healthy targets, and health says
 `{"url", "coverage_source"}`. JSON without `--print-url` is rejected before
 project loading. The full contract is [dashboard-api.yaml](dashboard-api.yaml).
 
-The dashboard serves `/`, `/app.js`, `/views.js`, and `/favicon.svg`. Its read-only
+The dashboard serves `/`, `/app.js`, `/views.js`, `/favicon.svg`, and `/og.svg`. Its read-only
 API exposes `/api/bootstrap`, `/api/targets`, `/api/health`, `/api/metrics`,
 `/api/summary`, `/api/functions`, `/api/sections`, `/api/globals`, and
 `/api/history`.

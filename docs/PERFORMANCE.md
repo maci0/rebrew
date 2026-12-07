@@ -2955,7 +2955,7 @@ Shell HTML (zstd-19): 3873 bytes on the wire (was ~8.2 KB with inlined JS).
 shell's inline stylesheet is squeezed to one line (dead space around
 `;,{}>` removed, quoted strings and descendant combinators kept; they stay
 readable in source; the bun harness runs the commented copy). At this
-checkpoint, both entry assets totaled 11943 bytes zstd / 12441 gzip (the Sections/Globals/History loaders and the status meanings ride a lazy `/views.js` chunk, 2354 bytes zstd, imported on first use and warmed on idle; the shell `modulepreload`s it at low priority so the fetch starts from the head in parallel instead of waiting for the deferred client to run and idle; excluded from the entry total), inside
+checkpoint, both entry assets totaled 12005 bytes zstd / 12441 gzip (the shell names the token-painted `/og.svg` share card; the card itself is a lazy crawler fetch, not entry bytes) (the Sections/Globals/History loaders and the status meanings ride a lazy `/views.js` chunk, 2354 bytes zstd, imported on first use and warmed on idle; the shell `modulepreload`s it at low priority so the fetch starts from the head in parallel instead of waiting for the deferred client to run and idle; excluded from the entry total), inside
 the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before

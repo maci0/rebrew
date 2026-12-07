@@ -10,9 +10,11 @@ lazy import json
 from rebrew.compression import precompress
 from rebrew.status_style import STATUS_LEGEND_ORDER, STATUS_SUMMARIES, status_text_css
 from rebrew.theme import FAVICON_SVG as FAVICON_SVG
+from rebrew.theme import SOCIAL_SVG as SOCIAL_SVG
 from rebrew.theme import TOKENS, inline, squeeze_css
 
 FAVICON_PATH = "/favicon.svg"
+SOCIAL_PATH = "/og.svg"
 # Zone-less date-times are UTC.  Held as a raw string so the digit-class
 # escapes are JS escapes, not Python ones, then spliced into the client.
 ZONELESS_INSTANT_RE = r"/^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/"
@@ -1151,7 +1153,12 @@ INDEX_HTML = """<!doctype html>
 <meta property="og:title" content="0x Rebrew coverage dashboard">
 <meta property="og:description" content="Byte-matched function verdicts per target: EXACT, RELOC, PROVEN, stubs.">
 <meta property="og:type" content="website">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="__SOCIAL__">
+<meta property="og:image:type" content="image/svg+xml">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="__SOCIAL__">
 <title>Rebrew coverage dashboard</title>
 <link rel="preload" href="/api/bootstrap" as="fetch" crossorigin fetchpriority="high">
 <link rel="preload" href="__APP_JS_URL__" as="script" fetchpriority="high">
@@ -1747,6 +1754,12 @@ FAVICON_ETAG = f'"{FAVICON_VERSION}"'
 #: that paint and spends its 208 gzip bytes and ~600 B of header reserve on
 #: the initial window ahead of them.
 FAVICON_URL = f"{FAVICON_PATH}?v={FAVICON_VERSION}"
+#: The share card rides the same content-hashed serving as the mark: a
+#: crawler fetches it once, and a token retune is a new URL.
+SOCIAL_SVG_BYTES = SOCIAL_SVG.encode("utf-8")
+SOCIAL_VERSION = hashlib.sha256(SOCIAL_SVG_BYTES).hexdigest()[:16]
+SOCIAL_ETAG = f'"{SOCIAL_VERSION}"'
+SOCIAL_URL = f"{SOCIAL_PATH}?v={SOCIAL_VERSION}"
 
 
 # The heading carries the same ink title band the report pages open on, bled to
@@ -1764,6 +1777,7 @@ INDEX_HTML = (
     .replace("__VIEWS_JS_URL__", VIEWS_JS_URL)
     .replace("__BOOT_GUARD_JS__", BOOT_GUARD_JS)
     .replace("__FAVICON__", FAVICON_URL)
+    .replace("__SOCIAL__", SOCIAL_URL)
     # Browser chrome rides the ink token like the report head and the
     # favicon chip: a retune of ``ink`` moves the tab with the title band
     # instead of leaving a stale literal behind.
@@ -1834,6 +1848,16 @@ def favicon_gzip() -> bytes:
     return precompress(FAVICON_SVG_BYTES, "gzip") or FAVICON_SVG_BYTES
 
 
+@cache
+def social_zstd() -> bytes:
+    return precompress(SOCIAL_SVG_BYTES, "zstd") or SOCIAL_SVG_BYTES
+
+
+@cache
+def social_gzip() -> bytes:
+    return precompress(SOCIAL_SVG_BYTES, "gzip") or SOCIAL_SVG_BYTES
+
+
 __all__ = [
     "APP_JS",
     "APP_JS_BYTES",
@@ -1856,6 +1880,12 @@ __all__ = [
     "INDEX_ETAG",
     "INDEX_HTML",
     "INDEX_HTML_BYTES",
+    "SOCIAL_ETAG",
+    "SOCIAL_PATH",
+    "SOCIAL_SVG",
+    "SOCIAL_SVG_BYTES",
+    "SOCIAL_URL",
+    "SOCIAL_VERSION",
     "STATUS_REFERENCE_JS",
     "VIEWS_JS",
     "VIEWS_JS_BYTES",
@@ -1871,6 +1901,8 @@ __all__ = [
     "index_html_gzip",
     "index_html_zstd",
     "script_for_wire",
+    "social_gzip",
+    "social_zstd",
     "views_js_gzip",
     "views_js_zstd",
 ]

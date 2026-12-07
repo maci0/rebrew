@@ -81,7 +81,7 @@ lazy from rebrew.metadata.bindings import (
 )
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 lazy from rebrew.status import StatusReport, collect_status
-lazy from rebrew.theme import FAVICON_SVG, TOKENS, inline, squeeze_css
+lazy from rebrew.theme import FAVICON_SVG, SOCIAL_SVG, TOKENS, inline, squeeze_css
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
@@ -132,6 +132,7 @@ _OWNED_REPORT_FILE = re.compile(
     r"^(?:index|strings|imports|import-stubs)(?:-p[1-9][0-9]*)?\.html$"
     r"|^graph\.html$"
     r"|^favicon\.svg$"
+    r"|^og\.svg$"
     r"|^adjacency\.txt$"
     r"|^callgraph\.mmd$"
 )
@@ -1663,6 +1664,7 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
     # owned asset.
     written: list[tuple[str, str | bytes, tuple[SiteDataKind, ...]]] = [
         ("favicon.svg", FAVICON_SVG, _NO_WITHHELD),
+        ("og.svg", SOCIAL_SVG, _NO_WITHHELD),
         *page_files,
     ]
     if adjacency is not None:
