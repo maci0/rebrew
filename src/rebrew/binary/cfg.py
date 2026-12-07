@@ -70,14 +70,26 @@ lazy from rebrew.utils import (
 
 #: Config key suffixes whose values must never be echoed to the terminal /
 #: JSON dumps (shell history and CI logs already see argv; do not double-expose).
-_SECRET_KEY_SUFFIXES = ("api_key", "password", "secret", "token")
+#: ``dsn`` covers ``[metadata.pgsql] dsn``, whose value embeds the database
+#: password in the URL authority.
+_SECRET_KEY_SUFFIXES = ("api_key", "password", "secret", "token", "dsn")
 
 
 def _is_secret_key(key: str) -> bool:
     """True when *key* (dotted or bare) names a credential field."""
     leaf = key.rsplit(".", 1)[-1].lower()
-    return leaf in _SECRET_KEY_SUFFIXES or any(
+    if leaf in _SECRET_KEY_SUFFIXES or any(
         leaf.endswith(f"_{suffix}") for suffix in _SECRET_KEY_SUFFIXES
+    ):
+        return True
+    # A segment match (`secret_key`, `tokens`, `api_keys`) names a credential
+    # too: a trailing plural ``s`` per segment folds back to the singular.
+    segments = [segment.rstrip("s") for segment in leaf.split("_")]
+    if any(segment in _SECRET_KEY_SUFFIXES for segment in segments):
+        return True
+    return any(
+        f"{segments[index]}_{segments[index + 1]}" in _SECRET_KEY_SUFFIXES
+        for index in range(len(segments) - 1)
     )
 
 
@@ -136,6 +148,13 @@ def _redact_secrets(obj: Any) -> Any:
     if isinstance(obj, list):
         return [_redact_secrets(v) for v in obj]
     return obj
+
+
+def _redact_secrets_value(key: str, value: Any) -> Any:
+    """Redact *value* when *key* names a credential, else recurse for nested keys."""
+    if _is_secret_key(key) and value not in (None, "", [], {}):
+        return "***"
+    return _redact_secrets(value)
 
 
 # ---------------------------------------------------------------------------
@@ -527,7 +546,7 @@ def show(
 
             print(tomlkit.dumps(_redact_secrets(tomllib.loads(tomlkit.dumps(current)))))
         else:
-            print(str(current))
+            print(str(_redact_secrets_value(final_key, current)))
     else:
         print(str(_display_config_value(final_key, current)))
 
@@ -1214,13 +1233,13 @@ def _set_value_locked(key: str, value: str, *, dry_run: bool, json_mode: bool) -
     shown = _display_config_value(final_key, parsed_value)
     if dry_run:
         if json_mode:
-            json_print({"key": key, "value": parsed_value, "dry_run": True})
+            json_print({"key": key, "value": shown, "dry_run": True})
         else:
             console.print(f"[cyan]dry-run:[/cyan] would set {key} = {shown!r}")
         return
     save_toml(doc, toml_path, json_mode=json_mode)
     if json_mode:
-        json_print({"key": key, "value": parsed_value, "path": str(toml_path)})
+        json_print({"key": key, "value": shown, "path": str(toml_path)})
         return
     console.print(f"[green]Set {key} = {shown!r}[/green]")
 

@@ -980,6 +980,33 @@ class TestCLISet:
         assert api_key not in result.stdout
         assert "***" in result.stdout
 
+    def test_show_dsn_and_list_secrets_redact(self, tmp_path: Path, monkeypatch) -> None:
+        """The pgsql DSN embeds a password; list-valued credential keys redact too."""
+        _make_project(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        doc, path = load_toml(tmp_path)
+        doc["metadata"] = {"pgsql": {"dsn": "postgres://u:dsn-secret@h/db", "project": "p"}}
+        doc["custom"] = {"tokens": ["list-secret"]}
+        save_toml(doc, path)
+        for args in (
+            ["show", "metadata.pgsql.dsn"],
+            ["show"],
+            ["show", "--json"],
+            ["raw"],
+            ["show", "metadata.pgsql"],
+            ["show", "custom.tokens"],
+            ["show", "custom.tokens", "--json"],
+        ):
+            result = runner.invoke(cfg_app, list(args))
+            assert result.exit_code == 0, (args, result.stdout)
+            assert "dsn-secret" not in result.stdout, args
+            assert "list-secret" not in result.stdout, args
+        refused = runner.invoke(
+            cfg_app, ["set", "metadata.pgsql.dsn", "postgres://u:new-secret@h/db", "--dry-run"]
+        )
+        assert refused.exit_code != 0
+        assert "new-secret" not in refused.stdout
+
     def test_set_format_rejects_invalid(self, tmp_path: Path, monkeypatch) -> None:
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)

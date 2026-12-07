@@ -362,8 +362,11 @@ def _rebuild_metadata_schema(
     a failure rolls back and leaves the source database untouched.
     """
     # ``backup_table`` is interpolated into SQL below; only the three
-    # known backup names may reach it.
-    assert backup_table in _BACKUP_TABLES
+    # known backup names may reach it.  A real check, not ``assert``: an
+    # optimized interpreter strips assertions and the interpolation
+    # would run unchecked.
+    if backup_table not in _BACKUP_TABLES:
+        raise MetadataStorageError(f"{location}: unknown metadata backup table {backup_table!r}")
     row = connection.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
     ).fetchone()
