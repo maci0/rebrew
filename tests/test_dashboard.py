@@ -4544,7 +4544,8 @@ class TestLifecycleLines:
         assert "INFO     Dashboard stopped." in rendered
         assert (
             "INFO     served 0 requests (0 revalidated), 0 server errors, "
-            "0 client errors, 0 timeouts, 0 busy refusals, 0 slow, slowest 0.0ms" in rendered
+            "0 client errors, 0 timeouts, 0 busy refusals, 0 slow, slowest 0.0ms, "
+            "0 trace spans dropped, 0 trace spans failed" in rendered
         )
 
     def test_a_crashed_run_is_reported_on_the_server_stream(
@@ -5352,6 +5353,20 @@ class TestHealthRoute:
         payload = json.loads(body)
         assert payload["status"] == "degraded"
         assert payload["failures"]
+
+    def test_trace_loss_degrades_health_to_503(
+        self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Lost spans degrade the probe: the pivot from metric to log is gone."""
+        monkeypatch.setattr(
+            "rebrew.coverage.dashboard.telemetry.export_stats",
+            lambda: {"queued": 0, "dropped": 3, "failed": 0},
+        )
+        status, _, body = dashboard.handle("GET", "/api/health", {})
+        assert status == 503
+        payload = json.loads(body)
+        assert payload["status"] == "degraded"
+        assert payload["trace_spans_dropped"] == 3
 
     def test_metrics_exposes_the_running_totals_as_prometheus_text(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch

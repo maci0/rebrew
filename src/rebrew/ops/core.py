@@ -714,6 +714,10 @@ def checked_cflags(text: str) -> str:
 MAX_READSET_FILES = 32768
 #: Latency histogram upper bounds in ms for the ops request metric.
 LATENCY_BUCKETS_MS = (100.0, 1000.0, 10000.0, 60000.0, float("inf"))
+#: Elapsed time at which an ops request counts as slow: the access line alone
+#: buries a degraded op in INFO, so a slow call also warns and increments the
+#: slow counter /health and /metrics expose. Mirrors the dashboard threshold.
+SLOW_REQUEST_MS = 500.0
 
 
 MAX_READSET_BYTES = 32 * 1024 * 1024

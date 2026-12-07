@@ -9095,6 +9095,61 @@ def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> 
         server.server_close()
 
 
+def test_record_request_counts_slow_requests_per_op(tmp_path: Path) -> None:
+    """Slow calls move a counter, not only ``latency_ms_max``.
+
+    One outlier pins the max for the run; the counter separates a route
+    degraded on every call from that outlier, mirroring the dashboard.
+    """
+    from rebrew.ops.core import SLOW_REQUEST_MS, WorkerConfig
+    from rebrew.ops.http import OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(("127.0.0.1", 0), config, "token", 1)
+    try:
+        server.record_request(200, SLOW_REQUEST_MS, "/ping")
+        server.record_request(200, SLOW_REQUEST_MS - 1.0, "/ping")
+        server.record_request(500, SLOW_REQUEST_MS + 1.0, "/ping")
+        metrics, _buckets, per_op = server.metrics_snapshot()
+        assert metrics["slow_requests"] == 2
+        assert per_op["/ping"]["slow_requests"] == 2.0
+        # A non-finite latency reads as unmeasured (0.0), never slow.
+        server.record_request(200, float("nan"), "/ping")
+        assert server.metrics_snapshot()[0]["slow_requests"] == 2
+    finally:
+        server.server_close()
+
+
+def test_slow_ops_request_warns_with_its_request_id(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A slow ops call warns, so grep WARNING finds it without INFO access lines."""
+    from rebrew.ops.http import OpsHandler
+
+    handler = OpsHandler.__new__(OpsHandler)
+    handler.request_id = "r99"
+    handler._request_started = time.perf_counter() - 1.0
+    handler.path = "/ping"
+    # ``_route`` reads ``self.server.ops``; no server means /unknown.
+    handler.server = None  # type: ignore[attr-defined]
+    with caplog.at_level(logging.WARNING, logger="rebrew.ops.http"):
+        handler.log_request(200, 10)
+    messages = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any(m.startswith("r99 slow request") and "trace_id=" in m for m in messages)
+
+
+def test_span_carries_correlation_ids_on_every_span() -> None:
+    """Child spans join logs by id, not only server spans that set them."""
+    from rebrew import telemetry
+
+    with telemetry.span("test.child", kind=telemetry.KIND_CLIENT) as opened:
+        assert opened.attributes["trace_id"] == opened.trace_id
+        assert opened.attributes["span_id"] == opened.span_id
+        assert opened.attributes["traceparent"] == opened.traceparent
+        assert telemetry.current_span_context()["trace_id"] == opened.trace_id
+    assert telemetry.current_span_context() == {}
+
+
 def test_ops_auth_throttle_refuses_burst(tmp_path: Path) -> None:
     """After the burst, a peer gets 429 without a compare."""
     import http.client

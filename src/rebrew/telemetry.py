@@ -112,6 +112,24 @@ def current_trace_id() -> str:
     return opened.trace_id if opened is not None else "-"
 
 
+def current_span_context() -> dict[str, str]:
+    """Correlation attributes for the open span, or empty outside one.
+
+    ``trace_id``/``span_id``/``traceparent`` join logs, metrics exemplars,
+    and child spans: a log line inside a span carries the same ids its
+    access line and its exported span carry, so an operator pivots by id
+    instead of by timestamp guesswork.
+    """
+    opened = current()
+    if opened is None:
+        return {}
+    return {
+        "trace_id": opened.trace_id,
+        "span_id": opened.span_id,
+        "traceparent": opened.traceparent,
+    }
+
+
 def valid_traceparent(value: str | None) -> bool:
     """Whether ``value`` is a version-00 ``traceparent`` with non-zero trace and span ids."""
     match = _TRACEPARENT.match(value or "")
@@ -150,6 +168,12 @@ def span(
         time.time_ns(),
         _start_mono_ns=time.monotonic_ns(),
     )
+    # Correlation ids on every span, not only server spans that set them:
+    # a child (internal/client) span exported without them cannot be
+    # joined to the log lines or the request id that explain it.
+    opened.set("trace_id", opened.trace_id)
+    opened.set("span_id", opened.span_id)
+    opened.set("traceparent", opened.traceparent)
     token = _current.set(opened)
     try:
         yield opened

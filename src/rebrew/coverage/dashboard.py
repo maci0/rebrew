@@ -1160,12 +1160,18 @@ class Dashboard:
                 payload.update(self.served())
             # Whether the traces that explain these requests are actually
             # leaving the process: request totals say nothing about a
-            # collector that stopped accepting them.
+            # collector that stopped accepting them.  Loss degrades the
+            # probe to 503 (not merely a counter in a 200 body): a probe
+            # reading only the status code must not keep routing to a
+            # server whose traces — the pivot from metric to log — are
+            # silently vanishing.
             payload.update(
                 trace_spans_queued=telemetry.export_stats()["queued"],
                 trace_spans_dropped=telemetry.export_stats()["dropped"],
                 trace_spans_failed=telemetry.export_stats()["failed"],
             )
+            if payload.get("trace_spans_dropped") or payload.get("trace_spans_failed"):
+                payload["status"] = "degraded"
             # Degraded answers 503, not 200: a probe or load balancer reads
             # the status code, not the body, so a 200 here routes traffic to
             # (and pages nobody about) a server already failing live targets.
@@ -2516,7 +2522,10 @@ def served_totals() -> dict[str, Any]:
             },
         }
     totals["active_connections"] = active_connections()
-    totals["trace_spans_queued"] = telemetry.export_stats()["queued"]
+    _stats = telemetry.export_stats()
+    totals["trace_spans_queued"] = _stats["queued"]
+    totals["trace_spans_dropped"] = _stats["dropped"]
+    totals["trace_spans_failed"] = _stats["failed"]
     return totals
 
 
@@ -2899,7 +2908,9 @@ def main(
             f"{totals['timeouts']} timeouts, "
             f"{totals['busy_refusals']} busy refusals, "
             f"{totals['slow_requests']} slow, "
-            f"slowest {totals['slowest_ms']:.1f}ms[/dim]",
+            f"slowest {totals['slowest_ms']:.1f}ms, "
+            f"{totals.get('trace_spans_dropped', 0)} trace spans dropped, "
+            f"{totals.get('trace_spans_failed', 0)} trace spans failed[/dim]",
         )
         # Last: the totals line is the run's own output, so the log stream it
         # shares is restored only once the run has said everything.

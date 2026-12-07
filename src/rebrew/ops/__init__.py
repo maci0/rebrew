@@ -358,6 +358,9 @@ from rebrew.ops.core import (
     SKIPPED_RECORD_OPS as SKIPPED_RECORD_OPS,
 )
 from rebrew.ops.core import (
+    SLOW_REQUEST_MS as SLOW_REQUEST_MS,
+)
+from rebrew.ops.core import (
     SOCKET_TIMEOUT_SECONDS as SOCKET_TIMEOUT_SECONDS,
 )
 from rebrew.ops.core import (

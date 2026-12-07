@@ -47,6 +47,7 @@ from rebrew.ops.core import (
     PROGRESS_MEDIA_TYPE,
     PROGRESS_VAR,
     REPLY_HEADERS_VAR,
+    SLOW_REQUEST_MS,
     SOCKET_TIMEOUT_SECONDS,
     TIMEOUT_HEADER,
     UNAUTHORIZED,
@@ -257,6 +258,11 @@ class OpsServer(ThreadingHTTPServer):
             self._latency_ms_buckets = [0] * len(LATENCY_BUCKETS_MS)
             self._started_at = ops_binding("time", time).monotonic()
             self._busy_refusals = 0
+            # Answered requests at or over SLOW_REQUEST_MS.  ``latency_ms_max``
+            # alone is a worst case one outlier pins for the run; this count
+            # separates a route degraded on every call from one outlier, and
+            # the matching WARNING in ``log_request`` names the op in flight.
+            self._slow_requests = 0
             # Faults that escaped a handler thread.  ``record_request`` never sees
             # them (``send_response`` did not run), so without this counter a
             # handler that crashes on every call leaves /health and /metrics at
@@ -448,11 +454,19 @@ class OpsServer(ThreadingHTTPServer):
                     "client_errors": 0.0,
                     "latency_ms": 0.0,
                     "latency_ms_max": 0.0,
+                    "slow_requests": 0.0,
                 },
             )
             entry["count"] += 1
             entry["latency_ms"] += elapsed_ms
             entry["latency_ms_max"] = max(entry["latency_ms_max"], elapsed_ms)
+            slow = elapsed_ms >= SLOW_REQUEST_MS
+            if slow:
+                # ``getattr``: a server built without __init__ (tests) may
+                # lack the counter; creating it here keeps record_request
+                # usable there without a separate init path.
+                self._slow_requests = getattr(self, "_slow_requests", 0) + 1
+                entry["slow_requests"] += 1
             if code >= 500:
                 entry["server_errors"] += 1
             elif code >= 400:
@@ -580,6 +594,7 @@ class OpsServer(ThreadingHTTPServer):
                     "connections": connections,
                     "draining": int(draining),
                     "busy_refusals": self._busy_refusals,
+                    "slow_requests": getattr(self, "_slow_requests", 0),
                     "unhandled_errors": self._unhandled_errors,
                     "timeouts": self._timeouts,
                     "uptime_seconds": ops_binding("time", time).monotonic() - self._started_at,
@@ -691,6 +706,8 @@ class OpsHandler(BaseHTTPRequestHandler):
         network, is what a slow call spent its time on.
         """
         elapsed_ms = (time.perf_counter() - self._request_started) * 1000.0
+        if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
+            elapsed_ms = 0.0
         route = self._route() if getattr(self, "server", None) is not None else "/unknown"
         op = escape_log_text(route.removeprefix("/")) or "-"
         logger.info(
@@ -702,6 +719,19 @@ class OpsHandler(BaseHTTPRequestHandler):
             elapsed_ms,
             trace_id(),
         )
+        if elapsed_ms >= SLOW_REQUEST_MS:
+            # An outlier or a degraded op, not a fault: the access line
+            # already reports status and time, and this WARNING is the one
+            # line a grep for WARNING surfaces without reading every INFO
+            # access line.  ``record_request`` has already counted it.
+            logger.warning(
+                "%s slow request %.1fms trace_id=%s: %s %s",
+                self.request_id,
+                elapsed_ms,
+                trace_id(),
+                op,
+                code,
+            )
 
     @override
     def log_error(self, format: str, *args: Any) -> None:  # (http.server API)
@@ -1321,6 +1351,7 @@ class OpsHandler(BaseHTTPRequestHandler):
                     "concurrency": server.concurrency,
                     "connections": snapshot.get("connections", 0),
                     "busy_refusals": snapshot.get("busy_refusals", 0),
+                    "slow_requests": snapshot.get("slow_requests", 0),
                     "unhandled_errors": snapshot.get("unhandled_errors", 0),
                     "timeouts": snapshot.get("timeouts", 0),
                     "trace_spans_queued": telemetry.export_stats()["queued"],
@@ -1370,6 +1401,9 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# HELP rebrew_ops_busy_refusals_total Calls refused with 503 because no worker slot was free.",
                 "# TYPE rebrew_ops_busy_refusals_total counter",
                 f"rebrew_ops_busy_refusals_total {snapshot.get('busy_refusals', 0)}",
+                "# HELP rebrew_ops_slow_requests_total Answered requests at or over the slow threshold.",
+                "# TYPE rebrew_ops_slow_requests_total counter",
+                f"rebrew_ops_slow_requests_total {snapshot.get('slow_requests', 0)}",
                 "# HELP rebrew_ops_unhandled_errors_total Handler faults that escaped before a response was written.",
                 "# TYPE rebrew_ops_unhandled_errors_total counter",
                 f"rebrew_ops_unhandled_errors_total {snapshot.get('unhandled_errors', 0)}",
@@ -1423,6 +1457,12 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# TYPE rebrew_ops_per_op_latency_ms_max gauge",
                 *(
                     f'rebrew_ops_per_op_latency_ms_max{{op="{op}"}} {entry.get("latency_ms_max", 0.0):.3f}'
+                    for op, entry in sorted(per_op.items())
+                ),
+                "# HELP rebrew_ops_per_op_slow_requests_total Slow requests per op.",
+                "# TYPE rebrew_ops_per_op_slow_requests_total counter",
+                *(
+                    f'rebrew_ops_per_op_slow_requests_total{{op="{op}"}} {int(entry.get("slow_requests", 0.0))}'
                     for op, entry in sorted(per_op.items())
                 ),
             ]
