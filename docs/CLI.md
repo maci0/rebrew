@@ -1,6 +1,6 @@
 # CLI Reference
 
-The CLI exposes 261 surfaces: 227 leaf commands and 34 groups, including the
+The CLI exposes 262 surfaces: 228 leaf commands and 34 groups, including the
 root.
 Run `rebrew` for the overview, or `rebrew help <command>` or
 `rebrew <command> --help` (`-h`) for arguments, defaults, and examples.
@@ -6339,6 +6339,7 @@ overrides are listed in [CONFIG.md](CONFIG.md#environment-variables).
 | `--context-sha256` | str | none | Refuse unless the context has this SHA-256 |
 | `--api` | str | none | API base URL (default: REBREW_DECOMPME_API, then https://decomp.me) |
 | `--reupload` | flag | `False` | Create a new scratch even if this payload was uploaded before |
+| `--publish` | flag | `False` | Confirm uploading the source and object bytes to the public decomp.me service |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Library

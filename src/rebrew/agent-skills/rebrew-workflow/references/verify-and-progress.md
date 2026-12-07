@@ -85,7 +85,7 @@ rebrew export symbols --output symbol_addrs.csv
 rebrew export context --output ctx.c
 rebrew coverage report --decomp-dev report.json
 rebrew export decompme <file>.c --dry-run     # payload summary, no upload
-rebrew export decompme <file>.c                # uploads the function + context to decomp.me; prints claim URL
+rebrew export decompme <file>.c --publish     # confirm: uploads the function + context to decomp.me; prints claim URL
 ```
 
 Use `--mode map` for an address-ordered function map or `--mode data` for
@@ -94,9 +94,10 @@ to give a saved snapshot a repeatable label.
 
 `decompme` uploads the function body, its context, and the target object bytes
 to a third-party site (default `https://decomp.me`, override with `--api` or
-`REBREW_DECOMPME_API`). Run the non-dry-run form only with explicit user
-consent for that upload; `--dry-run` first shows the payload. Without
-`--dry-run` it performs a network upload.
+`REBREW_DECOMPME_API`). `--dry-run` first shows the payload and uploads
+nothing. The upload itself needs `--publish` (non-interactive consent) or a
+terminal confirmation; without either it refuses. Run it only with explicit
+user consent for that upload.
 
 `rebrew binary score --built build/<target> --json` reports same-offset byte
 agreement with the reference, whole file and per section. `informative` counts
