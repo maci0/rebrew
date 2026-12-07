@@ -22,14 +22,6 @@ C_LANGUAGE = ts.Language(tsc.language())
 _tls = threading.local()
 
 
-def _get_parser() -> ts.Parser:
-    parser = getattr(_tls, "parser", None)
-    if parser is None:
-        parser = ts.Parser(C_LANGUAGE)
-        _tls.parser = parser
-    return parser
-
-
 #: Retain parse trees keyed by source bytes in LRU order. Bound the memo by
 #: source size to limit memory during sweeps that generate many distinct trees.
 _PARSE_TREE_MAX_BYTES = 16 * BYTES_PER_MIB
@@ -61,7 +53,11 @@ def _parse_c_ast_cached(source: bytes) -> ts.Tree:
         if hit is not None:
             _PARSE_TREE_MEMO.move_to_end(source)
             return hit[0]
-    tree = _get_parser().parse(source)
+    parser = getattr(_tls, "parser", None)
+    if parser is None:
+        parser = ts.Parser(C_LANGUAGE)
+        _tls.parser = parser
+    tree = parser.parse(source)
     global _PARSE_TREE_MEMO_BYTES
     with _PARSE_TREE_LOCK:
         stale = _PARSE_TREE_MEMO.pop(source, None)

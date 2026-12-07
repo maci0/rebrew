@@ -129,11 +129,6 @@ class Recommendation:
 # ---------------------------------------------------------------------------
 
 
-def _merge_command(files: list[str], out: str) -> str:
-    """`rebrew source merge` invocation for *files* into *out*."""
-    return f"rebrew source merge {' '.join(files)} --output {out} --consolidate"
-
-
 def recommend_layout(
     clusters: list[Any],
     va_to_file: dict[int, str],
@@ -176,7 +171,7 @@ def recommend_layout(
                     functions=sorted(vas),
                     files=files,
                     evidence=list(cluster.evidence),
-                    command=_merge_command(files, out),
+                    command=f"rebrew source merge {' '.join(files)} --output {out} --consolidate",
                 )
             )
             continue
