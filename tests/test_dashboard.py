@@ -2592,6 +2592,19 @@ class TestHttpMethods:
         assert rlo.encode() not in body
 
 
+def test_coverage_etag_tolerates_undecodable_filename(tmp_path: Path) -> None:
+    # A coverage file whose name carries bytes that are not valid UTF-8
+    # arrives with surrogateescape code points; the ETag hash must encode
+    # them back to the original bytes, not raise UnicodeEncodeError.
+    import os
+
+    from rebrew.coverage.dashboard import _coverage_etag
+
+    weird = os.fsdecode(b"coverage-bad\xff.toml")
+    (tmp_path / weird).write_bytes(b"x")
+    assert len(_coverage_etag(tmp_path)) == 16
+
+
 class TestEncodingNegotiation:
     @pytest.mark.parametrize(
         ("accept", "encoding"),

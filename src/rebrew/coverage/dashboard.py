@@ -668,7 +668,11 @@ def _coverage_etag(source: Path) -> str:
         parts.append(
             f"{path.name}:{st.st_mtime_ns:x}:{st.st_size:x}:{st.st_ino:x}:{st.st_ctime_ns:x}"
         )
-    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:16]
+    # surrogateescape: a legal but undecodable filename byte (surrogateescape
+    # name from os) must hash, not crash the ETag; NFC keeps the NFC/NFD
+    # spellings of one name on one tag.
+    joined = unicodedata.normalize("NFC", "|".join(parts))
+    return hashlib.sha256(joined.encode("utf-8", errors="surrogateescape")).hexdigest()[:16]
 
 
 def _project_snapshots(root: Path) -> Mapping[str, CoverageSnapshot]:

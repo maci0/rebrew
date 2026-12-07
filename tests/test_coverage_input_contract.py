@@ -251,6 +251,31 @@ def test_readset_of_a_project_without_shared_sources_ignores_the_absent_shared_d
     verify_coverage_readset(tmp_path, envelope, required)
 
 
+def test_verification_id_must_be_nfc() -> None:
+    # The digest is computed over the identity bytes: an NFD spelling of
+    # the same id (``cafe`` + U+0301) must not encode to a second digest
+    # for one identity, matching _path's NFC rule for source paths.
+    from rebrew.coverage.input_contract import canonical_verification_records
+
+    row = {
+        "verification_id": "caf\u00e9",
+        "source": "src/add.c",
+        "source_sha256": "a" * 64,
+        "va": 0x401120,
+        "size": 4,
+        "status": "EXACT",
+        "match_count": 4,
+        "total": 4,
+        "obj_size": 4,
+        "reloc_count": 0,
+        "result_digest": "b" * 64,
+    }
+    assert canonical_verification_records([row])
+    for bad in ("cafe\u0301", "bad\udcff"):
+        with pytest.raises(CoverageInputError):
+            canonical_verification_records([{**row, "verification_id": bad}])
+
+
 def test_readset_gains_shared_sources_when_src_shared_appears(tmp_path):
     from rebrew.coverage.input_contract import rebrew_coverage_paths
 
