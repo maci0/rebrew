@@ -167,6 +167,15 @@ class TestProbeFailureMessage:
         assert msg.endswith("subcommand not found")
 
 
+class TestMissingSkillsDir:
+    def test_missing_skills_dir_fails_loudly(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(vsc, "_SKILLS_DIR", tmp_path / "absent")
+        assert not vsc.validate()
+        assert "ERROR: agent-skills dir not found" in capsys.readouterr().err
+
+
 class TestDocumentationValidation:
     def test_option_prefix_is_not_the_option(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

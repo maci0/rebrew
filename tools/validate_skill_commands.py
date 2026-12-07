@@ -238,8 +238,8 @@ def _current_docs() -> list[Path]:
 def validate(*, quiet: bool = False, docs: bool = False) -> bool:
     """Validate skill references, optionally including current guides and agent templates."""
     if not _SKILLS_DIR.is_dir():
-        print(f"[SKIP] agent-skills dir not found: {_SKILLS_DIR}", file=sys.stderr)
-        return True
+        print(f"ERROR: agent-skills dir not found: {_SKILLS_DIR}", file=sys.stderr)
+        return False
 
     # Deduplicate combinations per skill and share help results per route.
     combos: list[tuple[str, str, tuple[str, ...]]] = []

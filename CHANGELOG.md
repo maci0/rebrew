@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+- **Fixed:** `tools/validate_skill_commands.py` now fails when the packaged
+  agent-skills tree is missing instead of printing `[SKIP]` and passing: a
+  deleted or renamed `src/rebrew/agent-skills/` tree passed every gate having
+  checked no skill command. The dashboard JS skip reason now follows the
+  `SKIPPED-` convention (names the missing bun/node and the CI install).
 - **Fixed:** `tests/test_package_metadata.py` now requires a `#sha256` fragment on
   every https direct-reference requirement (runtime, extras, and dependency
   groups): the group-floor gate exempted every ` @ ` spec, so an unhashed
