@@ -7,6 +7,7 @@
 # Usage: bin_dir="$(bash tools/ci_install_vnu.sh [dest])"
 # Prints the directory containing the `vnu` launcher.
 set -euo pipefail
+shopt -s inherit_errexit
 
 VNU_VERSION="26.10.12"
 VNU_SHA256="3925f07364f5e5a111cef54a7baefa575b22d05c70f8ced048f0616d4579b7ab"

@@ -255,9 +255,7 @@ class TestBackendContract:
         from rebrew.metadata.sqlite import _check_database_schema
 
         _project(tmp_path, "sqlite")
-        store = metadata_store(
-            tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path
-        )
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 3}, "test")
         path = tmp_path / DATABASE_FILENAME
         path.chmod(0o644)
@@ -273,9 +271,7 @@ class TestBackendContract:
         # ``LIKE`` is ASCII case-insensitive: ``.REBREW/`` is not internal
         # state and must count as a provisioned document.
         _project(tmp_path, "sqlite")
-        store = metadata_store(
-            tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path
-        )
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 3}, "test")
         path = tmp_path / DATABASE_FILENAME
         path.chmod(0o644)

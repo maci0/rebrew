@@ -16,6 +16,7 @@
 # on PATH. Exits 1 when the download or either pin check fails, naming
 # what was expected.
 set -euo pipefail
+shopt -s inherit_errexit
 
 BIOME_VERSION="2.6.6"
 BIOME_SHA256="69ca8e9ff548091b2bfbd178d6f73142b483a5257b07854de702c68fb7f8c06b"

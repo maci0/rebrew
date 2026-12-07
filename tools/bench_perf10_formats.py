@@ -36,9 +36,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _SEED = 20261029
 _SAMPLES = 9
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
-_CACHE_STATE = (
-    "warm: file in OS page cache, capstone primed, OMF decode memo cleared per run"
-)
+_CACHE_STATE = "warm: file in OS page cache, capstone primed, OMF decode memo cleared per run"
 
 # archive workload dimensions
 _AR_MEMBERS = 6000

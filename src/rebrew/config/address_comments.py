@@ -184,7 +184,7 @@ def remember_project_cache(cache: dict[Path, Any], path: Path, value: Any) -> No
             del cache[next(iter(cache))]
 
 
-def _touch_project_cache(cache: dict[Path, Any], path: Path, stamp: Any) -> Any | None:
+def _touch_project_cache[S, T](cache: dict[Path, tuple[S, T]], path: Path, stamp: S) -> T | None:
     """Value for *path* when its stamp still matches, moved to the tail."""
     with _PROJECT_CACHE_LOCK:
         hit = cache.get(path)

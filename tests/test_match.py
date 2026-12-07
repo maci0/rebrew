@@ -994,17 +994,23 @@ class TestRunAllBatch:
         main_thread = threading.get_ident()
         for count in (1, 2, 5):
             stubs = [self._stub(f"f{i}.c", f"0x1000{i:04x}") for i in range(1, count + 1)]
-            monkeypatch.setattr(
-                "rebrew.matching.run.find_all_stubs", lambda *a, _s=stubs, **k: _s
-            )
+            monkeypatch.setattr("rebrew.matching.run.find_all_stubs", lambda *a, _s=stubs, **k: _s)
             seen: list[str] = []
             seen_lock = threading.Lock()
             worker_threads: set[int] = set()
 
             def _fake_ga(
-                stub, cfg, gens, pop, jobs, timeout, seeds,
+                stub,
+                cfg,
+                gens,
+                pop,
+                jobs,
+                timeout,
+                seeds,
                 *,
-                _seen=seen, _lock=seen_lock, _threads=worker_threads,
+                _seen=seen,
+                _lock=seen_lock,
+                _threads=worker_threads,
                 **_kw,
             ):
                 with _lock:
