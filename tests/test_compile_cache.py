@@ -1262,6 +1262,10 @@ class TestHeaderDependencyHash:
         directory = str(tmp_path)
         other = tmp_path / "inc"
         other.mkdir()
+        # Age both past the racily-clean window: a fresh directory mtime
+        # is replaced by a per-call marker, never the raw value.
+        for aged in (tmp_path, other):
+            os.utime(aged, ns=(1_000_000_000, 1_000_000_000))
         missing = str(tmp_path / "nope")
         calls: list[str] = []
         real = os.stat

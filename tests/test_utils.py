@@ -939,6 +939,10 @@ class TestSourceTextMemo:
         new = tmp_path / "new.c"
         old.write_text("a" * 40, encoding="utf-8")
         new.write_text("b" * 40, encoding="utf-8")
+        # Age both past the racily-clean window: a fresh stat-keyed memo is
+        # never trusted or published, so the budget path needs aged files.
+        for aged in (old, new):
+            os.utime(aged, ns=(1_000_000_000, 1_000_000_000))
         read_source_text(old)
         old_stat = old.stat()
         assert (
@@ -971,6 +975,8 @@ class TestSourceTextMemo:
         for i in range(n):
             path = tmp_path / f"f{i}.c"
             path.write_text(f"int f{i}(void) {{ return {i}; }}\n", encoding="utf-8")
+            # Age past the racily-clean window: fresh files are re-read.
+            os.utime(path, ns=(1_000_000_000, 1_000_000_000))
             paths.append(path)
         utils.clear_source_text_memo()
         reads = 0
@@ -1000,6 +1006,8 @@ class TestSourceTextMemo:
 
         path = tmp_path / "hashed.c"
         path.write_text("int f(void) { return 1; }\n", encoding="utf-8")
+        # Age past the racily-clean window: fresh files are re-read.
+        os.utime(path, ns=(1_000_000_000, 1_000_000_000))
         clear_source_text_memo()
         clear_source_memo()
         read_source_text(path)
@@ -2335,6 +2343,9 @@ class TestBinaryFingerprint:
     def test_tracks_mtime_size_inode_and_ctime(self, tmp_path: Path) -> None:
         binary = tmp_path / "app.exe"
         binary.write_bytes(b"MZ")
+        # Age past the racily-clean window: a fresh fingerprint also
+        # carries a content hash for same-tick rewrites.
+        os.utime(binary, ns=(1_000_000_000, 1_000_000_000))
         fp = binary_fingerprint(binary)
         assert fp == binary_fingerprint(str(binary))
         st = binary.stat()

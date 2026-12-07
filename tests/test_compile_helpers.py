@@ -1,5 +1,6 @@
 """Tests for compiler/compile.py pure helpers — CL command resolution and include flags."""
 
+import os
 import subprocess
 from types import SimpleNamespace
 lazy from pathlib import Path
@@ -400,6 +401,10 @@ class TestNativeToolchainId:
         second.parent.mkdir()
         first.write_bytes(b"compiler-a")
         second.write_bytes(b"compiler-b")
+        # Age past the racily-clean window: a fresh binary's id is never
+        # memoized, so the slot assertions need aged files.
+        for aged in (first, second):
+            os.utime(aged, ns=(1_000_000_000, 1_000_000_000))
         _native_binary_cache.clear()
         id_first = native_binary_id("cc", first)
         id_second = native_binary_id("cc", second)

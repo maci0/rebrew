@@ -274,6 +274,7 @@ def run_cached_cl(
     stdout, stderr = io.StringIO(), io.StringIO()
     try:
         before = output.stat() if output.exists() else None
+        before_data = output.read_bytes() if before is not None else None
     except OSError:
         return run(image)
     try:
@@ -290,8 +291,13 @@ def run_cached_cl(
                 data
                 and (
                     before is None
+                    # A stat identity tie does not prove the compiler left
+                    # the output alone: a same-size rewrite inside one
+                    # coarse tick shares (mtime, ctime, ino, size).  The
+                    # pre-compile bytes decide in that case.
                     or (after.st_mtime_ns, after.st_ctime_ns, after.st_ino, after.st_size)
                     != (before.st_mtime_ns, before.st_ctime_ns, before.st_ino, before.st_size)
+                    or data != before_data
                 )
                 and _snapshot(root, spec, args, source, includes, image) == key
             ):

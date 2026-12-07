@@ -188,6 +188,7 @@ lazy from rebrew.utils import (
     atomic_write_bytes,
     fold_ident,
     interruptible_pool,
+    is_racy_stat,
     path_is_relative_to,
     resolved_path,
     safe_shlex_split,
@@ -765,7 +766,9 @@ def native_binary_id(name: str, resolved: Path | None) -> str | None:
     lowercase hex.  A missing identity is not memoized.  Successful ids are
     memoized per ``(path, mtime, size, inode, ctime)`` in
     :data:`_native_binary_cache`, under the resolved path so two binaries
-    that share a basename keep distinct digests.
+    that share a basename keep distinct digests.  A fresh binary is never
+    served from or published to the memo (the racily-clean rule): a swap
+    inside one coarse tick would otherwise keep the old digest.
     """
     if resolved is None:
         return None
@@ -776,12 +779,19 @@ def native_binary_id(name: str, resolved: Path | None) -> str | None:
     except OSError:
         return None
 
+    racy = is_racy_stat(st.st_mtime_ns)
+    # A fresh ctime with an aged mtime is a restored-mtime swap whose key
+    # may tie: never serve the memo then, but still publish (the slot
+    # semantics the keying tests pin).
+    ctime_racy = is_racy_stat(st.st_ctime_ns)
     key = (resolved_path, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
-    with _NATIVE_BINARY_CACHE_LOCK:
-        hit = _native_cache_hit(resolved_path, key)
-        if hit is not None and not _valid_native_id(hit, name):
-            _native_binary_cache.pop(resolved_path, None)
-            hit = None
+    hit: str | None = None
+    if not racy and not ctime_racy:
+        with _NATIVE_BINARY_CACHE_LOCK:
+            hit = _native_cache_hit(resolved_path, key)
+            if hit is not None and not _valid_native_id(hit, name):
+                _native_binary_cache.pop(resolved_path, None)
+                hit = None
     if hit is not None:
         return hit
 
@@ -789,9 +799,13 @@ def native_binary_id(name: str, resolved: Path | None) -> str | None:
     if digest is None or _SHA256_HEX_RE.fullmatch(digest) is None:
         return None
     toolchain_id = f"native:{name}@{digest}"
+    if racy:
+        return toolchain_id
     with _NATIVE_BINARY_CACHE_LOCK:
         # Re-check: another worker may have filled it while we hashed.
-        hit = _native_cache_hit(resolved_path, key)
+        # Skipped when ctime is fresh: the tied key may still hold the
+        # pre-swap digest this call just replaced by hashing.
+        hit = None if ctime_racy else _native_cache_hit(resolved_path, key)
         if hit is not None and _valid_native_id(hit, name):
             return hit
         if (

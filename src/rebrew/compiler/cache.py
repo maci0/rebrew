@@ -65,7 +65,6 @@ lazy import contextlib
 lazy import json
 lazy import os
 lazy import stat
-lazy import time
 lazy import unicodedata
 lazy from collections.abc import Callable, Generator, Iterator, Sequence
 lazy from pathlib import Path
@@ -77,6 +76,7 @@ from rebrew.utils import (
     BYTES_PER_MIB,
     BoundedLRU,
     atomic_write_bytes,
+    is_racy_stat,
     path_identity,
     path_is_relative_to,
     resolved_path,
@@ -474,11 +474,20 @@ _INCLUDE_FP_LOCK = threading.Lock()
 
 
 def _dir_mtimes_match(dir_ids: tuple[tuple[str, int, int, int], ...]) -> bool:
-    """True when every recorded directory still has the same identity."""
+    """True when every recorded directory still has the same identity.
+
+    A directory whose recorded mtime is fresh does not match even when the
+    stat is identical: a header created in the same coarse tick leaves
+    ``(mtime, ctime, ino)`` unchanged, so the memoized list may already be
+    missing it.  Forcing a re-walk (the racily-clean rule) lets the create
+    surface on the next call.
+    """
     try:
         for path, mtime_ns, ctime_ns, ino in dir_ids:
             st = Path(path).stat()
             if (st.st_mtime_ns, st.st_ctime_ns, st.st_ino) != (mtime_ns, ctime_ns, ino):
+                return False
+            if is_racy_stat(mtime_ns):
                 return False
         return True
     except OSError:
@@ -892,10 +901,9 @@ _DIR_INDEX: dict[str, tuple[tuple[int, int, int, int], dict[str, tuple[str, ...]
 _DIR_INDEX_MAX_NAMES = 1_000_000
 _dir_index_names = 0
 _DIR_INDEX_LOCK = threading.Lock()
-#: A listing taken within this window of the directory's mtime is not kept:
-#: a child created in the same mtime tick would not change the identity
-#: (git's "racily clean" rule).
-_DIR_INDEX_RACY_NS = 2_000_000_000
+#: A listing taken while the directory's mtime is racily recent is not
+#: kept (see ``utils.is_racy_stat``): a child created in the same tick
+#: would not change the identity.
 
 
 def fold_name(name: str) -> str:
@@ -904,6 +912,19 @@ def fold_name(name: str) -> str:
 
 
 _fold_name = fold_name
+
+
+def _drop_dir_index(directory: str) -> None:
+    """Forget the folded-children listing for *directory*.
+
+    A walk that stats a listed child and finds it gone proves the listing
+    stale (a rename inside one coarse tick), so the next walk re-lists.
+    """
+    global _dir_index_names
+    with _DIR_INDEX_LOCK:
+        stale = _DIR_INDEX.pop(directory, None)
+        if stale is not None:
+            _dir_index_names -= sum(len(paths) for paths in stale[1].values())
 
 
 def _folded_children(
@@ -920,14 +941,18 @@ def _folded_children(
     key = directory
     with _DIR_INDEX_LOCK:
         cached = _DIR_INDEX.get(key)
-        if cached is not None and cached[0] == identity:
+        # An entry is trusted only while the directory's mtime has aged
+        # out: inside the window a child created in the same tick leaves
+        # the identity unchanged.  A rename that restores mtime is caught
+        # by the closure proof above this index, not here.
+        if cached is not None and cached[0] == identity and not is_racy_stat(st.st_mtime_ns):
             return cached[1]
     grouped: dict[str, list[str]] = {}
     with os.scandir(directory) as children:
         for child in children:
             grouped.setdefault(fold_name(child.name), []).append(child.path)
     index = {name: tuple(paths) for name, paths in grouped.items()}
-    if time.time_ns() - st.st_mtime_ns > _DIR_INDEX_RACY_NS:
+    if not is_racy_stat(st.st_mtime_ns):
         size = sum(len(paths) for paths in index.values())
         with _DIR_INDEX_LOCK:
             stale = _DIR_INDEX.pop(key, None)
@@ -970,7 +995,21 @@ def _walk_include_path_checked(
         if not matches:
             return None
         child = matches[0]
-        st = os.stat(child)  # noqa: PTH116 -- include-walk hot path
+        try:
+            st = os.stat(child)  # noqa: PTH116 -- include-walk hot path
+        except FileNotFoundError, NotADirectoryError:
+            # The folded-children index is stale (a rename since it was
+            # built): drop it and retry this component against a fresh
+            # listing before reporting a miss.
+            _drop_dir_index(candidate)
+            matches = _folded_children(candidate).get(fold_name(part), ())
+            if len(matches) != 1:
+                return None
+            child = matches[0]
+            try:
+                st = os.stat(child)  # noqa: PTH116 -- include-walk hot path
+            except FileNotFoundError, NotADirectoryError:
+                return None
         mode = st.st_mode
         if not (stat.S_ISREG(mode) if index == last else stat.S_ISDIR(mode)):
             return None
@@ -1168,7 +1207,9 @@ def _resolve_escaping_include(
     return None
 
 
-def _search_dir_mtimes(source_dir: str | None, include_dirs: tuple[str, ...]) -> tuple[int, ...]:
+def _search_dir_mtimes(
+    source_dir: str | None, include_dirs: tuple[str, ...], *, _stable: bool = False
+) -> tuple[int, ...]:
     """Directory mtimes for include-resolution cache identity.
 
     Creating/deleting a header bumps the parent directory's mtime, so a
@@ -1178,7 +1219,11 @@ def _search_dir_mtimes(source_dir: str | None, include_dirs: tuple[str, ...]) ->
     ``os.stat`` rather than ``Path.stat``: a verify batch asks for this once
     per translation unit, and building a ``Path`` per directory was the
     cost. A directory string listed twice (the source directory is also an
-    include dir) keeps both key slots and is stat'd once.
+    include dir) keeps both key slots and is stat'd once. A fresh
+    directory mtime is replaced by a per-call random marker (the racily-
+    clean rule): a membership change in the same coarse tick would
+    otherwise reuse the memo key and serve the old closure. ``_stable``
+    returns the raw mtimes, for looking up an entry stored under them.
     """
     dirs: tuple[str, ...] = ((source_dir,) if source_dir else ()) + include_dirs
     mtimes: list[int] = []
@@ -1190,6 +1235,11 @@ def _search_dir_mtimes(source_dir: str | None, include_dirs: tuple[str, ...]) ->
                 hit = os.stat(d).st_mtime_ns  # noqa: PTH116
             except OSError:
                 hit = 0
+            if hit and not _stable and is_racy_stat(hit):
+                # Per-call unique marker (negative, so it cannot alias a
+                # real mtime): this key is never memoized, this call
+                # re-resolves.
+                hit = -int.from_bytes(os.urandom(8), "little")
             seen[d] = hit
         mtimes.append(hit)
     return tuple(mtimes)
@@ -1253,11 +1303,17 @@ def shadow_unchanged(shadows: Sequence[_ShadowProbe]) -> bool:
 
 def _include_closure_valid(closure: _Closure) -> bool:
     paths, _, observed, misses, shadows = closure
-    return (
-        _header_stats(paths) == observed
-        and unresolved_still_missing(misses)
-        and shadow_unchanged(shadows)
-    )
+    try:
+        return (
+            _header_stats(paths) == observed
+            and unresolved_still_missing(misses)
+            and shadow_unchanged(shadows)
+        )
+    except (OSError, ValueError):
+        # A probe walks a tree that changed under it (a renamed symlink
+        # parent, a raced delete): the recorded proof no longer describes
+        # the tree, so the closure is stale and the caller re-resolves.
+        return False
 
 
 def _resolve_include_paths(
@@ -1286,8 +1342,19 @@ def _resolve_include_paths(
     flag-sweep workers cannot clobber a fresher closure with a slower scan.
     """
     key = (source_content, source_dir, include_dirs, _search_dir_mtimes(source_dir, include_dirs))
+    racy_key = any(m < 0 for m in key[3])
     with _INCLUDE_CLOSURE_LOCK:
         cached = _INCLUDE_CLOSURE_MEMO.get(key)
+        if cached is None and racy_key:
+            # A peer scan may hold this resolution under its own per-call
+            # marker.  Its stored proof (header digests, misses, shadows)
+            # is tree-wide, not keyed to the marker, so any entry for this
+            # (source, dirs) pair that still validates is the answer.
+            for other_key, other in _INCLUDE_CLOSURE_MEMO.items():
+                if other_key[:3] == key[:3]:
+                    cached = other
+                    key = other_key
+                    break
     if cached is not None and _include_closure_valid(cached[:5]):
         return cached[0], cached[1]
     disk = _INCLUDE_CLOSURE_DISK.get()
@@ -1340,6 +1407,11 @@ def _resolve_include_paths(
         return paths, True
     with _INCLUDE_CLOSURE_LOCK:
         existing = _INCLUDE_CLOSURE_MEMO.get(key)
+        if existing is None and racy_key:
+            for other_key, other in _INCLUDE_CLOSURE_MEMO.items():
+                if other_key[:3] == key[:3]:
+                    existing = other
+                    break
         if existing is not None and _include_closure_valid(existing[:5]):
             return existing[0], existing[1]
         if not _include_closure_valid(closure):

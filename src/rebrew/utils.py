@@ -643,6 +643,28 @@ _SOURCE_TEXT_MEMO_LOCK = threading.Lock()
 # instead of scanning the whole LRU.
 _SOURCE_TEXT_MEMO_BY_PATH: dict[str, set[_SourceMemoKey]] = {}
 
+#: A file whose mtime is this fresh may sit on a coarse stat tick (some
+#: filesystems granulate timestamps to 4 ms or 2 s), so an equal-size
+#: rewrite can share ``(mtime, ctime, size, ino)`` with the bytes a memo
+#: holds.  This is git's racily-clean rule: stat-keyed memos may only be
+#: *published* for a file older than the window, never trusted inside it.
+#: Same policy as ``verify/hash._RACY_NS``; duplicated here because
+#: ``utils`` is the leaf layer.
+_RACY_NS = 2_000_000_000
+
+
+def is_racy_stat(mtime_ns: int) -> bool:
+    """True when *mtime_ns* is fresh enough that a same-stat rewrite hides.
+
+    A future mtime (clock skew, restored timestamps) also counts: the
+    difference goes negative, which is inside every window.
+    """
+    try:
+        now_ns = time.time_ns()
+    except Exception:  # a broken clock must not serve stale bytes
+        return True
+    return now_ns - mtime_ns < _RACY_NS
+
 
 class BoundedLRU[K, V]:
     """Thread-safe bounded LRU cache backed by ``cachetools.LRUCache``.
@@ -1140,13 +1162,23 @@ def binary_fingerprint(binary: str | Path) -> str:
     identical, and a copy of the same bytes gets its own inode.  Change time
     catches an in-place rewrite whose mtime was restored (``touch -r``, a
     build that preserves timestamps): mtime, size and inode stay put, but
-    the bytes are not the ones the cached analysis describes.
+    the bytes are not the ones the cached analysis describes.  A fresh
+    binary may sit on a coarse stat tick where even ctime cannot separate
+    the rewrite from the original, so its content hash joins the
+    fingerprint while it is fresh; outside the window the stat identity
+    alone decides (a fingerprint minted fresh differs from its aged form,
+    which is a miss, never a wrong hit).
     """
+    path = Path(binary)
     try:
-        st = Path(binary).stat()
+        st = path.stat()
     except OSError:
         return ""
-    return f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_ctime_ns}"
+    fingerprint = f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_ctime_ns}"
+    if is_racy_stat(st.st_mtime_ns):
+        with contextlib.suppress(OSError):
+            fingerprint += f":{hashlib.sha256(path.read_bytes()).hexdigest()}"
+    return fingerprint
 
 
 def last_change_ns(st: os.stat_result) -> int:
@@ -1222,17 +1254,30 @@ def read_source_text(filepath: Path) -> tuple[str, str]:
         encoding = detect_source_encoding(data)
         return data.decode(encoding, errors="replace"), encoding
     memo_key = (str(resolved), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
-    with _SOURCE_TEXT_MEMO_LOCK:
-        hit = _SOURCE_TEXT_MEMO.get(memo_key)
-        if hit is not None:
-            # Refresh LRU order: move-to-end so hot sources stay.
-            _SOURCE_TEXT_MEMO.move_to_end(memo_key)
-            return hit[0], hit[1]
+    # A fresh file may sit on a coarse stat tick: an equal-size rewrite then
+    # shares this key while its bytes differ, so no memo entry is trusted
+    # inside the window (git's racily-clean rule) and none is published
+    # under a fresh stat either — the next call re-reads until the file
+    # ages out.  Outside the window the stat key is trusted, as before.
+    racy = is_racy_stat(st.st_mtime_ns)
+    if racy:
+        with _SOURCE_TEXT_MEMO_LOCK:
+            stale = _SOURCE_TEXT_MEMO.get(memo_key)
+            if stale is not None:
+                _memo_drop(memo_key)
+    else:
+        with _SOURCE_TEXT_MEMO_LOCK:
+            hit = _SOURCE_TEXT_MEMO.get(memo_key)
+            if hit is not None:
+                # Refresh LRU order: move-to-end so hot sources stay.
+                _SOURCE_TEXT_MEMO.move_to_end(memo_key)
+                return hit[0], hit[1]
     data = resolved.read_bytes()
     encoding = detect_source_encoding(data)
     text = data.decode(encoding, errors="replace")
-    with _SOURCE_TEXT_MEMO_LOCK:
-        _memo_store(memo_key, (text, encoding, data))
+    if not racy:
+        with _SOURCE_TEXT_MEMO_LOCK:
+            _memo_store(memo_key, (text, encoding, data))
     return text, encoding
 
 
@@ -1256,7 +1301,15 @@ def cached_source_bytes(
     """File bytes just read by :func:`read_source_text`, or ``None``.
 
     Keyed by the resolved path and the same stat identity as the text memo.
+    A fresh *mtime_ns* may sit on a coarse stat tick, where the identity
+    hides an equal-size rewrite: refuse the memo bytes (and drop the entry)
+    so the caller re-reads instead of hashing a previous body.
     """
+    if is_racy_stat(mtime_ns):
+        resolved = resolved_path(filepath)
+        with _SOURCE_TEXT_MEMO_LOCK:
+            _memo_drop((str(resolved), mtime_ns, size, ino, ctime_ns))
+        return None
     resolved = resolved_path(filepath)
     # Same lock that publishes and drops ``_SOURCE_TEXT_MEMO``: a free-threaded
     # interpreter may otherwise read the dict while another worker's store or
@@ -2357,23 +2410,32 @@ def watch_files(
     def _current_paths() -> list[Path]:
         return path_provider() if path_provider is not None else paths
 
-    def _stat_keys() -> dict[Path, tuple[int, int, int, int]]:
-        """``(mtime_ns, size, ino, ctime_ns)`` per watched path.
+    def _stat_keys() -> dict[Path, tuple[int, int, int, int, str]]:
+        """``(mtime_ns, size, ino, ctime_ns, content)`` per watched path.
 
         mtime alone misses an edit that preserves it: ``cp -p``, a
         ``git checkout`` of a restored file, a coarse-timestamp filesystem,
         and a rewrite that restores the old mtime all leave mtime_ns, size,
         and ino equal while the content changes, and the run then never
         re-tests.  Change time catches the last case; the other three
-        fields catch the rest.
+        fields catch the rest.  While a file is fresh the whole stat
+        identity can tie on a coarse tick, so its content hash joins the
+        key; an unreadable fresh file keeps ``""`` and an edit that turns
+        it readable still changes the key.
         """
-        out: dict[Path, tuple[int, int, int, int]] = {}
+        out: dict[Path, tuple[int, int, int, int, str]] = {}
         for p in _current_paths():
             try:
                 st = p.stat()
             except OSError:
                 continue
-            out[p] = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+            content = ""
+            if is_racy_stat(st.st_mtime_ns):
+                try:
+                    content = hashlib.sha256(p.read_bytes()).hexdigest()
+                except OSError:
+                    content = ""
+            out[p] = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, content)
         return out
 
     last = _stat_keys()
