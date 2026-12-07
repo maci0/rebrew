@@ -18,8 +18,8 @@ Library consumers typically import submodules directly, for example:
 * ``rebrew.matcher`` — GA mutations and scoring
 * ``rebrew.ghidra`` — ``McpError``, ``McpErrorKind``, structural ReVa ops
 
-Importing Rebrew defaults ``OPENBLAS_NUM_THREADS`` and ``OMP_NUM_THREADS``
-to ``1`` when unset.
+Importing Rebrew defaults ``OPENBLAS_NUM_THREADS``, ``OMP_NUM_THREADS`` and
+``MKL_NUM_THREADS`` to ``1`` when unset.
 """
 
 import os
@@ -44,9 +44,13 @@ if TYPE_CHECKING:
 # interpreter startup. Importing rebrew.app.main used 1.7-2.1 CPU-seconds
 # versus 0.20 with one thread (wall 0.24 -> 0.20) on every CLI run. The pool
 # contended with --jobs verify / GA and did not help small relocation and
-# similarity arrays. setdefault preserves explicit user settings.
+# similarity arrays. setdefault preserves explicit user settings. MKL is
+# capped too: a numpy wheel built on MKL ignores the OpenBLAS/OMP caps and
+# would otherwise let the BLAS bands in similarity.py/cfg_ged.py oversubscribe
+# --jobs workers with a second, hidden thread pool.
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
 
 __version__ = "6.114.0"
 

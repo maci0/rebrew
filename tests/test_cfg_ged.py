@@ -483,6 +483,94 @@ class TestCfgSimilarity:
         }
         assert scalar_reads <= 65
 
+    def test_vector_lanes_match_scalar_greedy_on_every_case(self) -> None:
+        """The numpy cosine/greedy lanes must not drift from the scalar form.
+
+        ``cfg_similarity`` rounds to one decimal, which can hide a lane that
+        differs by less than the rounding quantum, so the scalar reference
+        here is compared on the full returned dict (node/edge/overall plus
+        block counts) for identical, disjoint, empty and tied inputs.
+        """
+        import math
+        from collections import Counter
+
+        def _scalar(target_code: bytes, candidate_code: bytes, va: int) -> dict[str, Any]:
+            target = build_cfg(target_code, va, capstone.CS_MODE_32)
+            cand = build_cfg(candidate_code, va, capstone.CS_MODE_32)
+            tblocks, cblocks = target["blocks"], cand["blocks"]
+            tedges, cedges = target["edges"], cand["edges"]
+            if not tblocks or not cblocks:
+                return {
+                    "node_sim": 0.0,
+                    "edge_sim": 0.0,
+                    "overall": 0.0,
+                    "target_blocks": len(tblocks),
+                    "candidate_blocks": len(cblocks),
+                    "matched_blocks": 0,
+                }
+
+            def _cosine(left: list[str], right: list[str]) -> float:
+                lcounts, rcounts = Counter(left), Counter(right)
+                if not lcounts or not rcounts:
+                    return 0.0
+                dot = sum(lcounts[m] * rcounts.get(m, 0) for m in lcounts)
+                lnorm = math.sqrt(sum(v * v for v in lcounts.values()))
+                rnorm = math.sqrt(sum(v * v for v in rcounts.values()))
+                if lnorm == 0.0 or rnorm == 0.0:
+                    return 0.0
+                return min(1.0, max(0.0, dot / (lnorm * rnorm)))
+
+            sizes = [s for _, s, _ in tblocks]
+            used: set[int] = set()
+            match_map: dict[int, int] = {}
+            score_weight = 0.0
+            for ti in sorted(range(len(tblocks)), key=lambda i: -sizes[i]):
+                best_c, best_score = None, 0.0
+                for ci in range(len(cblocks)):
+                    if ci in used:
+                        continue
+                    score = _cosine(tblocks[ti][2], cblocks[ci][2])
+                    if score > best_score:  # argmax keeps the first on ties
+                        best_c, best_score = ci, score
+                if best_c is not None and best_score > 0.0:
+                    match_map[ti] = best_c
+                    used.add(best_c)
+                    score_weight += best_score * sizes[ti]
+            node_sim = score_weight / sum(sizes) if sum(sizes) else 0.0
+            cedge_set = set(cedges)
+            edge_matches = sum(
+                1
+                for a, b in tedges
+                if a in match_map and b in match_map and (match_map[a], match_map[b]) in cedge_set
+            )
+            edge_union = len(tedges) + len(cedges) - edge_matches
+            edge_sim = edge_matches / edge_union if edge_union else 1.0
+            return {
+                "node_sim": round(node_sim * 100.0, 1),
+                "edge_sim": round(edge_sim * 100.0, 1),
+                "overall": round((0.5 * node_sim + 0.5 * edge_sim) * 100.0, 1),
+                "target_blocks": len(tblocks),
+                "candidate_blocks": len(cblocks),
+                "matched_blocks": len(match_map),
+            }
+
+        cases = [
+            (IFELSE, IFELSE),
+            (IFELSE, LOOP),
+            (IFELSE, STRAIGHT),
+            (LOOP, STRAIGHT),
+            (b"", IFELSE),
+            (IFELSE, b"\xff\xff"),
+            (
+                bytes.fromhex("85 c0 74 02 40 48") * 8 + b"\xc3",
+                bytes.fromhex("85 c9 75 02 41 49") * 8 + b"\xc3",
+            ),
+        ]
+        for target_code, candidate_code in cases:
+            assert cfg_similarity(target_code, candidate_code, 0x1000) == _scalar(
+                target_code, candidate_code, 0x1000
+            )
+
     def test_large_graph_peak_allocation(self) -> None:
         target = bytes.fromhex("85 c0 74 02 40 48") * 256 + b"\xc3"
         candidate = bytes.fromhex("85 c9 75 02 41 49") * 256 + b"\xc3"

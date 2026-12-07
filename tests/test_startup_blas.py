@@ -11,7 +11,7 @@ import sys
 
 import pytest
 
-_CAP_VARS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS")
+_CAP_VARS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
 
 
 def _run(code: str, env_overrides: dict[str, str] | None = None) -> str:
@@ -36,19 +36,25 @@ class TestCapEnvSemantics:
     def test_defaults_applied_when_unset(self) -> None:
         got = _run(
             "import rebrew, os; "
-            "print(os.environ['OPENBLAS_NUM_THREADS'], os.environ['OMP_NUM_THREADS'])"
+            "print(os.environ['OPENBLAS_NUM_THREADS'], os.environ['OMP_NUM_THREADS'], "
+            "os.environ['MKL_NUM_THREADS'])"
         )
-        assert got == "1 1"
+        assert got == "1 1 1"
 
     @pytest.mark.parametrize("value", ["1", "4", "8"])
     def test_user_override_stays_authoritative(self, value: str) -> None:
-        overrides = {"OPENBLAS_NUM_THREADS": value, "OMP_NUM_THREADS": value}
+        overrides = {
+            "OPENBLAS_NUM_THREADS": value,
+            "OMP_NUM_THREADS": value,
+            "MKL_NUM_THREADS": value,
+        }
         got = _run(
             "import rebrew, os; "
-            "print(os.environ['OPENBLAS_NUM_THREADS'], os.environ['OMP_NUM_THREADS'])",
+            "print(os.environ['OPENBLAS_NUM_THREADS'], os.environ['OMP_NUM_THREADS'], "
+            "os.environ['MKL_NUM_THREADS'])",
             overrides,
         )
-        assert got == f"{value} {value}"
+        assert got == f"{value} {value} {value}"
 
 
 class TestStartupCpuBand:
