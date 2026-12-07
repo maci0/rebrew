@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -141,6 +142,11 @@ class AddressCommentLayout:
 #: One slot per path; the cap drops projects this process stopped reading.
 PROJECT_LAYOUT: dict[Path, tuple[tuple[int, int, int, int], AddressCommentLayout]] = {}
 PROJECT_CACHE_MAX = 8
+#: Guards both project caches: the hit path pops and reinserts (a touch), and
+#: the store path evicts in a loop, so concurrent readers (verify -j / GA
+#: pools resolving bindings) must not interleave the two steps - a peer
+#: evicting the same key between ``get`` and ``pop`` raised ``KeyError``.
+_PROJECT_CACHE_LOCK = threading.Lock()
 
 
 def parse_address_comment_format(project: Any, target: Any = None) -> AddressCommentFormat:
@@ -168,12 +174,24 @@ def remember_project_cache(cache: dict[Path, Any], path: Path, value: Any) -> No
     """Store *value* for *path*, dropping the oldest path past the cap.
 
     Replacing *path* moves it to the end, so a live project is not the one
-    evicted when a later path fills the map.
+    evicted when a later path fills the map. The whole touch-and-evict is
+    one critical section: an unguarded peer could evict mid-loop.
     """
-    cache.pop(path, None)
-    cache[path] = value
-    while len(cache) > PROJECT_CACHE_MAX:
-        del cache[next(iter(cache))]
+    with _PROJECT_CACHE_LOCK:
+        cache.pop(path, None)
+        cache[path] = value
+        while len(cache) > PROJECT_CACHE_MAX:
+            del cache[next(iter(cache))]
+
+
+def _touch_project_cache(cache: dict[Path, Any], path: Path, stamp: Any) -> Any | None:
+    """Value for *path* when its stamp still matches, moved to the tail."""
+    with _PROJECT_CACHE_LOCK:
+        hit = cache.get(path)
+        if hit is None or hit[0] != stamp:
+            return None
+        cache[path] = cache.pop(path)
+        return hit[1]
 
 
 def project_toml(path: Path) -> dict[str, Any]:
@@ -182,12 +200,9 @@ def project_toml(path: Path) -> dict[str, Any]:
     # ctime too: a same-length rewrite can keep mtime, size and inode, and a
     # stale parse would then bind every later source against the old config.
     stamp = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
-    hit = PROJECT_TOML.get(path)
-    if hit is not None and hit[0] == stamp:
-        # A hit is the live project: leave it at the tail so the next insert
-        # evicts a project this process is no longer reading.
-        PROJECT_TOML[path] = PROJECT_TOML.pop(path)
-        return hit[1]
+    raw = _touch_project_cache(PROJECT_TOML, path, stamp)
+    if raw is not None:
+        return raw
     raw = read_toml_doc(path)
     remember_project_cache(PROJECT_TOML, path, (stamp, raw))
     return raw
@@ -224,10 +239,9 @@ def address_comment_layout(root: Path, raw: dict[str, Any]) -> AddressCommentLay
 
 def _layout_at(root: Path, path: Path, st: stat_result) -> AddressCommentLayout:
     stamp = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
-    hit = PROJECT_LAYOUT.get(path)
-    if hit is not None and hit[0] == stamp:
-        PROJECT_LAYOUT[path] = PROJECT_LAYOUT.pop(path)
-        return hit[1]
+    layout = _touch_project_cache(PROJECT_LAYOUT, path, stamp)
+    if layout is not None:
+        return layout
     layout = address_comment_layout(root, project_toml(path))
     remember_project_cache(PROJECT_LAYOUT, path, (stamp, layout))
     return layout

@@ -14,6 +14,7 @@ A reply that carries the verdict of a remote compile that never ran names why wi
 import base64
 import binascii
 import logging
+import threading
 import types
 from functools import cache
 from importlib.resources import files
@@ -1730,6 +1731,9 @@ DECLARED: dict[str, Any] = {
 
 #: Members and required names per declared TypedDict, one entry per declaration.
 _MEMBERS: dict[Any, tuple[dict[str, Any], frozenset[str]]] = {}
+#: Guards the publish only (see ``rebrew.ops.core._REQUEST_SCHEMA_LOCK``):
+#: concurrent first uses on ops handler threads share one cached mapping.
+_MEMBERS_LOCK = threading.Lock()
 
 
 def _members(declared: Any) -> tuple[dict[str, Any], frozenset[str]]:
@@ -1737,14 +1741,18 @@ def _members(declared: Any) -> tuple[dict[str, Any], frozenset[str]]:
 
     The declaration is fixed at class definition. Callers treat the cached mapping as read-only.
     """
-    found = _MEMBERS.get(declared)
+    with _MEMBERS_LOCK:
+        found = _MEMBERS.get(declared)
     if found is None:
         members: dict[str, Any] = {}
         for name, hint in get_type_hints(declared, include_extras=True).items():
             if get_origin(hint) in (Required, NotRequired):
                 (hint,) = get_args(hint)
             members[name] = hint
-        found = _MEMBERS.setdefault(declared, (members, frozenset(declared.__required_keys__)))
+        with _MEMBERS_LOCK:
+            found = _MEMBERS.setdefault(
+                declared, (members, frozenset(declared.__required_keys__))
+            )
     return found
 
 

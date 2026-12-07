@@ -1351,6 +1351,10 @@ _MSGSPEC_MISSING_RE = re.compile(r"^Object missing required field `([^`]+)`(?: -
 
 #: Per-request-dataclass known field names and nested dataclass fields.
 _REQUEST_SCHEMA: dict[type, tuple[frozenset[str], dict[str, tuple[type, bool]]]] = {}
+#: Guards the publish only: the parse runs lock-free, and setdefault under
+#: this lock returns one shared tuple to concurrent first callers (the ops
+#: server validates requests on handler threads).
+_REQUEST_SCHEMA_LOCK = threading.Lock()
 
 
 def _request_schema(cls: type) -> tuple[frozenset[str], dict[str, tuple[type, bool]]]:
@@ -1360,7 +1364,8 @@ def _request_schema(cls: type) -> tuple[frozenset[str], dict[str, tuple[type, bo
     unknown-field rejection recurses into nested dataclasses without re-walking
     primitive hints. Two threads racing a first parse store equal entries.
     """
-    found = _REQUEST_SCHEMA.get(cls)
+    with _REQUEST_SCHEMA_LOCK:
+        found = _REQUEST_SCHEMA.get(cls)
     if found is not None:
         return found
     hints = typing.get_type_hints(cls)
@@ -1377,7 +1382,8 @@ def _request_schema(cls: type) -> tuple[frozenset[str], dict[str, tuple[type, bo
                 nested[name] = (item, True)
         elif dataclasses.is_dataclass(hint) and isinstance(hint, type):
             nested[name] = (hint, False)
-    return _REQUEST_SCHEMA.setdefault(cls, (known, nested))
+    with _REQUEST_SCHEMA_LOCK:
+        return _REQUEST_SCHEMA.setdefault(cls, (known, nested))
 
 
 def _check_json_value(value: Any, where: str) -> None:

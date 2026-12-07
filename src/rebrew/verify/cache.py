@@ -466,6 +466,9 @@ def _entry_field_names() -> tuple[str, ...]:
 
 #: Per entry class, the runtime types each field accepts (see _entry_field_types).
 _ENTRY_FIELD_TYPES: dict[type, dict[str, tuple[type, ...]]] = {}
+#: Guards the check-then-store: two workers computing one class published
+#: two distinct dicts, and a reader could receive the half-built twin.
+_ENTRY_FIELD_TYPES_LOCK = threading.Lock()
 
 
 def _entry_field_types(cls: type) -> dict[str, tuple[type, ...]]:
@@ -478,7 +481,8 @@ def _entry_field_types(cls: type) -> dict[str, tuple[type, ...]]:
     import types
     import typing
 
-    found = _ENTRY_FIELD_TYPES.get(cls)
+    with _ENTRY_FIELD_TYPES_LOCK:
+        found = _ENTRY_FIELD_TYPES.get(cls)
     if found is not None:
         return found
     allowed: dict[str, tuple[type, ...]] = {}
@@ -491,8 +495,10 @@ def _entry_field_types(cls: type) -> dict[str, tuple[type, ...]]:
             if kind is float:
                 kinds.append(int)
         allowed[name] = tuple(kinds)
-    _ENTRY_FIELD_TYPES[cls] = allowed
-    return allowed
+    with _ENTRY_FIELD_TYPES_LOCK:
+        # setdefault under the lock: a peer that computed the same table
+        # while this thread parsed wins, so every caller shares one dict.
+        return _ENTRY_FIELD_TYPES.setdefault(cls, allowed)
 
 
 @dataclass
