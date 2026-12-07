@@ -773,7 +773,12 @@ These are checked behaviors, not guarantees beyond their stated scope.
   updates), and `_compute_fitness` (`src/rebrew/matching/ga.py`) saturates
   a corrupt cached fitness and the `total + excess` sum — memo/checkpoint
   fitness stays finite, so strict JSON (`json_print` `allow_nan=False`)
-  stays emit-able (commit c1aed8e08).
+  stays emit-able (commit c1aed8e08). Similarity scoring follows the
+  same rule (commit 6de2289d7): `_weighted_score`
+  (`src/rebrew/compare/similar.py`) reads a fractional `size` as unknown
+  instead of truncating it, clamps a non-finite cosine to `0.0` (else
+  `[0,1]`), and `_similarity_mean` (`src/rebrew/status/collect.py`) reads
+  a huge-int entry as unmeasured instead of raising.
 - **`python-flirt` wheel partition.** The FLIRT binding has no PyPI
   release; its one direct-URL logical pin in `pyproject.toml` is spelled
   once per artifact with a `#sha256=` fragment matching `uv.lock` —
