@@ -103,6 +103,22 @@ class TestTokenContrast:
             )
 
 
+class TestTypeTokens:
+    """Body prose and addresses must not share one face by accident."""
+
+    def test_sans_token_names_a_sans_stack(self) -> None:
+        sans = TOKENS["sans"]
+        assert sans.endswith("sans-serif"), sans
+        assert "ui-monospace" not in sans and "monospace" not in sans.replace(
+            "sans-serif", ""
+        ), sans
+
+    def test_mono_token_names_a_mono_stack(self) -> None:
+        mono = TOKENS["mono"]
+        assert "ui-monospace" in mono and mono.endswith("monospace"), mono
+        assert TOKENS["sans"] != mono
+
+
 class TestFavicon:
     """The mark is a standalone SVG document both surfaces serve as a file."""
 

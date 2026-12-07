@@ -1,7 +1,8 @@
 """Chrome design tokens shared by the HTML surfaces (report pages, dashboard)
 and the exported call graph.
 
-Plain tool chrome: a mono font stack, one link/focus blue, one 2px radius.
+Plain tool chrome: a sans body stack with mono for addresses, one
+link/focus blue, one 2px radius.
 Deliberately not a component-library palette, and small on purpose: these
 surfaces are read for addresses and bytes, so nothing here competes with the
 data. A role named here is rendered the same way by every surface that uses it,
@@ -61,7 +62,10 @@ TOKENS: dict[str, str] = {
     # mark
     "mark": "#7ee0a3",
     # type
-    "sans": '"SFMono-Regular", ui-monospace, "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace',
+    # Body prose in a real sans stack; addresses, symbols and the ``0x``
+    # mark in mono. The old ``sans`` value named only mono families, so
+    # every surface rendered body text in mono whatever the token said.
+    "sans": 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
     "mono": '"JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace',
     # One tighter step scale for display (24/20/18) and text (15/14/13),
     # so the "0x mug" mark in the title band reads as the tool's own
