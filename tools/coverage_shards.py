@@ -70,9 +70,9 @@ MERGE_TIMEOUT_S = 600
 def _wait_bounded(proc: subprocess.Popen[bytes], timeout: float) -> int:
     """``proc.wait(timeout=...)``; test stand-ins without the kwarg wait bare."""
     try:
-        return proc.wait(timeout=timeout)  # type: ignore[call-arg]
+        return proc.wait(timeout=timeout)
     except TypeError:
-        return proc.wait()  # type: ignore[return-value]
+        return proc.wait()
 
 
 #: Directories pytest skips while recursing from a testpath (its default
@@ -211,7 +211,7 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
                 continue
             raw_time = case.get("time")
             try:
-                seconds = float(raw_time)  # type: ignore[arg-type]
+                seconds = float(raw_time or "")
             except TypeError, ValueError:
                 dropped += 1
                 continue

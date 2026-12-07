@@ -304,11 +304,7 @@ def canonical_verification_records(records: Any) -> bytes:
             raise CoverageInputError("invalid verification record fields")
         source = _path(row["source"])
         ident = row["verification_id"]
-        if (
-            type(ident) is not str
-            or not ident
-            or unicodedata.normalize("NFC", ident) != ident
-        ):
+        if type(ident) is not str or not ident or unicodedata.normalize("NFC", ident) != ident:
             raise CoverageInputError("invalid verification identity")
         for field in ("source_sha256", "result_digest"):
             if type(row[field]) is not str or not _SHA.fullmatch(row[field]):

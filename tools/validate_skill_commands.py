@@ -29,6 +29,7 @@ lazy import argparse
 lazy import sys
 lazy from typing import cast
 
+lazy from click.core import Command
 lazy from typer._click.core import Command as TyperBaseCommand
 lazy from typer._click.core import Context as TyperContext
 lazy from typer.core import TyperGroup
@@ -200,7 +201,6 @@ def _run_help(subcommand: str) -> tuple[bool, str]:
     truncating flag names.  *subcommand* may be a space-separated route like
     ``cfg target add``.
     """
-    from click.core import Command
     from click.testing import CliRunner
 
     result = CliRunner().invoke(

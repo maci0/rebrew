@@ -308,7 +308,7 @@ def _read_body_capped(resp: Any, limit: int) -> bytes | None:
         return None
     iter_bytes = getattr(resp, "iter_bytes", None)
     if callable(iter_bytes):
-        body = bytearray()
+        body: bytearray | None = bytearray()
         try:
             for chunk in iter_bytes():
                 if not chunk:
