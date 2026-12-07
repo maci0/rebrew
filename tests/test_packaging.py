@@ -187,7 +187,19 @@ def uv_cache_dir() -> str:
 
 
 def _build_dist(out: Path, kind: str, uv_cache_dir: str) -> str:
-    """Build an archive in its own output directory and return its name."""
+    """Build an archive in its own output directory and return its name.
+
+    ``make build`` removes ``build/`` and the egg-info dirs before building
+    because setuptools packs every file left in ``build/lib`` into the wheel
+    (``install_lib`` copy_tree): residue from an aborted or bare ``uv build``
+    — e.g. a module renamed since — ships in the wheel while the sdist,
+    which never reads ``build/``, drops it.  Mirror that clean here so the
+    fixture wheel is the artifact a clean tree produces, not the residue.
+    """
+    import shutil
+
+    for residue in (ROOT / "build", ROOT / "rebrew.egg-info", PKG.parent / "rebrew.egg-info"):
+        shutil.rmtree(residue, ignore_errors=True)
     env = {
         **os.environ,
         "UV_CACHE_DIR": uv_cache_dir,
@@ -1883,6 +1895,20 @@ class TestSdistManifest:
         assert shipped_agents == [], f"wheel ships contributor docs: {shipped_agents}"
         on_disk = {f"rebrew/{p.relative_to(PKG).as_posix()}" for p in PKG.rglob("AGENTS.md")}
         assert on_disk, "expected contributor AGENTS.md files under the package"
+        # Nothing beyond the source tree may ride along.  setuptools copies
+        # whatever a stale build/lib still holds into the wheel (install_lib
+        # copy_tree), so a renamed/deleted module ships in the wheel while
+        # the sdist — which never reads build/ — drops it, and the wheel and
+        # sdist silently diverge.  ``make build`` removes build/ first; this
+        # pins the same invariant for every other build entry point.
+        shipped = {n for n in names if n.startswith("rebrew/")}
+        on_disk_files = {
+            f"rebrew/{p.relative_to(PKG).as_posix()}"
+            for p in PKG.rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"
+        }
+        extra = sorted(shipped - on_disk_files)
+        assert extra == [], f"wheel ships files absent from the source tree: {extra}"
         exec_wheel_files = [
             info.filename for info in zf.infolist() if (info.external_attr >> 16) & 0o111
         ]
