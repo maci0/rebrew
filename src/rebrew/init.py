@@ -1346,7 +1346,7 @@ def main(
         # Optimization fingerprint: /O1 vs /O2 change wrapper codegen, so
         # seed the project default from the binary instead of assuming /O2.
         # A "mixed" verdict is left at the default (per-function sweeps).
-        if tc.opt_level in ("/O1", "/O2") and tc.opt_level != cflags.split()[0]:
+        if tc.opt_level in ("/O1", "/O2") and tc.opt_level != (cflags.split() or [""])[0]:
             console.print(
                 f"[cyan]Optimization:[/cyan] fingerprint shows {tc.opt_level} — "
                 f"setting compiler cflags"

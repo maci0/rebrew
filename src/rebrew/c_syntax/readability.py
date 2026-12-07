@@ -16,6 +16,7 @@ lazy from rebrew.c_syntax.parser import pointer_cast_literals
 lazy from rebrew.c_syntax.symbolize import missing_relocations
 lazy from rebrew.config import ProjectConfig, load_config
 lazy from rebrew.source.contracts import audit_contracts
+lazy from rebrew.utils import git_text
 
 app = typer.Typer(
     help="Check changed C lines for duplicate declarations and evidenced raw addresses.",
@@ -26,16 +27,7 @@ app = typer.Typer(
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
 
-def _git(root: Path, *args: str) -> str:
-    result = subprocess.run(
-        ["git", "--literal-pathspecs", "-C", str(root), *args],
-        capture_output=True,
-        check=False,
-        timeout=60,
-    )
-    if result.returncode:
-        raise ValueError(result.stderr.decode(errors="replace").strip() or "Git command failed")
-    return result.stdout.decode(errors="surrogateescape")
+_git = git_text
 
 
 def changed_lines(root: Path, base: str) -> dict[Path, set[int] | None]:

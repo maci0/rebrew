@@ -167,7 +167,8 @@ def backend_routes(raw: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
             )
         if len(set(names)) != len(names):
             raise ValueError(f"[metadata].{key} must not contain duplicates")
-    assert isinstance(reads, list) and isinstance(writes, list)
+    assert isinstance(reads, list)
+    assert isinstance(writes, list)
     if "pgsql" in (*reads, *writes) or "pgsql" in raw:
         validate_pgsql_settings(raw.get("pgsql"))
     return tuple(reads), tuple(writes)

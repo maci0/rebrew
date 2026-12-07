@@ -29,6 +29,7 @@ lazy from rebrew.metadata.functions import identity_file, load_metadata
 lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
     console,
+    git_text,
     read_source_text,
     run_process_group,
     safe_shlex_split,
@@ -117,13 +118,7 @@ def check_reference_counts(added: int, before: int, external: int, private: int)
     return None
 
 
-def _git(root: Path, *args: str) -> str:
-    result = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True, check=False
-    )
-    if result.returncode:
-        raise ValueError(result.stderr.strip() or f"git {args[0]} failed")
-    return result.stdout
+_git = git_text
 
 
 def _build_view(

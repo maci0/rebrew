@@ -16,7 +16,7 @@ lazy from rebrew.metadata.document import (
     parse_metadata_key,
 )
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.utils import run_process_group
+lazy from rebrew.utils import git_text, run_process_group
 
 _RANK = {
     status: rank
@@ -29,16 +29,7 @@ type Key = tuple[str, int]
 type Rows = dict[Key, dict[str, Any]]
 
 
-def _git(root: Path, *args: str) -> str:
-    result = subprocess.run(
-        ["git", "--literal-pathspecs", "-C", str(root), *args],
-        capture_output=True,
-        check=False,
-        timeout=60,
-    )
-    if result.returncode:
-        raise ValueError(result.stderr.decode("utf-8", errors="replace").strip() or "Git failed")
-    return result.stdout.decode("utf-8")
+_git = git_text
 
 
 def _base_rows(root: Path, directory: Path, revision: str) -> Rows:

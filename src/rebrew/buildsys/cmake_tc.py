@@ -569,7 +569,8 @@ def _unshare_run(
 
     root = walk_up_to_root(Path.cwd())
     assert root is not None  # driver_main validated the project root
-    assert spec.image is not None and spec.tool_root is not None
+    assert spec.image is not None
+    assert spec.tool_root is not None
     epoch = source_date_epoch()
     clock = [_CLOCK] if epoch is not None else []
     entrypoint = _CLOCK if epoch is not None else _WINE

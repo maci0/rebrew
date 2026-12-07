@@ -22,8 +22,9 @@ groups its commonly used helpers by purpose.
   ``preserve_corrupt``, ``source_backup`` / ``SOURCE_BACKUP_DIRNAME`` (the
   pre-run copy of a source a sweep rewrites in place)
 - **Subprocesses**: ``run_process_group`` (process-tree teardown, timeout,
-  captured pipes), ``interruptible_pool`` (leaving the pool does not wait on
-  the queue), ``watch_files``
+  captured pipes), ``git_text`` (checked ``git -C`` stdout, the one
+  ``_git`` the source-check commands share), ``interruptible_pool``
+  (leaving the pool does not wait on the queue), ``watch_files``
 - **Host environment**: ``xdg_cache_home``, ``container_runtime`` / ``DEFAULT_CONTAINER_RUNTIME`` /
   ``CONTAINER_RUNTIMES``, ``find_install_tool``, ``sha256_file`` / ``md5_file``,
   ``SOURCE_CHECKOUT`` (the contributor checkout, ``None`` in an install),
@@ -2198,6 +2199,29 @@ def interruptible_pool(max_workers: int) -> Generator[concurrent.futures.ThreadP
         raise
     else:
         executor.shutdown(wait=True)
+
+
+def git_text(root: Path, *args: str, timeout: float = 60.0) -> str:
+    """Checked ``git --literal-pathspecs -C root`` stdout as text.
+
+    The one ``_git`` for read-only source checks: copies drifted on
+    timeout (one had none, so a hung git hung the command), on decode
+    (``surrogateescape`` paths vs strict UTF-8), and on the
+    ``--literal-pathspecs`` guard.  Group-killed via
+    :func:`run_process_group` so a timeout takes git's children too.
+    """
+    result = run_process_group(
+        ["git", "--literal-pathspecs", "-C", str(root), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        timeout=timeout,
+    )
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or f"git {args[0] if args else ''} failed".rstrip())
+    stdout: str = result.stdout
+    return stdout
 
 
 def watch_files(
