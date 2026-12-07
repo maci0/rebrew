@@ -39,9 +39,14 @@ the RFC remains the detailed design and implementation record.
   ledger.
 - **Coverage.** No op that parses tenant data stays in process. An op
   that cannot move is named in the schema as in-process with explicit
-  input bounds and tests. A new op is supervised by default, and a test
-  over the op registry fails for an op that declares neither — an op
-  ceiling or a `PARTLY_SUPERVISED` entry in `rebrew.ops.supervise`.
+  input bounds and tests. An op with no ceilings runs in process; the
+  dispatch schema publishes no ceilings for it, so its absence from the
+  schema is the in-process marker. A test over the op registry fails
+  when a supervised op declares neither an op ceiling nor a
+  `PARTLY_SUPERVISED` entry in `rebrew.ops.supervise` — the supervised
+  set is the ops with ceilings plus `PARTLY_SUPERVISED`, and the test
+  holds each supervised op's schema entry, commands and measured peaks
+  to that declaration.
 
 Implementation landed in four independently gated stages: (a) the
 fork-server mechanism with `rebrew.skeleton`, (b) the ops of the
@@ -64,5 +69,6 @@ as in-process under the coverage rule above.
 - Each supervised call pays fork, pipe, and cold-cache cost (measured
   in RFC-001 stage (b)); the fork server keeps that near the worker's
   latency target.
-- Every new tenant-parsing op must declare ceilings (or a
-  `PARTLY_SUPERVISED` entry) or the registry test fails.
+- Every new op that joins the supervised set must declare ceilings (or
+  a `PARTLY_SUPERVISED` entry); the registry tests hold its schema
+  entry, commands and measured peaks to that declaration.

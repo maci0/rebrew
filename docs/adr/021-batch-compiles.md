@@ -1,6 +1,7 @@
 # ADR-021: Batch container compiles
 
-- **Status**: Accepted (amended 2026-10-11 for nested sources)
+- **Status**: Accepted. Amended 2026-10-11 for nested sources (recorded
+  in the Decision below; no separate ADR).
 - **Date**: 2026-09
 
 ## Context
@@ -23,8 +24,13 @@ below records the original design.
 
 - At acceptance, `precompile_batch(cfg, entries, ...)` / `compile_batch_objs(...)`:
   group by (toolchain image, cflags), one `docker run` per group with N
-  source files, default-named outputs collected per file. Grouping ignores
-  `/I`; each group compiles with the union of its members' include dirs.
+  source files, default-named outputs collected per file. Grouping ignored
+  `/I`; each group compiled with the union of its members' include dirs.
+  Since 2026-11-01 grouping is by (toolchain, flags with include search
+  paths merged in flag order), so sources with different search paths form
+  separate groups; the union above now only adds each member's own
+  resolved include dirs to its group's flags, and a member publishes to
+  the compile cache only when its own include set equals that union.
 - Only `posix`/`msvc` arg styles batch. dos/borland/watcom profiles, the
   recompile backend, context-merged units, and groups of one compile
   individually.
