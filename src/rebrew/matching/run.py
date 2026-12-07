@@ -1549,10 +1549,18 @@ def run_all(
                 from rebrew.matcher import record_ga_run
 
                 record_ga_run(cfg.root, **record._asdict())
-            except Exception:
+            except Exception as exc:
                 # A failed record makes --skip-recent re-run this stub next batch
-                # (hours of GA).  Visible at WARNING, not swallowed at DEBUG.
+                # (hours of GA).  Visible at WARNING and on the console, not
+                # swallowed at DEBUG: a log line an operator never sees (the
+                # batch shell captures stdout) reads as a clean run.
                 log.warning("GA run record failed for %s", outcome_stub.symbol, exc_info=True)
+                if not json_output:
+                    console.print(
+                        f"  [yellow]warning:[/yellow] GA run record failed for "
+                        f"{untrusted_ident(outcome_stub.symbol)}: "
+                        f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                    )
         solutions_out.extend(stub_solutions)
 
     for stub, matched, output_summary, _record, _stub_solutions in outcomes:
@@ -1602,8 +1610,16 @@ def run_all(
             from rebrew.matcher import save_solutions
 
             save_solutions(cfg.root, solutions_out)
-        except Exception:
+        except Exception as exc:
+            # The matches above are real, but the solution log --seed-solved
+            # reads back is now missing them; say so where the operator is
+            # looking, not only in the log.
             log.warning("Batch solution save failed", exc_info=True)
+            if not json_output:
+                console.print(
+                    f"  [yellow]warning:[/yellow] Batch solution save failed: "
+                    f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                )
     return matched_count, failed_count
 
 
@@ -1905,8 +1921,13 @@ def _run_batch_flag_sweep(
     if solved_entries:
         try:
             save_solutions(cfg.root, solved_entries)
-        except Exception:
+        except Exception as exc:
             log.warning("Batch solution save failed (metadata-only)", exc_info=True)
+            if not json_output:
+                console.print(
+                    f"  [yellow]warning:[/yellow] Batch solution save failed: "
+                    f"{exc.__class__.__name__}: {untrusted_ident(exc)}"
+                )
 
     if json_output:
         json_print(

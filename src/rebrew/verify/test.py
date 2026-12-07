@@ -1813,6 +1813,12 @@ def _run_test_impl(
                     va_int_for_promote,
                     exc,
                 )
+                if not json_output:
+                    console.print(
+                        f"[yellow]warning:[/yellow] Could not persist SIZE for "
+                        f"0x{va_int_for_promote:x}: {untrusted_ident(exc)} "
+                        "(downstream diff/diagnose near may report an invalid size)"
+                    )
         # Persist an EXPLICIT --cflags override so `rebrew verify` recompiles
         # with the flags that produced the match — without this, verify uses
         # the project defaults and demotes an EXACT /O1 match to NEAR_MATCHING.
@@ -1853,6 +1859,12 @@ def _run_test_impl(
                     va_int_for_promote,
                     exc,
                 )
+                if not json_output:
+                    console.print(
+                        f"[yellow]warning:[/yellow] Could not persist CFLAGS for "
+                        f"0x{va_int_for_promote:x}: {untrusted_ident(exc)} "
+                        "(verify may recompile with different flags and demote the match)"
+                    )
         # Persist an EXPLICIT --toolchain override for the same reason: the
         # function's best compiler may differ from the project default (the
         # target is a mix of MSVC 4.2/5.0/6.0 output), and verify must
@@ -1878,6 +1890,12 @@ def _run_test_impl(
                     va_int_for_promote,
                     exc,
                 )
+                if not json_output:
+                    console.print(
+                        f"[yellow]warning:[/yellow] Could not persist TOOLCHAIN for "
+                        f"0x{va_int_for_promote:x}: {untrusted_ident(exc)} "
+                        "(verify may recompile with the project default compiler)"
+                    )
         # Single-function promotion treats an unclassified function as STUB.
         old_status = (promote_ann.status if promote_ann else "") or "STUB"
         # CompareResult.status is the one classification point, so
@@ -2634,6 +2652,12 @@ def _test_multi(
                     len(size_updates),
                     exc,
                 )
+                if not json_output:
+                    console.print(
+                        f"[yellow]warning:[/yellow] Could not persist "
+                        f"{len(size_updates)} fixed SIZE value(s): {untrusted_ident(exc)} "
+                        "(the .c still claims the stale size)"
+                    )
 
         if cache_patches:
             from rebrew.verify.cache import patch_verify_cache_entries
@@ -2646,6 +2670,12 @@ def _test_multi(
                     len(cache_patches),
                     exc,
                 )
+                if not json_output:
+                    console.print(
+                        f"[yellow]warning:[/yellow] Verify-cache patch failed for "
+                        f"{len(cache_patches)} entries (status may be stale): "
+                        f"{untrusted_ident(exc)}"
+                    )
 
         if json_output:
             json_print({"source": source, "results": results_list})

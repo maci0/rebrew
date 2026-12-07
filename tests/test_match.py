@@ -1164,6 +1164,45 @@ class TestRunAllBatch:
         # order is the thread race.
         assert saved == [["f1.c", "f2.c", "f3.c"]]
 
+    def test_failed_run_record_and_solution_flush_surface_on_console(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        """Persistence of a matched stub must not fail log-only.
+
+        ``record_ga_run`` feeds ``--skip-recent`` and ``save_solutions``
+        feeds ``--seed-solved``; a write failure there used to surface only
+        as a ``log.warning`` while the run reported its matches cleanly, so
+        the next batch re-ran hours of GA with no visible cause.  The batch
+        driver now names the failure (and its cause) on the console while
+        keeping the matched counts.
+        """
+        stubs = [self._stub("f1.c")]
+        monkeypatch.setattr("rebrew.matching.run.find_all_stubs", lambda *a, **k: stubs)
+
+        def _fake_ga(stub, cfg, gens, pop, jobs, timeout, seeds, solutions_out=None, **_kw):
+            if solutions_out is not None:
+                from rebrew.matcher import SolutionEntry
+
+                solutions_out.append(
+                    SolutionEntry(
+                        symbol=stub.symbol, cflags="/O2", size=stub.size, source_file=stub.symbol
+                    )
+                )
+            return True, "MATCHED", 0.0, 3, 7
+
+        def _boom(*_a: Any, **_k: Any) -> None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr("rebrew.matching.run._run_one_stub_ga", _fake_ga)
+        monkeypatch.setattr("rebrew.matcher.record_ga_run", _boom)
+        monkeypatch.setattr("rebrew.matcher.save_solutions", _boom)
+        matched, failed = self._run(self._cfg(tmp_path), json_output=False)
+        assert (matched, failed) == (1, 0)
+        err = capsys.readouterr().err
+        assert "GA run record failed for f1.c" in err
+        assert "disk full" in err
+        assert "Batch solution save failed" in err
+
 
 class TestUpdateStubToMatched:
     """The GA's stub→matched source splice must target the stub's OWN block."""
