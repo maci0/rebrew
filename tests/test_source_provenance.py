@@ -560,3 +560,16 @@ def test_rename_without_relevant_provenance_skips_roundtrip(tmp_path: Path, dry_
         rename_source_provenance(tmp_path, {unrelated: (before, after)}, dry_run=dry_run)
     assert store.read_bytes() == original
     assert len(load_source_provenance(tmp_path)) == 1
+
+
+def test_clear_source_read_cache_drops_paths_memo_too() -> None:
+    # The paths memo shares the read cache's invalidation contract: a forced
+    # re-parse must not leave a stale definition-path set behind.
+    from rebrew.metadata import source_provenance as provenance
+
+    key = (Path("store"), "name", Path("root"), (("part", 1, 0, 0, 0),))
+    provenance._READ_CACHE[key] = ((), ())
+    provenance._PATHS_CACHE[key] = (frozenset({"a.c"}), frozenset())
+    provenance.clear_source_read_cache()
+    assert provenance._READ_CACHE == {}
+    assert provenance._PATHS_CACHE == {}

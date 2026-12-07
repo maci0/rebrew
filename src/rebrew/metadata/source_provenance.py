@@ -119,6 +119,7 @@ def clear_source_read_cache() -> None:
     """Drop memoized source reads, so the next read re-parses the store."""
     with _READ_CACHE_LOCK:
         _READ_CACHE.clear()
+        _PATHS_CACHE.clear()
 
 
 def _read(

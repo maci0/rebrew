@@ -2657,10 +2657,16 @@ def _library_header_rows(cfg: Any) -> dict[int, Mapping[str, str]]:
     metadata_path = Path(metadata_dir) / METADATA_FILENAME if metadata_dir else None
     key = (
         target_module_name,
+        str(metadata_dir) if metadata_dir is not None else None,
+        str(getattr(cfg, "root", "")),
         # The row set also depends on which stored ``library_*.h`` identities
         # are still present under this target's source root (see
         # ``library_inventory_bindings``); two targets can share the header
         # list and metadata store while resolving against different roots.
+        # Compiled-source rows resolve ``file`` against ``root`` /
+        # ``metadata_dir`` too, so both bases belong in the key: two configs
+        # sharing reversed_dir + metadata fingerprint but resolving against
+        # different roots must not share rows.
         str(cfg.reversed_dir),
         tuple((str(h), *_stat_identity(h)) for h in headers),
         metadata_store(metadata_path).fingerprint() if metadata_path else None,

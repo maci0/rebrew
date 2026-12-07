@@ -1070,3 +1070,23 @@ def test_bind_source_preserves_previous_positional_python_call(
     assert payload["symbol"] == "_f"
     assert payload["file"] == "vendor.c"
     assert "input_digest" in payload
+
+
+def test_library_header_rows_key_spans_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two configs sharing reversed_dir + metadata but resolving compiled
+    # ``file`` identities against different roots must not share cached rows.
+    from dataclasses import replace
+
+    from rebrew.verify.cli import _LIBRARY_HEADER_CACHE, _library_header_rows
+
+    cfg = _project(tmp_path)
+    other_root = tmp_path / "elsewhere"
+    other_root.mkdir()
+    alt = replace(cfg, root=other_root)
+    _LIBRARY_HEADER_CACHE.clear()
+    _library_header_rows(cfg)
+    first = set(_LIBRARY_HEADER_CACHE)
+    _library_header_rows(alt)
+    assert len(_LIBRARY_HEADER_CACHE) == len(first) + 1

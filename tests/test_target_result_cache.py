@@ -382,3 +382,17 @@ def test_removing_sibling_targets_keeps_newer_isolated_results(
     assert cache is not None and cache.entries["0x00001000"].status == "EXACT"
     baseline, warning = load_baseline(remaining)
     assert warning is None and baseline is not None and baseline["generation"] == "new"
+
+
+def test_coverage_inputs_include_legacy_read_path(tmp_path: Path) -> None:
+    # Reads fall back to the legacy root cache; a write there must retire a
+    # cached coverage frame for a multi-target config.
+    from rebrew.coverage.project import _inputs
+
+    gold = _cfg(tmp_path, "Gold")
+    entries, rows = _rows(gold, 0x1000)
+    legacy = replace(gold, all_targets=["Gold"])
+    save_verify_cache(cache_path_for(legacy), legacy, rows, entries)
+    before = _inputs(gold)
+    save_verify_cache(cache_path_for(legacy), legacy, [{**rows[0], "delta": 9}], entries)
+    assert _inputs(gold) != before

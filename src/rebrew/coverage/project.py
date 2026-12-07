@@ -119,7 +119,11 @@ def coverage_inputs(
         cfg.root / "rebrew-project.toml",
         cfg.target_binary,
         inventory_path_for(cfg.reversed_dir, cfg),
+        # Reads go through the selected (possibly legacy) path, so both the
+        # selected file and the legacy fallback are inputs; a verdict written
+        # to either must retire the cached frame.
         cache_path_for(cfg),
+        cache_path_for(cfg, for_read=True),
         # A matching legacy cache can be read before the first isolated write.
         cfg.root / ".rebrew" / CACHE_FILENAME,
     }
