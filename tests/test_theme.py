@@ -118,6 +118,23 @@ class TestTypeTokens:
         assert "ui-monospace" in mono and mono.endswith("monospace"), mono
         assert TOKENS["sans"] != mono
 
+    def test_squeeze_css_drops_dead_space_only(self) -> None:
+        """The served stylesheets squeeze, without changing what they select.
+
+        Space after a colon, around ``;,{}>`` and before ``}`` is dead weight
+        paid in every page head. Space before a colon is not: ``div :hover``
+        targets a hovered descendant. Quoted font names keep their spaces,
+        and descendant combinators keep the one space they need.
+        """
+        from rebrew.theme import squeeze_css
+
+        assert squeeze_css("div :hover { color: red; }") == "div :hover{color:red}"
+        assert (
+            squeeze_css('header nav { font-family: "Segoe UI", sans-serif; }')
+            == 'header nav{font-family:"Segoe UI",sans-serif}'
+        )
+        assert squeeze_css("a > b { padding: .5rem 1rem; }") == "a>b{padding:.5rem 1rem}"
+
 
 class TestFavicon:
     """The mark is a standalone SVG document both surfaces serve as a file."""

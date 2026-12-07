@@ -10,7 +10,7 @@ lazy import json
 from rebrew.compression import precompress
 from rebrew.status_style import STATUS_LEGEND_ORDER, STATUS_SUMMARIES, status_text_css
 from rebrew.theme import FAVICON_SVG as FAVICON_SVG
-from rebrew.theme import inline
+from rebrew.theme import inline, squeeze_css
 
 FAVICON_PATH = "/favicon.svg"
 # Zone-less date-times are UTC.  Held as a raw string so the digit-class
@@ -1518,8 +1518,10 @@ _style_start = INDEX_HTML.index("<style>") + len("<style>")
 _style_end = INDEX_HTML.index("</style>")
 INDEX_HTML = (
     INDEX_HTML[:_style_start]
-    + " ".join(
-        line.strip() for line in INDEX_HTML[_style_start:_style_end].splitlines() if line.strip()
+    + squeeze_css(
+        " ".join(
+            line.strip() for line in INDEX_HTML[_style_start:_style_end].splitlines() if line.strip()
+        )
     )
     + INDEX_HTML[_style_end:]
 )

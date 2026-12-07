@@ -80,7 +80,7 @@ lazy from rebrew.metadata.bindings import (
 )
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 lazy from rebrew.status import StatusReport, collect_status
-lazy from rebrew.theme import FAVICON_SVG, inline
+lazy from rebrew.theme import FAVICON_SVG, inline, squeeze_css
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
@@ -186,7 +186,7 @@ def _stylesheet() -> str:
         )
     )
     css = _CSS_COMMENT_RE.sub("", css)
-    return " ".join(line.strip() for line in css.splitlines() if line.strip())
+    return squeeze_css(" ".join(line.strip() for line in css.splitlines() if line.strip()))
 
 
 def _paged_href(stem: str, page: int) -> str:

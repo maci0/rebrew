@@ -983,7 +983,7 @@ class TestHandle:
         )
         assert f'rel="preload" href="/app.js?v={_APP_JS_VERSION}" as="script"' in html
         assert 'fetchpriority="high"' in html
-        assert "content-visibility: auto" in html
+        assert "content-visibility:auto" in html
         assert "const $" in js
         assert '<main id="main" tabindex="-1">' in body
         assert 'href="#main"' in body
@@ -1026,7 +1026,7 @@ class TestHandle:
         # That reset only covers every view because the two lists name the same
         # ones; a view in one and not the other would never load again.
         assert _js_list(body, "VIEWS") == _js_list(body, "viewLoaded")
-        assert "border: 1px solid #767676" in body  # WCAG 1.4.11 non-text contrast
+        assert "border:1px solid #767676" in body  # WCAG 1.4.11 non-text contrast
         assert "#ccc" not in body
         assert ".s-EXACT" in html  # same marks as the report
         assert STATUS_HEX["STUB"] in html
@@ -1044,7 +1044,7 @@ class TestHandle:
         assert "prefers-reduced-motion" in body
         # The empty state's clear-search link is an inline button: unpadded its
         # box was the inherited 16px line box, under the 24px target minimum.
-        assert ".link-button { background: none; border: none; padding: .3rem 0" in html
+        assert ".link-button{background:none;border:none;padding:.3rem 0" in html
         assert 'name="viewport"' in body
         assert "setStatusOptions" in body
         assert "setModuleOptions" in body
@@ -2787,7 +2787,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12033), ("gzip", None)],
+        [("zstd", 12006), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
@@ -2858,10 +2858,10 @@ class TestEncodingNegotiation:
         """
         from rebrew.coverage.dashboard import _INDEX_HTML
 
-        assert "td.va { white-space: nowrap; }" in _INDEX_HTML
+        assert "td.va{white-space:nowrap}" in _INDEX_HTML
         # It is inert on `th`, which is nowrap, so it shares the rule with `td`.
-        assert "th, td {" in _INDEX_HTML
-        assert "overflow-wrap: anywhere; }" in _INDEX_HTML
+        assert "th,td{" in _INDEX_HTML
+        assert "overflow-wrap:anywhere}" in _INDEX_HTML
 
     def test_hidden_wins_over_every_author_display_rule(self) -> None:
         """``hidden`` must hide, on every element the client toggles it on.
@@ -2872,7 +2872,7 @@ class TestEncodingNegotiation:
         """
         from rebrew.coverage.dashboard import _INDEX_HTML
 
-        assert "[hidden] { display: none !important; }" in _INDEX_HTML
+        assert "[hidden]{display:none !important}" in _INDEX_HTML
         # Keep the shared reset important so it beats normal author display rules.
         assert not re.search(r"\[hidden\]\s*\{\s*display:\s*none;\s*\}", _INDEX_HTML)
 
@@ -2886,7 +2886,7 @@ class TestEncodingNegotiation:
         from rebrew.coverage.dashboard import _INDEX_HTML
 
         active = _INDEX_HTML.split("button.card.active")[1].split("}")[0]
-        assert "box-shadow: 0 0 0 2px" in active
+        assert "box-shadow:0 0 0 2px" in active
         assert "border-width" not in active
 
     def test_shell_pins_native_controls_and_selection_to_the_chrome(self) -> None:
@@ -2902,8 +2902,8 @@ class TestEncodingNegotiation:
         from rebrew.coverage.dashboard import _INDEX_HTML
         from rebrew.theme import TOKENS
 
-        assert ":root { color-scheme: light; }" in _INDEX_HTML
-        assert f"::selection {{ background: {TOKENS['accent']}; color: {TOKENS['surface']}; }}" in (
+        assert ":root{color-scheme:light}" in _INDEX_HTML
+        assert f"::selection{{background:{TOKENS['accent']};color:{TOKENS['surface']}}}" in (
             _INDEX_HTML
         )
 

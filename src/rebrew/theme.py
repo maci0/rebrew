@@ -104,6 +104,33 @@ FAVICON_SVG = (
 
 _VAR = re.compile(r"var\(--rb-([a-z-]+)\)")
 
+_CSS_STRING = re.compile(r'("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\')')
+_CSS_PUNCT = re.compile(r"\s*([;,{}>])\s*")
+_CSS_COLON = re.compile(r":\s*")
+_CSS_SPACE = re.compile(r"\s+")
+
+
+def squeeze_css(css: str) -> str:
+    """Drop whitespace a browser cannot use from an inlined stylesheet.
+
+    The templates keep their spacing for the people editing them; the served
+    copy rides in every page head, so space around ``:;,{}>`` and the last
+    declaration's semicolon are paid per page. Quoted strings pass through
+    untouched (a font name carries its spaces), and the space before a
+    colon is kept: ``div :hover`` targets a hovered descendant, ``div:hover``
+    the div itself, so only the space after a colon may go. Remaining runs
+    collapse to one space, which keeps descendant combinators (``header nav``)
+    and value separators (``padding: .5rem 1rem``) intact.
+    """
+    squeezed: list[str] = []
+    for index, part in enumerate(_CSS_STRING.split(css)):
+        # Odd indexes are the captured strings _CSS_STRING.split kept.
+        if index % 2:
+            squeezed.append(part)
+            continue
+        squeezed.append(_CSS_COLON.sub(":", _CSS_PUNCT.sub(r"\1", part)).replace(";}", "}"))
+    return _CSS_SPACE.sub(" ", "".join(squeezed)).strip()
+
 
 def inline(css: str) -> str:
     """Resolve every ``var(--rb-<name>)`` in *css* to its token value."""

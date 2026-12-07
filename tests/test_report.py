@@ -150,25 +150,25 @@ class TestReportCli:
         assert "tabindex='-1'" in index  # skip-link focus target (WCAG 2.4.1)
         assert STATUS_HEX["STUB"] in index  # the mark the call graph fills with
         assert "#94a3b8" not in index
-        assert "min-height: 2.75rem" in index  # nav link touch target (WCAG 2.5.8)
-        assert "border: 1px solid #767676" in index  # WCAG 1.4.11 non-text contrast
+        assert "min-height:2.75rem" in index  # nav link touch target (WCAG 2.5.8)
+        assert "border:1px solid #767676" in index  # WCAG 1.4.11 non-text contrast
         assert "var(--rb-" not in index  # theme.TOKENS resolved at build time
         assert "#e2e8f0" not in index
         assert "#64748b" not in index  # no raw Tailwind slate chrome
-        assert "text-transform: uppercase" not in index
+        assert "text-transform:uppercase" not in index
         assert "prefers-reduced-motion" in index
         assert "@media print" in index  # print shows every deferred row (1.4.10)
         assert "forced-colors" in index
-        assert "text-decoration: underline" in index  # nav links not color-only (1.4.1)
-        assert "max-width: 40rem" in index  # narrow-viewport reflow (1.4.10)
+        assert "text-decoration:underline" in index  # nav links not color-only (1.4.1)
+        assert "max-width:40rem" in index  # narrow-viewport reflow (1.4.10)
         # The dashboard's narrow-viewport card rule, verbatim: one card per row
         # pushed a seven-card summary seven rows down a phone before the table.
         from rebrew.coverage.dashboard import _INDEX_HTML
 
-        rule = ".card { min-width: 0; flex: 1 1 6rem; padding: .4rem .6rem; }"
+        rule = ".card{min-width:0;flex:1 1 6rem;padding:.4rem .6rem}"
         assert rule in index
         assert rule in _INDEX_HTML
-        assert "content-visibility: auto" in index  # defer rendering off-screen rows
+        assert "content-visibility:auto" in index  # defer rendering off-screen rows
         from rebrew.theme import FAVICON_SVG
 
         # Prevent per-load /favicon.ico 404, and ship the mark rather than a
@@ -183,9 +183,9 @@ class TestReportCli:
         # Dark-header link colors must not reach the pager nav on the light
         # body: white hover text and a pale focus ring fail 1.4.3 / 1.4.11.
         assert "\nnav a" not in index
-        assert "header nav a:hover, footer nav a:hover { color: #fff; }" in index
+        assert "header nav a:hover,footer nav a:hover{color:#fff}" in index
         assert (
-            "header nav a:focus-visible, footer nav a:focus-visible { outline-color: #9dc4f5; }"
+            "header nav a:focus-visible,footer nav a:focus-visible{outline-color:#9dc4f5}"
             in index
         )
         # The nav repeats in the footer: a 250-row table pushes the header
@@ -214,7 +214,7 @@ class TestReportCli:
         assert "<td class='file'>func_a.c</td>" in index
         assert "<td class='file'>func_b.c</td>" in index
         # A long path wraps instead of forcing the page to scroll sideways.
-        assert "td.file { max-width: 18rem; overflow-wrap: anywhere; }" in index
+        assert "td.file{max-width:18rem;overflow-wrap:anywhere}" in index
 
     def test_index_shows_blockers(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """The function table's Blocker column surfaces near-diag blockers."""
@@ -1213,7 +1213,7 @@ class TestChromeTokens:
         from rebrew.coverage.report import _stylesheet
 
         assert (
-            "td summary { cursor: pointer; padding: 0.35rem 0; min-height: 2.75rem; display: flex;"
+            "td summary{cursor:pointer;padding:0.35rem 0;min-height:2.75rem;display:flex;"
             in _stylesheet()
         )
 
@@ -1238,7 +1238,9 @@ class TestChromeTokens:
             assert "var(--rb-" not in shell
         both = _stylesheet() + _INDEX_HTML
         for value in TOKENS.values():
-            assert value in both, f"{value} is declared but never rendered"
+            # The served copy is squeezed, so a multi-part token (the font
+            # stacks) renders without the spaces after its commas.
+            assert value.replace(", ", ",") in both, f"{value} is declared but never rendered"
 
     def test_no_colour_or_size_literal_outside_the_token_set(self) -> None:
         """A surface may not hardcode a colour or a font size.
@@ -1258,7 +1260,7 @@ class TestChromeTokens:
         allowed = set(TOKENS.values()) | set(STATUS_HEX.values())
         for name, shell in (("report", _stylesheet()), ("dashboard", _INDEX_HTML)):
             literals = set(re.findall(r"#[0-9a-fA-F]{3,8}\b", shell)) | set(
-                re.findall(r"font-size: ([0-9][0-9a-z.]*)", shell)
+                re.findall(r"font-size:([0-9][0-9a-z.]*)", shell)
             )
             assert not literals - allowed, f"{name}: {sorted(literals - allowed)}"
 

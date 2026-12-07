@@ -82,8 +82,8 @@ listed below. Severity reflects the delay on the measured workflow.
   a stable query.
 - In-process handler replay selected identity, gzip and zstd with explicit
   request headers (121 samples per response and encoding after ten
-  warm-ups). Shell, app and bootstrap bodies total 57,149 B raw, 13,515 B
-  gzip, 12,799 B zstd. Gzip/zstd bodies fit 14 KiB before HTTP/TLS overhead
+  warm-ups). Shell, app and bootstrap bodies total 56,354 B raw, 13,459 B
+  gzip, 12,772 B zstd. Gzip/zstd bodies fit 14 KiB before HTTP/TLS overhead
   and the favicon. The shell renders structure with inline CSS and system
   fonts, preloads bootstrap and defers the hashed script. The separate
   low-priority SVG favicon declares 16 × 16. The dashboard has busy,
@@ -273,9 +273,9 @@ concurrent-user distributions remain unknown.
   narrow (35 entries). The observer's 16 ms event-duration threshold censors
   these input-delay samples. Headless frame markers, compositor/GPU timing
   and physical-device paint are separate measurements.
-- The shell and deferred versioned script measured 53,487 B raw, 12,785 B
-  gzip or 12,157 B zstd. With the fixture bootstrap added, body totals were
-  13,515 B gzip or 12,799 B zstd, before HTTP/TLS headers. The shell preloads
+- The shell and deferred versioned script measured 52,692 B raw, 12,729 B
+  gzip or 12,130 B zstd. With the fixture bootstrap added, body totals were
+  13,459 B gzip or 12,772 B zstd, before HTTP/TLS headers. The shell preloads
   the single bootstrap request. System fonts, low-priority hashed
   favicon, the boot guard and retry UI avoid a blocking external connection.
   The replay replaced bootstrap fetch and favicon handling, so deployed
@@ -2946,10 +2946,13 @@ first use and cached at both codecs. Measured 500-row functions JSON:
 gzip-5 4728 → zstd-5 2912 bytes. Gates: `TestEncodingNegotiation`,
 `test_handler_serves_precompressed_static`.
 
-Shell HTML (zstd-19): 3882 bytes on the wire (was ~8.2 KB with inlined JS).
+Shell HTML (zstd-19): 3855 bytes on the wire (was ~8.2 KB with inlined JS).
 `/app.js` is served without its comments or leading indentation, and the
-shell's inline stylesheet collapses to one line (they stay readable in
-source; the bun harness runs the commented copy). At this checkpoint, both entry assets totaled 12033 bytes zstd / 12575 gzip, inside the RFC 6928
+shell's inline stylesheet is squeezed to one line (dead space around
+`;,{}>` removed, quoted strings and descendant combinators kept; they stay
+readable in source; the bun harness runs the commented copy). At this
+checkpoint, both entry assets totaled 12006 bytes zstd / 12519 gzip, inside
+the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before
 `/app.js` finishes. Gate:
