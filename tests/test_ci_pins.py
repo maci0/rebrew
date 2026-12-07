@@ -1884,9 +1884,15 @@ class TestCiPins:
             return hashlib.sha256(path.read_bytes()).hexdigest()
 
         (tmp_path / ".python-version").write_text("3.15.2\n", encoding="utf-8")
+        uv_line = (
+            subprocess.run(
+                ["uv", "--version"], capture_output=True, text=True, check=False
+            ).stdout.strip()
+            or "uv 0.13.10 x"
+        )
         (tmp_path / "dist" / "rebrew.buildinfo").write_text(
             "name=rebrew\nversion=1.0\nSOURCE_DATE_EPOCH=0\nsetuptools=0\n"
-            "python-version=3.15.2\nuv-version=0.13.10\n"
+            f"python-version=3.15.2\nuv-version=0.13.10\nuv={uv_line}\n"
             f"wheel-sha256={digest(wheel)}\n"
             f"sdist-sha256={digest(sdist)}\n"
             f"build-constraints-sha256={digest(tmp_path / 'build-constraints.txt')}\n"

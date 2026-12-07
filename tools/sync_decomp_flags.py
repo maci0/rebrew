@@ -93,13 +93,13 @@ MSVC_SWEEP_TIERS = {
 }
 
 
-def clone_decomp_me(tmp_dir: str, ref: str | None = None) -> Path:
-    """Sparse-clone decomp.me into tmp_dir, return repo root.
+def clone_decomp_me(tmp_dir: str, ref: str) -> Path:
+    """Sparse-clone decomp.me into tmp_dir at *ref*, return repo root.
 
-    *ref* names the branch, tag, or commit to clone.  Without it the clone
-    follows the remote's default branch, so a sync reads whatever upstream
-    pushed last; a pinned *ref* makes the input to the generated file
-    explicit.
+    *ref* is required and must name a commit (or tag resolving to one):
+    following the remote's default branch makes a sync read whatever
+    upstream pushed last, so the same source would regenerate different
+    ``flag_data.py`` bytes on different days.
     """
     repo_dir = Path(tmp_dir) / "decomp.me"
     command = [
@@ -326,7 +326,7 @@ def main() -> None:
     parser.add_argument(
         "--ref",
         default=None,
-        help="Branch, tag, or commit to sync from (default: the remote's default branch)",
+        help="Commit or tag to sync from (required; Makefile defaults to the Commit: stamp in flag_data.py)",
     )
     parser.add_argument(
         "--output",
@@ -340,7 +340,12 @@ def main() -> None:
         Path(args.output) if args.output else (project_root / "src" / "rebrew" / "flag_data.py")
     )
 
-    source_desc = f"decomp.me@{args.ref}" if args.ref else "decomp.me (default branch)"
+    if not args.ref:
+        parser.error(
+            "--ref is required (a decomp.me commit or tag); following the remote's "
+            "default branch makes the sync non-reproducible"
+        )
+    source_desc = f"decomp.me@{args.ref}"
     print(f"Cloning {source_desc} (sparse, depth-1)...")
     with tempfile.TemporaryDirectory(prefix="decomp_sync_") as tmp_dir:
         repo_dir = clone_decomp_me(tmp_dir, args.ref)

@@ -211,8 +211,8 @@ help:
 		'  make gen-dispatch-schema-check # verify the checked-in dispatch schema matches the code (tests/test_ops.py also gates it)' \
 		'  make gen-skills         # regenerate .agents/skills/ from src/rebrew/agent-skills/' \
 		'  make gen-skills-check   # verify .agents/skills/ matches src/rebrew/agent-skills/' \
-		'  make gen-flags          # re-sync MSVC flag axes from decomp.me (maintainer; needs network)' \
-		'  make gen-flags-check    # report upstream flag-axis drift (maintainer; needs network, FLAGS_REF=<ref> to pin)' \
+		'  make gen-flags          # re-sync MSVC flag axes from decomp.me at committed ref (maintainer; needs network)' \
+		'  make gen-flags-check    # report upstream flag-axis drift (maintainer; needs network, FLAGS_REF=<ref> to move)' \
 		'  make cycles-check       # tools/detect_cycles.py (also in pre-commit / make check)' \
 		'  make layering-check     # tools/check_layering.py (also in pre-commit / make check)' \
 		'  make idempotency-check  # tools/check_idempotency.py' \
@@ -1188,6 +1188,10 @@ verify-dist: require-dist ensure-uv
 	if [ -n "$$pyproject_pin" ]; then check setuptools "$$RECORDED" "$$pyproject_pin"; fi; \
 	rec python-version; check python-version "$$RECORDED" "$(PYTHON_PIN)"; \
 	rec uv-version; check uv-version "$$RECORDED" "$(UV_VERSION)"; \
+	rec uv; \
+	installed_uv=$$(uv --version | awk '{print $$2}'); \
+	recorded_uv_ver=$$(printf '%s' "$$RECORDED" | awk '{print $$2}'); \
+	[ "$$recorded_uv_ver" = "$$installed_uv" ] || { echo "ERROR: uv: buildinfo records $$recorded_uv_ver, installed uv reports $$installed_uv" >&2; exit 1; }; \
 	echo "dist provenance OK: $${wheel##*/} and $${sdist##*/} match dist/rebrew.buildinfo"
 
 # CycloneDX 1.5 SBOM from the committed lock (no network).  Writes
@@ -1374,26 +1378,40 @@ gen-skills-check: ensure-uv
 
 # Re-sync the MSVC flag axes from decomp.me. This maintainer target reads
 # a remote repository, so it needs
-# network, and it is deliberately not in `make all` or any CI job.  Upstream is
-# a branch, so a bare run follows whatever decomp.me pushed last; FLAGS_REF
-# pins the upstream ref. Makefile-resolved SOURCE_DATE_EPOCH (commit time,
-# else 0) stamps the generated `Synced:` date, so the run is reproducible
-# without the caller remembering to export it (sync_decomp_flags.py refuses
-# an unset epoch rather than falling back to the wall clock).
-FLAGS_REF ?=
+# network, and it is deliberately not in `make all` or any CI job.  Default
+# FLAGS_REF is the `Commit:` stamp in the committed flag_data.py, so a bare
+# run regenerates from the same upstream commit the checked-in file came
+# from; pass FLAGS_REF=<ref> explicitly to move to a newer upstream state.
+# A tree whose flag_data.py carries no stamp fails loud instead of silently
+# following the remote's mutable default branch. Makefile-resolved
+# SOURCE_DATE_EPOCH (commit time, else 0) stamps the generated `Synced:`
+# date, so the run is reproducible without the caller remembering to export
+# it (sync_decomp_flags.py refuses an unset epoch rather than falling back
+# to the wall clock).
+FLAGS_REF ?= $(shell sed -n 's/^Commit: \([0-9a-f]\{7,40\}\)$$/\1/p' src/rebrew/flag_data.py | head -n 1)
 gen-flags: ensure-uv
+	@if [ -z "$(FLAGS_REF)" ]; then \
+	  echo "ERROR: no FLAGS_REF and no Commit: stamp in src/rebrew/flag_data.py;" >&2; \
+	  echo "       pass FLAGS_REF=<decomp.me commit-or-tag> explicitly." >&2; \
+	  exit 1; \
+	fi
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen python tools/sync_decomp_flags.py $(if $(FLAGS_REF),--ref $(FLAGS_REF),)
+		uv run --frozen python tools/sync_decomp_flags.py --ref $(FLAGS_REF)
 
 # Upstream drift check for the checked-in flag axes, same maintainer-only
 # posture as gen-flags: it clones decomp.me, so it costs network.  The
 # comparison masks the `Synced:` date line, so running it on another day still
 # reports "current" when only the clock moved.
 gen-flags-check: ensure-uv
+	@if [ -z "$(FLAGS_REF)" ]; then \
+	  echo "ERROR: no FLAGS_REF and no Commit: stamp in src/rebrew/flag_data.py;" >&2; \
+	  echo "       pass FLAGS_REF=<decomp.me commit-or-tag> explicitly." >&2; \
+	  exit 1; \
+	fi
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv run --frozen python tools/sync_decomp_flags.py --check $(if $(FLAGS_REF),--ref $(FLAGS_REF),)
+		uv run --frozen python tools/sync_decomp_flags.py --check --ref $(FLAGS_REF)
 
 # Module-level import cycles (pre-commit import-cycles hook / CI pre-commit job).
 # Same pinned env as gen-fixtures: these tools read/write checked-in trees, so

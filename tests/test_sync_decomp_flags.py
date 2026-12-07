@@ -2,6 +2,8 @@
 
 from typing import Any
 
+import pytest
+
 from rebrew.flags import Checkbox, FlagSet
 from tools import sync_decomp_flags as sdf
 
@@ -133,13 +135,12 @@ class TestCloneRef:
         sdf.clone_decomp_me(str(tmp_path), "v1.2.3")
         assert commands[0][commands[0].index("--branch") + 1] == "v1.2.3"
 
-    def test_default_branch_is_left_unpinned(self, monkeypatch: Any, tmp_path: Any) -> None:
-        commands: list[list[str]] = []
-
+    def test_ref_is_required(self, monkeypatch: Any, tmp_path: Any) -> None:
+        # A bare clone followed the remote's mutable default branch, so the
+        # same checkout regenerated different bytes on different days.
         def fake_run(command: list[str], **kwargs: Any) -> Any:
-            commands.append(command)
-            return None
+            raise AssertionError("clone must not run without a ref")
 
         monkeypatch.setattr("tools.sync_decomp_flags.subprocess.run", fake_run)
-        sdf.clone_decomp_me(str(tmp_path))
-        assert "--branch" not in commands[0]
+        with pytest.raises(TypeError):
+            sdf.clone_decomp_me(str(tmp_path))  # type: ignore[call-arg]
