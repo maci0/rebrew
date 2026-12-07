@@ -148,6 +148,37 @@ class TestNormalizeSdist:
         assert "SOURCE_DATE_EPOCH" in result.stderr
         assert sdist.read_bytes() == before
 
+    @pytest.mark.parametrize("member_type", [tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.FIFOTYPE])
+    def test_non_regular_entry_fails_loud(self, tmp_path: Path, member_type: bytes) -> None:
+        sdist = tmp_path / "pkg.tar.gz"
+        with tarfile.open(sdist, "w:gz") as tar:
+            member = tarfile.TarInfo("pkg/link.py")
+            member.type = member_type
+            member.linkname = "target.py"
+            tar.addfile(member)
+        before = sdist.read_bytes()
+
+        result = _run(sdist)
+
+        assert result.returncode != 0
+        assert "unsupported sdist entry type" in result.stderr
+        assert sdist.read_bytes() == before
+
+    @pytest.mark.parametrize("name", ["/etc/passwd", "../evil.py", "pkg/../../evil.py"])
+    def test_unsafe_name_fails_loud(self, tmp_path: Path, name: str) -> None:
+        sdist = tmp_path / "pkg.tar.gz"
+        with tarfile.open(sdist, "w:gz") as tar:
+            member = tarfile.TarInfo(name)
+            member.size = 2
+            tar.addfile(member, io.BytesIO(b"x\n"))
+        before = sdist.read_bytes()
+
+        result = _run(sdist)
+
+        assert result.returncode != 0
+        assert "unsafe sdist entry name" in result.stderr
+        assert sdist.read_bytes() == before
+
 
 def _write_wheel(
     path: Path,
@@ -262,6 +293,55 @@ class TestNormalizeWheel:
 
         assert result.returncode != 0
         assert "expected a .tar.gz sdist or a .whl" in result.stderr
+
+
+def test_wheel_non_regular_entry_fails_loud(tmp_path: Path) -> None:
+    wheel = tmp_path / "pkg.whl"
+    with zipfile.ZipFile(wheel, "w") as zf:
+        info = zipfile.ZipInfo(filename="pkg/link.py", date_time=(2020, 1, 2, 3, 4, 6))
+        info.create_system = 3
+        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        zf.writestr(info, b"target.py")
+    before = wheel.read_bytes()
+
+    result = _run(wheel)
+
+    assert result.returncode != 0
+    assert "unsupported wheel entry type" in result.stderr
+    assert wheel.read_bytes() == before
+
+
+@pytest.mark.parametrize("name", ["/etc/passwd", "../evil.py", "pkg/../../evil.py", "pkg\\evil.py"])
+def test_wheel_unsafe_name_fails_loud(tmp_path: Path, name: str) -> None:
+    wheel = tmp_path / "pkg.whl"
+    with zipfile.ZipFile(wheel, "w") as zf:
+        zf.writestr(name, b"x\n")
+    before = wheel.read_bytes()
+
+    result = _run(wheel)
+
+    assert result.returncode != 0
+    assert "unsafe wheel entry name" in result.stderr
+    assert wheel.read_bytes() == before
+
+
+def test_wheel_directory_mode_without_slash_is_rewritten_as_directory(
+    tmp_path: Path,
+) -> None:
+    wheel = tmp_path / "pkg.whl"
+    with zipfile.ZipFile(wheel, "w") as zf:
+        info = zipfile.ZipInfo(filename="pkg/sub", date_time=(2020, 1, 2, 3, 4, 6))
+        info.create_system = 3
+        info.external_attr = (stat.S_IFDIR | 0o755) << 16
+        zf.writestr(info, b"")
+        zf.writestr("pkg/sub/f.py", b"x\n")
+
+    assert _run(wheel).returncode == 0
+
+    with zipfile.ZipFile(wheel) as zf:
+        infos = {info.filename: info for info in zf.infolist()}
+        assert infos["pkg/sub/"].is_dir()
+        assert (infos["pkg/sub/"].external_attr >> 16) == stat.S_IFDIR | 0o755
 
 
 class TestArchiveOnDiskMode:

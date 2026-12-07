@@ -11,13 +11,18 @@ untouched.
 Sdists: entries sorted by name, mtime set to ``SOURCE_DATE_EPOCH``, owner
 ``0:0`` with no names, mode ``0644`` (``0755`` for directories and for any
 entry that carried an execute bit), and a gzip header with no
-timestamp or file name.
+timestamp or file name.  Non-regular entries (links, devices) and
+absolute or ``..`` member names are refused, not rewritten: forwarding a
+link name or dev numbers would ship builder-machine state, and a
+traversal name would escape the extraction directory downstream.
 
 Wheels: entries sorted by name, mtime set to ``SOURCE_DATE_EPOCH`` (clamped
 to 1980-2107, the range the ZIP date field can hold, and floored to the
 format's two-second resolution), mode ``0644`` (``0755`` for directories and
 for any entry that carried an execute bit).  ``RECORD`` hashes cover file
-bytes, not zip metadata, so they stay valid.
+bytes, not zip metadata, so they stay valid.  The same name and entry-type
+refusals as the sdist apply; a directory-mode entry without the trailing
+slash is rewritten with it so extractors read it as a directory.
 
 Usage::
 
@@ -64,6 +69,22 @@ _ZIP_COMPRESS_LEVEL = 6
 _ZIP_CREATE_UNIX = 3
 
 
+def _unsafe_member_name(name: str) -> bool:
+    """Absolute, drive-relative, or ``..``-escaping archive member names.
+
+    ``PurePosixPath`` is not used: it collapses ``.`` and otherwise
+    normalizes, which would hide the name the archive actually carries.
+    A ``..`` component is refused wherever it sits, including a harmless
+    ``pkg/../pkg/file``: setuptools never emits one, and downstream
+    extractors disagree on whether the un-collapsed form escapes.
+    """
+    if not name or "\x00" in name:
+        return True
+    if name[0] in "/\\" or (len(name) > 1 and name[1] == ":"):
+        return True
+    return any(part == ".." for part in name.split("/"))
+
+
 def _replace_atomically(path: Path, write: Callable[[Path], None]) -> None:
     """Write the rewritten archive to a sibling temp file, then put it at *path*.
 
@@ -99,8 +120,19 @@ def normalize(path: Path, epoch: int) -> None:
             entries.append((member, data))
     # Duplicate names would sort adjacent and both survive into the output;
     # refuse them as the wheel path does (same-name payload divergence).
+    # Non-regular entries are refused for the same reason: a link or device
+    # entry's payload is empty, and rewriting it as-is would forward the
+    # builder's link target or device numbers into the shipped archive.
+    # Absolute and ``..`` names are refused rather than stripped: stripping
+    # silently renames the entry the sdist's own contents describe.
     seen_names: set[str] = set()
     for member, _data in entries:
+        if _unsafe_member_name(member.name):
+            raise SystemExit(f"unsafe sdist entry name: {member.name!r} in {path}")
+        if not (member.isfile() or member.isdir()):
+            raise SystemExit(
+                f"unsupported sdist entry type: {member.name!r} ({member.type!r}) in {path}"
+            )
         if member.name in seen_names:
             raise SystemExit(f"duplicate sdist entry: {member.name!r} in {path}")
         seen_names.add(member.name)
@@ -132,6 +164,8 @@ def normalize(path: Path, epoch: int) -> None:
                 else:
                     member.mode = _FILE_MODE
                 member.pax_headers = {}
+                member.linkname = ""
+                member.devmajor = member.devminor = 0
                 dst.addfile(member, io.BytesIO(data) if data is not None else None)
 
     _replace_atomically(path, _write)
@@ -156,18 +190,32 @@ def normalize_wheel(path: Path, epoch: int) -> None:
     Duplicate member names are refused: ``src.read(name)`` resolves to the
     last entry, so a wheel carrying the same name twice would silently
     rewrite both entries to that payload and hide the corruption.
+    Absolute, backslash-separated, or ``..`` names and non-regular Unix
+    entry types (link, device) are refused as on the sdist path: a ``\\``
+    separator is a directory boundary to Windows extractors even though
+    POSIX readers see one flat name.
     """
+    entries: list[tuple[str, bytes, int]] = []
     with zipfile.ZipFile(path) as src:
-        infos = src.infolist()
         seen: set[str] = set()
-        for info in infos:
-            if info.filename in seen:
-                raise SystemExit(f"duplicate wheel entry: {info.filename!r} in {path}")
-            seen.add(info.filename)
-        entries = [
-            (info.filename, src.read(info.filename), (info.external_attr >> 16) & 0o7777)
-            for info in infos
-        ]
+        for info in src.infolist():
+            name = info.filename
+            full_mode = info.external_attr >> 16
+            source_mode = full_mode & 0o7777
+            # Only a Unix-created entry's mode high bits name a file type;
+            # on other creators those bits are zero and the entry is
+            # treated as a regular file, as before.
+            kind = stat.S_IFMT(full_mode) if info.create_system == _ZIP_CREATE_UNIX else 0
+            if kind not in (0, stat.S_IFREG, stat.S_IFDIR):
+                raise SystemExit(f"unsupported wheel entry type: {name!r} in {path}")
+            if _unsafe_member_name(name) or "\\" in name:
+                raise SystemExit(f"unsafe wheel entry name: {name!r} in {path}")
+            if kind == stat.S_IFDIR and not name.endswith("/"):
+                name += "/"
+            if name in seen:
+                raise SystemExit(f"duplicate wheel entry: {name!r} in {path}")
+            seen.add(name)
+            entries.append((name, src.read(info.filename), source_mode))
     entries.sort(key=lambda entry: entry[0])
     date_time = _zip_date(epoch)
 
