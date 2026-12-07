@@ -158,13 +158,21 @@ class PgsqlStore:
         # indkey is the key in index order; attnum is table order.  Ordering
         # by attnum would accept PRIMARY KEY (path, project), whose ON CONFLICT
         # (project, path) inference no longer matches this store's upsert.
+        # A CHECK added NOT VALID carries the same definition text yet was
+        # never validated against existing rows, so a row violating
+        # ``revision > 0`` can already be present; convalidated rejects it.
         # attnotnull rejects a primary key that names a nullable column:
-        # such a key does not back ON CONFLICT inference.
+        # such a key does not back ON CONFLICT inference.  indisvalid
+        # rejects a primary-key index left invalid by a failed concurrent
+        # build: it still appears in pg_index with the right columns, but
+        # does not enforce uniqueness, so ON CONFLICT inference fails and
+        # duplicate (project, path) rows can be inserted.
         pk_columns = connection.execute(
             "SELECT a.attname FROM pg_index i "
             "JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) ON true "
             "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum "
-            "WHERE i.indrelid = to_regclass(%s) AND i.indisprimary AND a.attnotnull "
+            "WHERE i.indrelid = to_regclass(%s) AND i.indisprimary AND i.indisvalid "
+            "AND a.attnotnull "
             "ORDER BY k.ord",
             (_TABLE,),
         ).fetchall()
@@ -172,7 +180,8 @@ class PgsqlStore:
             raise MetadataStorageError("unsupported PostgreSQL metadata schema")
         check_defs = connection.execute(
             "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
-            "WHERE conrelid = to_regclass(%s) AND contype = 'c' ORDER BY pg_get_constraintdef(oid)",
+            "WHERE conrelid = to_regclass(%s) AND contype = 'c' AND convalidated "
+            "ORDER BY pg_get_constraintdef(oid)",
             (_TABLE,),
         ).fetchall()
         if sorted(str(defn) for (defn,) in check_defs) != [

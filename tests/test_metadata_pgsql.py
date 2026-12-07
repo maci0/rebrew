@@ -191,6 +191,63 @@ class TestPgsqlConfig:
         assert store._present(flaky) is False
         assert flaky.calls == 2
 
+    def test_schema_check_rejects_unvalidated_checks_and_invalid_pk(self) -> None:
+        # A CHECK added NOT VALID has the required definition text but was
+        # never validated against existing rows; a primary-key index left
+        # invalid by a failed build has the right columns but enforces no
+        # uniqueness.  Both must be rejected, so the store filters on
+        # convalidated / indisvalid and the empty result fails the match.
+        from rebrew.metadata import pgsql
+
+        columns = [
+            ("project", "text", True),
+            ("path", "text", True),
+            ("content", "text", True),
+            ("revision", "bigint", True),
+            ("schema_version", "integer", True),
+        ]
+        ok_checks = ["CHECK ((revision > 0))", "CHECK ((schema_version = 1))"]
+
+        class _Cursor:
+            def __init__(self, rows: Any) -> None:
+                self._rows = rows
+
+            def fetchone(self) -> Any:
+                return self._rows[0]
+
+            def fetchall(self) -> Any:
+                return self._rows
+
+        class _Connection:
+            def __init__(self, *, pk_rows: Any, check_rows: Any) -> None:
+                self._pk_rows = pk_rows
+                self._check_rows = check_rows
+
+            def execute(self, sql: str, params: Any = None) -> Any:
+                if sql.startswith("SELECT to_regclass"):
+                    return _Cursor([("public.rebrew_metadata_documents",)])
+                if "unnest(i.indkey)" in sql:
+                    # An invalid PK index contributes no rows once filtered.
+                    rows = self._pk_rows if "indisvalid" in sql else []
+                    return _Cursor([(name,) for name in rows])
+                if "pg_attrdef" in sql:
+                    return _Cursor([("revision", "1"), ("schema_version", "1")])
+                if "pg_attribute" in sql:
+                    return _Cursor(columns)
+                if "pg_constraint" in sql:
+                    # A NOT VALID check is excluded by the convalidated filter.
+                    rows = self._check_rows if "convalidated" in sql else ok_checks
+                    return _Cursor([(defn,) for defn in rows])
+                raise AssertionError(sql)
+
+        store = pgsql.PgsqlStore.__new__(pgsql.PgsqlStore)
+        with pytest.raises(MetadataStorageError, match="unsupported PostgreSQL metadata schema"):
+            # Invalid PK index: the indisvalid-filtered query returns no rows.
+            store._present_uncached(_Connection(pk_rows=[], check_rows=ok_checks))  # type: ignore[arg-type]
+        with pytest.raises(MetadataStorageError, match="unsupported PostgreSQL metadata schema"):
+            # NOT VALID checks: the convalidated-filtered query returns none.
+            store._present_uncached(_Connection(pk_rows=["project", "path"], check_rows=[]))  # type: ignore[arg-type]
+
     @pytest.mark.parametrize("command", ["backup", "restore"])
     def test_file_backup_commands_reject_postgresql(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
