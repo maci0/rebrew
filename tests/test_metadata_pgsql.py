@@ -288,6 +288,46 @@ class TestPgsqlConfig:
         assert "position('/' in substr(path, length(%s) + 2)) = 0" in seen[0][0]
         assert seen[1][1] == ("proj", "my_dir", r"my\_dir/%")
 
+    def test_fingerprint_tells_a_recreated_document_apart(self, tmp_path: Path) -> None:
+        # A removed document written again starts over at revision 1, so the revision alone
+        # repeats; the content digest the server computes does not (D-engines10-1807; the fake
+        # cannot run the SQL, no server here).
+        import contextlib
+        import hashlib
+
+        store = PgsqlStore.__new__(PgsqlStore)
+        store.path = tmp_path / "rebrew-functions.toml"
+        store.root = tmp_path
+        store.project = "proj"
+        store.key = "rebrew-functions.toml"
+        store.identity = ("x", "proj")
+        content = {"text": "before"}
+        seen: list[str] = []
+
+        class _Cursor:
+            def __init__(self, row: tuple[Any, ...]) -> None:
+                self._row = row
+
+            def fetchone(self) -> tuple[Any, ...]:
+                return self._row
+
+        class _Connection:
+            def execute(self, sql: str, params: Any = None) -> _Cursor:
+                seen.append(sql)
+                digest = hashlib.sha256(content["text"].encode()).hexdigest()
+                return _Cursor((1, 1, digest) if "sha256(" in sql else (1, 1))
+
+        @contextlib.contextmanager
+        def _fake_connection() -> Any:
+            yield _Connection()
+
+        store._connection = _fake_connection  # type: ignore[method-assign]
+        store._present = lambda _connection: True  # type: ignore[method-assign]
+        before = store.fingerprint()
+        content["text"] = "after"
+        assert store.fingerprint() != before
+        assert "encode(sha256(convert_to(content, 'UTF8')), 'hex')" in seen[0]
+
     @pytest.mark.parametrize("command", ["backup", "restore"])
     def test_file_backup_commands_reject_postgresql(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
@@ -347,6 +387,18 @@ class TestPgsqlStore:
         _project(second, project=project)
         update_field(first, 0x1000, "NOTE", "before", "GAME")
         assert get_entry(second, 0x1000, "GAME")["note"] == "before"
+        update_field(first, 0x1000, "NOTE", "after", "GAME")
+        assert get_entry(second, 0x1000, "GAME")["note"] == "after"
+
+    def test_shared_checkout_reads_a_recreated_document(self, tmp_path: Path) -> None:
+        """Remove and write again starts over at revision 1 (D-engines10-1807)."""
+        project = uuid4().hex
+        first, second = tmp_path / "one", tmp_path / "two"
+        _project(first, project=project)
+        _project(second, project=project)
+        update_field(first, 0x1000, "NOTE", "before", "GAME")
+        assert get_entry(second, 0x1000, "GAME")["note"] == "before"
+        _store(first).remove()
         update_field(first, 0x1000, "NOTE", "after", "GAME")
         assert get_entry(second, 0x1000, "GAME")["note"] == "after"
 

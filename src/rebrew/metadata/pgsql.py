@@ -206,21 +206,22 @@ class PgsqlStore:
                 raise MetadataStorageError("unsupported PostgreSQL metadata schema")
             return str(row[0]), int(row[1])
 
-    def _revision(self) -> int | None:
-        """Read the revision alone for cache lookups that do not need the body."""
+    def _revision(self) -> tuple[int, str] | None:
+        """Read the revision and the server-side content digest, without the body."""
         with self._connection() as connection:
             if not self._present(connection):
                 return None
             row = connection.execute(
-                "SELECT revision, schema_version FROM public.rebrew_metadata_documents "
-                "WHERE project = %s AND path = %s",
+                "SELECT revision, schema_version, "
+                "encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+                "FROM public.rebrew_metadata_documents WHERE project = %s AND path = %s",
                 (self.project, self.key),
             ).fetchone()
             if row is None:
                 return None
             if row[1] != 1 or int(row[0]) < 1:
                 raise MetadataStorageError("unsupported PostgreSQL metadata schema")
-            return int(row[0])
+            return int(row[0]), str(row[2])
 
     def read(
         self, description: str, *, validate: Any = None, roundtrip: bool = False
@@ -280,17 +281,18 @@ class PgsqlStore:
         return hashlib.sha256(content).hexdigest() if content is not None else None
 
     def fingerprint(self) -> tuple[tuple[str, int, int, int, int], ...]:
-        """Fingerprint the observed revision within this connection and project.
+        """Fingerprint the observed revision and content within this connection and project.
 
         Content changes advance the revision. A deletion observed between reads
-        yields an empty fingerprint. A delete and recreate between reads can
-        reuse revision 1.
+        yields an empty fingerprint. A delete and recreate between reads starts
+        again at revision 1, so the content digest tells the documents apart.
         """
         row = self._revision()
         if row is None:
             return ()
+        revision, digest = row
         scope = hashlib.sha256(repr(self.identity).encode()).hexdigest()
-        return ((scope + ":" + self.key, row, 0, 0, 1),)
+        return ((scope + ":" + self.key + ":" + digest, revision, 0, 0, 1),)
 
     def inputs(self) -> tuple[Path, ...]:
         """Watch connection settings; remote edits are detected by fingerprints."""
