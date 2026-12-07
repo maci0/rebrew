@@ -55,6 +55,8 @@ which records SIZE in metadata. Record the observed blocker with
 | Mnemonic differences | 200.0 | Via capstone disassembly |
 | Prologue bonus | -100.0 | Fixed bonus when all 20 prologue bytes match |
 
+Weights live in matcher/core.py + matcher/scoring.py; re-check there before tuning against them.
+
 ## Declaration-only changes in historical MSVC
 
 In the [MSVC 4.2 control](https://github.com/isledecomp/reprobit/tree/c54b7a48/examples/grind),

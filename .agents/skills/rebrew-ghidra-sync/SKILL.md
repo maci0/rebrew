@@ -7,7 +7,9 @@ description: >-
   ReVa only for live Ghidra structural operations: function creation,
   bookmarks, and data-label pulls. Trigger: "sync with Ghidra", "push/pull
   to Ghidra", "import/export names to Ghidra", "rename in Ghidra",
-  "BinSync", "ReVa". Use rebrew-workflow for local C edits.
+  "BinSync", "ReVa", "what changed in Ghidra", "names only in Ghidra",
+  "Ghidra prototypes", "BinSync watch loop", "set up BinSync git state".
+  Use rebrew-workflow for local C edits.
 license: MIT
 ---
 

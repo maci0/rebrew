@@ -6,7 +6,9 @@ description: >-
   missing globals, and cross-TU type conflicts). Covers data layout repairs
   and stored verdict accounting. Trigger: "fix this global", "missing global",
   "XX rows", "missing_globals", "relocation mismatch", "BSS gap",
-  "vtable/dispatch table", "data layout", "type conflict".
+  "vtable/dispatch table", "data layout", "type conflict",
+  "data drift", "DISPLACED global", "verify data bytes", "data verdict",
+  "duplicate storage", "header consolidation", "one owner per global".
   Use rebrew-ghidra-sync for external data imports and rebrew-workflow for
   function bodies.
 license: MIT

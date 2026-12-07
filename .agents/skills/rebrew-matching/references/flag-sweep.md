@@ -13,6 +13,13 @@ For a single flag or toolchain sweep, `--count` estimates compiles without runni
 `thorough` and `full` product counts are huge. The engine stride-samples to a
 ~100k combo bound (see [flag sweep tiers](https://github.com/maci0/rebrew/blob/main/docs/FLAG_SWEEP_TIERS.md)).
 
+For `match batch`, `--algorithm ga` is the default. `--algorithm flags` targets
+NEAR_MATCHING functions; `--algorithm flags-then-ga` sweeps then runs GA.
+`--threshold N` bounds the byte delta only in near-miss mode (default 10);
+`--improve` targets every NEAR_MATCHING function with no delta threshold.
+`--timeout-min N` is per-function (default 30). `--dry-run` lists the selection
+without compiling.
+
 ## Single-function sweep
 
 ```bash

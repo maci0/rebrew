@@ -18,7 +18,7 @@ are rejected. Extern declarations never establish storage ownership.
 | `kind` | `GLOBAL`, `DATA`, `VTABLE`, or `STRING`. A row without it is read as `DATA` |
 | `name` | Preferred variable label; overrides C stem; imported from BinSync state |
 | `type` | Declared type `data header` uses when the source has none; set with `rebrew data set --type 0xVA=TYPE` |
-| `storage_kind` | Storage relationship, such as an object, alias, literal, span, or import |
+| `storage_kind` | Storage relationship: `object`, `alias`, `literal`, `span`, or `import` (canonical closed set; other values rejected) |
 | `backing` | Identifies the allocation behind a view |
 | `link_symbol` | Verified native symbol for the link |
 | `size` | Size in bytes |

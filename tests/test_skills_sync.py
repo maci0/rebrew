@@ -262,3 +262,37 @@ class TestSkillFacts:
         assert documented == actual, (
             f"flag-sweep.md tier table {documented} no longer matches the engine {actual}"
         )
+
+    def test_data_annotations_list_every_storage_kind_and_kind(self) -> None:
+        from rebrew.metadata.bindings import DATA_KINDS
+        from rebrew.metadata.data import DATA_STORAGE_KINDS
+
+        text = (_SRC / "rebrew-data-analysis/references/data-annotations.md").read_text(
+            encoding="utf-8"
+        )
+        missing_storage = sorted(k for k in DATA_STORAGE_KINDS if f"`{k}`" not in text)
+        missing_kind = sorted(k for k in DATA_KINDS if f"`{k}`" not in text)
+        assert missing_storage == [], (
+            f"data-annotations.md storage_kind list lacks {missing_storage}"
+        )
+        assert missing_kind == [], f"data-annotations.md kind list lacks {missing_kind}"
+
+    def test_codegen_hints_ga_weights_match_the_engine(self) -> None:
+        from rebrew.matcher.core import (
+            WEIGHT_BYTE,
+            WEIGHT_LEN_DIFF,
+            WEIGHT_MNEMONIC,
+            WEIGHT_RELOC,
+        )
+        from rebrew.matcher.scoring import _PROLOGUE_BONUS
+
+        text = (_SRC / "rebrew-matching/references/codegen-hints.md").read_text(encoding="utf-8")
+        for weight in (
+            WEIGHT_LEN_DIFF,
+            WEIGHT_BYTE,
+            WEIGHT_RELOC,
+            WEIGHT_MNEMONIC,
+            _PROLOGUE_BONUS,
+        ):
+            rendered = f"{weight:g}" if weight == int(weight) else str(weight)
+            assert rendered in text, f"codegen-hints.md GA table lacks weight {rendered}"

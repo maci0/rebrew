@@ -5,7 +5,9 @@ description: >-
   pick work with todo, generate skeletons, edit/test/diff C, verify progress,
   manage metadata, and reorganize sources. Covers status accounting, coverage
   documents, and local recon. Trigger: "reverse this function", "decompile
-  this function", "generate a skeleton", "rebrew skeleton", "rebrew test/diff/verify".
+  this function", "generate a skeleton", "rebrew skeleton", "rebrew test/diff/verify",
+  "what next", "rebrew todo", "status accounting", "split or merge this file",
+  "rename this function", "round-trip splice".
   Use rebrew-matching for stalled byte matches, rebrew-data-analysis for globals,
   and rebrew-ghidra-sync for integration sync.
 license: MIT
