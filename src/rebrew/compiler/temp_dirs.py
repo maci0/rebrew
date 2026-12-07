@@ -100,7 +100,13 @@ _TEMP_DIR_PREFIXES: tuple[str, ...] = (
 )
 
 _TEMP_SWEEP_LOCK = threading.Lock()
-_temp_swept_bases: set[Path] = set()
+#: Bases already swept once by this process.  A long-lived worker visiting
+#: many project roots can name unbounded distinct bases (one ``.cache`` per
+#: checkout), so the registry is capped: evicting the oldest only costs that
+#: base a re-walk on its next use, never a missed sweep.  Insertion order is
+#: the eviction order (dict preserves it); membership stays O(1).
+_TEMP_SWEPT_BASES_MAX = 32
+_temp_swept_bases: dict[Path, None] = {}
 
 
 def _newest_mtime(root: Path) -> float | None:
@@ -251,7 +257,9 @@ def _sweep_base_once(base: Path) -> None:
             return
         # Claimed only after the walk, so a peer thread that arrives mid-sweep
         # still waits for this one instead of walking the base in parallel.
-        _temp_swept_bases.add(base)
+        _temp_swept_bases[base] = None
+        while len(_temp_swept_bases) > _TEMP_SWEPT_BASES_MAX:
+            del _temp_swept_bases[next(iter(_temp_swept_bases))]
 
 
 def writable_temp_dir(prefix: str, *, require_real_disk: bool = False) -> Path:

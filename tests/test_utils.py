@@ -2474,7 +2474,7 @@ class TestSweepStaleTempDirs:
         assert temp_dirs.sweep_stale_temp_dirs(tmp_path, now=now + 120) == [fresh, other]
 
     def test_swept_once_per_base(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(temp_dirs, "_temp_swept_bases", set())
+        monkeypatch.setattr(temp_dirs, "_temp_swept_bases", {})
         calls: list[Path] = []
         real = temp_dirs.sweep_stale_temp_dirs
 
@@ -2504,7 +2504,7 @@ class TestSweepStaleTempDirs:
         """
         import threading
 
-        monkeypatch.setattr(temp_dirs, "_temp_swept_bases", set())
+        monkeypatch.setattr(temp_dirs, "_temp_swept_bases", {})
         base = tmp_path / "rebrew" / "tmp"
         base.mkdir(parents=True)
         real = temp_dirs.sweep_stale_temp_dirs
@@ -2538,6 +2538,22 @@ class TestSweepStaleTempDirs:
         assert not peer.is_alive()
         # The peer found the base claimed and never walked it again.
         assert walks == [base]
+
+    def test_swept_bases_registry_is_bounded(self, tmp_path: Path, monkeypatch) -> None:
+        """Distinct bases cannot grow the swept-once registry without bound.
+
+        A long-lived worker naming many project roots (one ``.cache`` per
+        checkout) would otherwise retain every base for the process lifetime.
+        Evicting the oldest only costs that base a re-walk on next use.
+        """
+        monkeypatch.setattr(temp_dirs, "_temp_swept_bases", {})
+        monkeypatch.setattr(temp_dirs, "_TEMP_SWEPT_BASES_MAX", 4)
+        bases = [tmp_path / f"base-{i}" for i in range(10)]
+        for base in bases:
+            temp_dirs._sweep_base_once(base)
+        assert len(temp_dirs._temp_swept_bases) == 4
+        assert bases[-1] in temp_dirs._temp_swept_bases
+        assert bases[0] not in temp_dirs._temp_swept_bases
 
 
 def test_encode_source_text_keeps_legacy_bytes() -> None:

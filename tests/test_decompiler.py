@@ -1030,6 +1030,19 @@ class TestKunaBackend:
             assert dc.fetch_kuna(binary, 0x401000, tmp_path) is not None
         assert "KUNA_SPECS" not in seen["env"]
 
+    def test_warned_kuna_specs_registry_is_bounded(self, tmp_path: Path, monkeypatch) -> None:
+        """Distinct bad KUNA_SPECS paths cannot grow the warn-once latch forever."""
+        import rebrew.decompiler as dc
+
+        monkeypatch.setattr(dc, "_WARNED_KUNA_SPECS", {})
+        monkeypatch.setattr(dc, "_WARNED_KUNA_SPECS_MAX", 4)
+        for i in range(10):
+            monkeypatch.setenv("KUNA_SPECS", str(tmp_path / f"bad-{i}"))
+            dc._kuna_specs_override()
+        assert len(dc._WARNED_KUNA_SPECS) == 4
+        assert str(tmp_path / "bad-9") in dc._WARNED_KUNA_SPECS
+        assert str(tmp_path / "bad-0") not in dc._WARNED_KUNA_SPECS
+
     @pytest.mark.skipif(
         shutil.which("kuna") is None, reason="requires the optional Kuna executable"
     )

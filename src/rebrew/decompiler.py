@@ -551,7 +551,12 @@ def fetch_r2dec(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None
 #: check-then-act, so it needs the lock: seeding runs from the batch pools, and
 #: two workers resolving one bad path would both warn.
 _WARNED_KUNA_SPECS_LOCK = threading.Lock()
-_WARNED_KUNA_SPECS: set[str] = set()
+#: Bounded like ``_temp_swept_bases``: a long-lived worker re-reading the env
+#: per function must not retain every distinct bad path forever.  Evicting the
+#: oldest only re-warns for that path on its next miss.  Dict insertion order
+#: is the eviction order.
+_WARNED_KUNA_SPECS_MAX = 32
+_WARNED_KUNA_SPECS: dict[str, None] = {}
 
 
 def _kuna_specs_override() -> str | None:
@@ -570,7 +575,9 @@ def _kuna_specs_override() -> str | None:
     if not path.is_dir():
         with _WARNED_KUNA_SPECS_LOCK:
             first = str(path) not in _WARNED_KUNA_SPECS
-            _WARNED_KUNA_SPECS.add(str(path))
+            _WARNED_KUNA_SPECS[str(path)] = None
+            while len(_WARNED_KUNA_SPECS) > _WARNED_KUNA_SPECS_MAX:
+                del _WARNED_KUNA_SPECS[next(iter(_WARNED_KUNA_SPECS))]
         # Warned outside the lock: the add above already made exactly one
         # caller the warner, and the warning writes to the console.
         if first:
