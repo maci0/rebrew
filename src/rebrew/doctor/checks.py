@@ -1312,7 +1312,7 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         )
         from rebrew.metadata.sqlite import uncarried_backup_references
 
-        skipped_binaries, skipped_sync = uncarried_backup_references(Path(cfg.root))
+        skipped_binaries, skipped_sync, skipped_ga = uncarried_backup_references(Path(cfg.root))
         skipped_note = " ".join(
             [
                 *(
@@ -1324,6 +1324,11 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
                     f"BinSync state {p} is outside the project tree and is not carried by any "
                     "metadata backup — back it up separately."
                     for p in skipped_sync
+                ),
+                *(
+                    f"GA output dir {p} is outside the project tree and its ga_runs "
+                    "checkpoints are not carried by any metadata backup — back it up separately."
+                    for p in skipped_ga
                 ),
             ]
         )
@@ -1375,7 +1380,7 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         else:
             receipt_note = f" Last backup recorded {_age / 3600:.1f} hour(s) ago."
 
-    skipped_binaries, skipped_sync = uncarried_backup_references(root)
+    skipped_binaries, skipped_sync, skipped_ga = uncarried_backup_references(root)
     skipped_note = " ".join(
         [
             *(
@@ -1387,6 +1392,12 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
                 f"BinSync state dir {p} is not carried by the backup bundle "
                 "(absolute or parent-relative path) — back it up separately."
                 for p in skipped_sync
+            ),
+            *(
+                f"GA output dir {p} is not carried by the backup bundle "
+                "(absolute or parent-relative output_dir; ga_runs checkpoints "
+                "would be lost) — back it up separately."
+                for p in skipped_ga
             ),
         ]
     )

@@ -398,6 +398,31 @@ class TestSqliteBackup:
             encoding="utf-8"
         ) == '{"population": [1]}\n'
 
+    def test_absolute_output_dir_warns_at_backup_time(self, tmp_path: Path, caplog) -> None:
+        # An absolute [project].output_dir cannot ride in the bundle;
+        # the backup must name the loss loudly, not record a receipt
+        # as if the GA checkpoints were covered.
+        import logging
+
+        _project(tmp_path, backend="toml")
+        absout = tmp_path / "absout"
+        config = tmp_path / "rebrew-project.toml"
+        config.write_text(
+            config.read_text(encoding="utf-8").replace(
+                "[project]", f'[project]\noutput_dir = "{absout}"', 1
+            ),
+            encoding="utf-8",
+        )
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        run_dir = absout / "ga_runs" / "SYM"
+        run_dir.mkdir(parents=True)
+        (run_dir / "best.c").write_text("best-source\n", encoding="utf-8")
+        with caplog.at_level(logging.WARNING, logger="rebrew.metadata.sqlite"):
+            bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "ga-abs"))
+        assert "not carried by this backup bundle" in caplog.text
+        assert "ga_runs checkpoints" in caplog.text
+        assert "output/ga_runs" not in verify_backup_manifest(bundle)
+
     def test_corrupt_bundle_config_is_rejected_before_restore(self, tmp_path: Path) -> None:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)

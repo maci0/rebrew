@@ -1071,6 +1071,26 @@ class TestBackupReadiness:
         assert "BinSync" in result.message
         assert "not carried" in result.message
 
+    def test_absolute_ga_output_dir_named_as_ga_not_binsync(self, tmp_path: Path) -> None:
+        # An absolute [project].output_dir puts ga_runs checkpoints
+        # outside the bundle; doctor must label them GA state, not
+        # BinSync state (they ride in a separate tuple).
+        (tmp_path / "rebrew-project.toml").write_text(
+            f'[project]\ndefault_target = "game"\nshared_dir = ""\noutput_dir = "{tmp_path / "absout"}"\n'
+            '[targets.game]\nbinary = "game.exe"\nreversed_dir = "src"\nmodule = "GAME"\n'
+            '[metadata]\nbackend = "toml"\n'
+        )
+        ga_runs = tmp_path / "absout" / "ga_runs" / "SYM"
+        ga_runs.mkdir(parents=True)
+        (ga_runs / "best.c").write_text("int x;\n", encoding="utf-8")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        from rebrew.config import load_config
+
+        result = check_backup_readiness(load_config(tmp_path))
+        assert result.status == WARN, result.message
+        assert "GA output dir" in result.message, result.message
+        assert "not carried by the backup bundle" in result.message
+
     def test_toml_stores_present_is_ready(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         result = check_backup_readiness(self._cfg(tmp_path))

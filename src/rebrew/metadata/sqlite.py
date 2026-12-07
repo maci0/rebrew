@@ -2329,27 +2329,30 @@ def _ga_output_dirs(root: Path) -> tuple[Path, ...]:
     return (rel,) if (root / rel).is_dir() else ()
 
 
-def uncarried_backup_references(root: Path) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+def uncarried_backup_references(
+    root: Path,
+) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[Path, ...]]:
     """Configured reference paths a metadata backup bundle does not carry.
 
     Only project-relative, ``..``-free paths that exist are carried
     (:func:`_config_relpaths`); an absolute or parent-relative target
     binary or BinSync state dir is skipped silently. ``rebrew doctor``
     names those here so the gap is visible before the tree is lost.
-    Returns ``(binaries, binsync_dirs)`` as configured; an uncarried
-    ``[project].output_dir`` (GA checkpoints under it) rides in the
-    second tuple so doctor names it too.
+    Returns ``(binaries, binsync_dirs, ga_output_dirs)`` as configured;
+    an uncarried ``[project].output_dir`` (GA checkpoints under it) is
+    the third tuple, kept distinct from BinSync dirs so doctor can
+    label each gap accurately.
     """
     config = root / _PROJECT_CONFIG_NAME
     if not config.is_file():
-        return (), ()
+        return (), (), ()
     try:
         raw = _read_project_config(config)
     except ValueError, OSError:
-        return (), ()
+        return (), (), ()
     # An absolute/parent-relative [project].output_dir puts GA checkpoints
-    # outside the bundle; name it in the sync slot (second tuple) only when
-    # a ga_runs tree actually exists there. Default ``output`` is carried.
+    # outside the bundle; name it (third tuple) only when a ga_runs tree
+    # actually exists there. Default ``output`` is carried.
     ga_skipped: list[Path] = []
     project_table = raw.get("project")
     output_entry = project_table.get("output_dir") if isinstance(project_table, dict) else None
@@ -2359,7 +2362,7 @@ def uncarried_backup_references(root: Path) -> tuple[tuple[Path, ...], tuple[Pat
             ga_skipped.append(Path(output_entry.strip()))
     targets = raw.get("targets")
     if not isinstance(targets, dict):
-        return (), tuple(ga_skipped)
+        return (), (), tuple(ga_skipped)
     carried_binary = set(_config_relpaths(root, "binary", want_dir=False))
     carried_sync = set(_config_relpaths(root, "binsync_state_dir", want_dir=True))
     binaries: list[Path] = []
@@ -2377,7 +2380,39 @@ def uncarried_backup_references(root: Path) -> tuple[tuple[Path, ...], tuple[Pat
             rel = Path(entry.strip())
             if rel not in carried and (root / rel).exists() and rel not in found:
                 found.append(rel)
-    return tuple(binaries), (*sync_dirs, *ga_skipped)
+    return tuple(binaries), tuple(sync_dirs), tuple(ga_skipped)
+
+
+def _warn_uncarried_backup_references(root: Path) -> None:
+    """Warn (never fail) for configured paths the bundle cannot carry.
+
+    Absolute/parent-relative binary, BinSync dir, or GA output_dir
+    paths are skipped by design (only project-relative paths ride a
+    bundle). Publishing the stores is still worthwhile, but the
+    receipt must not imply completeness silently — name each gap at
+    backup time, as doctor does, so the operator sees it before the
+    tree is lost.
+    """
+    binaries, sync_dirs, ga_dirs = uncarried_backup_references(root)
+    for path in binaries:
+        logger.warning(
+            "%s: configured target binary is not carried by this backup bundle "
+            "(absolute or parent-relative path) — back it up separately",
+            path,
+        )
+    for path in sync_dirs:
+        logger.warning(
+            "%s: configured BinSync state dir is not carried by this backup bundle "
+            "(absolute or parent-relative path) — back it up separately",
+            path,
+        )
+    for path in ga_dirs:
+        logger.warning(
+            "%s: GA output_dir is not carried by this backup bundle "
+            "(absolute or parent-relative output_dir) — its ga_runs checkpoints "
+            "would be lost; back it up separately",
+            path,
+        )
 
 
 def target_binary_relpaths(root: Path, *, required: bool = False) -> list[Path]:
@@ -2497,6 +2532,7 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
                     "back it up separately and restore it alongside this bundle",
                     root / rel,
                 )
+        _warn_uncarried_backup_references(root)
         for rel in target_binary_relpaths(root, required=True):
             sources.append(root / rel)
         for rel in binsync_state_relpaths(root, required=True):
@@ -2787,6 +2823,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
                     "back it up separately and restore it alongside this bundle",
                     root / rel,
                 )
+        _warn_uncarried_backup_references(root)
         for rel in target_binary_relpaths(root, required=True):
             payload = (root / rel).read_bytes()
             copied = bundle / rel
