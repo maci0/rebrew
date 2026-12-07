@@ -73,6 +73,13 @@ class TestGenerateFlagDataPy:
         assert "MSVC_SWEEP_TIERS: dict[str, list[str] | None] = {" in out
 
 
+class TestReproducibleOutput:
+    def test_msvc7_only_ids_are_sorted(self) -> None:
+        # A bare set repr varies with PYTHONHASHSEED; generation must not.
+        out = sdf.generate_flag_data_py([], [], "2026-08-07")
+        assert 'MSVC7_ONLY_IDS = ("msvc_disable_buffer_security_checks", "msvc_fp")' in out
+
+
 class TestSyncDate:
     """SOURCE_DATE_EPOCH makes a re-sync of one upstream commit byte-identical."""
 

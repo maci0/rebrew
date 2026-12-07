@@ -140,6 +140,16 @@ class TestCiPins:
                 f"{path.name}: uv is pinned in {UV_ENV_ACTION.name}; a workflow copy drifts"
             )
 
+    def test_python_version_pinned_once(self) -> None:
+        """`.python-version` is the pin site; the composite action mirrors it.
+
+        uv-version has this guard; python-version did not, so the action's
+        default could drift from .python-version (and the Makefile's
+        PYTHON_PIN, read from the same file) with every gate green.
+        """
+        pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+        assert _uv_env_defaults()["python-version"] == pin
+
     def test_resembl_ref_aligned(self) -> None:
         make_ref = _makefile_resembl_ref()
         assert _uv_env_defaults()["resembl-ref"] == make_ref
@@ -3516,6 +3526,57 @@ class TestCiAptInstall:
             assert lines[1].startswith(f"install -y --no-install-recommends {package}")
         if capability == "missing":
             assert f"apt-get reported success but {package} is still unavailable" in result.stderr
+
+    def test_preinstalled_wrong_version_is_not_accepted(self, tmp_path: Path) -> None:
+        """Presence at a non-pinned version must route to the pinned install.
+
+        The runner image floats: jq present at an older point release passed
+        the capability check and never reached APT_PINS. A stub dpkg-query
+        reporting a different version must make the helper attempt apt.
+        """
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        calls = tmp_path / "calls"
+        stub = bindir / "shellcheck"
+        stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        stub.chmod(0o755)
+        dpkg = bindir / "dpkg-query"
+        dpkg.write_text("#!/bin/sh\nprintf '0.0.0-wrong\\n'\n", encoding="utf-8")
+        dpkg.chmod(0o755)
+        apt = bindir / "apt-get"
+        apt.write_text(
+            "#!/usr/bin/env python3\nimport os, sys\n"
+            "from pathlib import Path\n"
+            "Path(os.environ['APT_CALLS']).open('a').write(' '.join(sys.argv[1:]) + '\\n')\n",
+            encoding="utf-8",
+        )
+        apt.chmod(0o755)
+        passthrough = bindir / "sudo"
+        passthrough.write_text(
+            '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -n ] && shift || break; done\nexec "$@"\n',
+            encoding="utf-8",
+        )
+        passthrough.chmod(0o755)
+        nap = bindir / "sleep"
+        nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        nap.chmod(0o755)
+        env = {
+            **os.environ,
+            "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}",
+            "APT_CALLS": str(calls),
+        }
+        result = subprocess.run(
+            ["bash", str(self.HELPER), "shellcheck"],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            check=False,
+        )
+        assert "already available" not in result.stdout, result.stdout + result.stderr
+        assert calls.exists() and "install" in calls.read_text(encoding="utf-8")
 
     def test_persistent_apt_failure_fails_the_step(self, tmp_path: Path) -> None:
         """Every attempt failing must exit non-zero instead of looping on success."""
