@@ -48,10 +48,31 @@ class TestSolutionEntry:
 
     def test_defaults(self) -> None:
         e = SolutionEntry(symbol="_f", cflags="/O2", size=10, source_file="f.c")
-        assert isinstance(e.solved_at, str)
-        assert len(e.solved_at) > 0
+        # Unstamped until persisted: construction must not read the wall
+        # clock, or two entries built from one seed carry different stamps.
+        assert e.solved_at == ""
         assert e.score == 0.0
         assert e.generations == 0
+
+    def test_save_stamps_an_unstamped_entry(self, project_root: Path) -> None:
+        e = SolutionEntry(symbol="_f", cflags="/O2", size=10, source_file="f.c")
+        save_solution(project_root, e)
+        loaded = load_solutions(project_root)
+        assert len(loaded) == 1
+        assert loaded[0].solved_at
+        assert e.solved_at == ""  # the caller's entry is not mutated
+
+    def test_save_preserves_a_supplied_stamp(self, project_root: Path) -> None:
+        e = SolutionEntry(
+            symbol="_f",
+            cflags="/O2",
+            size=10,
+            source_file="f.c",
+            solved_at="2020-01-02T03:04:05+00:00",
+        )
+        save_solution(project_root, e)
+        loaded = load_solutions(project_root)
+        assert loaded[0].solved_at == "2020-01-02T03:04:05+00:00"
 
 
 # -------------------------------------------------------------------------

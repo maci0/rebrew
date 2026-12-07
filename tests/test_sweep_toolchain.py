@@ -204,6 +204,30 @@ def test_toolchain_flag_sweep_threads_virtual_clock(monkeypatch, capsys) -> None
     assert all(kw["clock"] is clock for kw in seen)
 
 
+def test_toolchain_flag_sweep_ties_break_on_identity(monkeypatch, capsys) -> None:
+    """Tied rows order by their own identity, not discovery order: a replay
+    after a toolchain install must not reorder the report or its "best"."""
+    from rebrew.matching.sweep import run_single_toolchain_flag_sweep
+
+    outs = []
+    for order in (("zeta", "alpha"), ("alpha", "zeta")):
+        monkeypatch.setattr(
+            "rebrew.matching.sweep._vendored_msvc_toolchains",
+            lambda cfg, cl, inc, *a, _o=order, **k: [(n, n, "") for n in _o],
+        )
+        monkeypatch.setattr(
+            "rebrew.matching.sweep.flag_sweep",
+            lambda src, target, cl_cmd, inc_dir, cflags, symbol, jobs, tier=None, **kw: [
+                (0.0, "/O1")
+            ],
+        )
+        run_single_toolchain_flag_sweep(_make_params(), tier="quick", jobs=2, json_output=True)
+        outs.append(json.loads(capsys.readouterr().out))
+    assert outs[0] == outs[1]
+    assert [r["toolchain"] for r in outs[0]["results"]] == ["alpha", "zeta"]
+    assert outs[0]["best"] == "alpha"
+
+
 def test_flag_combos_msvc_line_share_msvc_6_0_flags() -> None:
     """msvc-4.0/msvc-4.2/msvc-5.0/6.3/6.6 all fall back to the msvc-6.0 flag set in
     the sweep (they are MSVC-style compilers) — a future profile-specific

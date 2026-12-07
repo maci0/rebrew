@@ -907,10 +907,18 @@ def run_single_toolchain_flag_sweep(
             }
         )
 
+    # Total order: score, then the row's own identity.  A score-only key
+    # leaves ties in sweep order — the registry's insertion order, which a
+    # plugin/toolchain install can change between the run and its replay —
+    # so the reported "best" (and which exact toolchain a replay names)
+    # would come from discovery order, not from the sweep result.  The
+    # sibling toolchain sweep already sorts on (score, profile).
     rows.sort(
         key=lambda r: (
             r["best_score"] is None,
             r["best_score"] if r["best_score"] is not None else float("inf"),
+            str(r["flags"]),
+            str(r["toolchain"]),
         )
     )
     if json_output:

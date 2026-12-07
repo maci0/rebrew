@@ -19,7 +19,7 @@ import contextlib
 import functools
 import logging
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 lazy import dataclasses
 lazy import hashlib
 lazy import json
@@ -140,8 +140,15 @@ class SolutionEntry:
     score: float = 0.0
     """Best GA fitness score (0.0 = exact byte match)."""
 
-    solved_at: str = field(default_factory=utc_now_iso)
-    """ISO 8601 timestamp of when the match was found."""
+    solved_at: str = ""
+    """ISO 8601 timestamp of when the match was found; ``""`` until stamped.
+
+    Empty means unstamped: :func:`save_solution` stamps it at write time via
+    :func:`utc_now_iso`, so constructing an entry (the default factory here
+    formerly read the wall clock) is pure and an entry built in a replay
+    needs no clock at all until it is persisted.  Readers treat ``""`` as
+    missing, exactly as a legacy record without the field.
+    """
 
     generations: int = 0
     """How many GA generations the winning run used."""
@@ -416,7 +423,14 @@ def save_solution(project_root: Path, entry: SolutionEntry) -> None:
     writers agree on the base the reader assumes.  The file's content hash is
     recorded at win time so :func:`find_similar` can drop the solution once
     the source moves on.
+
+    An entry with no ``solved_at`` is stamped here — at the persist seam,
+    not at construction — so the wall clock (or ``SOURCE_DATE_EPOCH``) is
+    read once per write and a built-but-unsaved entry never carries a
+    timestamp its replay twin would not share.
     """
+    if not entry.solved_at:
+        entry = dataclasses.replace(entry, solved_at=utc_now_iso())
     relative = _relative_source(project_root, entry.source_file)
     record_ga_run(
         project_root,
