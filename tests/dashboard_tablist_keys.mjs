@@ -22,8 +22,12 @@ views.querySelectorAll = () => tabs;
 
 globalThis.document = {
 	getElementById(id) {
-		if (id === "views") return views;
-		if (!elements.has(id)) elements.set(id, stubElement(id, { hidden: false }));
+		if (id === "views") {
+			return views;
+		}
+		if (!elements.has(id)) {
+			elements.set(id, stubElement(id, { hidden: false }));
+		}
 		return elements.get(id);
 	},
 	querySelectorAll(selector) {

@@ -14,7 +14,9 @@ export function installDom(make, extras = {}) {
 	const elements = new Map();
 	globalThis.document = {
 		getElementById(id) {
-			if (!elements.has(id)) elements.set(id, make(id));
+			if (!elements.has(id)) {
+				elements.set(id, make(id));
+			}
 			return elements.get(id);
 		},
 		querySelectorAll() {

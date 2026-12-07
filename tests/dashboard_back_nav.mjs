@@ -8,7 +8,9 @@ const elements = installDom(
 	(id) => {
 		const el = stubElement(id, { hidden: true });
 		// Seed the stub with the first option, as browsers do on markup assignment.
-		if (id === "target") el.value = "a";
+		if (id === "target") {
+			el.value = "a";
+		}
 		return el;
 	},
 	{ body, activeElement: body },
@@ -40,10 +42,13 @@ globalThis.fetch = async (path) => {
 			summary,
 			functions: { functions: [], count: 0, total: 0 },
 		};
-	} else if (path.startsWith("/api/summary")) body = summary;
-	else if (path.startsWith("/api/functions"))
+	} else if (path.startsWith("/api/summary")) {
+		body = summary;
+	} else if (path.startsWith("/api/functions")) {
 		body = { functions: [], count: 0, total: 0 };
-	else if (path.startsWith("/api/globals")) body = { globals: [], total: 0 };
+	} else if (path.startsWith("/api/globals")) {
+		body = { globals: [], total: 0 };
+	}
 	return { ok: true, json: async () => body };
 };
 

@@ -12,7 +12,9 @@ const renderedChildren = {
 installDom((id) => {
 	const el = stubElement(id, { hidden: id !== "main" });
 	el.click = () => {
-		if (el.onclick) return el.onclick();
+		if (el.onclick) {
+			return el.onclick();
+		}
 	};
 	const kids = renderedChildren[id];
 	if (kids) {
@@ -23,8 +25,9 @@ installDom((id) => {
 			},
 			set(value) {
 				html = value;
-				if (kids.includes(document.activeElement.id))
+				if (kids.includes(document.activeElement.id)) {
 					document.activeElement = document.body;
+				}
 			},
 		});
 	}

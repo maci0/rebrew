@@ -57,8 +57,9 @@ globalThis.fetch = (path) => {
 						},
 		});
 	}
-	if (url === "/api/summary")
+	if (url === "/api/summary") {
 		return Promise.resolve({ ok: true, json: async () => summary });
+	}
 	return Promise.resolve({
 		ok: true,
 		json: async () => ({ count: 0, total: 0 }),

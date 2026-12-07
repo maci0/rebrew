@@ -20,10 +20,13 @@ globalThis.fetch = (path) => {
 		};
 		return Promise.resolve({ ok: true, json: async () => body });
 	}
-	if (path.startsWith("/api/summary")) body = summary;
-	else if (path.startsWith("/api/functions"))
+	if (path.startsWith("/api/summary")) {
+		body = summary;
+	} else if (path.startsWith("/api/functions")) {
 		body = { functions: [], count: 0, total: 0 };
-	else if (path.startsWith("/api/globals")) body = { globals: [], total: 0 };
+	} else if (path.startsWith("/api/globals")) {
+		body = { globals: [], total: 0 };
+	}
 	// Hold follow-up responses until every request arrives.
 	return new Promise((resolve) =>
 		held.push(() => resolve({ ok: true, json: async () => body })),
@@ -32,8 +35,9 @@ globalThis.fetch = (path) => {
 
 const { init } = await loadApp(["init"]);
 const booted = init();
-for (let i = 0; i < 5; i += 1)
+for (let i = 0; i < 5; i += 1) {
 	await new Promise((resolve) => setTimeout(resolve, 0));
+}
 
 assert.ok(
 	paths.includes("/api/summary?target=b"),

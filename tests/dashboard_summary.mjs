@@ -27,8 +27,9 @@ installDom(
 );
 const pending = [];
 globalThis.fetch = (path, options) => {
-	if (path === "/api/bootstrap")
+	if (path === "/api/bootstrap") {
 		return Promise.resolve({ ok: true, json: async () => ({ targets: [] }) });
+	}
 	const signal = options?.signal;
 	const entry = {
 		path,
@@ -142,8 +143,11 @@ for (const staleFailure of [false, true]) {
 	);
 	const options = element("status").innerHTML;
 	const cards = element("cards").innerHTML;
-	if (staleFailure) oldResponse.reject(new Error("Old target failed"));
-	else oldResponse.resolve({ ok: true, json: async () => summary("STUB") });
+	if (staleFailure) {
+		oldResponse.reject(new Error("Old target failed"));
+	} else {
+		oldResponse.resolve({ ok: true, json: async () => summary("STUB") });
+	}
 	await oldRequest;
 	assert.equal(element("status").innerHTML, options);
 	assert.equal(element("cards").innerHTML, cards);

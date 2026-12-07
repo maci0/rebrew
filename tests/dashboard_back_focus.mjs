@@ -29,9 +29,11 @@ globalThis.fetch = async (path) => {
 			summary,
 			functions: { functions: [], count: 0, total: 0 },
 		};
-	} else if (path.startsWith("/api/summary")) payload = summary;
-	else if (path.startsWith("/api/functions"))
+	} else if (path.startsWith("/api/summary")) {
+		payload = summary;
+	} else if (path.startsWith("/api/functions")) {
 		payload = { functions: [], count: 0, total: 0 };
+	}
 	return { ok: true, json: async () => payload };
 };
 

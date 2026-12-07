@@ -14,8 +14,13 @@
 # bugprone-signed-bitwise passes tree-clean and stays enabled.
 # misc-unused-parameters/-const-correctness and the misc-*/readability-*
 # tail below verified zero-finding with clang-tidy --checks=<check> on
-# this file (2026-12); checks that still fire (braces-around-statements,
-# magic-numbers, isolate-declaration, identifier-length) stay off.
+# this file (2026-12); checks that still fire (magic-numbers,
+# isolate-declaration, identifier-length) stay off.
+# misc-misleading-identifier-name and cppcoreguidelines-pro-type-vararg
+# also verified zero-finding on this file and stay enabled: a misleading
+# name or a variadic function is a defect class, not style.
+# readability-braces-around-statements is enabled after adding braces to
+# every single-statement branch (goto-fail class); clang-format owns layout.
 # - clang-analyzer-security.insecureAPI.*: snprintf/memcpy/fprintf are the
 #   bounded idiom here (sizes are sizeof buffers / checked returns);
 #   the analyzer's C11 _s replacements do not exist on glibc/Linux.
@@ -38,12 +43,18 @@ Checks: >
   misc-unsafe-implicit-cast,
   misc-use-internal-linkage,
   misc-suspicious-semicolon,
+  misc-misleading-identifier-name,
+  cppcoreguidelines-pro-type-vararg,
   readability-const-return-type,
   readability-duplicate-include,
   readability-inconsistent-declaration-parameter-name,
   readability-misleading-indentation,
   readability-redundant-declaration,
   readability-simplify-boolean-expr,
-  readability-named-parameter
+  readability-named-parameter,
+  readability-braces-around-statements
 WarningsAsErrors: '*'
-HeaderFilterRegex: '.*compiler/unshare_runner\.c$'
+# The gate derives its file set from `find src -name '*.c'` (Makefile), so a
+# second shipped .c must be analysed too: filter on the src/ tree, not on
+# one filename, or the new file passes unanalysed while the gate stays green.
+HeaderFilterRegex: '.*src/.*\.c$'

@@ -181,8 +181,9 @@ extend-exclude = [".hypothesis", ".scratch"]
 # Preview rules verified zero-finding on this tree: the bandit
 # subprocess/import checks (S401-S415 subset), B043/B909, TC008, PT029, and
 # the single-finding fixes for SIM113/PERF102/RUF065/SIM118 (in-tree fixes
-# applied with the selection). RUF029 stays off: test_plugin.py's async generator is
-# the fixture under test. Enabling preview also activates RUF071/TID254,
+# applied with the selection). RUF029 is selected but waived under tests/:
+# test_plugin.py's async generator (background_agen) is the fixture under
+# test, so the shipped tree is gated and the fixture is not. Enabling preview also activates RUF071/TID254,
 # already selected below (previously inert without preview).
 preview = true
 
@@ -235,7 +236,7 @@ select = [
     "PLR1714", "PLR1716", "PLR1722", "PLR1730", "PLR1733", "PLR1736", "PLR2044",
     "PLR5501", "PLR0202", "PLR0203", "PLR1712",
     "RUF006", "RUF007", "RUF008", "RUF009", "RUF012", "RUF013", "RUF015", "RUF016", "RUF017",
-    "RUF018", "RUF019", "RUF020", "RUF021", "RUF022", "RUF024", "RUF026", "RUF028", "RUF030",
+    "RUF018", "RUF019", "RUF020", "RUF021", "RUF022", "RUF024", "RUF026", "RUF028", "RUF030", "RUF029",
     "RUF100",
     "RUF032", "RUF033", "RUF034", "RUF036", "RUF037", "RUF040", "RUF041",
     "RUF048", "RUF049", "RUF051", "RUF053", "RUF057", "RUF058", "RUF060",
@@ -325,7 +326,7 @@ ignore = ["E501", "B008", "B901", "B903"]
 # drop an entry as tests/ comes clean, mirroring the mypy allowlist ratchet.
 "tests/**" = [
     "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ARG005", "ASYNC401", "D415",
-    "FURB148", "FURB152", "PLW1510", "PLW1514", "PTH108", "PYI036", "RUF043", "TC002",
+    "FURB148", "FURB152", "PLW1510", "PLW1514", "PTH108", "PYI036", "RUF043", "RUF029", "TC002",
 ]
 # archives.py matches raw NUL bytes (`b"\0|/\n"`); `rb"\0|/\n"` would match a
 # literal backslash-zero instead, so the unraw form is the correct one there.

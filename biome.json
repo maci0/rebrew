@@ -63,7 +63,8 @@
 				"useDefaultParameterLast": "error",
 				"useEnumInitializers": "error",
 				"useLiteralEnumMembers": "error",
-				"useObjectSpread": "error"
+				"useObjectSpread": "error",
+				"useBlockStatements": "error"
 			},
 			"suspicious": {
 				"noVar": "error",

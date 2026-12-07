@@ -5,8 +5,11 @@ import { installDom, loadApp } from "./dashboard_dom.mjs";
 const parents = { "show-more": "show-more-wrap" };
 const body = { id: "body" };
 const isWithin = (el, ancestor) => {
-	for (let node = el; node; node = node.parent)
-		if (node === ancestor) return true;
+	for (let node = el; node; node = node.parent) {
+		if (node === ancestor) {
+			return true;
+		}
+	}
 	return false;
 };
 installDom(
@@ -30,8 +33,9 @@ installDom(
 			// moves focus to <body>.
 			set hidden(value) {
 				hidden = value;
-				if (value && isWithin(document.activeElement, el))
+				if (value && isWithin(document.activeElement, el)) {
 					document.activeElement = body;
+				}
 			},
 			setAttribute(name, value) {
 				this.attributes[name] = value;
@@ -47,8 +51,11 @@ installDom(
 			},
 			closest(selector) {
 				assert.equal(selector, "[hidden]");
-				for (let node = this; node; node = node.parent)
-					if (node.hidden) return node;
+				for (let node = this; node; node = node.parent) {
+					if (node.hidden) {
+						return node;
+					}
+				}
 				return null;
 			},
 			focus() {
