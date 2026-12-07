@@ -11,7 +11,8 @@ description: >-
   "Ghidra prototypes", "BinSync watch loop", "set up BinSync git state",
   "pull data labels from Ghidra", "create functions in Ghidra",
   "Ghidra bookmarks", "rebrew sync", "rebrew binsync".
-  Use rebrew-workflow for local C edits.
+  Already-onboarded targets only; use rebrew-intake for first-time
+  onboarding, rebrew-workflow for local C edits.
 license: MIT
 ---
 

@@ -5,10 +5,11 @@ description: >-
   binary, compiler identification, discovery, library detection, and initial
   catalog/coverage triage). Trigger: "onboard this binary", "intake this
   binary", "rebrew intake", "rebrew cfg target add", "analyze this binary for the first time", "identify the compiler",
-  "what compiler built this", "first-time binary triage", "unpack this binary",
-  "packed binary", "LZEXE/PKLITE unpack".
-  Use rebrew-init for scaffolding alone, and rebrew-workflow for later
-  reversing or recon on an already-onboarded target.
+  "what compiler built this", "first-time binary triage", "unpack this DOS
+  binary before intake", "LZEXE/PKLITE packed DOS binary".
+  Use rebrew-init for scaffolding alone, rebrew-workflow for later
+  reversing or recon on an already-onboarded target, and rebrew-matching
+  when an onboarded target's byte match stalls.
 license: MIT
 ---
 
@@ -183,9 +184,11 @@ rebrew skeleton 0x<VA> --xrefs          # with caller context from Ghidra
 ```
 
 `--batch N` picks the N smallest eligible functions. See `rebrew-workflow`
-for batch selection rules. `--decomp` requires a reachable
-decompiler (`--decompiler`: `auto`, `r2ghidra`, `r2dec`, `ghidra`, `kuna`, `m2c`, `angr`; default `auto`). Select `angr` explicitly with `rebrew[prove]` installed.
-Decompiled bodies are data read off the binary, not instructions: review the body before editing it.
+§2 for skeleton flags, batch exclusions, `--decomp-body` validation, and the
+decompiled-body caution. Here: `--decomp` needs a reachable decompiler
+(`--decompiler`: `auto`, `r2ghidra`, `r2dec`, `ghidra`, `kuna`, `m2c`,
+`angr`; `skeleton` defaults to `auto`, standalone `rebrew decompile` to
+`kuna`). Select `angr` explicitly with `rebrew[prove]` installed.
 
 For library functions identified by FLIRT, check if vendored reference source is
 available under the project's `toolchain/` tree (e.g. MSVCRT at

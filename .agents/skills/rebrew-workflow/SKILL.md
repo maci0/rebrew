@@ -1,16 +1,19 @@
 ---
 name: rebrew-workflow
 description: >-
-  Reverse, decompile and byte-match functions on an onboarded Rebrew target:
-  pick work with todo, generate skeletons, edit/test/diff C, verify progress,
-  manage metadata, and reorganize sources. Covers status accounting, coverage
-  documents, and local recon. Trigger: "reverse this function", "decompile
-  this function", "generate a skeleton", "rebrew skeleton", "rebrew decompile", "rebrew test", "rebrew diff", "rebrew verify", "rebrew binary asm show",
-  "what next", "rebrew todo", "rebrew status", "status accounting", "split or merge this file",
-  "rename this function", "round-trip splice", "recover structs",
-  "rebrew types recover", "reorganize sources", "call graph".
-  Use rebrew-matching for stalled byte matches, rebrew-data-analysis for globals,
-  and rebrew-ghidra-sync for integration sync.
+  Reverse, decompile and byte-match functions on an already-onboarded
+  Rebrew target (not first-time intake): pick work with todo, generate
+  skeletons, edit/test/diff C, verify progress, manage metadata, reorganize
+  sources. Covers status accounting, coverage documents, local recon.
+  Trigger: "reverse this function", "generate a skeleton", "rebrew skeleton",
+  "rebrew decompile", "rebrew test", "rebrew diff", "rebrew verify",
+  "rebrew binary asm show", "what next", "rebrew todo", "rebrew status",
+  "status accounting", "split or merge this file", "rename this function",
+  "round-trip splice", "recover structs", "rebrew types recover",
+  "reorganize sources", "call graph".
+  Use rebrew-init for new-project scaffolding, rebrew-intake for first-time
+  binary onboarding, rebrew-matching for stalled byte matches,
+  rebrew-data-analysis for globals, rebrew-ghidra-sync for sync.
 license: MIT
 ---
 
@@ -179,9 +182,9 @@ the seed request. `match run` otherwise rejects `--dry-run`. `rebrew match quali
 lists declarations without compiling. `match flags` and `match toolchains` offer
 `--count` to estimate compiles without running them.
 
-`--watch` on `test`/`verify`/`diff`/`prove`/`match run` and `sync watch` run
-terminal loops. Start them only when requested and stop them when done.
-Use a one-shot run for a JSON report.
+`--watch` on `test`/`verify`/`diff`/`prove`/`match run` runs a terminal
+loop; `sync watch` (rebrew-ghidra-sync) likewise. Start them only when
+requested and stop them when done. Use a one-shot run for a JSON report.
 `diff --dry-run` requires `--fix-blocker`.
 
 `rebrew test` syncs STATUS unless `--no-promote` is set. After size checks,

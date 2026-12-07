@@ -6,7 +6,8 @@ description: >-
   scaffold drift. Trigger: "scaffold a new project", "new rebrew project",
   "rebrew init", "rebrew doctor", "rebrew init --check", "rebrew init --refresh-agents",
   "refresh AGENTS.md/skills", "scaffold drift". Use rebrew-intake for
-  one-shot binary onboarding and rebrew-workflow for an existing target.
+  one-shot binary onboarding (including doctor checks aimed at a new
+  binary/profile before intake), rebrew-workflow for an existing target.
 license: MIT
 ---
 
