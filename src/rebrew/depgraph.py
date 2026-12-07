@@ -871,13 +871,14 @@ def main(
             # functions are authoritative; otherwise use the node VAs.
             ranges: list[tuple[int, int, str]] = []
             if info.format == "ne":
+                by_va = {n["va"]: name for name, n in nodes.items() if n["va"] is not None}
                 for f in enumerate_ne_functions(info):
-                    name = f"fcn_{f.va:08x}"
+                    name = by_va.get(f.va, f"fcn_{f.va:08x}")
                     ranges.append((f.va, f.va + f.size, name))
-                    # The binary is the only source of these functions, so
-                    # they have no entry in the source graph: without a node
-                    # every edge below dangles, and a stub-only project (the
-                    # case this option exists for) reports no functions at all.
+                    # A function with no source node gets one from the binary:
+                    # without a node every edge below dangles, and a stub-only
+                    # project (the case this option exists for) reports no
+                    # functions at all.
                     nodes.setdefault(
                         name,
                         {

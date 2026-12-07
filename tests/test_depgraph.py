@@ -623,6 +623,40 @@ class TestBinaryCallEdges:
         assert edges[0][0] != edges[0][1]
         assert "fcn_" in edges[0][0] and "fcn_" in edges[0][1]
 
+    def test_ne_from_binary_edges_reach_annotated_nodes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An enumerated NE function with a source node is that node, not an UNKNOWN twin."""
+        from bin_util import make_ne
+        from typer.testing import CliRunner
+
+        from rebrew.depgraph import app
+        from rebrew.formats.binary_loader import load_binary
+        from rebrew.formats.ne_loader import enumerate_ne_functions
+
+        code = bytes.fromhex("55 8b ec e8 0a 00 5d c390 90 90 9055 8b ec 33 c0 5d c3")
+        binary = tmp_path / "app.ne"
+        binary.write_bytes(make_ne(segments=[(b"\x01\x00" + code, 0x00)]))
+        caller, callee = enumerate_ne_functions(load_binary(binary))[:2]
+        key = f"va:0x{callee.va:08x}"
+        node: NodeInfo = {
+            "status": "EXACT",
+            "va": callee.va,
+            "size": callee.size,
+            "file": "b.c",
+            "symbol": "_b",
+        }
+        monkeypatch.setattr(
+            "rebrew.depgraph.require_config",
+            lambda **kw: SimpleNamespace(reversed_dir=tmp_path, target_binary=binary),
+        )
+        monkeypatch.setattr("rebrew.depgraph.build_graph", lambda *a, **kw: ({key: node}, [], []))
+        result = CliRunner().invoke(app, ["--from-binary", "--json"])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert sorted(data["nodes"]) == sorted([key, f"fcn_{caller.va:08x}"])
+        assert data["edges"] == [{"caller": f"fcn_{caller.va:08x}", "callee": key}]
+
     def test_unsorted_ranges_resolve(self, tmp_path) -> None:
         """Range lookup sorts internally: shuffled input still maps call
         sites to the right function (the bisect path)."""
