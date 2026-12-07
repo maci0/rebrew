@@ -1056,6 +1056,22 @@ def test_converge_layout_resolves_target_from_config(tmp_path: Path) -> None:
     assert not (tmp_path / "build" / "server.dll").exists()
 
 
+def test_converge_layout_rounds_below_one_is_rejected(tmp_path: Path) -> None:
+    """Rounds below one must refuse, not report a zero-round success.
+
+    ``converge_layout(rounds=0)`` braced an empty loop and returned
+    ``{"rounds": 0, "adjustments": []}``: the CLI then prints a completed
+    converge with 0 adjustments, indistinguishable from a converged
+    layout. The guard is before any file access, so a bare tmp_path with
+    no project layout proves refusal precedes the work.
+    """
+    from rebrew.data.layout import converge_layout
+
+    for bad in (0, -1):
+        with pytest.raises(ValueError, match="rounds"):
+            converge_layout(tmp_path, tmp_path / "m.toml", tmp_path / "x.dll", tmp_path, rounds=bad)
+
+
 def test_converge_layout_missing_output_names_target(tmp_path: Path) -> None:
     """The not-built error names the resolved output, not a hardcoded name."""
     from rebrew.data.layout import converge_layout

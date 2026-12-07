@@ -588,6 +588,8 @@ def execute_data(
                 # multi-target project converges the default target's numbers.
                 target=cfg.target_name,
             )
+        except ValueError as exc:
+            error_exit(str(exc), json_mode=json_output, kind="usage")
         except OSError as exc:
             error_exit(str(exc), json_mode=json_output)
         if json_output:
@@ -1407,6 +1409,7 @@ def layout_converge(
     rounds: int = typer.Option(
         1,
         "--rounds",
+        min=1,
         help="Measure/adjust rounds in this invocation. The built binary is "
         "not re-linked between them, so an extra round re-measures the same build; rebuild and "
         "re-run for a new fixed point",

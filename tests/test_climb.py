@@ -365,6 +365,64 @@ class TestClimb:
         assert [move["index"] for move in seen] == [0]
         assert seen[0]["after"] == 100.0
 
+    def test_passes_below_one_is_rejected_not_a_silent_no_search(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        # range(passes) with passes<=0 never sweeps: the CLI would compile
+        # a baseline, spend a toolchain run, then report 0 moves as done.
+        # Invoke main() directly: climb's app is a group-style callback that
+        # cannot parse positional-then-option (see run_standalone), so
+        # CliRunner on the app never reaches the option at all.
+        from types import SimpleNamespace
+
+        import typer
+
+        import rebrew.matching.climb as climb_mod
+
+        source = tmp_path / "demo.c"
+        write_source(
+            source,
+            "/* ADDRESS: SERVER 0x1000 */\n"
+            "int demo(int arg)\n{\n\tint a;\n\ta = arg;\n\treturn a;\n}\n",
+            metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}},
+        )
+        cfg = SimpleNamespace(
+            root=str(tmp_path), metadata_dir=str(tmp_path), target_binary=str(tmp_path / "t.bin")
+        )
+        ann = SimpleNamespace(symbol="demo", size=4, va=0x1000, module="SERVER", cflags=None)
+        scored: list[int] = []
+
+        def _score(*_args: object, **_kwargs: object) -> tuple[float, int]:
+            scored.append(1)
+            return 2.0, 4
+
+        monkeypatch.setattr(climb_mod, "require_config", lambda **kw: cfg)
+        monkeypatch.setattr(climb_mod, "target_module", lambda c: "SERVER")
+        monkeypatch.setattr(climb_mod, "read_source_bindings", lambda *a, **k: [ann])
+        monkeypatch.setattr(climb_mod, "extract_raw_bytes", lambda *a: bytes([0x90] * 4))
+        monkeypatch.setattr(
+            climb_mod, "resolve_compile_overrides", lambda *a, **k: ("msvc-6.0", "")
+        )
+        monkeypatch.setattr(climb_mod, "build_name_to_va", lambda c: {})
+        monkeypatch.setattr(climb_mod, "_score", _score)
+
+        for bad in (0, -1):
+            with pytest.raises(typer.Exit) as excinfo:
+                climb_mod.main(
+                    source=str(source),
+                    va=None,
+                    symbol=None,
+                    size=None,
+                    cflags=None,
+                    passes=bad,
+                    objective="positional",
+                    dry_run=True,
+                    json_output=True,
+                    target=None,
+                )
+            assert excinfo.value.exit_code == 2, bad
+        assert scored == [], "a rejected --passes must not compile/score anything"
+
     def test_no_progress_callback_when_nothing_is_kept(self) -> None:
         lines = _lines()
         chunks = _statements(lines, *function_span(lines, "demo"))

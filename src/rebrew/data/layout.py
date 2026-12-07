@@ -2057,6 +2057,8 @@ def converge_layout(
 
     Returns per-round pad adjustments.
     """
+    if rounds < 1:
+        raise ValueError(f"rounds must be at least 1, got {rounds}")
     # Same target the build output is read from, so the pads are sized against
     # THIS target's .data geometry. Resolve once: each call re-read the TOML.
     resolved_target = _converge_target(root, target)

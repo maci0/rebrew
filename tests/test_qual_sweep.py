@@ -114,6 +114,37 @@ class TestStatementCandidates:
         ]
         assert src.read_text(encoding="utf-8") == original
 
+    def test_rounds_below_one_is_rejected_not_a_silent_no_search(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        # range(rounds) with rounds<=0 never sweeps: the command would
+        # report the baseline as its final result with 0 moves, as if a
+        # completed sweep had converged. A round count below one is a
+        # usage error, like climb's --passes.
+        import typer
+
+        calls: list[int] = []
+
+        def score(*_args: object) -> tuple[float, int]:
+            calls.append(1)
+            return (0.0, 12)
+
+        src = _prepare(monkeypatch, tmp_path, score)
+        for bad in (0, -1):
+            with pytest.raises(typer.Exit) as excinfo:
+                main(
+                    source=str(src),
+                    va=None,
+                    symbol=None,
+                    rounds=bad,
+                    jobs=1,
+                    dry_run=False,
+                    json_output=True,
+                    target=None,
+                )
+            assert excinfo.value.exit_code == 2, bad
+        assert calls == [], "a rejected --rounds must not compile/score anything"
+
     def test_preview_skips_qualified_declarations(self, monkeypatch, tmp_path, capsys) -> None:
         src = _prepare(monkeypatch, tmp_path, None)
         original = SOURCE.replace("int a;", "volatile int a;")

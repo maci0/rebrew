@@ -44,6 +44,7 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    option_default,
     parse_va,
     require_config,
     require_positive_size,
@@ -473,7 +474,7 @@ def main(
     symbol: str | None = typer.Option(None, "--symbol", help="COFF symbol (e.g. _funcname)"),
     size: int | None = typer.Option(None, "--size", help=SIZE_HELP),
     cflags: str | None = typer.Option(None, "--cflags", help=CFLAGS_HELP),
-    passes: int = typer.Option(1, "--passes", help="Sweeps of adjacent statement swaps"),
+    passes: int = typer.Option(1, "--passes", min=1, help="Sweeps of adjacent statement swaps"),
     objective: Literal["positional", "aligned"] = typer.Option(
         "positional",
         "--objective",
@@ -487,6 +488,13 @@ def main(
     target: str | None = TargetOption,
 ) -> None:
     """Swap adjacent top-level statements and keep moves that improve the selected score."""
+    # Direct main() calls (tests, watch re-entry) bypass Typer's min=1, and
+    # range(passes) with passes<=0 would silently skip the whole search.
+    passes = option_default(passes, 1)
+    if passes < 1:
+        error_exit(
+            f"--passes must be at least 1, got {passes}", json_mode=json_output, kind="usage"
+        )
     cfg = require_config(target=target, json_mode=json_output)
     path = require_source_arg(cfg, source, json_mode=json_output)
     if objective not in ("positional", "aligned"):

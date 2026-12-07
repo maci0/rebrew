@@ -207,13 +207,22 @@ def main(
     symbol: str | None = typer.Option(
         None, "--symbol", help="COFF symbol (default: from metadata)"
     ),
-    rounds: int = typer.Option(4, "--rounds", help="Sweep rounds (stops early on convergence)"),
+    rounds: int = typer.Option(
+        4, "--rounds", min=1, help="Sweep rounds (stops early on convergence)"
+    ),
     jobs: int | None = typer.Option(None, "--jobs", "-j", help=JOBS_HELP),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Sweep one qualifier at a time over every declaration; keep winners."""
+    # Direct main() calls (tests) bypass Typer's min=1, and range(rounds)
+    # with rounds<=0 would silently skip the whole sweep.
+    rounds = option_default(rounds, 4)
+    if rounds < 1:
+        error_exit(
+            f"--rounds must be at least 1, got {rounds}", json_mode=json_output, kind="usage"
+        )
     cfg = require_config(target=target, json_mode=json_output)
     jobs = option_default(jobs, None)
     if jobs is None:
