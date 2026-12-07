@@ -27,8 +27,10 @@ and decompiler inputs. Its Python CLI provides two HTTP listeners, plus a
 local Unix-socket control listener for the opt-in warm-sessions build path
 (`rebrew build warm-sessions`, unshare backend only): any process that can
 reach that socket can request runs in pooled warm sandboxes — socket
-reachability is the only gate, with no token or peer check (see the
-[warm-sessions boundary](docs/THREAT_MODEL.md#2-trust-boundaries-and-data-flow); the socket itself is pinned `0600` after bind so a widened session directory does not expose it).
+reachability is the only gate, with no token or peer check (the socket is
+pinned owner-only at bind, `chmod(0o600)` in `serve_sessions`, so other
+local users cannot reach it even if its directory is widened) (see the
+[warm-sessions boundary](docs/THREAT_MODEL.md#2-trust-boundaries-and-data-flow)).
 `rebrew ops serve` gates operations, health, and metrics with a bearer token (≥32 bytes and ≥8 distinct characters — a repeated low-variety value is refused at startup; per-peer throttling answers 429 `auth-throttled` after 5 failures inside 60 s from one peer ([`ops/http.py`](src/rebrew/ops/http.py) `_auth_throttled`, [`ops/__init__.py`](src/rebrew/ops/__init__.py) `serve`). The bearer check runs before any 404/405 routing answer, so an unauthenticated request learns nothing about which paths exist.
 The coverage dashboard defaults to loopback and serves coverage to reachable
 clients that pass the Host check. The separate experimental `rebrew-jobs`
@@ -202,7 +204,8 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   `_decode_request` bounds the request shape and `_accept` caps answer
   threads at 64 (`_SESSION_MAX_CONNECTIONS`) and the request
   receive is timeout-bounded (`_SESSION_RECEIVE_TIMEOUT_S` = 30 s in
-  `compiler/unshare.py`), but there is no token,
+  `compiler/unshare.py`) and the bound socket is pinned owner-only
+  (`chmod(0o600)` at bind in `serve_sessions`), but there is no token,
   peer-credential check, or per-request audit log for an
   accepted request (`_answer` now logs only a non-`UnshareError` fault as
   `warm session request failed` with traceback, without peer/image/argv
@@ -227,8 +230,12 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   token and workspace confinement.
 - `REBREW_RUNNER` selects only among `wine`, `wibo`, and `zine`
   (`PE_RUNNERS` in `src/rebrew/config/env.py`); any other value is
-  refused. For an image-backed toolchain it is passed into the
-  container and into cache identity, not executed on the host. The
+  refused. A Windows-spelled or vendored spelling (`wine.exe`,
+  `tools\wibo`) still names the same runner (`pe_runner_name` in the same
+  module normalizes separators, case and a trailing `.exe`), so it cannot
+  silently stop being recognised as a PE loader. For an image-backed
+  toolchain it is passed into the container and into cache identity, not
+  executed on the host. The
   separate `[compiler] runner` project setting names the host runner
   for image-less compiles, as above.
 - Neither the dashboard nor the ops worker records a client/peer
@@ -237,7 +244,11 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   `src/rebrew/coverage/dashboard.py`) and the ops refusal/error lines
   (`_refuse_connection`, `handle_error`, `_check_host` in
   `src/rebrew/ops/http.py`) carry the request id, the escaped `Host`
-  where one was refused, and a traceback, but no peer address.
+  where one was refused, and a traceback, but no peer address. Neither
+  server retains the request query or an unknown path either: the
+  dashboard reduces its stored line to `METHOD` + a known route (else
+  `/unknown`) at `_stamp_request`, and ops logs the bare op path —
+  so a `?q=` search name is not kept in either log.
   The dashboard's more specific Host-refusal, over-capacity, and
   unhandled-error lines follow the same rule.
 - BinSync overlay checks source, signature, and comment targets. Prototype
