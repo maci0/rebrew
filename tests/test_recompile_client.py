@@ -39,6 +39,7 @@ def test_recompile_client_public_all() -> None:
         "MAX_INCLUDE_TOTAL_BYTES",
         "MAX_RETRY_AFTER_SECONDS",
         "NO_DEADLINE_WAIT_SECONDS",
+        "RECOMPILE_ERROR_KINDS",
         "Attribution",
         "HttpClient",
         "HttpResponse",
@@ -58,6 +59,21 @@ def test_recompile_client_public_all() -> None:
     exec("from rebrew.compiler.recompile_client import *", ns)  # noqa: S102
     exported = {k for k in ns if not k.startswith("_")}
     assert exported == set(rc.__all__)
+
+
+def test_unknown_recompile_error_kind_is_rejected() -> None:
+    with pytest.raises(ValueError, match="RecompileError kind"):
+        RecompileError("boom", kind="bogus")  # type: ignore[arg-type]
+
+
+def test_every_recompile_error_kind_is_constructible() -> None:
+    from typing import get_args
+
+    from rebrew.compiler.recompile_client import RECOMPILE_ERROR_KINDS, RecompileErrorKind
+
+    assert frozenset(get_args(RecompileErrorKind)) == RECOMPILE_ERROR_KINDS
+    for kind in RECOMPILE_ERROR_KINDS:
+        assert RecompileError("boom", kind=kind).kind == kind  # type: ignore[arg-type]
 
 
 class _Resp:

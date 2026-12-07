@@ -4666,6 +4666,28 @@ class TestReconstructionOps:
         assert reply["error"]["error_code"] == "runner_unavailable"
         assert "message" not in reply["error"]
 
+    def test_not_run_reason_covers_every_recompile_kind(self) -> None:
+        """A new ``RecompileErrorKind`` must not make a valid NOT_RUN verdict unpublishable."""
+        from typing import Literal, get_args, get_origin
+
+        from rebrew.compiler.recompile_client import RecompileErrorKind
+        from rebrew.coverage.report import SiteDataKind as ReportSiteDataKind
+        from rebrew.ops.core import not_run_reason
+        from rebrew.ops.replies import NotRunReason, SiteDataKind
+
+        known: set[str] = set()
+        for arg in get_args(NotRunReason):
+            known.update(get_args(arg) if get_origin(arg) is Literal else (arg,))  # type: ignore[arg-type]
+        assert set(get_args(RecompileErrorKind)) <= known
+        assert SiteDataKind is ReportSiteDataKind
+        for kind in get_args(RecompileErrorKind):
+            verdict: dict = {
+                "status": "NOT_RUN",
+                "error": {"type": "RecompileError", "kind": kind},
+            }
+            not_run_reason(verdict)
+            assert verdict["not_run_reason"] == kind
+
 
 # ---------------------------------------------------------------------------
 # Transports, end to end through the installed command

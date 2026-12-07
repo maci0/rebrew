@@ -1012,7 +1012,7 @@ def not_run_reason(verdict: dict[str, Any]) -> None:
     URL, the service's body); the reason is the client's outcome kind
     (:data:`rebrew.ops.replies.NotRunReason`).
     """
-    from typing import get_args
+    from typing import Literal, get_args, get_origin
 
     from rebrew.ops.replies import NotRunReason
 
@@ -1031,7 +1031,11 @@ def not_run_reason(verdict: dict[str, Any]) -> None:
         if kind == "ToolchainError"
         else fields.get("kind")
     )
-    if reason not in get_args(NotRunReason):
+    # ``NotRunReason`` is a union of Literals; flatten before checking.
+    _known: set[str] = set()
+    for _arg in get_args(NotRunReason):
+        _known.update(get_args(_arg) if get_origin(_arg) is Literal else (_arg,))
+    if reason not in _known:
         raise ValueError(f"a NOT_RUN verdict without a known reason: {reason!r}")
     verdict["not_run_reason"] = reason
 

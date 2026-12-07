@@ -41,6 +41,8 @@ from typing import (
 
 lazy import msgspec
 
+lazy from rebrew.compiler.recompile_client import RecompileErrorKind as RecompileErrorKind
+lazy from rebrew.coverage.report import SiteDataKind as SiteDataKind
 lazy from rebrew.limits import SPLAT_MAX_INT
 
 log = logging.getLogger(__name__)
@@ -191,17 +193,9 @@ class SkippedRecords(TypedDict):
 #: client's failure (``rebrew.compiler.recompile_client.RecompileErrorKind``), the code
 #: of a compiler that is not offered (``CompilerNotOffered.error_code``), or
 #: ``toolchain_not_run`` for a local toolchain that gave none (a ``ToolchainError``).
-NotRunReason = Literal[
-    "network",
-    "http",
-    "validation",
-    "protocol",
-    "service",
-    "deadline",
-    "compiler_withdrawn",
-    "compiler_not_installed",
-    "toolchain_not_run",
-]
+#: Derived from ``RecompileErrorKind`` so a new client kind cannot be missing here
+#: and make :func:`rebrew.ops.core.not_run_reason` fail an otherwise valid verdict.
+NotRunReason = RecompileErrorKind | Literal["compiler_withdrawn", "compiler_not_installed", "toolchain_not_run"]
 
 
 class RemoteCompile(TypedDict):
@@ -1513,11 +1507,10 @@ class SecuritySnapshotReply(TypedDict):
     analysis_manifest_sha256: str
 
 
-#: What a report page carries that a reader may be refused (``rebrew.coverage.report.SiteDataKind``);
-#: the dispatch schema writes its values from ``rebrew.coverage.report.SITE_DATA_KINDS``.
-SiteDataKind = Literal[
-    "call_graph", "cross_references", "decompilation", "ai_derived", "member_identities", "none"
-]
+#: What a report page carries that a reader may be refused.  Single owner:
+#: ``rebrew.coverage.report.SiteDataKind`` (imported lazily above); this name
+#: stays for the dispatch schema, which writes its values from
+#: ``rebrew.coverage.report.SITE_DATA_KINDS``.
 
 
 class ReportSummary(TypedDict):
@@ -1906,6 +1899,15 @@ def json_schema(hint: Any) -> dict[str, Any]:
         is_typeddict(arg) for arg in get_args(hint)
     ):
         return {"oneOf": [json_schema(arg) for arg in get_args(hint)]}
+    # Each closed set spelled as a union of Literals (``NotRunReason`` is
+    # ``RecompileErrorKind | Literal[...]``) publishes as one flat enum.
+    if get_origin(hint) in (Union, types.UnionType) and all(
+        get_origin(arg) is Literal for arg in get_args(hint)
+    ):
+        values: list[Any] = []
+        for arg in get_args(hint):
+            values.extend(get_args(arg))
+        return {"enum": values, "type": "string"}
     inner, nullable = _optional_inner(hint)
     if nullable and (isinstance(inner, TypeAliasType) or get_origin(inner) is Annotated):
         return {"oneOf": [json_schema(inner), {"type": "null"}]}

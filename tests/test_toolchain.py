@@ -140,6 +140,19 @@ class TestRegistry:
         assert err.kind == "unknown"
         assert err.retryable is False
 
+    def test_unknown_kind_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="ToolchainError kind"):
+            ToolchainError("boom", kind="bogus")  # type: ignore[arg-type]
+
+    def test_every_kind_is_constructible(self) -> None:
+        from typing import get_args
+
+        from rebrew.compiler.toolchain import TOOLCHAIN_ERROR_KINDS, ToolchainErrorKind
+
+        assert frozenset(get_args(ToolchainErrorKind)) == TOOLCHAIN_ERROR_KINDS
+        for kind in TOOLCHAIN_ERROR_KINDS:
+            assert ToolchainError("boom", kind=kind).kind == kind  # type: ignore[arg-type]
+
     def test_toolchain_public_all(self) -> None:
         """Star-imports must not leak typing/stdlib names into consumer namespaces."""
         import rebrew.compiler.toolchain as tc
@@ -147,6 +160,7 @@ class TestRegistry:
         assert tc.__all__ == [
             "COMPILER_WITHDRAWN",
             "TOOLCHAINS",
+            "TOOLCHAIN_ERROR_KINDS",
             "CompilerNotOffered",
             "RunResult",
             "ToolchainError",

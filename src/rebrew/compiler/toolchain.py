@@ -28,7 +28,7 @@ from __future__ import annotations
 import re
 import threading
 from dataclasses import dataclass, replace
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, get_args
 lazy import json
 lazy import logging
 lazy import os
@@ -102,6 +102,8 @@ ToolchainErrorKind = Literal[
     "invocation",
 ]
 
+TOOLCHAIN_ERROR_KINDS: frozenset[str] = frozenset(get_args(ToolchainErrorKind))
+
 
 class ToolchainError(RebrewError, RuntimeError):
     """The toolchain cannot be invoked (missing image/path/binary).
@@ -122,6 +124,10 @@ class ToolchainError(RebrewError, RuntimeError):
         name: str = "",
         retryable: bool = False,
     ) -> None:
+        if kind not in TOOLCHAIN_ERROR_KINDS:
+            raise ValueError(
+                f"ToolchainError kind must be one of {sorted(TOOLCHAIN_ERROR_KINDS)}, got {kind!r}"
+            )
         super().__init__(message)
         self.kind = kind
         self.name = name
@@ -2218,6 +2224,7 @@ def check_experimental_unshare(spec: ToolchainSpec) -> None:
 __all__ = [
     "COMPILER_WITHDRAWN",
     "TOOLCHAINS",
+    "TOOLCHAIN_ERROR_KINDS",
     "CompilerNotOffered",
     "RunResult",
     "ToolchainError",

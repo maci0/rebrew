@@ -19,7 +19,7 @@ import logging
 import threading
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, get_args, runtime_checkable
 lazy import contextlib
 lazy import json
 lazy import os
@@ -200,6 +200,8 @@ RecompileErrorKind = Literal[
     "service",
     "deadline",
 ]
+
+RECOMPILE_ERROR_KINDS: frozenset[str] = frozenset(get_args(RecompileErrorKind))
 
 #: Longest ``Retry-After`` honoured, in seconds: a longer one is waited this
 #: long, so a malformed or hostile header cannot park a compile for hours.
@@ -623,6 +625,10 @@ class RecompileError(RebrewError, RuntimeError):
         error_code: str | None = None,
         retry_after: float | None = None,
     ) -> None:
+        if kind not in RECOMPILE_ERROR_KINDS:
+            raise ValueError(
+                f"RecompileError kind must be one of {sorted(RECOMPILE_ERROR_KINDS)}, got {kind!r}"
+            )
         super().__init__(message)
         self.kind = kind
         self.status_code = status_code
@@ -1859,6 +1865,7 @@ __all__ = [
     "MAX_INCLUDE_TOTAL_BYTES",
     "MAX_RETRY_AFTER_SECONDS",
     "NO_DEADLINE_WAIT_SECONDS",
+    "RECOMPILE_ERROR_KINDS",
     "Attribution",
     "HttpClient",
     "HttpResponse",
