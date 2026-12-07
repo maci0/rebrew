@@ -67,6 +67,25 @@ def findings(
     *,
     image_headers: bool,
 ) -> dict[str, Any]:
+    """Report contract findings that hold on every changed line, in every target.
+
+    *lines* maps each changed file to its changed line numbers, or ``None``
+    to select every line (see :func:`changed_lines`). A duplicate
+    declaration is reported only when the same (line, name, header) appears
+    in every selecting target's :func:`audit_contracts` report. A raw
+    address is reported only when it occurs once in its function and every
+    selecting target's relocation report maps it to the same spelling; a
+    disagreement suppresses the finding, because the report cannot name one
+    expression. Files or targets whose selected lines cannot be audited are
+    listed under ``unavailable`` with the reason, not silently dropped.
+
+    Returns ``{"items": [...], "total": len(items), "unavailable": [...]}``.
+    Each item carries
+    ``kind`` (``duplicate-declaration`` or ``raw-address``), ``file``, and
+    ``line``, plus ``name``/``header`` for a duplicate or
+    ``value``/``expression`` for a raw address. *configs* must be non-empty;
+    the first config's root resolves relative ``file`` paths.
+    """
     reports = (
         {
             cfg.target_name: audit_contracts(

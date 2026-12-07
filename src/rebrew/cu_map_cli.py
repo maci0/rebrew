@@ -28,8 +28,9 @@ app = typer.Typer(
 def report_cu_map(cfg: ProjectConfig, *, json_output: bool) -> None:
     """Render the compilation-unit map for an already-loaded *cfg*.
 
-    Shared by ``rebrew cu-map-cli``'s ``main`` and ``rebrew source graph
-    --cu-map`` (depgraph), so both print one report, not two.
+    Shared by this module's ``main`` callback and ``rebrew source graph
+    --cu-map`` (depgraph), so both print one report, not two. The callback
+    is not a mounted ``rebrew`` command; only the depgraph route is.
     """
 
     bin_path = cfg.target_binary

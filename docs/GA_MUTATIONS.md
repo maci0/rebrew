@@ -392,7 +392,7 @@ linger invisible in the preamble.  File-level pragmas (`pack`, `warning`,
 - `#pragma code_seg` / `#pragma data_seg`: section placement only; the
   function's bytes are unchanged.
 - `#pragma function(...)`: the intrinsic inverse; rare in matching
-  practice, and `remove_intrinsic` covers the frequent direction.
+  practice, and `mut_remove_intrinsic_pragma` covers the frequent direction.
 
 **Toolchain note**: MSVC 6 accepts all the above.  mingw-16.2.0 (posix)
 ignores them with a warning. The GA does not filter them by flag style, so on
