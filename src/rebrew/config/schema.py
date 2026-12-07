@@ -306,17 +306,19 @@ def safe_int(value: Any, default: int, field_name: str = "integer") -> int:
     return parsed
 
 
-def positive_int(value: Any, default: int, field_name: str, *, maximum: int | None = None) -> int:
-    """Parse a positive integer config value, falling back to *default*.
-
-    *maximum* clamps with a warning, matching :func:`non_negative_int`: an
-    unbounded int feeds ``float()`` conversions and thread-pool sizes whose
-    overflow raises instead of degrading.
-    """
+def _bounded_int(
+    value: Any,
+    default: int,
+    field_name: str,
+    *,
+    minimum: int,
+    kind: str,
+    maximum: int | None = None,
+) -> int:
     parsed = safe_int(value, default, field_name)
-    if parsed < 1:
+    if parsed < minimum:
         config_warn(
-            f"Expected positive integer for {field_name}, got {value!r}; using default {default}"
+            f"Expected {kind} integer for {field_name}, got {value!r}; using default {default}"
         )
         return default
     if maximum is not None and parsed > maximum:
@@ -325,6 +327,16 @@ def positive_int(value: Any, default: int, field_name: str, *, maximum: int | No
         )
         return maximum
     return parsed
+
+
+def positive_int(value: Any, default: int, field_name: str, *, maximum: int | None = None) -> int:
+    """Parse a positive integer config value, falling back to *default*.
+
+    *maximum* clamps with a warning, matching :func:`non_negative_int`: an
+    unbounded int feeds ``float()`` conversions and thread-pool sizes whose
+    overflow raises instead of degrading.
+    """
+    return _bounded_int(value, default, field_name, minimum=1, kind="positive", maximum=maximum)
 
 
 def non_negative_int(
@@ -340,18 +352,7 @@ def non_negative_int(
     shows the operator the value they wrote and what it resolved to rather
     than watching a compile appear to hang.
     """
-    parsed = safe_int(value, default, field_name)
-    if parsed < 0:
-        config_warn(
-            f"Expected non-negative integer for {field_name}, got {value!r}; using default {default}"
-        )
-        return default
-    if maximum is not None and parsed > maximum:
-        config_warn(
-            f"Expected at most {maximum} for {field_name}, got {value!r}; clamping to {maximum}"
-        )
-        return maximum
-    return parsed
+    return _bounded_int(value, default, field_name, minimum=0, kind="non-negative", maximum=maximum)
 
 
 #: Link fields are stored in the PE optional header as unsigned 32-bit

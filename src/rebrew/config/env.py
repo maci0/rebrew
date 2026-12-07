@@ -853,6 +853,32 @@ def llm_budget_value(llm_raw: dict[str, Any], key: str, env_name: str) -> str:
     return str(int(value)) if isinstance(value, float) else str(value)
 
 
+def _parse_llm_ceiling(
+    raw: str,
+    *,
+    env_name: str,
+    default: int,
+    maximum: int,
+    minimum: int = 0,
+    below_minimum: str | None = None,
+) -> int:
+    value = raw.strip()
+    if not value:
+        return default
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise ConfigError(f"{env_name}={value!r} is not an int") from exc
+    if parsed < minimum:
+        if below_minimum is not None:
+            raise ConfigError(below_minimum.format(value=value, minimum=minimum))
+        raise ConfigError(f"{env_name}={value!r} must be >= {minimum}")
+    if parsed > maximum:
+        config_warn(f"{env_name}={value!r} exceeds {maximum}; clamping to {maximum}")
+        return maximum
+    return parsed
+
+
 def llm_max_requests(raw: str) -> int:
     """Parse the ``REBREW_LLM_MAX_REQUESTS`` ceiling, the process LLM call budget.
 
@@ -863,22 +889,12 @@ def llm_max_requests(raw: str) -> int:
     warning.  Single source for ``load_config`` (fail fast at startup) and
     ``rebrew.matching.llm_seed`` (per-call ceiling).
     """
-    value = raw.strip()
-    if not value:
-        return DEFAULT_LLM_MAX_REQUESTS
-    try:
-        parsed = int(value)
-    except ValueError as exc:
-        raise ConfigError(f"REBREW_LLM_MAX_REQUESTS={value!r} is not an int") from exc
-    if parsed < 0:
-        raise ConfigError(f"REBREW_LLM_MAX_REQUESTS={value!r} must be >= 0")
-    if parsed > MAX_LLM_MAX_REQUESTS:
-        config_warn(
-            f"REBREW_LLM_MAX_REQUESTS={value!r} exceeds {MAX_LLM_MAX_REQUESTS}; "
-            f"clamping to {MAX_LLM_MAX_REQUESTS}"
-        )
-        return MAX_LLM_MAX_REQUESTS
-    return parsed
+    return _parse_llm_ceiling(
+        raw,
+        env_name="REBREW_LLM_MAX_REQUESTS",
+        default=DEFAULT_LLM_MAX_REQUESTS,
+        maximum=MAX_LLM_MAX_REQUESTS,
+    )
 
 
 def llm_max_tokens(raw: str) -> int:
@@ -892,22 +908,12 @@ def llm_max_tokens(raw: str) -> int:
     for ``load_config`` (fail fast at startup) and ``rebrew.matching.llm_seed`` (the
     per-call check).
     """
-    value = raw.strip()
-    if not value:
-        return DEFAULT_LLM_MAX_TOKENS
-    try:
-        parsed = int(value)
-    except ValueError as exc:
-        raise ConfigError(f"REBREW_LLM_MAX_TOKENS={value!r} is not an int") from exc
-    if parsed < 0:
-        raise ConfigError(f"REBREW_LLM_MAX_TOKENS={value!r} must be >= 0")
-    if parsed > MAX_LLM_MAX_TOKENS:
-        config_warn(
-            f"REBREW_LLM_MAX_TOKENS={value!r} exceeds {MAX_LLM_MAX_TOKENS}; "
-            f"clamping to {MAX_LLM_MAX_TOKENS}"
-        )
-        return MAX_LLM_MAX_TOKENS
-    return parsed
+    return _parse_llm_ceiling(
+        raw,
+        env_name="REBREW_LLM_MAX_TOKENS",
+        default=DEFAULT_LLM_MAX_TOKENS,
+        maximum=MAX_LLM_MAX_TOKENS,
+    )
 
 
 def llm_timeout(raw: str) -> int:
@@ -917,21 +923,14 @@ def llm_timeout(raw: str) -> int:
     or one below :data:`MIN_LLM_TIMEOUT` raises ``ConfigError``. Values above
     :data:`MAX_LLM_TIMEOUT` clamp with a warning.
     """
-    value = raw.strip()
-    if not value:
-        return DEFAULT_LLM_TIMEOUT
-    try:
-        parsed = int(value)
-    except ValueError as exc:
-        raise ConfigError(f"REBREW_LLM_TIMEOUT={value!r} is not an int") from exc
-    if parsed < MIN_LLM_TIMEOUT:
-        raise ConfigError(
-            f"REBREW_LLM_TIMEOUT={value!r} is below {MIN_LLM_TIMEOUT}s; "
+    return _parse_llm_ceiling(
+        raw,
+        env_name="REBREW_LLM_TIMEOUT",
+        default=DEFAULT_LLM_TIMEOUT,
+        maximum=MAX_LLM_TIMEOUT,
+        minimum=MIN_LLM_TIMEOUT,
+        below_minimum=(
+            "REBREW_LLM_TIMEOUT={value!r} is below {minimum}s; "
             "one LLM request cannot complete in less"
-        )
-    if parsed > MAX_LLM_TIMEOUT:
-        config_warn(
-            f"REBREW_LLM_TIMEOUT={value!r} exceeds {MAX_LLM_TIMEOUT}; clamping to {MAX_LLM_TIMEOUT}"
-        )
-        return MAX_LLM_TIMEOUT
-    return parsed
+        ),
+    )

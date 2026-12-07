@@ -35,7 +35,8 @@ from rebrew.ops.requests import (
 lazy from rebrew import telemetry
 lazy from rebrew.cli import console, error_exit
 lazy from rebrew.metadata.bindings import DATA_KINDS
-lazy from rebrew.utils import atomic_write_text, escape_log_text as escape_log_text, sha256_file
+lazy from rebrew.utils import atomic_write_text, sha256_file
+lazy from rebrew.utils import escape_log_text as escape_log_text
 
 
 def ops_binding(name: str, default: Any) -> Any:
