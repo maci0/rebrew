@@ -437,16 +437,50 @@ def _shutdown_xvfb(proc: subprocess.Popen[bytes]) -> None:
             stop_process_tree(proc)
             return
         except Exception as exc:
-            log.debug("stop_process_tree failed for Xvfb pid %r: %s", pid, exc)
-    with contextlib.suppress(Exception):
+            # The fallback below (terminate, wait, kill) still applies, so
+            # this stays out of the way of a clean exit; but if the fallback
+            # also fails the server is orphaned holding its display, so the
+            # escalation itself belongs at WARNING, not DEBUG.
+            log.warning(
+                "stop_process_tree failed for Xvfb pid %r (%s); falling back to terminate/kill",
+                pid,
+                exc,
+            )
+    fallback_exc: Exception | None = None
+    try:
         proc.terminate()
+    except Exception as exc:
+        fallback_exc = exc
     try:
         proc.wait(timeout=2)
     except subprocess.TimeoutExpired:
-        with contextlib.suppress(Exception):
+        try:
             proc.kill()
-        with contextlib.suppress(Exception):
+        except Exception as exc:
+            fallback_exc = exc
+        try:
             proc.wait(timeout=2)
+        except Exception as exc:
+            fallback_exc = fallback_exc if fallback_exc is not None else exc
+            log.warning(
+                "Xvfb pid %r did not exit after terminate+kill: %s (leaving it orphaned)",
+                pid,
+                fallback_exc,
+            )
+            return
+    except Exception as exc:
+        fallback_exc = exc
+    if fallback_exc is not None:
+        # Warn only when the server is actually still alive; a terminate()
+        # that raced a natural exit is not a failure.  An atexit hook must
+        # never raise, so a stub without poll() still warns.
+        alive = True
+        poll = getattr(proc, "poll", None)
+        if callable(poll):
+            with contextlib.suppress(Exception):
+                alive = poll() is None
+        if alive:
+            log.warning("could not stop Xvfb pid %r: %s (leaving it orphaned)", pid, fallback_exc)
 
 
 def _reap_dead_xvfb() -> None:

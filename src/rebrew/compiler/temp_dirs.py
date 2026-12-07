@@ -194,8 +194,12 @@ def sweep_stale_temp_dirs(
         # Sorted: iterdir yields readdir order, which the filesystem chooses,
         # so an unsorted walk makes the same tree sweep to a different list.
         entries = sorted(base.iterdir())
-    except OSError:
-        return removed
+    except OSError as exc:
+        # The sweep did not happen: returning [] here would let
+        # ``_sweep_base_once`` claim the base swept for this process, so a
+        # transient unreadable base (or one not yet created) would never be
+        # retried and its abandoned sandboxes would accumulate silently.
+        raise OSError(f"stale temp-dir sweep could not list {base}: {exc}") from exc
     for entry in entries:
         if not entry.name.startswith(prefixes) or entry.is_symlink():
             continue
@@ -227,7 +231,12 @@ def sweep_stale_temp_dirs(
         except OSError as exc:
             # Busy mount, or a peer that recreated it: leave it for the next
             # run rather than failing the compile that asked for a temp dir.
-            logging.getLogger(__name__).debug("could not sweep %s: %s", entry, exc)
+            # At WARNING, not DEBUG: a sandbox that can never be removed
+            # (permission, busy mount) otherwise fills the cache base with
+            # multi-GB stragglers and no run ever says why.
+            logging.getLogger(__name__).warning(
+                "could not sweep stale temp dir %s (leaving for next run): %s", entry, exc
+            )
             continue
         removed.append(entry)
     return removed
@@ -250,8 +259,11 @@ def _sweep_base_once(base: Path) -> None:
             sweep_stale_temp_dirs(base)
         except OSError as exc:
             # A sweep failure must not fail the compile that triggered it, and
-            # the base stays unclaimed so a later compile retries it.
-            logging.getLogger(__name__).debug(
+            # the base stays unclaimed so a later compile retries it.  At
+            # WARNING, not DEBUG: until a retry succeeds the base keeps every
+            # abandoned sandbox it accumulated, which is exactly the growth
+            # the once-per-process sweep exists to bound.
+            logging.getLogger(__name__).warning(
                 "stale temp-dir sweep of %s failed (will retry): %s", base, exc
             )
             return
@@ -292,10 +304,14 @@ def writable_temp_dir(prefix: str, *, require_real_disk: bool = False) -> Path:
         # Shared with every other tool on the box: never swept.
         candidates.append((Path(tempfile.gettempdir()), False))
     ram_only: list[Path] = []
+    failures: list[str] = []
+    last_exc: OSError | None = None
     for base, sweepable in candidates:
         try:
             base.mkdir(parents=True, exist_ok=True)
-        except OSError:
+        except OSError as exc:
+            last_exc = exc
+            failures.append(f"{base}: {exc}")
             continue
         if require_real_disk and on_ram_filesystem(base):
             ram_only.append(base)
@@ -304,16 +320,26 @@ def writable_temp_dir(prefix: str, *, require_real_disk: bool = False) -> Path:
             _sweep_base_once(base)
         try:
             return Path(tempfile.mkdtemp(prefix=prefix, dir=base))
-        except OSError:
+        except OSError as exc:
+            last_exc = exc
+            failures.append(f"{base}: {exc}")
             continue
-    if ram_only:
+    if ram_only and not failures:
         raise OSError(
             f"no candidate for temp dir {prefix!r} is on a real disk; "
             f"{', '.join(str(b) for b in ram_only)} "
             f"{'is' if len(ram_only) == 1 else 'are'} tmpfs or ramfs, which DOSBox cannot mount. "
             "Point XDG_CACHE_HOME at a real-disk directory."
+        ) from last_exc
+    detail = "; ".join(failures)
+    if ram_only:
+        detail += (
+            f"; {', '.join(str(b) for b in ram_only)} rejected as tmpfs/ramfs "
+            "(DOSBox requires a real disk)"
         )
-    raise OSError(f"no writable directory for temp dir {prefix!r}")
+    if not detail:
+        detail = "no candidate base could be created"
+    raise OSError(f"no writable directory for temp dir {prefix!r} ({detail})") from last_exc
 
 
 def remove_temp_dir(

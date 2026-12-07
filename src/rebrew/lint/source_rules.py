@@ -1274,7 +1274,9 @@ def lint_file(
             except (ValueError, KeyError) as exc:
                 # A malformed metadata key drops the field from the drift
                 # comparison, so a disagreeing SIZE would go unreported.
-                log.debug("unreadable metadata at %s: %s", result.binding_line, exc)
+                # At WARNING, not DEBUG: the operator gets a clean lint run
+                # that silently skipped the size check otherwise.
+                log.warning("unreadable metadata at %s: %s", result.binding_line, exc)
 
         ctx = f"[{mod} {va_str}] " if mod and va_str else ""
 

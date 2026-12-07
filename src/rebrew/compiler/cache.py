@@ -292,7 +292,11 @@ class CompileCache:
                 store = self._cache
                 return int(store.volume()) if store is not None else 0
         except Exception as exc:
-            logging.getLogger(__name__).debug("cache volume failed: %s", exc)
+            # Same once-per-process WARNING as lookup/store/clear/close: a
+            # DEBUG log here left ``rebrew cache stats`` reporting an empty
+            # cache for a full one, with nothing telling the operator the
+            # read failed rather than the store being empty.
+            _warn_cache_failure("volume", exc)
             return 0
 
     @property
@@ -303,7 +307,7 @@ class CompileCache:
                 store = self._cache
                 return len(store) if store is not None else 0
         except Exception as exc:
-            logging.getLogger(__name__).debug("cache count failed: %s", exc)
+            _warn_cache_failure("count", exc)
             return 0
 
     def clear(self) -> None:

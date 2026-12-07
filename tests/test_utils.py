@@ -2586,10 +2586,35 @@ class TestSweepStaleTempDirs:
         monkeypatch.setattr(temp_dirs, "_TEMP_SWEPT_BASES_MAX", 4)
         bases = [tmp_path / f"base-{i}" for i in range(10)]
         for base in bases:
+            base.mkdir()
             temp_dirs._sweep_base_once(base)
         assert len(temp_dirs._temp_swept_bases) == 4
         assert bases[-1] in temp_dirs._temp_swept_bases
         assert bases[0] not in temp_dirs._temp_swept_bases
+
+    def test_missing_base_is_not_claimed_swept(self, tmp_path: Path, monkeypatch) -> None:
+        """A base that could not be listed stays unclaimed, so a later call retries.
+
+        Claiming it would strand every later abandoned sandbox in that base
+        for the process lifetime when the base appeared after the first call.
+        """
+        monkeypatch.setattr(temp_dirs, "_temp_swept_bases", {})
+        missing = tmp_path / "missing"
+        temp_dirs._sweep_base_once(missing)
+        assert missing not in temp_dirs._temp_swept_bases
+        missing.mkdir()
+        lost = missing / "rebrew_batch_lost"
+        lost.mkdir()
+        (lost / "main.c").write_text("x", encoding="utf-8")
+        self._age(lost, temp_dirs.STALE_TEMP_DIR_AGE_S + 4200)
+        temp_dirs._sweep_base_once(missing)
+        assert not lost.exists()
+        assert missing in temp_dirs._temp_swept_bases
+
+    def test_sweep_of_missing_base_raises(self, tmp_path: Path) -> None:
+        """Listing a missing base is a failed sweep, not an empty sweep."""
+        with pytest.raises(OSError, match="could not list"):
+            temp_dirs.sweep_stale_temp_dirs(tmp_path / "missing")
 
 
 def test_encode_source_text_keeps_legacy_bytes() -> None:
