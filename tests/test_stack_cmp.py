@@ -247,7 +247,6 @@ class TestRunStackCmp:
     def _patch(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, obj_bytes: bytes
     ) -> SimpleNamespace:
-        import rebrew.matcher
         import rebrew.matching.cli
 
         cfg = SimpleNamespace(arch="x86_32", compile_timeout=None)

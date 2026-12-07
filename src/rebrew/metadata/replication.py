@@ -12,7 +12,7 @@ lazy import socket
 lazy import time
 lazy import tomllib
 lazy import uuid
-lazy from collections.abc import Callable, Iterator
+lazy from collections.abc import Callable, Generator, Iterator
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -860,7 +860,7 @@ class RoutedStore:
             _ACTIVE.sessions[self.root].stage(self.key, None)
 
     @contextlib.contextmanager
-    def transaction(self) -> Iterator[None]:
+    def transaction(self) -> Generator[None]:
         with project_transaction(self.root, self.path.name):
             sessions: dict[Path, _Session] | None = getattr(_ACTIVE, "sessions", None)
             if sessions is None:

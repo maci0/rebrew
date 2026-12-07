@@ -12,7 +12,7 @@ lazy import os
 lazy import re
 lazy import shutil
 lazy import tempfile
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator
 lazy from typing import Any
 lazy from urllib.parse import urlsplit, urlunsplit
 
@@ -270,7 +270,7 @@ def download_file(config: WorkerConfig, url: str, wanted: str, into: Path) -> No
 @contextlib.contextmanager
 def binary_file(
     config: WorkerConfig, key: str, url: str, sha256: str, key_field: str
-) -> Iterator[Path]:
+) -> Generator[Path]:
     """The binary a request names by filestore *key* or by presigned *url*.
 
     Exactly one of the two is set.  A download lives under
@@ -539,7 +539,7 @@ def retained_target_snapshot(
     binary_key: str,
     binary_url: str,
     project_cflags: str = "",
-) -> Iterator[Path]:
+) -> Generator[Path]:
     """Stage a retained snapshot (manifest *files* and the target binary) and yield its root.
 
     The root is a fresh directory under ``<workspace>/.scratch``, removed when

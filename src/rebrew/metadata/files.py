@@ -4,7 +4,7 @@ import contextlib
 lazy import hashlib
 lazy import os
 lazy import tomllib
-lazy from collections.abc import Callable, Iterator
+lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -682,7 +682,7 @@ class TomlStore:
         return metadata_digest(self.path)
 
     @contextlib.contextmanager
-    def transaction(self) -> Iterator[None]:
+    def transaction(self) -> Generator[None]:
         """Serialize a read/modify/write, reentrantly across threads and processes."""
         with (
             project_transaction(self.root, self.path.name),

@@ -71,7 +71,7 @@ lazy import time
 lazy import traceback
 lazy import unicodedata
 lazy import weakref
-lazy from collections.abc import Callable, Iterator, Mapping, Sequence
+lazy from collections.abc import Callable, Generator, Mapping, Sequence
 lazy from compression import zstd
 lazy from email.utils import formatdate
 lazy from pathlib import Path
@@ -685,7 +685,7 @@ class Dashboard:
         return self._load(self.source)
 
     @contextmanager
-    def _snapshot_scope(self) -> Iterator[None]:
+    def _snapshot_scope(self) -> Generator[None]:
         """Pin one mapping for the duration of one response."""
         if _CURRENT_SNAPSHOTS.get() is not None:
             yield

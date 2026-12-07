@@ -36,7 +36,7 @@ from typing import Any
 lazy import copy
 lazy import hashlib
 lazy import json
-lazy from collections.abc import Iterator, Sequence
+lazy from collections.abc import Generator, Sequence
 
 from rebrew.errors import RebrewError
 lazy from rebrew.config import ProjectConfig
@@ -335,7 +335,7 @@ _REUSED_BOUND: contextvars.ContextVar[
 
 
 @contextlib.contextmanager
-def reuse_bound_sources() -> Iterator[None]:
+def reuse_bound_sources() -> Generator[None]:
     """Keep each row file's bound source path for every rename planned inside.
 
     The path follows from the row's ``file``, whether it is a LIBRARY row and the

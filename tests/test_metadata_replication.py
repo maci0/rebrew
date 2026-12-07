@@ -7,6 +7,7 @@ from contextlib import closing, contextmanager
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
+lazy from collections.abc import Generator
 
 import pytest
 import tomlkit
@@ -48,18 +49,17 @@ def _reconcile_process(root: str) -> dict[str, Any]:
 
 
 def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
-    from collections.abc import Iterator  # noqa: TC003 - tests keep eager imports
     from typing import Never
 
     # Every SQLite read path (read, text, exists, fingerprint) opens the
     # database through _reader, which raises this error for a real outage.
     @contextmanager
-    def reader(self: SqliteStore) -> Iterator[Never]:
+    def reader(self: SqliteStore) -> Generator[Never]:
         raise MetadataUnavailableError("offline")
         yield
 
     @contextmanager
-    def transaction(self: SqliteStore) -> Iterator[None]:
+    def transaction(self: SqliteStore) -> Generator[None]:
         raise MetadataUnavailableError("offline")
         yield
 
@@ -219,14 +219,13 @@ class TestMetadataReplication:
     def test_commit_failure_is_recovered_without_losing_the_committed_operation(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from collections.abc import Iterator  # noqa: TC003 - tests keep eager imports
 
         cfg = _project(tmp_path)
         update_field(tmp_path, 0x1000, "NOTE", "before", "GAME")
         original = SqliteStore.transaction
 
         @contextmanager
-        def fail_commit(self: SqliteStore) -> Iterator[None]:
+        def fail_commit(self: SqliteStore) -> Generator[None]:
             with original(self):
                 yield
                 if self.path.name == "metadata-replication.toml":

@@ -12,7 +12,7 @@ import threading
 import time
 from contextlib import contextmanager
 from typing import Any, override
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator, Iterator
 lazy from pathlib import Path
 
 import httpx
@@ -222,7 +222,7 @@ def test_compile_request_carries_a_child_traceparent(
 
 
 @contextmanager
-def _serving(tmp_path: Path, endpoint: str) -> Iterator[int]:
+def _serving(tmp_path: Path, endpoint: str) -> Generator[int]:
     filestore, workspace = _worker_dirs(tmp_path)
     port = _free_port()
     process = subprocess.Popen(

@@ -64,7 +64,7 @@ lazy import subprocess
 lazy import unicodedata
 lazy import uuid
 lazy from collections import Counter
-lazy from collections.abc import Iterator, Mapping
+lazy from collections.abc import Generator, Iterator, Mapping
 lazy from pathlib import Path
 
 from rebrew.compiler.linked import (
@@ -1048,7 +1048,7 @@ def current_remote_compiles() -> RemoteCompiles | None:
 
 
 @contextlib.contextmanager
-def counting_remote_compiles(remote: RemoteCompiles) -> Iterator[RemoteCompiles]:
+def counting_remote_compiles(remote: RemoteCompiles) -> Generator[RemoteCompiles]:
     """Count the recompile calls made in this context, threads it starts excluded."""
     token = _REMOTE_COMPILES.set(remote)
     try:
@@ -1090,7 +1090,7 @@ def _service_gate_locked(url: str, concurrency: int) -> ServiceGate:
 
 
 @contextlib.contextmanager
-def _service_gate_scope(url: str, concurrency: int) -> Iterator[ServiceGate]:
+def _service_gate_scope(url: str, concurrency: int) -> Generator[ServiceGate]:
     """Lease one shared service gate and release its registry claim on every exit."""
     key = (url, concurrency)
     with _service_gates_lock:

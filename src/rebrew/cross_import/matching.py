@@ -291,7 +291,7 @@ def matched_source_bytes(cfg_src: ProjectConfig, only_va: int | None = None) -> 
     }
     vas = {
         va: sizes[va]
-        for va, reg in entries.items()
+        for va in entries
         if sizes[va] > 0 and statuses.get(va, ("", ""))[0] in MATCHED_STATUSES
     }
     sizeless = [

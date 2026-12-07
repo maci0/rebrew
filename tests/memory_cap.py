@@ -17,7 +17,7 @@ from __future__ import annotations
 import contextlib
 import resource
 from pathlib import Path
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator
 
 #: Address space a capped block may map beyond what the process already maps.
 #: The forged-header cases parse files of a few KiB; a regression asks for GiBs.
@@ -25,7 +25,7 @@ CAP_HEADROOM_BYTES = 512 * 1024 * 1024
 
 
 @contextlib.contextmanager
-def address_space_cap(headroom: int = CAP_HEADROOM_BYTES) -> Iterator[None]:
+def address_space_cap(headroom: int = CAP_HEADROOM_BYTES) -> Generator[None]:
     """Lower ``RLIMIT_AS`` to the current mapping plus *headroom* for the block."""
     soft, hard = resource.getrlimit(resource.RLIMIT_AS)
     mapped = int(Path("/proc/self/statm").read_text().split()[0]) * resource.getpagesize()

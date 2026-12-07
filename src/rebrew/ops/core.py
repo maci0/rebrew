@@ -18,7 +18,7 @@ lazy import sys
 lazy import time
 lazy import types
 lazy import typing
-lazy from collections.abc import Callable, Iterable, Iterator, Mapping
+lazy from collections.abc import Callable, Generator, Iterable, Mapping
 lazy from typing import Any
 
 lazy import msgspec
@@ -1179,7 +1179,7 @@ FAILED_STEP_VAR: ContextVar[list[tuple[str, BaseException]] | None] = ContextVar
 
 
 @contextlib.contextmanager
-def step(what: str) -> Iterator[None]:
+def step(what: str) -> Generator[None]:
     """Name what the running op is doing, for the refusal of a failure nothing else explains.
 
     The innermost step an exception leaves is the one recorded; *what* reads
@@ -1535,7 +1535,7 @@ def binding_conflict() -> OpsError:
 
 
 @contextlib.contextmanager
-def refusing_disagreeing_records() -> Iterator[None]:
+def refusing_disagreeing_records() -> Generator[None]:
     """Refuse a record-writing op over a record whose source's anchor names another function.
 
     Every other op skips such a record and answers for the rest of the project; a write

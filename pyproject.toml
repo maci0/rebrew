@@ -172,14 +172,26 @@ line-length = 100
 # hypothesis databases; ruff already excludes .mypy_cache/.pytest_cache/
 # .ruff_cache.
 extend-exclude = [".hypothesis", ".scratch"]
+# Preview rules verified zero-finding on this tree: the bandit
+# subprocess/import checks (S401-S415 subset), B043/B909, TC008, PT029, and
+# the single-finding fixes for SIM113/PERF102/RUF065/SIM118 (in-tree fixes
+# applied with the selection). RUF029 stays off: test_plugin.py's async generator is
+# the fixture under test. Enabling preview also activates RUF071/TID254,
+# already selected below (previously inert without preview).
+preview = true
+
+[tool.ruff.format]
+# Lint preview on, formatter preview off: the formatter's preview style
+# would reformat 294 files; the lint preview rules above are the ratchet.
+preview = false
 
 [tool.ruff.lint]
 # The selection is a ratchet: a code joins `select` only once the tree passes
 # it, so a new finding is a regression rather than pre-existing debt. RUF100
 # keeps a `noqa` honest: a stale or wrong-code suppression fails lint. Family
 # entries below are the zero-finding subset; codes that still fire stay off.
-# Preview-only codes are omitted (selecting them is a no-op without
-# preview=true); remapped aliases are selected through their current code
+# Preview codes are selected explicitly below (preview=true above);
+# remapped aliases are selected through their current code
 # (PLR1701->SIM101, RUF011->B035, RUF035->S704, TRY200->B904).
 #
 # D100/D104/D106 enforce the module-docstring rule; TID252 gives the layering
@@ -222,7 +234,8 @@ select = [
 
     "S501", "S502", "S503", "S504", "S505", "S506", "S507", "S508", "S509",
     "S601", "S602", "S604", "S605", "S606", "S608", "S609", "S610", "S611", "S612",
-    "S701", "S702", "S704",
+    "S701", "S702", "S704", "S401", "S402", "S403", "S406", "S407", "S408", "S409",
+    "S411", "S412", "S413", "S415", "B043", "B909", "TC008", "PT029", "SIM113", "RUF065",
     "TRY002", "TRY201", "TRY203", "TRY400", "TRY401",
     "FURB105", "FURB116", "FURB122", "FURB129", "FURB132",
     "FURB136", "FURB157",
@@ -257,10 +270,21 @@ select = [
     "PYI044", "PYI045", "PYI046", "PYI047", "PYI048", "PYI049", "PYI050", "PYI051",
     "PYI052", "PYI053", "PYI054", "PYI055", "PYI056", "PYI057", "PYI058", "PYI059", "PYI061",
     "PYI062", "PYI063", "PYI064", "PYI066",
+    "AIR001", "AIR002", "AIR301", "AIR302", "AIR303", "AIR311", "AIR312",
+    "FAST001", "FAST002", "FAST003",
+    "DJ001", "DJ003", "DJ006", "DJ007", "DJ008", "DJ012", "DJ013",
+    "ISC001", "ISC002",
+    "PD002", "PD003", "PD004", "PD007", "PD008", "PD009", "PD010", "PD011",
+    "PD012", "PD013", "PD015", "PD101",
+    "D300",
 ]
 # E501: formatter owns wrapping (line-length=100).  B008: Typer Option/Argument
-# defaults are intentional function calls in signatures.
-ignore = ["E501", "B008"]
+# defaults are intentional function calls in signatures.  B901/B903/ASYNC401:
+# preview findings owned by later passes (generator return values are
+# StopIteration payloads; the B903 classes are test doubles; ASYNC401 is a
+# raises-group style preference) -- listed here so the preview ratchet stays
+# blocking for every other code instead of silently uncovered.
+ignore = ["E501", "B008", "B901", "B903", "ASYNC401"]
 
 [tool.uv]
 package = true

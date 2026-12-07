@@ -2,7 +2,7 @@
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
-	warn-yamllint warn-biome \
+	warn-yamllint warn-biome warn-clang-format clang-format-check \
 	warn-vnu \
 	vnu biome \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
@@ -393,6 +393,16 @@ warn-yamllint:
 	  echo "  apt install yamllint / pacman -S yamllint / dnf install yamllint"; \
 	fi
 
+# The C check skips itself when clang-format is absent, so a contributor
+# without it sees `make check` pass and CI (which installs it) fail.
+warn-clang-format:
+	@set -eu; \
+	if ! command -v clang-format >/dev/null 2>&1; then \
+	  echo "WARNING: clang-format not on PATH; the C format check skips itself locally."; \
+	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
+	  echo "  apt install clang-format / pacman -S clang-format / dnf install clang-format"; \
+	fi
+
 # The dashboard JavaScript hook skips formatting and lint checks when Biome is absent.
 warn-biome:
 	@set -eu; \
@@ -648,9 +658,20 @@ format: ensure-uv
 format-check: ensure-uv
 	uv run --frozen ruff format --check . --exclude docs
 
+# Verify the sole shipped C source is clang-formatted (see .clang-format).
+# Warns and skips when clang-format is absent, matching the other native
+# gates; CI installs it so the check is blocking there.
+clang-format-check:
+	@set -eu; \
+	if command -v clang-format >/dev/null 2>&1; then \
+	  clang-format --dry-run --Werror src/rebrew/compiler/unshare_runner.c; \
+	else \
+	  echo "WARNING: clang-format not on PATH; skipping C format check (see warn-clang-format)."; \
+	fi
+
 # Run pre-commit checks on all files.  Match CI workflow env so Rich/typer
 # ANSI cannot split option names when GITHUB_ACTIONS/FORCE_COLOR is set.
-check: warn-shellcheck warn-yamllint warn-biome ensure-uv
+check: warn-shellcheck warn-yamllint warn-biome warn-clang-format clang-format-check ensure-uv
 	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen pre-commit run --all-files
 

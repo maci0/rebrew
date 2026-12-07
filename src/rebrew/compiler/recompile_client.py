@@ -26,7 +26,7 @@ lazy import re
 lazy import secrets
 lazy import time
 lazy import unicodedata
-lazy from collections.abc import Callable, Iterator, Mapping
+lazy from collections.abc import Callable, Generator, Mapping
 lazy from contextlib import nullcontext
 lazy from email.utils import parsedate_to_datetime
 lazy from urllib.parse import urljoin, urlparse
@@ -625,7 +625,7 @@ class ServiceGate:
             self._not_before = max(self._not_before, time.monotonic() + seconds)
 
     @contextlib.contextmanager
-    def attempt(self, deadline: float | None, sleep: Callable[[float], None]) -> Iterator[None]:
+    def attempt(self, deadline: float | None, sleep: Callable[[float], None]) -> Generator[None]:
         """Hold a slot for one attempt, after the hold-off; refuse it past *deadline*.
 
         *deadline* is a :func:`time.monotonic` value or ``None``; *sleep* waits

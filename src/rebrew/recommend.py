@@ -35,7 +35,7 @@ import logging
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-lazy from collections.abc import Iterator, Sequence
+lazy from collections.abc import Generator, Sequence
 lazy from pathlib import Path
 lazy from typing import Any, Literal
 
@@ -889,7 +889,7 @@ def load_layout(
 
 
 @contextmanager
-def _lane(name: str) -> Iterator[None]:
+def _lane(name: str) -> Generator[None]:
     """Isolate one hygiene lane: its failure drops only its recommendations.
 
     Logged at WARNING so a broken lane (bad input, renamed helper) is visible

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 lazy import os
 lazy import unicodedata
-lazy from collections.abc import Iterator, Mapping
+lazy from collections.abc import Generator, Mapping
 
 from rebrew.config.address_comments import (
     AddressCommentFormat,
@@ -1419,7 +1419,7 @@ _WORKER_MAX_JOBS: ContextVar[int | None] = ContextVar("worker_max_jobs", default
 
 
 @contextmanager
-def worker_max_jobs(limit: int) -> Iterator[None]:
+def worker_max_jobs(limit: int) -> Generator[None]:
     """Clamp the parallel jobs and concurrent remote compiles of configs loaded in this call."""
     token = _WORKER_MAX_JOBS.set(limit)
     try:

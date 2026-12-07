@@ -9,7 +9,7 @@ import contextvars
 import logging
 import os
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -348,7 +348,7 @@ def metadata_store(
 
 
 @contextlib.contextmanager
-def pin_metadata_stores(stores: list[MetadataStore]) -> Iterator[None]:
+def pin_metadata_stores(stores: list[MetadataStore]) -> Generator[None]:
     """Keep owner APIs on the transaction's already-selected stores."""
     selected = dict(_PINNED_STORES.get() or {})
     for store in stores:
@@ -370,7 +370,7 @@ def metadata_stores_pinned() -> bool:
 
 
 @contextlib.contextmanager
-def metadata_write_lock(directory: Path, filename: str) -> Iterator[None]:
+def metadata_write_lock(directory: Path, filename: str) -> Generator[None]:
     """Hold the selected store's transaction across a domain read/modify/write."""
     if Path(filename).name != filename or "/" in filename or "\\" in filename:
         raise ValueError(f"invalid metadata filename: {filename!r}")

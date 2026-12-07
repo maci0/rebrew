@@ -8,7 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 from typing import Any, ClassVar
-lazy from collections.abc import Callable, Iterator
+lazy from collections.abc import Callable, Generator, Iterator
 
 import pytest
 from cli_json import cli_payload
@@ -2475,7 +2475,7 @@ def _streamed(get: Callable[..., Any]) -> Callable[..., Any]:
     """An ``httpx.stream`` stand-in serving what the ``httpx.get``-shaped *get* answers."""
 
     @contextlib.contextmanager
-    def stream(method: str, url: str, **kwargs: Any) -> Iterator[Any]:
+    def stream(method: str, url: str, **kwargs: Any) -> Generator[Any]:
         assert method == "GET", method
         yield get(url, **kwargs)
 

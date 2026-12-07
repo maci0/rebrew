@@ -15,12 +15,13 @@ version request needs no command mounts.
 from __future__ import annotations
 
 import contextlib
-from typing import TYPE_CHECKING, override
+from typing import override
 lazy import gc
 lazy import os
 lazy import re
 lazy import sys
 lazy import threading
+lazy from collections.abc import Generator
 
 import typer
 from rich.console import Console
@@ -52,9 +53,6 @@ lazy from rebrew.app.plugin import (
     activate,
     entry_point_components,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
 
 _stdout_console = Console()
 _OUTPUT_FORMATS = frozenset({"auto", "text", "json"})
@@ -406,7 +404,7 @@ def _freeze_startup_objects() -> None:
 
 
 @contextlib.contextmanager
-def _traced_command() -> Iterator[None]:
+def _traced_command() -> Generator[None]:
     """Run the command under the caller's trace when it handed one over (``TRACEPARENT``).
 
     The ops server runs the commands that compile as child processes; the child exports a span of

@@ -23,7 +23,7 @@ from __future__ import annotations
 import contextlib
 lazy import re
 lazy import tempfile
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -149,7 +149,7 @@ def _is_decl(unit: str) -> bool:
 
 
 @contextlib.contextmanager
-def _restore_source_on_error(path: Path, original: str, encoding: str) -> Iterator[None]:
+def _restore_source_on_error(path: Path, original: str, encoding: str) -> Generator[None]:
     """Restore *path* to *original* if the body unwinds.
 
     The sweep writes each round's best-so-far candidate straight to the

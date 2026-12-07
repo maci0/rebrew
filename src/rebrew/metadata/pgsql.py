@@ -5,7 +5,7 @@ import threading
 from typing import TYPE_CHECKING
 lazy import hashlib
 lazy import tomllib
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -78,7 +78,7 @@ class PgsqlStore:
         self.identity = (self.dsn, self.project)
 
     @contextlib.contextmanager
-    def _connection(self) -> Iterator[Connection[tuple[str | int, ...]]]:
+    def _connection(self) -> Generator[Connection[tuple[str | int, ...]]]:
         active = _connections().get(self.identity)
         driver = _driver()
         try:
@@ -272,7 +272,7 @@ class PgsqlStore:
         return (self.location,)
 
     @contextlib.contextmanager
-    def transaction(self) -> Iterator[None]:
+    def transaction(self) -> Generator[None]:
         """Serialize project writers across clients, sharing one reentrant transaction."""
         with project_transaction(self.root, self.path.name):
             if self.identity in _connections():

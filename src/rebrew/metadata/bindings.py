@@ -13,7 +13,7 @@ lazy import bisect
 lazy import copy
 lazy import os
 lazy import unicodedata
-lazy from collections.abc import Callable, Iterable, Iterator
+lazy from collections.abc import Callable, Generator, Iterable
 lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
@@ -63,7 +63,7 @@ _STRICT_BINDINGS: contextvars.ContextVar[bool] = contextvars.ContextVar(
 
 
 @contextlib.contextmanager
-def binding_conflicts() -> Iterator[set[tuple[str, int]]]:
+def binding_conflicts() -> Generator[set[tuple[str, int]]]:
     """Collect the records reads skip because their source's anchor names another function.
 
     A record is logged once, by its key, while any collector that already saw it is open:
@@ -78,7 +78,7 @@ def binding_conflicts() -> Iterator[set[tuple[str, int]]]:
 
 
 @contextlib.contextmanager
-def strict_bindings() -> Iterator[None]:
+def strict_bindings() -> Generator[None]:
     """Raise :class:`BindingConflictError` for a disagreeing record instead of skipping it.
 
     For writers: a write must not act on a function whose record and source disagree.
@@ -113,7 +113,7 @@ _REUSED_BINDINGS: contextvars.ContextVar[dict[tuple[Any, ...], _ReusedBindings] 
 
 
 @contextlib.contextmanager
-def reuse_source_bindings() -> Iterator[None]:
+def reuse_source_bindings() -> Generator[None]:
     """Reuse a source's batch-read bindings while every input they were read from is unchanged.
 
     For one process that rescans a tree between small edits (``rebrew source
@@ -147,7 +147,7 @@ SKIPPED_RECORDS_ENV = "REBREW_SKIPPED_RECORDS_FILE"
 
 
 @contextlib.contextmanager
-def report_skipped_records() -> Iterator[None]:
+def report_skipped_records() -> Generator[None]:
     """Around a CLI command: write the records its reads skipped to :data:`SKIPPED_RECORDS_ENV`."""
     import json
 

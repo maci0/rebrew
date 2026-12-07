@@ -15,7 +15,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from types import SimpleNamespace
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator, Iterator
 lazy from pathlib import Path
 
 import httpx
@@ -693,7 +693,7 @@ class _FakeClient:
         json: dict | None = None,
         headers: dict | None = None,
         timeout: int | None = None,
-    ) -> Iterator[_FakeResponse]:
+    ) -> Generator[_FakeResponse]:
         self.last_payload = json
         self.last_timeout = timeout
         self.request_count += 1
@@ -744,7 +744,7 @@ class _CountingClient:
         json: dict | None = None,
         headers: dict | None = None,
         timeout: int | None = None,
-    ) -> Iterator[_FakeResponse]:
+    ) -> Generator[_FakeResponse]:
         self.calls += 1
         with self._inner.stream(method, url, json=json, headers=headers, timeout=timeout) as resp:
             yield resp
@@ -764,7 +764,7 @@ class _EchoingClient:
         json: dict | None = None,
         headers: dict | None = None,
         timeout: int | None = None,
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         raise RuntimeError(self.message)
         yield  # pragma: no cover - unreachable, keeps the generator typed
 
@@ -1130,7 +1130,7 @@ class TestRequestSeeds:
                 self.calls = 0
 
             @contextmanager
-            def stream(self, *a: object, **k: object) -> Iterator[_FakeResponse]:
+            def stream(self, *a: object, **k: object) -> Generator[_FakeResponse]:
                 self.calls += 1
                 if self.calls == 1:
                     raise httpx.ConnectError("[Errno 111] Connection refused")
@@ -1225,7 +1225,7 @@ class TestRequestSeeds:
                 self.calls = 0
 
             @contextmanager
-            def stream(self, *a: object, **k: object) -> Iterator[_FakeResponse]:
+            def stream(self, *a: object, **k: object) -> Generator[_FakeResponse]:
                 self.calls += 1
                 if self.calls < 3:
                     raise httpx.ConnectError("connection refused")
@@ -1590,7 +1590,7 @@ class TestSeedCache:
 
         class _Blocking:
             @contextmanager
-            def stream(self, *args: object, **kwargs: object) -> Iterator[_FakeResponse]:
+            def stream(self, *args: object, **kwargs: object) -> Generator[_FakeResponse]:
                 nonlocal calls
                 with calls_lock:
                     calls += 1
@@ -1640,7 +1640,7 @@ class TestSeedCache:
 
         class _Blocking:
             @contextmanager
-            def stream(self, *args: object, **kwargs: object) -> Iterator[_FakeResponse]:
+            def stream(self, *args: object, **kwargs: object) -> Generator[_FakeResponse]:
                 nonlocal calls
                 with calls_lock:
                     calls += 1
@@ -1716,7 +1716,7 @@ class TestSeedCache:
                 self.calls = 0
 
             @contextmanager
-            def stream(self, *args: object, **kwargs: object) -> Iterator[_FakeResponse]:
+            def stream(self, *args: object, **kwargs: object) -> Generator[_FakeResponse]:
                 self.calls += 1
                 raise httpx.ConnectError("connection refused")
                 yield  # pragma: no cover - unreachable, keeps the generator typed
@@ -2403,7 +2403,7 @@ class TestRequestDeadline:
                 json: dict | None = None,
                 headers: dict | None = None,
                 timeout: int | None = None,
-            ) -> Iterator[_FakeResponse]:
+            ) -> Generator[_FakeResponse]:
                 real_load = rebrew.matching.llm_seed._load_response_json
 
                 def _record(resp: object, *, deadline_s: float | None = None) -> object:

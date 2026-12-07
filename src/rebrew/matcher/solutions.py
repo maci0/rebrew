@@ -48,7 +48,7 @@ _GA_RUNS_APPEND_LOCK = threading.Lock()
 
 
 @contextlib.contextmanager
-def _ga_runs_append_lock(path: Path) -> Iterator[None]:
+def _ga_runs_append_lock(path: Path) -> Generator[None]:
     """Thread + cross-process lock around one JSONL append.
 
     Same discipline as :func:`rebrew.metadata.storage.metadata_write_lock`: the thread

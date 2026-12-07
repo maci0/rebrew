@@ -14,7 +14,7 @@ import threading
 import tomllib
 from pathlib import Path
 from typing import Any, override
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator
 
 import pytest
 
@@ -490,7 +490,7 @@ _WAIT_SECONDS = 120
 
 
 @contextlib.contextmanager
-def _throttling_recompile(retry_after: str) -> Iterator[str]:
+def _throttling_recompile(retry_after: str) -> Generator[str]:
     """A recompile stand-in on a local port answering every compile 429 with *retry_after*.
 
     The candidate ops compile in a ``rebrew test`` child process, which an
@@ -791,7 +791,7 @@ def _recompile(
     installed: list[str] | None = None,
     meet: int = 0,
     held: tuple[threading.Event, threading.Event] | None = None,
-) -> Iterator[str]:
+) -> Generator[str]:
     """A recompile stand-in: every compile fails with the ``error_code`` *failure*, or is a ``ret`` object.
 
     An object and a ``toolchain_failure`` (the compiler's rejection) are verdicts

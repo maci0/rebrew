@@ -10,7 +10,7 @@ from email import policy
 from email.parser import BytesParser
 from pathlib import Path
 from typing import Any, override
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator
 
 import pytest
 from recompile_stub import serve_recompile
@@ -528,7 +528,7 @@ def _without_wall_clock(reply: dict[str, Any]) -> dict[str, Any]:
 
 
 @contextlib.contextmanager
-def _scratch_service(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+def _scratch_service(monkeypatch: pytest.MonkeyPatch) -> Generator[list[str]]:
     """A decomp.me double at the HTTP boundary; yields the slugs it issued, one per upload."""
     issued: list[str] = []
 

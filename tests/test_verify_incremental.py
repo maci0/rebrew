@@ -7,7 +7,8 @@ import time
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import Any
+lazy from collections.abc import Generator
 
 import pytest
 from cache_util import cache_text
@@ -37,9 +38,6 @@ from rebrew.verify.hash import (
     headers_hash,
     source_hash,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
 
 runner = CliRunner()
 
@@ -1148,7 +1146,7 @@ class TestPatchVerifyCacheEntries:
         real_lock = cache_mod._verify_cache_write_lock
 
         @contextmanager
-        def gated_lock(path: Path) -> Iterator[None]:
+        def gated_lock(path: Path) -> Generator[None]:
             if current_thread() is not main_thread():
                 waiting.set()
                 assert resume.wait(5)

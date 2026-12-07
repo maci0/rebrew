@@ -67,7 +67,7 @@ lazy import os
 lazy import stat
 lazy import time
 lazy import unicodedata
-lazy from collections.abc import Callable, Iterator, Sequence
+lazy from collections.abc import Callable, Generator, Iterator, Sequence
 lazy from pathlib import Path
 
 import diskcache
@@ -1034,7 +1034,7 @@ def _include_closure_disk_version() -> bytes:
 
 
 @contextmanager
-def include_closure_cache(path: Path) -> Iterator[None]:
+def include_closure_cache(path: Path) -> Generator[None]:
     """Reuse validated include closures across runs through a bounded JSON sidecar."""
     try:
         version = _include_closure_disk_version()

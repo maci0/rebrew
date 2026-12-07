@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator
 lazy from os import stat_result
 lazy from pathlib import Path
 lazy from stat import S_ISREG
@@ -40,7 +40,7 @@ _WORKER_ADDRESS_COMMENTS: ContextVar[bool] = ContextVar("worker_address_comments
 
 
 @contextmanager
-def worker_address_comments() -> Iterator[None]:
+def worker_address_comments() -> Generator[None]:
     """Use only the built-in address-comment pattern in the calling worker."""
     token = _WORKER_ADDRESS_COMMENTS.set(True)
     try:

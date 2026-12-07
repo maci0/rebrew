@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 lazy import os
 lazy import re
 lazy import time
-lazy from collections.abc import Callable, Iterator
+lazy from collections.abc import Callable, Generator
 lazy from typing import Any
 lazy from urllib.parse import urlsplit
 
@@ -116,7 +116,9 @@ def child_environment() -> dict[str, str]:
 
 
 @contextmanager
-def span(name: str, *, kind: int = KIND_INTERNAL, traceparent: str | None = None) -> Iterator[Span]:
+def span(
+    name: str, *, kind: int = KIND_INTERNAL, traceparent: str | None = None
+) -> Generator[Span]:
     """Open a span beneath a valid inbound ``traceparent`` or the current span.
 
     Without a valid inbound header, use the active span when present or

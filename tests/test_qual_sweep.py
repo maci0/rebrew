@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 from types import SimpleNamespace
 lazy import concurrent.futures
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator, Iterator
 
 import pytest
 from source_util import SourceFixture, write_source
@@ -40,7 +40,7 @@ def _joined_pools(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     executors: list[concurrent.futures.ThreadPoolExecutor] = []
 
     @contextlib.contextmanager
-    def recorded(max_workers: int) -> Iterator[concurrent.futures.ThreadPoolExecutor]:
+    def recorded(max_workers: int) -> Generator[concurrent.futures.ThreadPoolExecutor]:
         with pool(max_workers) as executor:
             executors.append(executor)
             yield executor

@@ -17,7 +17,7 @@ import types
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator
 
 import pytest
 import typer
@@ -65,7 +65,7 @@ _RACE_SWITCH_INTERVAL = 1e-6
 
 
 @contextlib.contextmanager
-def _fine_thread_switching() -> Iterator[None]:
+def _fine_thread_switching() -> Generator[None]:
     """Run the body with :data:`_RACE_SWITCH_INTERVAL`, restoring the previous interval."""
     previous = sys.getswitchinterval()
     sys.setswitchinterval(_RACE_SWITCH_INTERVAL)

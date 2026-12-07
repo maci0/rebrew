@@ -6,7 +6,7 @@ lazy import json
 lazy import logging
 lazy import os
 lazy import tempfile
-lazy from collections.abc import Callable, Iterator
+lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
 
 lazy from rebrew.metadata.locking import file_transaction
@@ -171,7 +171,7 @@ def coordinated_transaction(
     validate_after: Callable[[], None] | None = None,
     allow_unconfigured: bool = False,
     extra_suffixes: frozenset[str] = frozenset(),
-) -> Iterator[CoordinatedStage]:
+) -> Generator[CoordinatedStage]:
     """Lock stores, stage existing sources and restore inputs on exceptions.
 
     Concurrent replacements are retained for reconciliation. This does not

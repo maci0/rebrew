@@ -20,7 +20,7 @@ lazy import tempfile
 lazy import time
 lazy import typing
 lazy import unicodedata
-lazy from collections.abc import Callable, Iterator, Mapping
+lazy from collections.abc import Callable, Generator, Mapping
 lazy from typing import TYPE_CHECKING, Any
 
 from rebrew.errors import RebrewError
@@ -83,34 +83,6 @@ from rebrew.ops.core import (
     toolchain_rejected,
     verified_coverage_inputs_required,
     without_host_paths,
-)
-from rebrew.ops.requests import (
-    AddressRequest,
-    AnalyseRequest,
-    BinaryFile,
-    CheckCflagsRequest,
-    DecompileRequest,
-    DisassembleBytesRequest,
-    DisassembleRequest,
-    FileSetRequest,
-    FunctionDigestsRequest,
-    ImportArchiveRequest,
-    ImportRequest,
-    MetadataCarryRequest,
-    MetadataDiffRequest,
-    OperandLocationsRequest,
-    ProjectRequest,
-    ReleaseRequest,
-    RenameIdentifierRequest,
-    ReportRequest,
-    RetainedFile,
-    SecurityScanRequest,
-    SizedAddressRequest,
-    SplatRequest,
-    StoredFile,
-    StructsRequest,
-    VocabularyRequest,
-    XrefsRequest,
 )
 from rebrew.ops.staging import (
     address_va,
@@ -1845,7 +1817,7 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
 
 
 @contextlib.contextmanager
-def _staged_file_set(config: WorkerConfig, files: list[RetainedFile]) -> Iterator[Path]:
+def _staged_file_set(config: WorkerConfig, files: list[RetainedFile]) -> Generator[Path]:
     """Stage a supplied project file set under the retained-snapshot rules."""
     from rebrew.utils import portable_path_parts
 

@@ -22,7 +22,7 @@ from contextlib import contextmanager
 lazy import hashlib
 lazy import shutil
 lazy import subprocess
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -230,7 +230,7 @@ def _remove_worktree(state_dir: Path, path: Path) -> None:
 
 
 @contextmanager
-def peer_snapshot(cfg: ProjectConfig, state_dir: Path, peer: str, ref: str) -> Iterator[Path]:
+def peer_snapshot(cfg: ProjectConfig, state_dir: Path, peer: str, ref: str) -> Generator[Path]:
     """Check out *ref* detached into the peer's directory for the duration.
 
     The state dir's own branch, index and working tree are untouched.

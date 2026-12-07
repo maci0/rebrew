@@ -44,7 +44,7 @@ lazy import hashlib
 lazy import math
 lazy import os
 lazy import time
-lazy from collections.abc import Callable, Iterator, Mapping
+lazy from collections.abc import Callable, Generator, Mapping
 lazy from pathlib import Path
 
 import typer
@@ -516,7 +516,7 @@ _UPLOADS_FILE_MODE = 0o600
 
 
 @contextlib.contextmanager
-def _uploads_transaction(root: Path) -> Iterator[None]:
+def _uploads_transaction(root: Path) -> Generator[None]:
     """Thread + cross-process lock around check-upload-record.
 
     Delegates to :func:`rebrew.metadata.locking.file_transaction`, which

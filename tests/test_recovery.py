@@ -8,7 +8,7 @@ import shutil
 import sqlite3
 from contextlib import closing, contextmanager
 from types import SimpleNamespace
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -304,7 +304,7 @@ class TestSqliteBackup:
         real_transaction = locking.file_transaction
 
         @contextmanager
-        def _transaction(directory: Path, filename: str) -> Iterator[None]:
+        def _transaction(directory: Path, filename: str) -> Generator[None]:
             acquired.append(filename)
             with real_transaction(directory, filename):
                 yield

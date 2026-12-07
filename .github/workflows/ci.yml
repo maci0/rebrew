@@ -68,6 +68,10 @@ jobs:
         run: make lint
       - name: Ruff format check
         run: make format-check
+      - name: C format check
+        run: |
+          bash tools/ci_apt_install.sh clang-format
+          make clang-format-check
       - name: Mypy type check
         run: make mypy
       - name: Dependency vulnerability audit

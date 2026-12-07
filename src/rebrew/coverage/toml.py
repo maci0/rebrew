@@ -20,6 +20,7 @@ lazy import json
 lazy import math
 lazy import tomllib
 lazy import unicodedata
+lazy from collections.abc import Generator
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
 
@@ -56,7 +57,7 @@ lazy from rebrew.utils import (
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
 
 log = logging.getLogger(__name__)
 
@@ -605,7 +606,7 @@ _COVERAGE_WRITE_LOCKS_LOCK = threading.Lock()
 
 
 @contextlib.contextmanager
-def _coverage_write_lock(root_dir: Path, target_name: str) -> Iterator[None]:
+def _coverage_write_lock(root_dir: Path, target_name: str) -> Generator[None]:
     """Hold the coverage read-modify-write lock for *target_name*.
 
     Serialize exports in this process and across processes with a thread

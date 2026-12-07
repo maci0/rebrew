@@ -68,7 +68,7 @@ lazy import subprocess
 lazy import time
 lazy import tomllib
 lazy import unicodedata
-lazy from collections.abc import Callable, Iterator, Sequence
+lazy from collections.abc import Callable, Generator, Sequence
 
 from cachetools import LRUCache
 from rich.console import Console
@@ -1370,7 +1370,7 @@ def _fsync_path(path: Path) -> None:
 
 
 @contextlib.contextmanager
-def _atomic_replace(filepath: Path, *, durable: bool = True) -> Iterator[Path]:
+def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
     """Yield a sibling temp path that is published onto *filepath* on a clean exit.
 
     An exception removes the temp file and propagates. Process death before
@@ -1477,7 +1477,7 @@ def _set_mode_quietly(filepath: Path, mode: int) -> None:
     try:
         os.chmod(filepath, mode)
     except OSError as exc:
-        logger.warning("could not set mode %s on %s: %s", oct(mode), filepath, exc)
+        logger.warning("could not set mode %#o on %s: %s", mode, filepath, exc)
 
 
 def atomic_write_text(
@@ -1827,7 +1827,7 @@ def source_backup(
     *,
     label: str = "",
     keep: bool = False,
-) -> Iterator[Path | None]:
+) -> Generator[Path | None]:
     """Hold *text*, the content of *path* before an in-place rewrite, on disk for the span.
 
     A sweep scores candidates by compiling them out of the real ``.c``, so the
@@ -1970,7 +1970,7 @@ def load_toml_for_write_strict(path: Path, description: str) -> TOMLDocument:
 
 
 @contextlib.contextmanager
-def file_handle_lock(lock_fh: IO[str], *, shared: bool = False) -> Iterator[None]:
+def file_handle_lock(lock_fh: IO[str], *, shared: bool = False) -> Generator[None]:
     """Hold an advisory ``flock`` on an open file handle.
 
     On Windows the lock is taken with ``msvcrt.locking``, which raises once
@@ -2011,7 +2011,7 @@ def file_handle_lock(lock_fh: IO[str], *, shared: bool = False) -> Iterator[None
 
 
 @contextlib.contextmanager
-def file_lock(lock_path: Path, *, shared: bool = False) -> Iterator[None]:
+def file_lock(lock_path: Path, *, shared: bool = False) -> Generator[None]:
     """Hold an advisory ``flock`` on *lock_path* (created if absent).
 
     Cross-process only: ``flock`` does not exclude other threads that open
@@ -2175,7 +2175,7 @@ def run_process_group(
 
 
 @contextlib.contextmanager
-def interruptible_pool(max_workers: int) -> Iterator[concurrent.futures.ThreadPoolExecutor]:
+def interruptible_pool(max_workers: int) -> Generator[concurrent.futures.ThreadPoolExecutor]:
     """A worker pool whose exit does not block on a BaseException.
 
     ``ThreadPoolExecutor.__exit__`` calls ``shutdown(wait=True)``, so a

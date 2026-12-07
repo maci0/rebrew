@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
-lazy from collections.abc import Iterator, Mapping
+lazy from collections.abc import Generator, Mapping
 
 lazy from rebrew.compiler.toolchain_spec import FlagsStyle
 lazy from rebrew.metadata.storage import metadata_write_lock
@@ -52,7 +52,7 @@ METADATA_FILENAME = "rebrew-functions.toml"
 
 
 @contextlib.contextmanager
-def project_toml_lock(root: Path | str) -> Iterator[Path]:
+def project_toml_lock(root: Path | str) -> Generator[Path]:
     """Hold the ``rebrew-project.toml`` read-modify-write lock and yield its path.
 
     Hold it across the entire read, edit and write so concurrent config edits

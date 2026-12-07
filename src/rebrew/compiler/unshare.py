@@ -28,7 +28,7 @@ lazy import sys
 lazy import tarfile
 lazy import tempfile
 lazy import time
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator
 lazy from dataclasses import asdict
 lazy from typing import Any
 
@@ -767,7 +767,7 @@ class _SessionRequest:
 
 
 @contextlib.contextmanager
-def _short_path(address: str) -> Iterator[str]:
+def _short_path(address: str) -> Generator[str]:
     """*address* spelled through a descriptor of its directory, so a deep cache
     home stays under the 108-byte AF_UNIX path limit."""
     path = Path(address)

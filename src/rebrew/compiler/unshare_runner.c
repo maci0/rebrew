@@ -249,9 +249,9 @@ static json_object *load(const char *path) {
   if (strcmp(work_destination, "/work") &&
       strcmp(work_destination, strfield(work, "source")))
     reject("project mount must retain its host path");
-  const char *destinations[] = {
-      "/proc", "/dev", "/dev/pts", "/dev/shm", work_destination,
-      "/tmp", "/opt/wineprefix", "/home/rebrew"};
+  const char *destinations[] = {"/proc",           "/dev",           "/dev/pts",
+                                "/dev/shm",        work_destination, "/tmp",
+                                "/opt/wineprefix", "/home/rebrew"};
   for (int j = 0; j < 8; j++) {
     if (j == 4)
       continue;
@@ -654,8 +654,9 @@ static int init_child(void *opaque) {
   /* Disposable Wine state must not flush the host filesystem on teardown. */
   char overlay[PATH_MAX * 3 + 128];
   if (snprintf(overlay, sizeof(overlay),
-               "lowerdir=%s,upperdir=%s,workdir=%s,userxattr,index=off,xino=off,volatile", c->lower,
-               c->upper, c->overlay_work) >= (int)sizeof(overlay))
+               "lowerdir=%s,upperdir=%s,workdir=%s,userxattr,index=off,xino="
+               "off,volatile",
+               c->lower, c->upper, c->overlay_work) >= (int)sizeof(overlay))
     reject("overlay paths size");
   if (mount("overlay", c->rootfs, "overlay", MS_NODEV | MS_NOSUID, overlay))
     fail("rootless overlay mount (requires user-namespace overlayfs)");

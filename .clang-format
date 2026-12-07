@@ -1,0 +1,5 @@
+# Formatting for the sole shipped C source (compiler/unshare_runner.c).
+# BasedOnStyle LLVM matches the tree's existing 2-space, 80-column C;
+# the file already passes it (verified with clang-format --dry-run --Werror).
+BasedOnStyle: LLVM
+ColumnLimit: 80

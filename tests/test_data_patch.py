@@ -1,7 +1,8 @@
 """Atomic non-verdict patches, strict previews and reviewed-input rejection."""
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from unittest.mock import patch
+lazy from collections.abc import Generator
 lazy from pathlib import Path
 
 import pytest
@@ -11,9 +12,6 @@ from rebrew.metadata.data import (
     patch_data_fields_batch,
     set_data_fields_batch,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
 
 
 def _update(va: int = 0x401000, **fields: Any) -> dict[str, Any]:
@@ -100,7 +98,7 @@ class TestDataPatch:
         preview = patch_data_fields_batch(tmp_path, [_update(note="reviewed")], dry_run=True)
 
         @contextmanager
-        def racing_lock(directory: Path, filename: str) -> Iterator[None]:
+        def racing_lock(directory: Path, filename: str) -> Generator[None]:
             with metadata_write_lock(directory, filename):
                 path.chmod(0o644)
                 path.write_text(path.read_text() + "\n# concurrent edit\n")

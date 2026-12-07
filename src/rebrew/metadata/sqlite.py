@@ -7,7 +7,7 @@ lazy import os
 lazy import sqlite3
 lazy import tomllib
 lazy import unicodedata
-lazy from collections.abc import Callable, Iterator
+lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
 lazy from typing import Any, cast
 
@@ -191,7 +191,7 @@ _Reader = tuple[
 
 
 @contextlib.contextmanager
-def reading() -> Iterator[None]:
+def reading() -> Generator[None]:
     """Keep one read-only connection per database for the reads of this thread inside.
 
     Without it every read opens a connection and checks the schema again. A
@@ -236,7 +236,7 @@ class SqliteStore:
     @contextlib.contextmanager
     def _reader(
         self,
-    ) -> Iterator[tuple[sqlite3.Connection | None, os.stat_result | None, _NamedCache | None]]:
+    ) -> Generator[tuple[sqlite3.Connection | None, os.stat_result | None, _NamedCache | None]]:
         active = _connections().get(self.location)
         if active is not None:
             try:
@@ -504,7 +504,7 @@ class SqliteStore:
         return hashlib.sha256(content).hexdigest() if content is not None else None
 
     @contextlib.contextmanager
-    def transaction(self) -> Iterator[None]:
+    def transaction(self) -> Generator[None]:
         """Use one reentrant BEGIN IMMEDIATE transaction for all stores in this database."""
         with (
             project_transaction(self.root, self.path.name),
@@ -1083,7 +1083,7 @@ def _target_binary_relpaths(root: Path) -> list[Path]:
 
 
 @contextlib.contextmanager
-def _staged_backup(destination: Path, *, nested: bool = False) -> Iterator[tuple[Path, Path]]:
+def _staged_backup(destination: Path, *, nested: bool = False) -> Generator[tuple[Path, Path]]:
     """Publish a verified bundle beside existing generations."""
     from tempfile import TemporaryDirectory
     from uuid import uuid4

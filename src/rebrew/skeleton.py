@@ -524,8 +524,8 @@ def fetch_xref_context(
 
             callers = caller_rows[:max_callers]
             decomp_by_address: dict[str, str] = {}
-            request_id = 2
-            for _, caller_addr, _ in callers:
+            for index, (_, caller_addr, _) in enumerate(callers):
+                request_id = index + 2
                 decomp = _fetch_mcp_tool_raw(
                     client,
                     endpoint,
@@ -538,7 +538,6 @@ def fetch_xref_context(
                     request_id=request_id,
                     session_id=session_id,
                 )
-                request_id += 1
 
                 decomp_text = ""
                 if isinstance(decomp, str):

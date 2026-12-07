@@ -24,6 +24,7 @@ lazy import logging
 lazy import math
 lazy import os
 lazy import tomllib
+lazy from collections.abc import Generator
 lazy from pathlib import Path
 
 from cachetools import LRUCache
@@ -38,8 +39,6 @@ lazy from rebrew.utils import atomic_write_text, file_lock, read_toml_text
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
     from rebrew.config import ProjectConfig
     from rebrew.metadata.bindings import SourceBinding
 
@@ -694,7 +693,7 @@ _VERIFY_CACHE_LOCK = threading.Lock()
 
 
 @contextlib.contextmanager
-def _verify_cache_write_lock(cache_path: Path) -> Iterator[None]:
+def _verify_cache_write_lock(cache_path: Path) -> Generator[None]:
     """Thread + cross-process lock around a verify-cache read-modify-write.
 
     Same discipline as ``rebrew.metadata.storage.metadata_write_lock``: the thread

@@ -2,7 +2,7 @@
 
 import contextlib
 import threading
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -27,7 +27,7 @@ _METADATA_WRITE_DEPTH = threading.local()
 
 
 @contextlib.contextmanager
-def project_transaction(root: Path, filename: str) -> Iterator[None]:
+def project_transaction(root: Path, filename: str) -> Generator[None]:
     """Keep backend selection fixed until a metadata transaction completes."""
     if filename != CONFIG_NAME and (root / CONFIG_NAME).is_file():
         with file_transaction(root, CONFIG_NAME):
@@ -37,7 +37,7 @@ def project_transaction(root: Path, filename: str) -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def file_transaction(directory: Path, filename: str) -> Iterator[None]:
+def file_transaction(directory: Path, filename: str) -> Generator[None]:
     """Hold thread and cross-process locks during a file-backed transaction.
 
     File-backed stores, project configuration and coordinated edits use this
