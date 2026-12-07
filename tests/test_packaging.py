@@ -994,6 +994,29 @@ class TestPackagingMetadata:
             (hit,) = [dep for dep, marker in markers if _evaluate(marker, environment)]
             assert ".whl" in hit, f"{label}: qualified host fell back to the sdist: {hit}"
 
+    def test_linux_flirt_wheels_name_their_libc_floor(self) -> None:
+        """Linux wheels are ``manylinux_2_28``: glibc 2.28+ only.
+
+        PEP 508 markers have no libc variable, so Linux musl hosts and
+        glibc < 2.28 select a manylinux_2_28 wheel and reject it at install
+        with no sdist fallback. The fix cannot live in the marker; the
+        README and the runtime hint must name the floor and the pinned-sdist
+        override, and the linux URLs must keep stating the floor they need.
+        """
+        direct = [dep for dep in _project()["dependencies"] if dep.startswith("python-flirt @ ")]
+        linux_wheels = [d for d in direct if "manylinux" in d]
+        assert len(linux_wheels) == 2, linux_wheels
+        for dep in linux_wheels:
+            assert "manylinux_2_28" in dep, dep
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        assert "glibc 2.28+" in readme
+        assert "musl" in readme
+        assert "override" in readme
+        from rebrew.library.flirt import FLIRT_MISSING_MSG
+
+        assert "musl" in FLIRT_MISSING_MSG
+        assert "glibc < 2.28" in FLIRT_MISSING_MSG
+
     def test_m2c_rev_is_pinned_everywhere(self) -> None:
         """The audited m2c commit must be the only one the tree can point at.
 

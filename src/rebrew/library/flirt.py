@@ -54,7 +54,9 @@ FLIRT_MISSING_MSG = (
     "python-flirt is not installed; FLIRT signature scanning is unavailable. "
     "Reinstall rebrew so its pinned python-flirt release archive builds: "
     f"uv tool install --reinstall rebrew @ git+https://github.com/maci0/rebrew.git@v{__version__} "
-    "(or from a checkout: make setup)"
+    "(or from a checkout: make setup). "
+    "On Linux musl or glibc < 2.28, override python-flirt with the pinned "
+    "sdist from the same binding release (see the README install note)."
 )
 
 _MAX_FUNC_SCAN = 4096
