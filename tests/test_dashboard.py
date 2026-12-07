@@ -5802,7 +5802,11 @@ class TestOpenApiSpec:
         )
 
         spec = _spec()
-        for path, version in (("/app.js", _APP_JS_VERSION), ("/favicon.svg", _FAVICON_VERSION)):
+        for path, version in (
+            ("/app.js", _APP_JS_VERSION),
+            ("/views.js", _VIEWS_JS_VERSION),
+            ("/favicon.svg", _FAVICON_VERSION),
+        ):
             assert _success_cache_control(path, {"v": [version]}) == _CACHE_IMMUTABLE, path
             for method in ("get", "head"):
                 parameters = spec["paths"][path][method]["parameters"]
@@ -5811,6 +5815,25 @@ class TestOpenApiSpec:
                     method,
                 )
             assert "immutable" in spec["paths"][path]["get"]["description"], path
+
+    def test_views_js_declares_timed_responses_and_json_406(self) -> None:
+        """`/views.js` is not an entry asset, so it is timed like the API routes.
+
+        The handler sends ``Server-Timing`` on every 200 except ``/`` and
+        ``/app.js``; declaring the untimed ``ScriptOk``/``AssetHeadOk`` hid a
+        header every generated client then dropped.  The GET 406 carries the
+        JSON ``not_acceptable`` body like every sibling GET, not the bodyless
+        HEAD refusal.
+        """
+        spec = _spec()
+        views = spec["paths"]["/views.js"]
+        responses = spec["components"]["responses"]
+        assert views["get"]["responses"]["406"] == {"$ref": "#/components/responses/NotAcceptable"}
+        for method in ("get", "head"):
+            ok = views[method]["responses"]["200"]
+            name = ok["$ref"].rsplit("/", 1)[-1]
+            declared = responses.get(name, ok)
+            assert "Server-Timing" in declared.get("headers", {}), (method, name)
 
     def test_error_codes_are_all_reachable(self) -> None:
         """A documented code the server can never emit is a lie to branch on."""

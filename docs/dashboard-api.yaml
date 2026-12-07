@@ -138,13 +138,13 @@ paths:
         - $ref: "#/components/parameters/CacheBuster"
       responses:
         "200":
-          $ref: "#/components/responses/ScriptOk"
+          $ref: "#/components/responses/TimedScriptOk"
         "304": { $ref: "#/components/responses/NotModified" }
         "403": { $ref: "#/components/responses/HostNotAllowed" }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
         "500": { $ref: "#/components/responses/DatabaseError" }
         "503": { $ref: "#/components/responses/ServerBusy" }
-        "406": { $ref: "#/components/responses/HeadRefusal" }
+        "406": { $ref: "#/components/responses/NotAcceptable" }
     head:
       tags: [assets]
       operationId: headViewsJs
@@ -153,7 +153,7 @@ paths:
         - $ref: "#/components/parameters/CacheBuster"
       responses:
         "200":
-          $ref: "#/components/responses/AssetHeadOk"
+          $ref: "#/components/responses/TimedAssetHeadOk"
         "304": { $ref: "#/components/responses/NotModified" }
         "403": { $ref: "#/components/responses/HeadRefusal" }
         "405": { $ref: "#/components/responses/HeadMethodNotAllowed" }
@@ -722,7 +722,7 @@ components:
       in: query
       required: false
       description: |
-        The asset's content hash. The shell links `/app.js` and `/favicon.svg` at
+        The asset's content hash. The shell links `/app.js`, `/views.js`, and `/favicon.svg` at
         `?v=<content hash>`, and that exact value is the one served
         `immutable`; any other value revalidates.  A repeated parameter takes
         its first value.
@@ -1318,6 +1318,27 @@ components:
         application/javascript:
           schema: { type: string }
 
+    TimedScriptOk:
+      description: A script served outside the entry assets, so it carries `Server-Timing` like the API routes.
+      headers:
+        ETag: { $ref: "#/components/headers/ETag" }
+        Cache-Control: { $ref: "#/components/headers/CacheControl" }
+        Vary: { $ref: "#/components/headers/Vary" }
+        Server-Timing: { $ref: "#/components/headers/ServerTiming" }
+        X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+      content:
+        application/javascript:
+          schema: { type: string }
+
+    TimedAssetHeadOk:
+      description: Headers for a non-entry asset, including its route timing.
+      headers:
+        ETag: { $ref: "#/components/headers/ETag" }
+        Cache-Control: { $ref: "#/components/headers/CacheControl" }
+        Vary: { $ref: "#/components/headers/Vary" }
+        Server-Timing: { $ref: "#/components/headers/ServerTiming" }
+        X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+
     FaviconOk:
       description: The mark.
       headers:
@@ -1469,7 +1490,7 @@ components:
   headers:
     ETag:
       description: |
-        The dashboard page, `/app.js`, and `/favicon.svg` use strong content
+        The dashboard page, `/app.js`, `/views.js`, and `/favicon.svg` use strong content
         hashes. Cacheable JSON responses use a weak tag based on the input
         version. Requests with a query string also include the path and query
         in that tag. In snapshot mode, the input version tracks each document's
@@ -1479,9 +1500,9 @@ components:
     CacheControl:
       description: |
         `private, no-cache` on a revalidated response, `no-store` on
-        `/api/health` and on every error, and
-        `private, max-age=31536000, immutable` on `/app.js` or `/favicon.svg`
-        at its `?v=` content-hash URL.
+        `/api/health` and `/api/metrics` and on every error, and
+        `private, max-age=31536000, immutable` on `/app.js`, `/views.js`, or
+        `/favicon.svg` at its `?v=` content-hash URL.
       schema: { type: string }
     Vary:
       description: '`Accept-Encoding`. The body can be uncompressed, zstd, or gzip.'
