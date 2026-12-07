@@ -648,6 +648,8 @@ files = [
     "tests/fuzz_coverage_input.py",
     "tests/fuzz_pdb_catalog.py",
     "tests/fuzz_rendered_toml.py",
+    "tests/fuzz_pe_symbols.py",
+    "tests/fuzz_c_parser.py",
 ]
 exclude = ["venv", ".venv"]
 # tools/gen_fixtures.py imports the COFF builders from tests/bin_util.py at

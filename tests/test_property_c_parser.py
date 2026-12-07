@@ -160,3 +160,37 @@ def test_msvc_mask_keeps_every_byte_offset(source: str) -> None:
     assert len(out) == len(raw)
     assert all(b in (a, 0x20) for a, b in zip(raw, out, strict=True))
     assert [i for i, b in enumerate(raw) if b == 10] == [i for i, b in enumerate(out) if b == 10]
+
+
+# --- Atheris twin: tests/fuzz_c_parser.py shares this harness body ---
+
+
+def _load_c_fuzz() -> object:
+    """Import the Atheris twin without atheris at pytest time (lazy)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "fuzz_c_parser", Path(__file__).with_name("fuzz_c_parser.py")
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@settings(max_examples=60, deadline=None)
+@given(st.binary(max_size=256))
+def test_atheris_twin_arbitrary_bytes(blob: bytes) -> None:
+    """The shared harness body over arbitrary bytes (template-biased decode)."""
+    module = _load_c_fuzz()
+    run_one = module.run_one_input  # type: ignore[attr-defined]
+    run_one(blob)
+
+
+@settings(max_examples=60, deadline=None)
+@given(_UNIT)
+def test_atheris_twin_structure_aware(source: str) -> None:
+    """Built translation units through the Atheris body (extern/mask/pseudo)."""
+    module = _load_c_fuzz()
+    run_one = module.run_one_input  # type: ignore[attr-defined]
+    run_one(source.encode("utf-8", "surrogateescape"))

@@ -199,3 +199,48 @@ class TestLoadConfigFuzz:
         _assert_mapped(table, IMAGE_BASE + rva + padded_size)
         assert len(table.safe_seh_handlers) <= seh_count
         assert len(table.cfg_targets) <= cfg_count
+
+
+# --- Atheris twin: tests/fuzz_pe_symbols.py shares this harness body ---
+
+
+def _load_pe_fuzz() -> object:
+    """Import the Atheris twin without atheris at pytest time (lazy)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "fuzz_pe_symbols", Path(__file__).with_name("fuzz_pe_symbols.py")
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@settings(max_examples=40, deadline=None)
+@given(st.binary(max_size=512))
+def test_atheris_twin_raw_bytes(data: bytes) -> None:
+    """The shared harness body over arbitrary bytes."""
+    module = _load_pe_fuzz()
+    run_one = module.run_one_input  # type: ignore[attr-defined]
+    run_one(data)
+
+
+@settings(max_examples=40, deadline=None)
+@given(_delay_descriptors(), _section_body())
+def test_atheris_twin_structure_aware(descriptors: bytes, tail: bytes) -> None:
+    """Structure-aware descriptors through the Atheris body (mapped VAs)."""
+    module = _load_pe_fuzz()
+    run_one = module.run_one_input  # type: ignore[attr-defined]
+    run_one(descriptors + tail)
+
+
+def test_atheris_twin_seed_corpus() -> None:
+    """Every committed PE seed parses or refuses cleanly through the harness."""
+    module = _load_pe_fuzz()
+    run_one = module.run_one_input  # type: ignore[attr-defined]
+    corpus = Path(__file__).parent / "fixtures"
+    seeds = sorted(corpus.glob("*.exe"))
+    assert seeds, "PE seed corpus must not be empty"
+    for seed in seeds:
+        run_one(seed.read_bytes())

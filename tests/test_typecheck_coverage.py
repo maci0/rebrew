@@ -171,6 +171,8 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "fuzz_signature_parser.py",
         "fuzz_xtensa.py",
         "fuzz_build_check.py",
+        "fuzz_c_parser.py",
+        "fuzz_pe_symbols.py",
         "test_binding_history_scale.py",
         "test_call_progress.py",
         "test_checkpoint.py",
