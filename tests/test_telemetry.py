@@ -389,6 +389,18 @@ def test_a_command_continues_the_traceparent_it_was_handed(collector: _Collector
     assert wire["kind"] == 1
 
 
+def test_span_name_excludes_positional_operands() -> None:
+    from rebrew.app.main import _span_name
+
+    assert _span_name(["schema"]) == "rebrew schema"
+    # A positional operand is operator-supplied text (a home-directory path,
+    # a VA, a name); it must never reach an exported span name.
+    assert _span_name(["test", "/home/jane.doe/secret.c"]) == "rebrew test"
+    assert _span_name(["skeleton", "0x401000"]) == "rebrew skeleton"
+    assert _span_name(["source", "rename", "0x401000"]) == "rebrew source rename"
+    assert _span_name(["bogus", "x"]) == "rebrew unknown"
+
+
 def test_a_command_without_a_traceparent_exports_nothing(collector: _Collector) -> None:
     done = _command({"REBREW_OTLP_ENDPOINT": collector.url, "TRACEPARENT": ""})
     assert done.returncode == 0, done.stderr

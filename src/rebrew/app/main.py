@@ -45,6 +45,7 @@ lazy from rebrew import telemetry
 lazy from rebrew.app.builtins import (
     BUILTIN_COMPONENTS,
     domain_subcommand,
+    is_domain_subcommand,
     single_domain_app,
 )
 lazy from rebrew.app.plugin import (
@@ -450,6 +451,32 @@ def _freeze_startup_objects() -> None:
     gc.freeze()
 
 
+def _span_name(argv: list[str]) -> str:
+    """Span name from validated command words only; positional args never appear.
+
+    A raw second argv word is a path, address, or other operand; exporting it
+    would send operator-supplied text (a home-directory path, a VA, a name)
+    to the collector. Keep only the declared command and, for a pure domain,
+    its declared subcommand.
+    """
+    index = _root_command_index(argv)
+    if index is None:
+        return "rebrew"
+    command = argv[index]
+    component = _invoked_builtin(argv)
+    if component is None:
+        return "rebrew unknown"
+    name = command
+    if (
+        component.module == "rebrew.app.builtins"
+        and component.attr.endswith("_app")
+        and index + 1 < len(argv)
+        and is_domain_subcommand(command, argv[index + 1])
+    ):
+        name = f"{command} {argv[index + 1]}"
+    return f"rebrew {name}"
+
+
 @contextlib.contextmanager
 def _traced_command() -> Generator[None]:
     """Run the command under the caller's trace when it handed one over (``TRACEPARENT``).
@@ -466,9 +493,8 @@ def _traced_command() -> Generator[None]:
     from rebrew import __version__
 
     stop = telemetry.configure_from_env("relumea-rebrew", __version__)
-    words = [word for word in sys.argv[1:3] if not word.startswith("-")]
     try:
-        with telemetry.span(" ".join(["rebrew", *words]), traceparent=inbound):
+        with telemetry.span(_span_name(sys.argv[1:]), traceparent=inbound):
             yield
     finally:
         stop()

@@ -839,6 +839,11 @@ def domain_subcommand(domain: str, name: str) -> CliComponent | None:
     return next((c for c in DOMAIN_COMPONENTS[domain] if c.name == name), None)
 
 
+def is_domain_subcommand(domain: str, name: str) -> bool:
+    """Whether *name* is a declared subcommand of *domain*."""
+    return any(c.name == name for c in DOMAIN_COMPONENTS.get(domain, ()))
+
+
 def single_domain_app(
     name: str, subcommand: CliComponent
 ) -> tuple[typer.Typer, tuple[Context, CoeffectScope]]:
