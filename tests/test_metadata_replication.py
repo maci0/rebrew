@@ -343,6 +343,43 @@ class TestMetadataReplication:
         assert not (tmp_path / JOURNAL_PATH).exists()
 
 
+def test_session_scope_hashes_surrogateescape_root(tmp_path: Path) -> None:
+    """A root named with an invalid-UTF-8 byte hashes instead of raising.
+
+    ``Path`` text for such a name carries lone surrogates (surrogateescape);
+    the scope digest's strict ``.encode()`` raised ``UnicodeEncodeError``
+    before any replication could start.
+    """
+    import os
+
+    from rebrew.metadata.files import TomlStore
+    from rebrew.metadata.replication import RoutedStore, _Session
+
+    bad_root = tmp_path / os.fsdecode(b"bad\xffdir")
+    bad_root.mkdir()
+    route = RoutedStore(
+        bad_root / "rebrew-functions.toml",
+        bad_root,
+        ("toml",),
+        ("toml",),
+        {"toml": TomlStore},
+    )
+    session = _Session(route)
+    assert len(session.scope) == 16
+    other_root = tmp_path / os.fsdecode(b"bad\xfedir")
+    other_root.mkdir()
+    other = _Session(
+        RoutedStore(
+            other_root / "rebrew-functions.toml",
+            other_root,
+            ("toml",),
+            ("toml",),
+            {"toml": TomlStore},
+        )
+    )
+    assert other.scope != session.scope
+
+
 _AWKWARD = "q\"\\ back\nslash\ttab \x01ctl \x7fdel é \U0001f600 ''' end"
 
 

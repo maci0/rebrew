@@ -68,8 +68,10 @@ def _base_rows(root: Path, directory: Path, revision: str) -> Rows:
         mode, _, sha = info.split()
         if mode not in {"100644", "100755"}:
             raise ValueError(f"{path}: expected a regular metadata file at {revision}")
+        # git_text decodes utf-8 (not utf-8-sig), so a committed BOM survives
+        # as U+FEFF and tomllib rejects it; the file readers strip it.
         parsed = parse_metadata_doc(
-            tomllib.loads(_git(root, "cat-file", "blob", sha)),
+            tomllib.loads(_git(root, "cat-file", "blob", sha).lstrip("\ufeff")),
             source=path,
             version=FUNCTION_FORMAT_VERSION,
         )

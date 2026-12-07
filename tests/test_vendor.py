@@ -179,6 +179,13 @@ class TestVendor:
         assert result.exit_code == 0, result.output
         assert "lib: 1 patches, check ok" in result.output
 
+    def test_manifest_with_utf8_bom(self, tmp_path: Path) -> None:
+        """A BOM-prefixed manifest (Windows editor) parses; tomllib.load rejects it."""
+        manifest = _tree(tmp_path)
+        manifest.write_bytes(b"\xef\xbb\xbf" + manifest.read_bytes())
+        vendor_trees(tmp_path, [manifest], write=True)
+        assert "return 2;" in (tmp_path / "lib/f.c").read_text(encoding="utf-8")
+
     def test_io_failure_has_json_error(self, tmp_path: Path) -> None:
         result = CliRunner().invoke(app, ["--root", str(tmp_path), "--json", "missing.toml"])
         assert result.exit_code == 2 and "error" in cli_payload(result)

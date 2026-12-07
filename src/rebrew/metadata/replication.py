@@ -370,9 +370,12 @@ class _Session:
         self.route = route
         self.journal = TomlStore(route.root / JOURNAL_PATH, route.root)
         self.records, self.node = _load(self.journal)
-        self.scope = hashlib.sha256(f"{socket.gethostname()}:{route.root}".encode()).hexdigest()[
-            :16
-        ]
+        # surrogateescape, like every other hash of path text here: a root
+        # named with a byte that is not valid UTF-8 reaches this string as a
+        # lone surrogate, and a strict encode raised instead of hashing.
+        self.scope = hashlib.sha256(
+            f"{socket.gethostname()}:{route.root}".encode("utf-8", errors="surrogateescape")
+        ).hexdigest()[:16]
         if self.node:
             self.node = self.node.split(":", 1)[0] + ":" + self.scope
         self.states: dict[str, dict[str, _Record]] = {}

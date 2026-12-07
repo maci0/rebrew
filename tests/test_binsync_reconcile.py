@@ -89,6 +89,18 @@ class TestThreeWaySync:
         export_state(cfg, state, dry_run=False)
         assert before == (path.read_bytes(), path.stat().st_mtime_ns, baseline_path.read_bytes())
 
+    def test_baseline_with_utf8_bom_loads(self, tmp_path: Path) -> None:
+        """A BOM-prefixed baseline sidecar (Windows editor) loads; tomllib.load rejects it."""
+        cfg = _project(tmp_path)
+        (cfg.reversed_dir / "types.h").write_text("typedef struct { int id; } Padded;\n")
+        state = tmp_path / "state"
+        export_state(cfg, state, dry_run=False)
+        bom_path = sync_baseline_path(cfg, state)
+        before = load_sync_baseline(cfg, state)
+        bom_path.chmod(0o644)
+        bom_path.write_bytes(b"\xef\xbb\xbf" + bom_path.read_bytes())
+        assert load_sync_baseline(cfg, state) == before
+
     @pytest.mark.parametrize("member", [5, {"offset": [0], "size": 4}, {"size": 4}])
     def test_damaged_member_only_baseline_is_refused(self, tmp_path: Path, member: Any) -> None:
         """The old member-only shape is migrated by summing member extents; a

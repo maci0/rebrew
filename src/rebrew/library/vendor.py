@@ -15,7 +15,7 @@ import typer
 
 from rebrew.cli import EXIT_MISMATCH, RootOption, console, error_exit, json_print, require_root
 from rebrew.errors import RebrewError
-lazy from rebrew.utils import atomic_write_bytes, run_process_group
+lazy from rebrew.utils import atomic_write_bytes, read_toml_text, run_process_group
 
 #: Bounded wait for the ``patch`` subprocess: without it a hung ``patch`` (e.g.
 #: waiting on stdin despite ``--batch``, or a wedged filesystem) hangs the
@@ -51,8 +51,9 @@ def load_manifest(root: Path, path: Path) -> Manifest:
     duplicates.  Raises :class:`VendorError` on any violation.
     """
     path = _inside(root, path)
-    with path.open("rb") as handle:
-        data = tomllib.load(handle)
+    # read_toml_text (utf-8-sig): a BOM-prefixed manifest from a Windows
+    # editor must parse; tomllib.load on bytes rejects the BOM.
+    data = tomllib.loads(read_toml_text(path))
     for key in ("name", "version", "url", "sha256", "pristine", "checksums", "output"):
         if not isinstance(data.get(key), str) or not data[key].strip():
             raise VendorError(f"{path}: {key} must be a nonempty string")

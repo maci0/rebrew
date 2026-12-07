@@ -26,7 +26,12 @@ lazy import tomlkit
 lazy from rebrew.c_syntax.types import StructDef
 lazy from rebrew.catalog import build_function_registry, cached_function_list, scan_reversed_dir
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.utils import is_safe_c_ident, parse_int_literal, preset_module_key
+lazy from rebrew.utils import (
+    is_safe_c_ident,
+    parse_int_literal,
+    preset_module_key,
+    read_toml_text,
+)
 
 log = logging.getLogger(__name__)
 
@@ -793,8 +798,9 @@ def load_sync_baseline(cfg: ProjectConfig, state_dir: Path) -> dict[str, dict[st
     path = sync_baseline_path(cfg, state_dir)
     if not path.exists():
         return {}
-    with path.open("rb") as stream:
-        doc = tomllib.load(stream)
+    # read_toml_text (utf-8-sig): tomllib.load rejects a BOM a Windows
+    # editor may have added to the baseline sidecar.
+    doc = tomllib.loads(read_toml_text(path))
     if doc.get("format") != 1 or not isinstance(doc.get("records"), dict):
         raise ValueError(f"invalid sync baseline {path}")
     if doc.get("binary_hash", "") != binary_identity(cfg):
@@ -928,8 +934,7 @@ def sync_origin(state_dir: Path) -> dict[str, str]:
     origin = {"tool": "binsync"}
     metadata = state_dir / "metadata.toml"
     if metadata.exists():
-        with metadata.open("rb") as stream:
-            user = tomllib.load(stream).get("user")
+        user = tomllib.loads(read_toml_text(metadata)).get("user")
         if isinstance(user, str) and user:
             origin["user"] = user
     origin.update(

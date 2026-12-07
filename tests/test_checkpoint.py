@@ -98,6 +98,27 @@ class TestCheckpoint:
         assert result.exit_code == 2
         assert "target inventory differs" in result.stderr
 
+    def test_committed_bom_blob_loads(self, tmp_path: Path) -> None:
+        """A committed BOM blob parses; git_text utf-8 keeps U+FEFF for tomllib."""
+        store = tmp_path / "rebrew-functions.d"
+        store.mkdir()
+        (tmp_path / "rebrew-functions.toml").write_text("format = 3\n", encoding="utf-8")
+        fragment = store / "rows.toml"
+        fragment.write_bytes(
+            b'\xef\xbb\xbfformat = 3\n["A.0x401000"]\nstatus = "EXACT"\nfile = "a.c"\n'
+        )
+        env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Fixture",
+            "GIT_AUTHOR_EMAIL": "fixture@example.com",
+            "GIT_COMMITTER_NAME": "Fixture",
+            "GIT_COMMITTER_EMAIL": "fixture@example.com",
+        }
+        for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "baseline"]):
+            subprocess.run(["git", *args], cwd=tmp_path, env=env, check=True)
+        rows = checkpoint._base_rows(tmp_path, tmp_path, "HEAD")
+        assert rows[("A", 0x401000)]["status"] == "EXACT"
+
 
 class TestChildFailureDetail:
     """The verify child's JSON envelope message surfaces without its stderr noise."""
