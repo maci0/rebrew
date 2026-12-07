@@ -578,25 +578,62 @@ def extract_include_dirs(flags: list[str]) -> list[str]:
     return [inc_dir for flag in _merged_include_tokens(flags) if (inc_dir := _include_dir_of(flag))]
 
 
+# ``(spelling, mtime_ns, size, ino)`` -> vendored verdict, plus the resolved
+# toolchains root it was judged against. Keyed on lstat like ``resolved_path``:
+# status/verify ask once per entry about the same configured includes dir, so
+# re-resolving both paths per entry was 43% of ``entry_headers_fp``.
+_VENDORED_TREE_MEMO: dict[tuple[str, int, int, int], tuple[Path, bool]] = {}
+_VENDORED_TREE_MEMO_MAX = 32
+_VENDORED_TREE_MEMO_LOCK = threading.Lock()
+
+
+def _vendored_tree_verdict(p: Path) -> bool:
+    from rebrew.compiler.toolchain_paths import toolchains_repo
+
+    root = toolchains_repo()
+    try:
+        st = p.lstat()
+    except OSError:
+        resolved = p.resolve()
+        try:
+            root_resolved = resolved_path(root)
+        except ValueError:
+            return False
+        return (
+            path_is_relative_to(resolved, root_resolved)
+            if os.name == "posix"
+            else resolved.is_relative_to(root_resolved)
+        )
+    key = (str(p), st.st_mtime_ns, st.st_size, st.st_ino)
+    with _VENDORED_TREE_MEMO_LOCK:
+        hit = _VENDORED_TREE_MEMO.get(key)
+        if hit is not None and hit[0] == root:
+            return hit[1]
+    try:
+        resolved = resolved_path(p)
+        root_resolved = resolved_path(root)
+    except ValueError:
+        return False
+    verdict = (
+        path_is_relative_to(resolved, root_resolved)
+        if os.name == "posix"
+        else resolved.is_relative_to(root_resolved)
+    )
+    with _VENDORED_TREE_MEMO_LOCK:
+        _VENDORED_TREE_MEMO.pop(key, None)
+        _VENDORED_TREE_MEMO[key] = (root, verdict)
+        while len(_VENDORED_TREE_MEMO) > _VENDORED_TREE_MEMO_MAX:
+            del _VENDORED_TREE_MEMO[next(iter(_VENDORED_TREE_MEMO))]
+    return verdict
+
+
 def _is_vendored_toolchain_tree(p: Path) -> bool:
     """True when *p* lives under the recompile-toolchains checkout.
 
     Those trees are baked into the docker images byte-identical, so the
     container needs no bind mount for them - CL/wcc resolve their own
     includes inside the image."""
-    from rebrew.compiler.toolchain_paths import toolchains_repo
-
-    root = toolchains_repo()
-    try:
-        # The lstat-checked memo: status asks this once per compiled entry,
-        # always about the same configured includes directory.
-        resolved = resolved_path(p)
-        root = resolved_path(root)
-    except ValueError:
-        return False
-    if os.name == "posix":
-        return path_is_relative_to(resolved, root)
-    return resolved.is_relative_to(root)
+    return _vendored_tree_verdict(p)
 
 
 def _docker_include_rewrite(
@@ -1194,6 +1231,8 @@ def local_include_order(
     src_parent: Path,
     flags: list[str],
     extra_include_dirs: list[str] | None,
+    *,
+    known_include_dirs: set[str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Include directories a local compile searches before and after *flags*' own.
 
@@ -1203,11 +1242,14 @@ def local_include_order(
     ``[compiler] includes`` directory comes last unless the toolchain image
     already carries it.  :func:`remote_include_bundle`, the compile cache key and
     ``rebrew.verify.hash.entry_headers_fp`` keep the same order.
+
+    *known_include_dirs* lets a caller that already extracted the flags'
+    dirs (``entry_headers_fp``) pass them in instead of re-scanning *flags*.
     """
     lead = [str(src_parent), *(d for d in extra_include_dirs or [] if d)]
     inc_path = compiler_dir(getattr(cfg, "compiler_includes", None))
     tail = [inc_path] if inc_path and not _is_vendored_toolchain_tree(Path(inc_path)) else []
-    known = set(extract_include_dirs(flags))
+    known = known_include_dirs if known_include_dirs is not None else set(extract_include_dirs(flags))
     return [d for d in lead if d not in known], [d for d in tail if d not in known]
 
 

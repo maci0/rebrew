@@ -743,7 +743,9 @@ def entry_headers_fp(
     # The compile's search order (local_include_order): the source's directory,
     # the flags' /I dirs, then [compiler] includes, so the header hashed for a
     # name is the one the compiler opens and the one an include bundle ships.
-    lead, tail = local_include_order(cfg, source_dir, flags, None)
+    lead, tail = local_include_order(
+        cfg, source_dir, flags, None, known_include_dirs=set(flag_dirs)
+    )
     include_dirs = list(dict.fromkeys([*lead, *flag_dirs, *tail]))
 
     try:

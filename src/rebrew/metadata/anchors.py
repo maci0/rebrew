@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import re
 import threading
 from collections import Counter, OrderedDict
@@ -31,6 +32,12 @@ lazy from rebrew.utils import split_source_lines
 _COMMENT_MASK = bytes(byte if byte in (10, 13) else 32 for byte in range(256))
 
 _VA_RE = re.compile(r"0x[0-9a-fA-F]+")
+
+
+@functools.lru_cache(maxsize=16)
+def _anchor_pattern(regex: str) -> re.Pattern[str]:
+    """Compiled address-comment pattern; one dialect per project, recompiled per file was pure overhead."""
+    return re.compile(regex)
 
 
 #: Metadata tags that may not appear as ``KEY: value`` comments.  Module scope
@@ -198,7 +205,7 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
         comments = [(node.start_byte, node.end_byte) for node in comment_nodes(tree)]
         masked = bytearray(src)
         declarations = None
-    pattern = re.compile(syntax.regex)
+    pattern = _anchor_pattern(syntax.regex)
     pending: list[tuple[str, int, int]] = []
     # Comment spans come back in source order (sorted query, or the Delphi
     # scan). Advance the line on every span, skipped ones included, so a later
