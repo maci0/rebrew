@@ -7,7 +7,7 @@ size resolution (jump table detection, padding absorption, etc.).
 import logging
 from typing import Any, TypedDict
 lazy import struct
-lazy from collections.abc import Sequence
+lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 lazy from rebrew.binary.sections import has_back_jumps, trim_trailing_padding
@@ -216,7 +216,7 @@ def _resolve_canonical_size(
 
 
 def build_function_registry(
-    funcs: Sequence[dict[str, Any]],
+    funcs: Sequence[Mapping[str, Any]],
     cfg: ProjectConfig | None,
     ghidra_path: Path | None = None,
     bin_path: Path | None = None,

@@ -189,7 +189,7 @@ def _bind_compiled_row(
     if (
         not inside
         or os.path.islink(source_text)  # noqa: PTH114
-        or not _parent_is_real(os.path.dirname(source_text), real_parents)
+        or not _parent_is_real(str(Path(source_text).parent), real_parents)
     ):
         return bind_compiled_source(cfg, entry, metadata)
     if prefix is not None and norm.startswith(prefix) and _plain_relative(norm):

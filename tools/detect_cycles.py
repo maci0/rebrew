@@ -78,7 +78,7 @@ def detect_cycles(root: str) -> list[list[str]]:
     checkouts work the same way.
     """
     root = os.path.normpath(root)
-    package_root = os.path.dirname(root) or "."
+    package_root = str(Path(root).parent)
     edges: dict[str, list[str]] = defaultdict(list)
     for dirpath, dirs, files in os.walk(root):
         dirs.sort()

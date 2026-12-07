@@ -983,7 +983,7 @@ def _walk_include_path_checked(
 
 def _include_spelling_parent(spelling: str) -> str:
     """Resolve an alias's parent, which can change without changing the header target."""
-    return os.path.realpath(os.path.dirname(spelling))
+    return os.path.realpath(str(Path(spelling).parent))
 
 
 # Shadow probe for the include-closure memo.  ``_find_in_dirs`` resolves one

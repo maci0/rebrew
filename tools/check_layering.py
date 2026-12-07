@@ -868,7 +868,7 @@ def _module_name(path: Path, package_root: str) -> str:
 def _walk_modules(root: str) -> Iterator[tuple[str, Path, bool]]:
     """Yield ``(module name, path, is package)`` for every ``.py`` file under *root*."""
     root = os.path.normpath(root)
-    package_root = os.path.dirname(root) or "."
+    package_root = str(Path(root).parent)
     for dirpath, dirs, files in os.walk(root):
         dirs.sort()
         for file in sorted(files):

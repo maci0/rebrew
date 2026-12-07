@@ -523,8 +523,12 @@ def refresh_detection_tables() -> dict[str, int]:
     in the version tables that the compat table of the same discovery does not
     know.  :func:`detection_tables` hands a reader the whole generation as one
     reference; writers must never mutate the published tables in place."""
-    global PROFILE_COMPAT_ALL, RICH_BUILD_PROFILES_ALL
-    global LINKER_ERA_PROFILES_ALL, PLUGIN_DETECTORS, DETECTION_TABLES
+    global \
+        PROFILE_COMPAT_ALL, \
+        RICH_BUILD_PROFILES_ALL, \
+        LINKER_ERA_PROFILES_ALL, \
+        PLUGIN_DETECTORS, \
+        DETECTION_TABLES
 
     compat = merged_profile_compat()
     rich, eras = merged_msvc_version_tables()

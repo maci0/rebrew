@@ -207,7 +207,7 @@ def _nearer_markers(directory: str, project: str) -> tuple[_MarkerProbe, ...] | 
     current = directory
     while current != project:
         marker = os.path.join(current, CONFIG_NAME)  # noqa: PTH118 -- the marker cache uses strings
-        parent = os.path.dirname(current)
+        parent = str(Path(current).parent)
         if (
             parent == current
             or os.path.islink(current)  # noqa: PTH114 -- the marker cache uses strings

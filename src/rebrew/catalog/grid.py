@@ -8,7 +8,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 lazy import bisect
 lazy import hashlib
-lazy from collections.abc import Sequence
+lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 if TYPE_CHECKING:
@@ -279,7 +279,7 @@ def _build_cells(
 
 def build_coverage_data(
     entries: list[SourceBinding],
-    funcs: Sequence[dict[str, Any]],
+    funcs: Sequence[Mapping[str, Any]],
     text_size: int,
     bin_path: Path | None = None,
     registry: dict[int, RegistryEntry] | None = None,
@@ -307,7 +307,7 @@ def build_coverage_data(
         by_va.setdefault(e.va, []).append(e)
 
     unique_vas = set(by_va)
-    funcs_by_va: dict[int, dict[str, Any]] = {f["va"]: f for f in funcs}
+    funcs_by_va: dict[int, Mapping[str, Any]] = {f["va"]: f for f in funcs}
 
     sections: dict[str, Any] = {}
     _bin_info: BinaryInfo | None = None
