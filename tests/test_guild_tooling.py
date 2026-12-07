@@ -404,3 +404,36 @@ class TestPairingAndInventory:
         ]
         assert result["items"][1]["trailing_start"] == "0x401003"
         assert inventory.read_bytes() == before
+
+    def test_extent_preview_shrinks_an_enclosing_inventory_row(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The verified function at 0x401002 sits inside the inventory row at
+        # 0x401000 (size 5 reaches 0x401005): the preview must shrink that
+        # container to end at the function, via the backward container scan.
+        code = b"\xc3\x90\xc3\x31\xc0\xc3"
+        source = _project(tmp_path, code)
+        inventory = source / "function_structure.json"
+        inventory.write_text(json.dumps([{"va": 0x401000, "size": 5}, {"va": 0x401002, "size": 3}]))
+        verification = {
+            "status": "EXACT",
+            "reference_size": "1",
+            "reference_hash": hashlib.sha256(b"\xc3").hexdigest(),
+        }
+        rows = {
+            ("GAME", 0x401002): {
+                "kind": "FUNCTION",
+                "status": "EXACT",
+                "size": 1,
+                "verification": verification,
+            }
+        }
+        monkeypatch.setattr("rebrew.metadata.functions.load_metadata", lambda *args, **kwargs: rows)
+        monkeypatch.chdir(tmp_path)
+        run = CliRunner().invoke(app, ["binary", "preview-extents", "--json"])
+        assert run.exit_code == 0, run.output
+        result = cli_payload(run)
+        assert len(result["items"]) == 1
+        item = result["items"][0]
+        assert item["va"] == "0x401002"
+        assert item["updates"] == {"0x401002": 1, "0x401000": 2}

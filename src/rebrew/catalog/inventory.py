@@ -60,6 +60,15 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
             raise ValueError("native inventory has duplicate addresses or negative extents")
         rows[va] = inventory_size
     starts = sorted(rows)
+    # Prefix max reach: starts[i] is a container of va only while some earlier
+    # start reaches va, so scanning back from the predecessor stops at the
+    # first index whose prefix max (largest reach up to i) no longer reaches
+    # va.  Interior starts already sorted, so containers stay ascending.
+    prefix_reach: list[int] = []
+    reach = -1
+    for start in starts:
+        reach = max(reach, start + rows[start])
+        prefix_reach.append(reach)
     binary = load_binary(cfg.target_binary)
     module = preset_module_key(target_module(cfg) or "")
     items = []
@@ -77,7 +86,13 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
         old_size = rows.get(va)
         left, right = bisect_left(starts, va), bisect_left(starts, end)
         interior = starts[bisect_right(starts, va) : right]
-        containers = [start for start in starts[:left] if start + rows[start] > va]
+        containers: list[int] = []
+        scan = left - 1
+        while scan >= 0 and prefix_reach[scan] > va:
+            if starts[scan] + rows[starts[scan]] > va:
+                containers.append(starts[scan])
+            scan -= 1
+        containers.reverse()
         if old_size == size and not interior and not containers:
             continue
         comparison = row.get("verification") or {}
