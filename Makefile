@@ -779,7 +779,7 @@ clang-tidy-check:
 	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
 	  [ "$$#" -gt 0 ]; \
 	  for c_src in "$$@"; do \
-	    clang-tidy $$c_src -- -std=c11; \
+	    clang-tidy "$$c_src" -- -std=c11; \
 	  done; \
 	else \
 	  echo "WARNING: clang-tidy not on PATH; skipping C analysis check (see warn-clang-tidy)."; \
@@ -805,7 +805,7 @@ c-unoptimized-check:
 	  for c_src in "$$@"; do \
 	    echo "cc -O0 (unoptimized): $$c_src"; \
 	    cc -O0 -Wall -Wextra -Werror -U_FORTIFY_SOURCE -std=c11 -fsyntax-only \
-	      $$c_src $$(pkg-config --cflags json-c); \
+	      "$$c_src" $$(pkg-config --cflags json-c); \
 	  done; \
 	else \
 	  echo "WARNING: cc/pkg-config/json-c not available; skipping unoptimized C check (see warn-unshare-build)."; \
@@ -864,6 +864,7 @@ platforms: ensure-uv
 # trap and leaves a full copy of the tree (and its dist/) behind.
 clean:
 	rm -rf dist build rebrew.egg-info src/rebrew.egg-info .sdist-check .coverage htmlcov .coverage.* .pytest_cache .ruff_cache .mypy_cache .scratch/rebrew-idem .scratch/rebrew-idem-write .scratch/rebuild .scratch/coverage-timings .venv-pkg .hypothesis
+	rm -f e.txt err.txt err2.txt err3.txt err4.txt o.txt out.txt out2.txt out3.txt out4.txt stderr.txt
 	find src tests tools -type d -name __pycache__ -prune -exec rm -rf {} +
 
 # Build sdist + wheel under a pinned umask/locale/timezone. umask 022 is set
@@ -1248,8 +1249,10 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 	[ "$$RECORDED" = "$$(sha "$$wheel")" ] || { echo "ERROR: wheel-sha256: buildinfo records $$RECORDED, the wheel on disk hashes to $$(sha "$$wheel")" >&2; exit 1; }; \
 	rm -rf .venv-pkg; \
 	uv venv --python $(PYTHON_PIN) .venv-pkg; \
-	UV_PROJECT_ENVIRONMENT=.venv-pkg bash tools/ci_uv_sync.sh --frozen --no-dev --no-default-groups --no-install-project; \
-	uv pip install --python .venv-pkg --no-deps --no-index "$$wheel"; \
+	export UV_PROJECT_ENVIRONMENT=.venv-pkg; \
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 bash tools/ci_uv_sync.sh --frozen --no-dev --no-default-groups --no-install-project; \
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+	  uv pip install --python .venv-pkg --no-deps --no-index "$$wheel"; \
 	.venv-pkg/bin/python tools/smoke_wheel_install.py; \
 	.venv-pkg/bin/rebrew --help >/dev/null
 
@@ -1309,7 +1312,8 @@ gen-skills-check: ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		uv run --frozen python tools/render_skills.py --check
-	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen pytest tests/test_skills_sync.py -v --tb=short
 
 # Re-sync the MSVC flag axes from decomp.me. This maintainer target reads
@@ -1336,15 +1340,23 @@ gen-flags-check: ensure-uv
 		uv run --frozen python tools/sync_decomp_flags.py --check $(if $(FLAGS_REF),--ref $(FLAGS_REF),)
 
 # Module-level import cycles (pre-commit import-cycles hook / CI pre-commit job).
+# Same pinned env as gen-fixtures: these tools read/write checked-in trees, so
+# ambient PYTHONPATH/GIT_* must not change verdicts or outputs.
 cycles-check: ensure-uv
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	uv run --frozen python tools/detect_cycles.py
 
 # Import direction (pre-commit import-layering hook / CI pre-commit job).
 layering-check: ensure-uv
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	uv run --frozen python tools/check_layering.py
 
 # Idempotency sweep: run fixture commands twice (CI test job).
 idempotency-check: ensure-uv
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	uv run --frozen python tools/check_idempotency.py --fixture-dir .scratch/rebrew-idem
 
 # Type check (CI lint job).

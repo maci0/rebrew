@@ -600,6 +600,13 @@ class TestCiPins:
         overlays = re.findall(
             r"(?m)^\s*(UV_PROJECT_ENVIRONMENT=\.venv-pkg bash tools/ci_uv_sync\.sh .*)$", makefile
         )
+        if not overlays:
+            # smoke-wheel now exports the venv name and runs the sync under
+            # the pinned env (single shell exports it to the sync child).
+            overlays = re.findall(
+                r"(?m)^.*bash tools/ci_uv_sync\.sh --frozen .*--no-install-project.*$", makefile
+            )
+            assert "export UV_PROJECT_ENVIRONMENT=.venv-pkg;" in makefile
         assert len(overlays) == 1, overlays
         assert "--frozen" in overlays[0] and "--no-install-project" in overlays[0]
 
