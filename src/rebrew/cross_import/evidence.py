@@ -19,6 +19,7 @@ lazy from rebrew.cross_import.matching import (
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.utils import parse_int_literal
+lazy from rebrew.workspace.status import MATCHED_STATUSES, canonical_status
 
 
 @dataclass(frozen=True)
@@ -319,7 +320,7 @@ def collect_pairing_evidence(
             if (
                 row_module == module
                 and row.get("kind") == "FUNCTION"
-                and row.get("status") in {"EXACT", "RELOC"}
+                and canonical_status(str(row.get("status") or "")) in MATCHED_STATUSES
                 and file
                 and name
                 and size

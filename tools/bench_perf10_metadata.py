@@ -50,7 +50,7 @@ for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[_var] = "1"
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 MODULES = ("SERVER", "CLIENT", "TOOLS")
-STATUSES = ("EXACT", "RELOC", "NEAR_MATCHING", "STUB", "MATCHING")
+STATUSES = ("EXACT", "RELOC", "NEAR_MATCHING", "STUB", "PROVEN")
 CFLAGS = ("/O2 /Gd", "/O1 /Gr", "/Ox /Gz /MT")
 HEX = "0123456789abcdef"
 

@@ -12,6 +12,7 @@ lazy from rebrew.config import ProjectConfig, inventory_path_for
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.document import stamp_now
 lazy from rebrew.utils import atomic_write_text, file_lock, parse_int_literal
+lazy from rebrew.workspace.status import MATCHED_STATUSES, canonical_status
 
 
 def _validate_merges(merges: list[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -65,7 +66,11 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
         if preset_module_key(row_module) != module or row.get("kind") != "FUNCTION":
             continue
         size = row.get("size")
-        if not isinstance(size, int) or size < 1 or row.get("status") not in ("EXACT", "RELOC"):
+        if (
+            not isinstance(size, int)
+            or size < 1
+            or canonical_status(str(row.get("status") or "")) not in MATCHED_STATUSES
+        ):
             continue
         end = va + size
         old_size = rows.get(va)

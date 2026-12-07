@@ -17,6 +17,7 @@ from typing import Any
 lazy import os
 
 from rebrew.errors import RebrewError
+lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _GENERATION = re.compile(r"[0-9a-f]{32}\Z")
@@ -349,7 +350,7 @@ def canonical_verification_records(records: Any) -> bytes:
         if (
             total != max(size, obj_size)
             or matches > min(size, obj_size)
-            or (status in ("EXACT", "RELOC") and (obj_size != size or matches != size))
+            or (status in MATCHED_STATUSES and (obj_size != size or matches != size))
             or (status == "SIZE_MISMATCH" and obj_size == size)
             or (status == "NEAR_MATCHING" and (obj_size != size or matches == size))
             or (status == "STUB" and matches == size)

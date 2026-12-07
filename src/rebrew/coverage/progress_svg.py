@@ -13,6 +13,7 @@ from rebrew.cli import error_exit, stdin_is_tty
 from rebrew.status_style import STATUS_HEX, THUNK_HEX
 from rebrew.theme import TOKENS
 lazy from rebrew.utils import atomic_write_text, html_safe_text
+lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 
 def _svg_text(value: str) -> str:
@@ -76,7 +77,7 @@ def collect_map(report: dict[str, Any]) -> dict[str, list[tuple[int, str]]]:
             state = effective_status(info.get("status", "STUB"), cache.get(va))
             if va in libraries:
                 state = "LIBRARY"
-            elif state in ("EXACT", "RELOC") and info.get("source") == "naked":
+            elif state in MATCHED_STATUSES and info.get("source") == "naked":
                 state = "ASSEMBLY"
             rows.append((va, state if state in MAP_COLORS else "PENDING"))
         counts = Counter(state for _, state in rows)

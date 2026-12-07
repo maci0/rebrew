@@ -83,6 +83,7 @@ from rebrew.ops.staging import (
 )
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.utils import atomic_write_text, sha256_file, split_source_lines
+lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 
 def _flag(enabled: bool, option: str) -> list[str]:
@@ -663,7 +664,7 @@ def _applied(
             status=503,
             retry_after=wait if isinstance(wait, (int, float)) else None,
         )
-    if result.get("status") not in {"EXACT", "RELOC"}:
+    if result.get("status") not in MATCHED_STATUSES:
         raise invalid_request(f"the candidate no longer matches: {result.get('status')}")
     changed = []
     for relative in (req.source, registry):
