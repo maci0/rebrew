@@ -1,9 +1,9 @@
 # Rebrew Coverage Views and Portable Snapshots
 
-Local dashboards read the project directly. Canonical function/data metadata,
-source bindings, binary sections, discovery inventory and link evidence feed
-`rebrew.coverage.project.load_project_coverage`. Both dashboards use its immutable
-views; they do not need generated coverage files or a project `db_dir` setting.
+Both local dashboards use immutable project views from
+`rebrew.coverage.project.load_project_coverage`. It reads canonical
+function/data metadata, source bindings, binary sections, discovery inventory,
+and link evidence. It needs no generated coverage files or project `db_dir` setting.
 
 ```mermaid
 flowchart LR
@@ -14,12 +14,11 @@ flowchart LR
     E --> O["Offline dashboards"]
 ```
 
-Views are cached by project and target. Input changes invalidate affected targets;
-a failed target remains visible as a diagnostic without hiding healthy siblings.
-Reads do not compile, change canonical metadata, or write exports. They may
-populate derived `.rebrew/` caches, including parsed metadata and data-scan roles.
-Status/todo byte accounting has its own denominators; coverage grid cells remain
-presentation data.
+The cache keys views by project and target. Input changes invalidate affected
+targets, and failures appear as diagnostics alongside healthy targets. Reads
+may fill derived `.rebrew/` caches (including parsed metadata and data-scan
+roles) without compiling, editing canonical metadata, or writing exports.
+Status/todo use separate byte denominators. Grid cells are presentation data.
 
 | Operation | Command | Result |
 | --- | --- | --- |

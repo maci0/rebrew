@@ -176,10 +176,8 @@ def _mcp_apply(
             json_mode=json_output,
         )
     except (McpError, OSError) as exc:
-        # Clean transport failure (init/session setup — nothing applied):
-        # fall back to the ghidra-cli binary backend.  The transport that
-        # actually applied the ops changed, so say so where the operator reads
-        # the run: at debug level the fallback is invisible in a -v run.
+        # Fall back to ghidra-cli after init/session failure before any apply.
+        # Warn so -v shows the transport change without debug logging.
         log.warning("MCP apply failed before any op landed (%s); falling back to ghidra-cli", exc)
         if not json_output:
             console.print(

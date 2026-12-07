@@ -1,7 +1,7 @@
 # Rebrew ideas: features the guild-rebrew effort needed but lacked
 
-Proposals, shipped fixes and evidence from Guild `server.dll` byte matching.
-Dates and statuses record dispositions. Commands appear in the [CLI reference](CLI.md).
+Guild `server.dll` byte-matching proposals, shipped fixes, and evidence.
+Dates and statuses record dispositions. See the [CLI reference](CLI.md).
 
 - [October 24 follow-up audit](#october-24-follow-up-audit) summarizes the
   confirmed fixes and open library-provider work as of that pass.
@@ -1585,7 +1585,7 @@ receipt `.scratch/goal29/corpus-current.json`, Gold's `summary`/`libraries` fiel
 
 **Implemented:** `rebrew data set` accepts multiple non-verdict field options in one atomic patch. Use `--dry-run` to preview it and `--expected-digest` to guard the apply.
 
-At the time of the report, reconciling seven Guild lighting declaration views needed kind, section,
+When reported, reconciling seven Guild lighting declaration views needed kind, section,
 access size, alias role and evidence notes together. `data set` rejected multiple setter kinds in one call, so the CLI could not preview that atomic change.
 The public `metadata.data.set_data_fields_batch` already performs the validated,
 locked composition; Guild uses it instead of a separate metadata writer.
@@ -1627,7 +1627,7 @@ Pain: three legacy Guild TL bindings passed coarse structural similarity but
 identified unrelated routines as cm_ExDestroyBuilding, gm_AllocGebaeude and
 InitNewDynastyEntity. Native argument use, calls, constants and allocation labels
 establish the real counterparts; two already have matched numeric implementations.
-At the time of this report, the source CLI had no detach/rebind operation. The public locked
+When reported, the source CLI lacked a detach/rebind operation. The public locked
 clear_identity_fields and record_function_identity APIs can perform the repair,
 but callers must compose its history, collision and related-reference checks.
 

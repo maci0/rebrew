@@ -71,8 +71,8 @@ await start();
 const el = (id) => document.getElementById(id);
 assert.match(el("rows").innerHTML, /WinMain/, "the boot page renders its rows");
 
-// Switch views within the 200 ms Functions search debounce. A pending search belongs to its
-// view: firing after the switch wastes a query and a full render.
+// Switch views within the 200 ms Functions debounce. A late search wastes
+// a query and full render for a hidden view.
 el("q").value = "Win";
 el("q").oninput();
 setView("globals");
@@ -94,8 +94,8 @@ assert.equal(
 	"the Functions view was not queried behind the reader's back",
 );
 
-// Returning after cancellation must search the text still in the box. Cached unfiltered
-// rows misrepresent that search.
+// After cancellation, returning must search the retained text. Cached
+// unfiltered rows misrepresent that search.
 setView("functions");
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(

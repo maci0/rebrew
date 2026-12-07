@@ -1965,12 +1965,9 @@ def compile_to_obj(
             )
             cc = None
 
-    # The compile unit is the text the compiler actually reads: the source,
-    # or (with a context) the context's declarations merged into it under
-    # #line directives.  It is also the compile-cache key's source input, so
-    # a cached object is pinned to the exact context it was built under.
-    # An unreadable source is a compile failure like any other, not an
-    # exception: every other failure on this path returns the tuple.
+    # Key the cache on what the compiler reads: source plus any context
+    # declarations merged under #line directives, binding objects to that
+    # exact context. Return the normal failure tuple for unreadable source.
     try:
         source_bytes = source_path.read_bytes()
     except OSError as e:

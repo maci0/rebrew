@@ -5,10 +5,9 @@ Package gates check Rebrew contributions. Workspace gates verify downstream proj
 ## Package CI (this repo)
 
 [CI](../.github/workflows/ci.yml) runs lint, tests, platform checks, hook
-parity, package checks, and CLI contract checks on Ubuntu 24.04. The platform
-matrix also runs on macOS and Windows. Python jobs use the patch pinned in
-`.python-version`. The test job fetches full Git history and tags for
-release-contract tests.
+parity, package checks, and CLI contract checks on Ubuntu 24.04. Platform
+checks also run on macOS and Windows. Python jobs use the `.python-version`
+patch. Release-contract tests require the test job's full Git history and tags.
 
 ### Dependencies and host tools
 

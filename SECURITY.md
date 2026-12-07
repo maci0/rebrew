@@ -2,11 +2,10 @@
 
 ## Supported versions
 
-Rebrew is published as **Beta** (`Development Status :: 4 - Beta` in
-[`pyproject.toml`](pyproject.toml)). There is no separate LTS track in this
-repository: security fixes land on the default branch (`main`) and in the
-next release cut from that branch. Older tags are not guaranteed to receive
-backports.
+Rebrew is **Beta** (`Development Status :: 4 - Beta` in
+[`pyproject.toml`](pyproject.toml)). Security fixes land on the default
+branch (`main`) and its next release. The repository has no LTS track or
+backport guarantee for older tags.
 
 ## Reporting a vulnerability
 
@@ -14,10 +13,9 @@ Email the package author listed in [`pyproject.toml`](pyproject.toml):
 
 **Marcel W. Wysocki**: `maci.stgn@gmail.com`
 
-Please include enough detail to reproduce the issue (affected command or
-module path, rebrew version or commit, and whether a local project or
-dependency is required). Do not open a public GitHub issue for unfixed
-vulnerabilities.
+Include reproduction details: affected command or module path, Rebrew version
+or commit, and any required local project or dependency. Do not report unfixed
+vulnerabilities in public GitHub issues.
 
 This repository does not define an SLA, bug bounty, or encrypted-reporting
 channel. Acknowledgement and fix timing depend on maintainer availability.

@@ -1,6 +1,6 @@
 # Rebrew Performance Notes
 
-Measurements of Rebrew hot paths, retained optimizations, and rejected experiments.
+Rebrew hot-path measurements, retained optimizations, and rejected experiments.
 
 - [Whole-repository review of 6.99.0](#whole-repository-review-of-6990)
 - [Whole-repository review of 6.95.0](#whole-repository-review-of-6950)

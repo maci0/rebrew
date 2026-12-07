@@ -179,12 +179,9 @@ def sweep_stale_temp_dirs(
 
     if now is None:
         now = time.time()
-    # A forward NTP step makes every live sandbox look abandoned (now - touched
-    # exceeds age_s) while a backward step future-dates touched.  Neither is
-    # trustworthy on its own: require the wall-clock age to exceed age_s by
-    # more than the plausible step, and never sweep a tree whose newest mtime
-    # is in the future. A backward clock step understates that tree's age,
-    # and a future mtime rules out the idle time needed for deletion.
+    # Forward NTP steps can age live sandboxes past age_s. Backward steps
+    # understate age and can future-date touched. Require wall-clock age
+    # beyond age_s plus the plausible step and reject future newest mtimes.
     _CLOCK_STEP_TOLERANCE_S = 3600.0
     removed: list[Path] = []
     try:

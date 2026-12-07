@@ -1,9 +1,9 @@
 # Toolchain & Environment
 
-Use `rebrew toolchain list` for the known profiles, including plugins.
-From a contributor checkout, run `uv run --frozen rebrew toolchain list`.
-The [vendored manifest](../src/rebrew/compiler/toolchains.json) records the
-packaged profiles and image pins.
+`rebrew toolchain list` lists profiles, including plugins. In a contributor
+checkout, use `uv run --frozen rebrew toolchain list`.
+See the [vendored manifest](../src/rebrew/compiler/toolchains.json) for packaged
+profiles and image pins.
 
 - [Execution backends](#compile-backends) and [image builds](#toolchain-standardization-docker-first)
 - [Compiler detection](#toolchain-detection-doctor-alignment-check) and [registry extensions](#extending-the-registry-third-party--project-local-toolchains)

@@ -617,9 +617,8 @@ def execute_data(
                 console.print(f"  {untrusted_ident(f)}: {n}")
         return
 
-    # One tree walk serves both scans below; each used to traverse the same
-    # sources and headers on its own. A missing tree stays an empty scan, not
-    # a directory-read warning from the walk.
+    # Both scans share a source/header walk instead of the former two.
+    # A missing tree yields an empty scan without a directory-read warning.
     tree = scan_files(src_dir) if src_dir.exists() else []
     scan = scan_globals(src_dir, cfg=cfg, scanned=tree)
 

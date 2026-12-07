@@ -1,7 +1,6 @@
 # Threat model: Rebrew
 
-This document describes the attack surface, assets, trust boundaries,
-and controls for operating Rebrew. Report vulnerabilities through
+Rebrew attack surfaces, assets, trust boundaries, and controls. Report vulnerabilities through
 [SECURITY.md](../SECURITY.md).
 
 | Field | Value |
@@ -11,16 +10,15 @@ and controls for operating Rebrew. Report vulnerabilities through
 | Owner / review cadence | Not designated in-repo |
 | Disclosure | See repository root [`SECURITY.md`](../SECURITY.md) |
 
-**Scope:** Rebrew is a local analyst workbench (CLI + optional
-loopback dashboard + optional bearer-authenticated `rebrew ops serve`
-backend worker). The external [Relumea jobs owner](https://github.com/relumea/rebrew-jobs)
-provides the optional loopback `rebrew-jobs` service. Highest impact is
-**local compromise of the analyst workstation**, **project data
-exfiltration**, and **tampering of reversing artifacts**. The ops worker
-and jobs owner have bearer-authenticated, write-capable endpoints. A leaked
-`REBREW_OPS_TOKEN` or `REBREW_JOB_TOKEN` lets a caller who can reach the service
-invoke those operations. The ops worker can bind a non-loopback `--host`.
-The jobs owner accepts only loopback `REBREW_JOBS_ADDR` values.
+Rebrew is a local analyst CLI with an optional loopback dashboard and optional
+bearer-authenticated `rebrew ops serve` worker. The external
+[Relumea jobs owner](https://github.com/relumea/rebrew-jobs) provides optional
+loopback `rebrew-jobs`. The highest impacts are **local workstation compromise**,
+**project data exfiltration**, and **reversing artifact tampering**.
+Both services expose bearer-authenticated writes. Anyone who can reach a
+service and has its leaked `REBREW_OPS_TOKEN` or `REBREW_JOB_TOKEN` can invoke
+them. Ops can bind non-loopback `--host`. Jobs requires loopback
+`REBREW_JOBS_ADDR`.
 
 ---
 

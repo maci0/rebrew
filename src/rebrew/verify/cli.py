@@ -3558,12 +3558,9 @@ def apply_status_updates(
 
         update_statuses_batch(cfg.metadata_dir, updates)
     except OSError as exc:
-        # STATUS sync is best-effort — a read-only or unwritable metadata
-        # file must not abort the whole verify run (and lose the report
-        # the user waited for).  Warn and keep the verification results,
-        # but say how many verdicts were dropped and that the store is now
-        # stale, the way the orphaned branch above does: without the count
-        # the run reads as a clean report that simply promoted nothing.
+        # An unwritable store must not discard the verify report. As in the
+        # orphaned branch, warn that the store is stale and count dropped
+        # verdicts so an incomplete sync cannot look like a clean no-op.
         _warn_unwritten_statuses(updates, exc, _status_store_label(cfg))
     except Exception as exc:
         # Unexpected failures (parse bugs, lock races) must not wipe the

@@ -1,6 +1,7 @@
 # Rebrew Development Notes
 
-For contributor conventions and layout see [`AGENTS.md`](../AGENTS.md); for the CLI surface see [`CLI.md`](CLI.md).
+See [`AGENTS.md`](../AGENTS.md) for contributor conventions and layout and
+[`CLI.md`](CLI.md) for the command surface.
 
 ## Python and dependency baseline
 

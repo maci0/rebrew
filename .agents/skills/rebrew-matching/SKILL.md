@@ -33,12 +33,11 @@ For SIZE_MISMATCH progress, use `test --json` / `diff --json` alignment fields:
 `aligned_pairs`, `target_instructions`, `candidate_instructions`, `hunks`,
 and `similarity` (0–1; twice pairs divided by both instruction counts).
 They reuse climb's normalized instructions and full object bytes. Prefer more
-pairs and fewer hunks while checking size and native behavior; positional
-`match_count` can improve just by shifting code. Alignment folds address operands,
-so it proves neither byte identity nor correct bindings. Promoting test/verify
-stores the aligned percent in function `similarity` and counts in `verification`;
-`--no-promote` leaves metadata alone. STATUS and matched-byte accounting still
-come exclusively from the byte comparison.
+pairs and fewer hunks while checking size and native behavior. Code shifts can
+raise positional `match_count` alone. Address folding leaves byte identity and
+binding correctness unproven. Promoting test/verify stores aligned percent in
+function `similarity` and counts in `verification`. `--no-promote` leaves
+metadata untouched. Only byte comparison determines STATUS and matched bytes.
 
 ```bash
 rebrew diff src/bench/<file>.c --json         # structured diff + structural similarity

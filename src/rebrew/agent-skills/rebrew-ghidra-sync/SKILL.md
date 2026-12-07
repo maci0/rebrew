@@ -14,10 +14,10 @@ license: MIT
 # Rebrew Ghidra Sync
 
 Sync names, types, and dedicated Rebrew metadata with Ghidra.
-**Field-level sync is BinSync-primary**: rebrew exports and imports the shared
-BinSync state dir; the BinSync Ghidra plugin (or a collaborator's tool) relays
-the state to and from Ghidra. Function creation and bookmarks follow
-`ghidra_backend`. Data-label pulls use ReVa MCP.
+**Field sync uses BinSync first.** Rebrew exchanges the shared state directory
+with the BinSync Ghidra plugin or a collaborator's tool, which relays it to and
+from Ghidra. Function creation and bookmarks follow `ghidra_backend`.
+Data-label pulls use ReVa MCP.
 
 ## When NOT to use this skill
 
@@ -32,8 +32,8 @@ the state to and from Ghidra. Function creation and bookmarks follow
 
 ## 1. Configuration & Health Check
 
-Run `rebrew doctor` first: it includes a "Ghidra sync" check. Resolve failures relevant to the selected operation; optional MCP warnings
-do not block offline state-directory field sync.
+Run `rebrew doctor` first and fix "Ghidra sync" failures relevant to the
+operation. Optional MCP warnings leave offline state-directory field sync available.
 
 Config lives in `rebrew-project.toml` under `[targets.<name>]`:
 

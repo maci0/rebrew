@@ -1,12 +1,11 @@
 # BinSync Integration
 
 Rebrew exchanges names, C signatures, notes, comments, locals, globals, and
-types with BinSync-compatible decompilers. For Ghidra, field exchange uses a
-BinSync state directory. Function creation and bookmarks can use ReVa MCP
-or the Ghidra CLI backend. Data-label pulls use ReVa MCP.
+types with BinSync-compatible decompilers. Ghidra field exchange uses a
+BinSync state directory. Function creation and bookmarks use ReVa MCP or
+the Ghidra CLI backend. Data-label pulls use ReVa MCP.
 
-Install the `binsync` extra in the environment that runs Rebrew. For a
-Rebrew tool installation:
+Install the `binsync` extra in Rebrew's runtime environment. For a tool install:
 
 ```bash
 uv tool install --reinstall 'rebrew[binsync] @ git+https://github.com/maci0/rebrew.git'
@@ -334,7 +333,7 @@ identities or a row's name is not a C identifier.
 ### Enums and typedefs
 
 The same tree-sitter scan collects name-keyed enums and standalone typedefs.
-It omits conflicting, private, and conditional names, as well as any enum
+It omits conflicting, private, or conditional names and any enum
 with an unparseable explicit value. Existing remote types remain preserved.
 Like upstream BinSync, export writes one file per nonempty collection:
 

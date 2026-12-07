@@ -1,6 +1,6 @@
 # Archived documents
 
-These dated records preserve historical behavior and provenance. See the
+These dated records preserve behavior and provenance. See the
 [documentation index](../README.md) for current behavior.
 
 | Document | Record | Current home |

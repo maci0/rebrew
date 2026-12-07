@@ -1591,9 +1591,8 @@ def request_seeds(
                     break
                 if _accepts_seed(seed, expect, seen):
                     seeds.append(seed)
-            # Nothing left the process, so nothing was billed: no slot consumed
-            # and no cost record, which is why the run total still names only
-            # the requests the operator actually paid for.
+            # Cached seeds make no request, use no slot, and add no cost
+            # record. The run total covers only paid requests.
             logging.debug("LLM seeding: %d cached seed(s) for an identical prompt", len(seeds))
             return seeds
         # Singleflight: an identical request already in flight is paid for

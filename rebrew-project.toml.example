@@ -1,10 +1,10 @@
 # =============================================================================
 # rebrew-project.toml.example
-# Template demonstrating every configuration section and the common options.
-# Copy and adapt this file to rebrew-project.toml in your project root.
+# All configuration sections and common options. Copy to your project root
+# as rebrew-project.toml and adapt.
 # =============================================================================
 
-# Managed metadata storage (project configuration itself always stays TOML).
+# Managed metadata storage. Project configuration always stays TOML.
 # Use `rebrew metadata migrate sqlite --dry-run` before switching existing data.
 # [metadata]
 # backend = "toml" # default; alternatives: "sqlite", "pgsql"

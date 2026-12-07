@@ -1137,17 +1137,11 @@ mypy: ensure-extras ensure-uv
 audit: ensure-resembl ensure-uv
 	uv audit --locked --ignore-until-fixed PYSEC-2026-2447
 
-# Release preflight: verify the version/changelog/tag contract from
-# CONTRIBUTING.md without mutating anything.  Passes only when a release is
-# actually being prepared: __version__ bumped past the last tag, a dated
-# [<version>] section that has at least one entry, an empty [Unreleased] block
-# (notes split across the two headings ship half undocumented), and a clean
-# tree to tag.
-# Manual gate by design (CONTRIBUTING.md): wiring it into CI would fail every
-# push except the release commit, since __version__ stays equal to the last
-# tag during normal development. Run `make release-check` before tagging.
-#
-# tools/release_check.py reads the package version and changelog and reports
-# the reason for each failed check.
+# Read-only preflight from CONTRIBUTING.md. tools/release_check.py explains
+# failures: __version__ must exceed the last tag, dated [<version>] must
+# contain an entry, [Unreleased] must be empty, and the tree must be clean.
+# Empty [Unreleased] keeps every note in the release section. Run
+# `make release-check` before tagging. Keep it manual because ordinary CI
+# pushes retain the last released __version__.
 release-check: ensure-uv
 	uv run --frozen python tools/release_check.py

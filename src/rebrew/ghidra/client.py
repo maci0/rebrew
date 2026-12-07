@@ -654,9 +654,8 @@ def _paginate_mcp_list(
         for item in raw:
             if not isinstance(item, dict):
                 continue
-            # ``nextStartIndex`` marks the metadata row too: a page whose
-            # metadata carries only that key is not a symbol, and treating it
-            # as one would end the walk after the first page.
+            # A row with only ``nextStartIndex`` is metadata. Treating it
+            # as a symbol would end the walk after the first page.
             if "totalCount" in item or "nextStartIndex" in item:
                 metadata = item
             elif "address" in item or "name" in item:
@@ -666,13 +665,10 @@ def _paginate_mcp_list(
         pages += 1
 
         if metadata is None or len(page) == 0:
-            # ``fetch_mcp_tool`` answers an empty list for a failure it logged
-            # (transport, HTTP, oversized body, unparseable reply) as well as
-            # for a page the server finished on, and this layer cannot tell
-            # those two apart from the list alone.  The metadata row can: a
-            # server that answers with one has reported its state, so a short
-            # or empty page is the walk ending as designed — a program with no
-            # symbols reports ``totalCount: 0`` and is complete, not a fault.
+            # ``fetch_mcp_tool`` returns an empty list for logged transport,
+            # HTTP, size, or parse failures and for a final page. Metadata
+            # distinguishes success: a short or empty page with metadata
+            # ends the walk, and ``totalCount: 0`` is complete.
             # No metadata row on the first page means no usable answer arrived
             # at all, which is the unreachable-endpoint case, so it reports at
             # WARNING rather than as a clean pull of nothing.

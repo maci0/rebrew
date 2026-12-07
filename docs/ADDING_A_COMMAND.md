@@ -4,13 +4,12 @@ Add a root command (`rebrew <name>`) or domain operation (`rebrew build <name>`)
 
 ## 1. Module
 
-Put the module in its owning subpackage under `src/rebrew/`, or at the
-package root for a standalone workflow. Follow the CLI conventions in
-[AGENTS.md](../AGENTS.md#cli-conventions): a module docstring, the shared
-`console` from `rebrew.utils`, `app = typer.Typer(..., epilog=...)` with an
-`Examples:` section in the epilog, and `main_entry()` with the docstring
-`"""Run the Typer CLI application."""`. Define it at module scope and call it
-under an `if __name__ == "__main__"` guard.
+Put the module in its subpackage under `src/rebrew/`, or at the package root
+for a standalone workflow. Follow [CLI conventions](../AGENTS.md#cli-conventions).
+Give the module a docstring, use `console` from `rebrew.utils`, and put `Examples:`
+in `app = typer.Typer(..., epilog=...)`. Define `main_entry()` at module scope
+with `"""Run the Typer CLI application."""` and call it under
+`if __name__ == "__main__"`.
 
 - A single command decorates `main()` with
   `@app.callback(invoke_without_command=True)`; `main_entry()` calls
@@ -51,13 +50,12 @@ Append a `CliComponent` (name, module, help, panel, `is_group`, optional
   `""`), mounted as `rebrew <domain> <name>`;
 - a root workflow goes in `BUILTIN_COMPONENTS` with a panel from `Panel.ALL`.
 
-Registration makes the command available to the umbrella CLI. Set
-`is_group=True` for a Typer group and `attr` for an exported callable or app
-other than the module's `main`/`app`. Mounted module help supplies both the
-parent listing and the command page, so keep its first sentence concise;
-`CliComponent.help` is the fallback when the module has no app help, and a
-callable component can supply `epilog`. Default `needs` are `cli` and
-`console`; `apply()` mounts only while those services are provided. See the
+Set `is_group=True` for a Typer group and `attr` for an exported callable or
+app other than `main`/`app`. Keep the first sentence of mounted module help
+short because it appears in both the parent listing and command page.
+`CliComponent.help` covers modules without app help. Callable components
+can supply `epilog`. Default `needs` are `cli` and `console`. `apply()` mounts
+only while those services are provided. See the
 [Cordis CLI recipe](CORDIS.md#add-a-cli-plugin) for ownership and the
 [tutorial](CORDIS_TUTORIAL.md) for a complete lifetime. Do not add a parallel
 dispatcher or a compatibility alias.
@@ -65,11 +63,10 @@ dispatcher or a compatibility alias.
 Leave `pyproject.toml` `[project.scripts]` alone ([CLI conventions](../AGENTS.md#cli-conventions)). `main_entry()` supports
 direct module execution for development, not another installed executable.
 
-Third-party commands skip this step: they register through the
-`rebrew.commands` (callables) or `rebrew.multicommands` (Typer groups)
-entry-point group and are discovered at startup
-(`plugin.entry_point_components`). A name colliding with a built-in is
-ignored with a warning: built-ins win.
+Third-party commands register through `rebrew.commands` (callables) or
+`rebrew.multicommands` (Typer groups). At startup,
+`plugin.entry_point_components` discovers them and warns before skipping
+names that collide with built-ins.
 
 ## 3. Docs
 

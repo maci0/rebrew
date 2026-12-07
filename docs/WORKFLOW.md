@@ -31,9 +31,9 @@ rebrew todo --category start-function    # uncovered functions, ranked by affect
 rebrew todo --stats              # coverage summary
 ```
 
-`rebrew todo` ranks work for the selected target. Setup comes first. Within
-each priority tier, work is ordered by affected bytes and score. Each item
-includes a `command`. See [queue ordering](CLI.md#rebrew-todo).
+`rebrew todo` ranks work for the selected target, starting with setup. Within
+each tier, it orders items by affected bytes and score. Each item includes a
+`command`. See [queue ordering](CLI.md#rebrew-todo).
 
 ### 2. Open the source or generate a skeleton
 
@@ -45,10 +45,10 @@ before editing a library candidate. Open the source listed by `todo`. If absent,
 rebrew skeleton 0x00401000
 ```
 
-Use `--decomp --decompiler ghidra`
-for configured Ghidra output, `--xrefs` for cross-references or
-`--append existing_file.c` to add the definition to existing source. Rebrew
-records the binding and prints the source path and test command. See [skeleton options](CLI.md#rebrew-skeleton).
+Use `--decomp --decompiler ghidra` for configured Ghidra output, `--xrefs` for
+cross-references, or `--append existing_file.c` to append the definition.
+Rebrew records the binding and prints the source path and test command. See
+[skeleton options](CLI.md#rebrew-skeleton).
 
 ### 3. Get the decompilation
 
@@ -74,10 +74,10 @@ Use the compiler’s dialect. For MSVC 6, use C89 and the [matching patterns](CO
 rebrew test src/target_name/my_func.c
 ```
 
-`test` records the comparison in function metadata. On `EXACT` or `RELOC`,
-move to the next function. For a mismatch, inspect the diff. If compilation
-or symbol extraction fails, check the compiler output or the source binding.
-See [match types](MATCH_TYPES.md) for verdict rules.
+`test` records comparisons in function metadata. Move on after `EXACT` or
+`RELOC`, inspect the diff on mismatch, and check compiler output or the source
+binding on compile or extraction failure. See [match types](MATCH_TYPES.md)
+for verdict rules.
 
 For one function, `--dry-run` compiles and previews metadata changes without
 writing them. It can still populate the compile cache. Add `--force-status`

@@ -16,20 +16,20 @@ Onboard a binary, then identify libraries, catalog functions, and triage.
 
 ## Set up the target
 
-For a new project, run from the intended project root and pass the existing
-binary directly. Pin the toolchain if you know it.
+For a new project, pass the existing binary from the intended project root.
+Pin a known toolchain.
 
 ```bash
 rebrew intake <path-to-binary> --toolchain <profile> --dry-run
 rebrew intake <path-to-binary>
 ```
 
-For a new project, intake copies the binary into `original/`, discovers
-functions, and scaffolds unmatched functions it can document. In an existing
-project, add a new target with `rebrew cfg target add <name> --binary <path>`.
-Pass `rebrew intake <path-to-binary> --target <name>` if its configured name
-differs from the binary stem. Intake skips initial project scaffolding when
-the config exists. Prepare a missing local toolchain image during the doctor step.
+In new projects, intake copies the binary into `original/`, discovers
+functions, and scaffolds documentable unmatched functions. For existing
+projects, add a target with `rebrew cfg target add <name> --binary <path>`.
+Use `rebrew intake <path-to-binary> --target <name>` when the configured name
+differs from the binary stem. Existing config skips project scaffolding.
+Prepare missing local toolchain images during the doctor step.
 
 ### Multi-target file layout
 

@@ -620,17 +620,15 @@ class TestVerifyResults:
         first = tomllib.loads(path.read_text(encoding="utf-8"))["verify_results"][0]
         assert first["verified_at"] == _cache_stamp(cache)
 
-        # Same verdict, re-written cache: the mtime moves, the measurement
-        # time does not.  Bumped explicitly so the test cannot pass on a
-        # same-second mtime that never moved at all.
+        # Change cache mtime explicitly to prevent a false pass from
+        # same-second resolution. The unchanged verdict keeps its time.
         cache = _write_cache(tmp_path, TARGET, {"0x10001000": self.ENTRY})
         bumped = cache.stat().st_mtime_ns + 10**9
         os.utime(cache, ns=(bumped, bumped))
         again = tomllib.loads(write(data)[0].read_text(encoding="utf-8"))["verify_results"][0]
         assert again["verified_at"] == first["verified_at"]
 
-        # A verdict that actually changed is re-measured, so its stamp moves to
-        # the cache's new mtime.
+        # A changed verdict takes the cache's new mtime.
         changed = dict(self.ENTRY, delta=9)
         cache = _write_cache(tmp_path, TARGET, {"0x10001000": changed})
         bumped = cache.stat().st_mtime_ns + 2 * 10**9

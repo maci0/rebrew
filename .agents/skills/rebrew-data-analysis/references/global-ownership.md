@@ -15,7 +15,7 @@ Use three questions per object:
 
 1. Where are its bytes defined: one game translation unit or a stock library member?
 2. Which header supplies the canonical type and address declaration?
-3. Which translation units actually reference it, and which only redeclare it?
+3. Which translation units reference it, and which only redeclare it?
 
 ## Game storage, CRT storage, and views
 

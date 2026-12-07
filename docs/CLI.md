@@ -1,10 +1,11 @@
 # CLI Reference
 
 The CLI exposes 261 surfaces: 227 leaf commands and 34 groups, including the
-root. Run `rebrew` for the overview. Run `rebrew help <command>` or
-`rebrew <command> --help` (or `-h`) for arguments, defaults, and examples.
-See [CLI migration](CLI_MIGRATION.md) for
-renamed routes and [Getting started](GETTING_STARTED.md) for the first match.
+root.
+Run `rebrew` for the overview, or `rebrew help <command>` or
+`rebrew <command> --help` (`-h`) for arguments, defaults, and examples.
+See [CLI migration](CLI_MIGRATION.md) for renamed routes and
+[Getting started](GETTING_STARTED.md) for a first match.
 
 `--version` / `-V`, `--verbose` / `-v` (repeatable), and `--quiet` / `-q` are
 available at each command depth. A command's own definition takes precedence,
@@ -40,14 +41,15 @@ For byte verdicts and symbolic proof, see [match types](MATCH_TYPES.md).
 | `--all` | Every eligible item in the selected target. Omit the subject argument. |
 | `--no-cache` | Recheck functions selected by `verify` without saved verdicts. Compiler objects may still be reused. |
 
-For commands using the shared target selector, a bare final `--target` lists
-configured targets. The JSON envelope is `{"items","total","default_target"}`.
-`init` and `intake` use `--target` to name a target. Standalone inspection
-commands may accept a binary path without project selection.
+With the shared selector, bare final `--target` lists configured targets
+(`{"items","total","default_target"}` in JSON). `init` and `intake` use
+`--target` to name a target. Standalone inspection may take a binary path
+without project selection.
 
 ## Shared options
 
-Each command table names the options it accepts. Grouped options use these types, defaults, and meanings.
+Command tables list accepted options. Shared options use these types,
+defaults, and meanings.
 
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -216,19 +218,17 @@ discovered components merge on top.  Conflict and failure policy per group:
 | Metadata backend | `rebrew.metadata_backends` | `module:attr`: zero-arg provider returning `dict[name, factory]`; each factory `(logical_path, project_root) -> MetadataStore` implements `metadata.storage.MetadataStore`. Selected project-wide through `[metadata].backend`; domain validation and verdict ownership are shared. |
 | Function discoverer | `rebrew.discoverers` | `module:attr`: `(binary: Path) -> list[(va, size, name)]`; merged into `rebrew binary functions` by entry-point name; return `[]` when nothing is found (a raise, or anything but a list of `(int >= 0, int >= 0, str)` tuples, is skipped with a warning) |
 
-CLI tools (packaged and third-party) mount through `rebrew.app.plugin`.
-`main.compose()` provides the `cli` and `console` services, then
-`activate()` registers every `CliComponent` on a `CoeffectScope`.
-Composition runs on first access of `rebrew.app.main.app`, and the module
-keeps the context and scope (`_COMPOSED`) for the process lifetime: nothing
-unmounts before interpreter exit, and there is no hot-reload. See
-[ADR 014](adr/014-component-composition.md). A `rebrew` run whose first
-argument after the root options (`-o`/`--output`, `-v`, `-q`, `-V`, `--no-input`) names a
-built-in command mounts only that command on a fresh root and imports no
-other command module; every other run (no command, root `--help`, a plugin
-command, an unknown name or option) composes the whole umbrella. A plugin
-that reuses a built-in name is ignored either way, but its warning prints
-only on the full path.
+Packaged and third-party tools mount through `rebrew.app.plugin`.
+`main.compose()` provides `cli` and `console`, then `activate()` registers
+every `CliComponent` on a `CoeffectScope`. The first access to
+`rebrew.app.main.app` composes and holds the context and scope (`_COMPOSED`)
+until exit, with no earlier unmount or hot reload.
+See [ADR 014](adr/014-component-composition.md). If the first argument after
+root options (`-o`/`--output`, `-v`, `-q`, `-V`, `--no-input`) names a
+built-in, `rebrew` mounts only that command on a fresh root and imports no
+other command modules. No command, root `--help`, a plugin, or an unknown
+name or option triggers full composition. Built-ins win name collisions.
+Only full composition warns about the skipped plugin.
 The [Cordis guide](CORDIS.md) owns dependency, ownership, failure, and
 teardown contracts; the [tutorial](CORDIS_TUTORIAL.md) runs them end to end.
 

@@ -29,5 +29,5 @@ Externals (the only allowed imports from other Rebrew packages): `errors`, `regi
 ## Contracts
 
 - **LIEF first.** The root `AGENTS.md` Code Style section owns which formats LIEF parses and why `pe_headers`, `pe_image`, `ne_loader` and `omf16` exist.
-- **Loaded images are coherent snapshots.** `load_binary` rejects a file replaced during parsing. `BinaryInfo.data` rejects a replacement before its lazy read and an in-place rewrite during that read, rather than pairing one image's sections with another image's bytes.
+- **Loaded images are coherent snapshots.** `load_binary` rejects replacement during parsing. `BinaryInfo.data` rejects replacement before its lazy read or in-place rewrite during the read, preventing mismatched sections and bytes.
 - **Parsers do not reach upward.** Nothing here imports a command, the compile path, or the metadata stores; a helper that needs them belongs to its caller.

@@ -19,8 +19,7 @@ def _CS(name: str) -> int:
     return int(getattr(capstone, name))
 
 
-# Arch-aware behavior goes through load_config (public): per-arch values
-# land on the cfg the rest of the pipeline reads.
+# Public load_config populates the per-arch values the pipeline reads.
 
 
 def _make_project(tmp_path: Path, arch: str) -> Path:

@@ -9,9 +9,9 @@ rebrew build postlink build/raw.dll reference.dll --output build/normalized.dll
 rebrew build postlink build/raw.dll --layout layout/server --output build/normalized.dll
 ```
 
-Postlink writes in place unless given `--output`. It refuses changed writes
-to a configured `raw_link`. Use `--fix` to select fixers and `--json` for
-per-fixer reports. `--dry-run` previews even when the destination is protected.
+Postlink writes in place unless given `--output` and refuses changes to
+configured `raw_link`. Use `--fix` to select fixers, `--json` for per-fixer
+reports, and `--dry-run` to preview even a protected destination.
 Fixers are idempotent and run in the order below.
 
 Postlink checks section extents, import addresses, reference header size, and

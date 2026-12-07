@@ -21,8 +21,7 @@ assert.match(
 	/Dashboard failed to load \(server returned 500, database error\)\. Use Reload dashboard/,
 	"the server's error reason reaches the user",
 );
-// The alert above the tables must draw attention to new failures without moving the reader
-// for a repeat.
+// The alert above the tables must announce new failures without moving the reader on repeats.
 assert.equal(
 	el("dashboard-error").scrolled,
 	1,
@@ -44,8 +43,8 @@ assert.equal(
 	"a different alert scrolls itself into view",
 );
 
-// Switching views re-enters syncError with the alert visible. Rewriting unchanged text
-// makes role=alert repeat it.
+// Switching views re-enters syncError with the alert visible. Rewriting its
+// unchanged text repeats the role=alert announcement.
 const box = el("dashboard-error");
 let writes = 0;
 let shown = box.textContent;

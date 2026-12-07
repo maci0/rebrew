@@ -40,13 +40,11 @@ if TYPE_CHECKING:
     from rebrew.source.discovery import iter_library_headers as iter_library_headers
     from rebrew.source.discovery import iter_sources as iter_sources
 
-# NumPy's bundled OpenBLAS starts a full-width thread pool at import and
-# busy-spins it while the rest of the interpreter loads.  Importing
-# rebrew.app.main measured 1.7-2.1 CPU-seconds of startup against 0.20 with a
-# single thread (wall 0.24 -> 0.20) — every CLI invocation paid it, and it
-# fought --jobs verify / GA batches for cores.  rebrew's array work (reloc
-# fixing, similarity scoring) is small-array work that gains nothing from
-# the pool.  setdefault keeps an explicit user choice authoritative.
+# NumPy's OpenBLAS starts a full-width pool on import and spins during
+# interpreter startup. Importing rebrew.app.main used 1.7-2.1 CPU-seconds
+# versus 0.20 with one thread (wall 0.24 -> 0.20) on every CLI run. The pool
+# contended with --jobs verify / GA and did not help small relocation and
+# similarity arrays. setdefault preserves explicit user settings.
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 

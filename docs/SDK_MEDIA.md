@@ -109,7 +109,7 @@ metadata (`81be7a3e056500d4b7e685c27cf3c959`), and it contains
 The other items are self-extracting installers, RAR sets, or ISOs; their
 internal trees were not independently extracted here.
 
-At the time of the archive check, several installers triggered archive.org's
+During the archive check, several installers triggered archive.org's
 malware scanner. The `dx8a_sdk` (DirectX 8.0a) file had been removed under
 "suspected malware".
 
@@ -185,7 +185,7 @@ gates. Archive.org metadata recorded for these items:
 | 2004-08-01 | Platform SDK for Windows XP SP2 (`xpsp2sdk`) | [`XP SP2 SDK.iso`](https://archive.org/download/xpsp2sdk/XP%20SP2%20SDK.iso) | 248590336 | `16bf333ed70d1aae0d9cfefbbd220476` | `6cfe1a272da4fd71fe5882fc7c1215c55008c318` |
 
 The MSDN disc is the fallback for DirectX 8.0a after the `dx8a_sdk` removal.
-At the time of the check, two further items (`psdk-full.-1` "Platform SDK Feb 2003"
+The check found two more items (`psdk-full.-1` "Platform SDK Feb 2003"
 and `psdk-2600.2180` "Platform SDK 2600.2180") exposed only an `Extract.exe`
 stub. Their payloads were not retrieved.
 

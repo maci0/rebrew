@@ -5,14 +5,14 @@ signatures with Rebrew.
 
 ## Background
 
-FLIRT (Fast Library Identification and Recognition Technology) signatures identify
-known library functions inside a binary by matching byte patterns. A matching signature attributes a function to a library (CRT, zlib, Lua,
-etc.) without manually reversing its body.
+FLIRT (Fast Library Identification and Recognition Technology) matches byte
+patterns to attribute binary functions to known libraries (CRT, zlib, Lua,
+etc.) without manually reversing their bodies.
 
-Rebrew uses the maintained [`python-flirt` binding](https://github.com/maci0/lancelot/releases/tag/python-flirt-v0.10.2-relumea.1)
-to load and match `.sig` / `.pat` files entirely offline. That binding is a
-direct source dependency of Rebrew, not the PyPI package of the same name;
-the import name is still `flirt`.
+Rebrew loads and matches `.sig` / `.pat` offline with the maintained
+[`python-flirt` binding](https://github.com/maci0/lancelot/releases/tag/python-flirt-v0.10.2-relumea.1).
+Rebrew pins this source dependency directly and imports it as `flirt`. The
+PyPI namesake is a different package.
 
 ## Supported Formats
 

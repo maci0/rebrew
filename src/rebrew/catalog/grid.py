@@ -422,14 +422,12 @@ def build_coverage_data(
         unique_vas | funcs_by_va.keys() | (registry or {}).keys() | thunk_offsets.keys()
     )
 
-    # The summary must reconcile with the emitted functions dict below: some
-    # fn_vas entries get dropped (no section, no resolvable size), so counts
-    # are tallied from what is actually emitted.
+    # Count emitted functions so the summary excludes fn_vas without a
+    # section or resolvable size.
     emitted_fn_count = 0
     emitted_matched = 0
-    # Functions skipped because there is no binary layout at all (missing/
-    # unloadable binary) — without sections every annotated VA
-    # would land outside the fallback section and be silently dropped.
+    # Count omissions for missing or unloadable binaries. Without sections,
+    # all annotated VAs fall outside the fallback section.
     layout_omitted = 0
 
     functions = {}

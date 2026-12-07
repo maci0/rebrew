@@ -68,9 +68,8 @@ conditional assignment with `&=` can change which bits survive.
 
 ### 1. Commutative & Logic Rewriting
 
-These mutations exploit the fact that MSVC6's code generation is
-**not** commutative: swapping operand order changes register allocation
-and instruction selection.
+These mutations exploit MSVC6's noncommutative codegen: swapping operands
+changes register allocation and instruction selection.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|

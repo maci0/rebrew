@@ -2864,7 +2864,7 @@ class TestEncodingNegotiation:
         )
         from rebrew.coverage.dashboard import _GZIP_LEVEL, _ZSTD_LEVEL, _maybe_compress
 
-        # A 100-function first page, the shape the cold start actually sends.
+        # Cold-start first page: 100 functions.
         body = json.dumps(
             {
                 "targets": ["t"],

@@ -451,10 +451,8 @@ def _rewrite_response_files(
         if source in active:
             raise ValueError(f"Recursive response file: {source}")
         active.add(source)
-        # Read one past the cap ourselves.  The lstat gate above races a
-        # replace between the check and a whole-file read, so this bound is
-        # the one the copy actually obeys.  CMake writes response files in
-        # the host encoding, so surrogateescape copies every byte through.
+        # Read cap + 1 because replacement can race lstat. CMake response
+        # files use host encoding, so surrogateescape preserves every byte.
         try:
             with source.open("rb") as handle:
                 raw = handle.read(_MAX_RESPONSE_BYTES + 1)

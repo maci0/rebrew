@@ -71,7 +71,7 @@ Severities:
 ### Gap: Multi-target compiler override is undocumented
 
 - **Gap:** PRD 01 notes that multi-target projects share one compiler profile and
-  per-target overrides require manual TOML editing. The CLI does not have a
+  per-target overrides require manual TOML editing. The CLI has no
   `cfg set targets.<name>.compiler` short-hand; users must use dotted-key set.
 - **Evidence:** `src/rebrew/binary/cfg.py:450` `set_value` handles arbitrary dotted keys
   generically, but the `--help` text only shows scalar examples; no shortcut.
