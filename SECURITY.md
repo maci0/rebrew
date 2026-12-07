@@ -365,8 +365,8 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   hide a create the service already committed, leaving the uploaded function
   source, ASM, and context in a public scratch that neither the analyst nor
   `rebrew` can claim or delete. `rebrew export decompme` does not re-POST after a
-  post-send transport failure (`_never_delivered` in
-  `src/rebrew/decompme.py`), so a single run does not mint a second orphan,
+  post-send transport failure (classifier `never_sent` in
+  `src/rebrew/utils.py`, applied in `src/rebrew/decompme.py`), so a single run does not mint a second orphan,
   but a hand-run retry still does, and the existing orphan is not discoverable
   from the CLI. `validate_http_url` admits plain `http` to any host, so a
   non-TLS `--api` sends the function source, its object, and the returned
@@ -635,6 +635,20 @@ These are checked behaviors, not guarantees beyond their stated scope.
   skip the file instead of silently reading as empty (commit 1457db455).
   The fallback COFF `parse is None` in
   `_extract_string_symbols` and `_extract_local_labels` still return `{}` silently.
+  The same surfacing covers BinSync local type-name collection and splat
+  binding reads (unreadable files warn instead of vanishing), and layout
+  generation: `layout_fingerprint` in `src/rebrew/binary/gate.py` raises
+  `ValueError` naming the binary instead of returning an empty sentinel, so
+  `check_layout_freshness` reports `match=False`/`unreadable` — never
+  `unknown` — when a stored fingerprint exists but the reference binary
+  cannot be fingerprinted.
+- **Retained-log personal-data redaction.** `escape_log_text` in
+  `src/rebrew/utils.py` runs `redact_log_personal_data` before bidi/control
+  escaping: emails become `[redacted-email]`, URLs drop query, fragment and
+  userinfo (scheme/host/path kept), and POSIX (`/home/<user>/…`, `/Users/…`,
+  `~`) and Windows (`C:\Users\<user>\…`) home paths lose the user-name
+  component. `retry_log_detail` and the LLM `sanitize_log_value` run the
+  same redaction before their cuts.
 - **Untrusted terminal names.** One-line table cells/verdicts render
   symbol/module/file/status names through `untrusted_ident` in
   `src/rebrew/utils.py` (markup escaped, invisible/control characters as
@@ -720,3 +734,14 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `src/rebrew/metadata/sqlite.py`, commit 79cf2898c) because recording
   appends to the restored log in place — a `0444` restore made every
   later run fail with `PermissionError`.
+- **Dir-index cache read under its lock.** `_folded_children` in
+  `src/rebrew/compiler/cache.py` reads `_DIR_INDEX` under
+  `_DIR_INDEX_LOCK` (commit 0002ff1e4): writers pop/insert/evict under
+  the same lock, and an unlocked read concurrent with a dict resize on a
+  free-threaded interpreter crashed the include walk.
+- **Pinned locale and prefix map on remaining build targets.** The
+  `cli-contract`, `platforms`, `sbom`, and `sdist-check` Makefile targets
+  and the CI `platforms` job pin `TZ=UTC LC_ALL=C PYTHONHASHSEED=0
+  BUILD_PATH_PREFIX_MAP=$(CURDIR)=.` and unset ambient
+  `PYTHONPATH`/`GIT_*` (commit bda662835), so help/clispec/SBOM bytes do
+  not depend on the caller's locale or checkout path.
