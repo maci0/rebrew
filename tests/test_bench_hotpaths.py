@@ -68,6 +68,26 @@ class TestMeasurement:
         assert exc.value.code == 2
         assert "same build mode" in capsys.readouterr().err
 
+    def test_compare_rejects_zero_cpu_baseline(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A zero baseline median divides to a silent inf speedup; refuse it.
+        def workload() -> dict[str, Any]:
+            return {"ops": 10, "cpu_seconds": 2.0, "wall_seconds": 4.0}
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        report = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
+        assert bench.main() == 0
+        labelled = json.loads(report.read_text())
+        labelled["benchmarks"]["unit"]["cpu_seconds"] = 0
+        report.write_text(json.dumps(labelled))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "baseline CPU median is not positive" in capsys.readouterr().err
+
     def test_rejects_unrelated_wall_time_baselines(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

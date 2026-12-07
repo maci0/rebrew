@@ -812,6 +812,15 @@ _METADATA_MODULE_INDEX_OWNER: dict[int, dict[tuple[str, int], dict[str, Any]]] =
 _METADATA_FILE_INDEX_LOCK = threading.Lock()
 
 
+def clear_metadata_indexes() -> None:
+    """Drop the file/module indexes; next lookups re-index the cached stores."""
+    with _METADATA_FILE_INDEX_LOCK:
+        _METADATA_FILE_INDEX.clear()
+        _METADATA_FILE_INDEX_OWNER.clear()
+        _METADATA_MODULE_INDEX.clear()
+        _METADATA_MODULE_INDEX_OWNER.clear()
+
+
 def _metadata_module_index(
     entries: dict[tuple[str, int], dict[str, Any]],
 ) -> dict[tuple[str, int], list[tuple[str, dict[str, Any]]]]:
@@ -1919,6 +1928,7 @@ __all__ = [
     "SourceRefusal",
     "address_pairs",
     "binding_conflicts",
+    "clear_metadata_indexes",
     "derive_c_symbol",
     "file_backed_by_metadata",
     "find_source_binding_by_symbol",

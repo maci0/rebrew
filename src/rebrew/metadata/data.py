@@ -38,6 +38,7 @@ from rebrew.metadata.functions import (
 lazy from rebrew.metadata.document import (
     MetadataDocCache,
     build_metadata_key_index,
+    clear_metadata_doc_cache,
     load_metadata_doc,
     load_metadata_for_write,
     pop_metadata_doc_cache,
@@ -71,6 +72,14 @@ _DATA_FILE_INDEX: dict[int, dict[str, list[tuple[str, int, dict[str, Any]]]]] = 
 _DATA_FILE_INDEX_OWNER: dict[int, dict[tuple[str, int], dict[str, Any]]] = {}
 _DATA_FILE_INDEX_LOCK = threading.Lock()
 _DATA_FILE_INDEX_MAX = 4
+
+
+def clear_data_cache() -> None:
+    """Drop the cached parse and file index; next loads re-read the store."""
+    clear_metadata_doc_cache(_data_metadata_cache)
+    with _DATA_FILE_INDEX_LOCK:
+        _DATA_FILE_INDEX.clear()
+        _DATA_FILE_INDEX_OWNER.clear()
 
 
 def _invalidate_data_cache(path: Path) -> None:
@@ -268,6 +277,7 @@ __all__ = [
     "DATA_METADATA_FIELD_TYPES",
     "DATA_METADATA_FILENAME",
     "DATA_STORAGE_KINDS",
+    "clear_data_cache",
     "data_address_owners",
     "data_definition_hash",
     "data_file_index",

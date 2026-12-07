@@ -92,9 +92,25 @@ def _write_project_config(root: Path) -> None:
 
 
 def _clear_parse_caches() -> None:
+    """Drop every memo a cold source scan would miss on a fresh process.
+
+    Parse trees alone understate a cold scan: the anchor cache, source-text
+    memo, both metadata document caches, and the metadata file/module
+    indexes also survive a repeat, so the timed samples read warm.
+    """
     from rebrew.c_syntax.parser import clear_parse_caches
+    from rebrew.metadata.anchors import clear_anchor_cache
+    from rebrew.metadata.bindings import clear_metadata_indexes
+    from rebrew.metadata.data import clear_data_cache
+    from rebrew.metadata.functions import clear_metadata_cache
+    from rebrew.utils import clear_source_text_memo
 
     clear_parse_caches()
+    clear_anchor_cache()
+    clear_source_text_memo()
+    clear_metadata_cache()
+    clear_data_cache()
+    clear_metadata_indexes()
 
 
 def bench_annotation_parsing() -> dict[str, Any]:
@@ -469,7 +485,13 @@ def bench_registry_build() -> dict[str, Any]:
 
 
 def bench_status_aggregation() -> dict[str, Any]:
-    """collect_status over a synthetic 500-function project (no verify cache)."""
+    """collect_status over a synthetic 500-function project (no verify cache).
+
+    Cold per sample: the reset drops parse, anchor, source-text, metadata,
+    and metadata-index memos, so each sample re-reads and re-parses like a
+    fresh `rebrew status` process (recorded figures before this reset timed
+    five warm runs and read lower).
+    """
     from rebrew.config import ProjectConfig
     from rebrew.status import collect_status
 
@@ -537,7 +559,14 @@ def bench_compile_cache() -> dict[str, Any]:
 
 def bench_verify_cached() -> dict[str, Any]:
     """The incremental verify cache-hit check over 500 sources (source hash +
-    header fingerprint — the per-entry cost of an incremental `rebrew verify`)."""
+    header fingerprint — the per-entry cost of an incremental `rebrew verify`).
+
+    Each source includes one distinct header, so the header-fingerprint path
+    does its dependency walk instead of the no-dependencies fast path a
+    headerless source takes. The reset clears the source memo only: header
+    dependency results stay memoized, as in a long-lived incremental verify
+    process (the closure memo has no public clear; its key re-stats files).
+    """
     from rebrew.config import ProjectConfig
     from rebrew.verify.hash import clear_source_memo, entry_headers_fp, source_hash
 
@@ -546,9 +575,12 @@ def bench_verify_cached() -> dict[str, Any]:
         src_dir.mkdir()
         paths: list[Path] = []
         for i in range(500):
+            (src_dir / f"h_{i}.h").write_text(f"int g_{i};\n", encoding="utf-8")
             p = src_dir / f"f_{i}.c"
             p.write_text(
-                f"/* ADDRESS: SERVER 0x{0x10001000 + i * 0x100:x} */\nint f_{i}(void) {{ return 0; }}\n",
+                f'#include "h_{i}.h"\n'
+                f"/* ADDRESS: SERVER 0x{0x10001000 + i * 0x100:x} */\n"
+                f"int f_{i}(void) {{ return g_{i}; }}\n",
                 encoding="utf-8",
             )
             paths.append(p)
@@ -767,17 +799,23 @@ def main() -> int:
     for name in args.bench or list(_BENCHES):
         row = _BENCHES[name]()
         cpu = row["cpu_seconds"]
-        rate = row["ops"] / cpu if cpu else float("inf")
-        row["ops_per_cpu_second"] = round(rate, 1) if math.isfinite(rate) else None
+        if not cpu or not math.isfinite(cpu):
+            # A zero or non-finite median means the workload did no work or
+            # the clock failed; a rate or speedup over it reads infinite.
+            parser.error(f"{name}: non-positive CPU median ({cpu!r}); refusing to report a rate")
+        row["ops_per_cpu_second"] = round(row["ops"] / cpu, 1)
         if before is not None:
             old = before["benchmarks"][name]
             if old["ops"] != row["ops"]:
                 parser.error(f"{name}: workload operation count changed")
-            row["speedup"] = old["cpu_seconds"] / cpu if cpu else None
+            old_cpu = old.get("cpu_seconds")
+            if not old_cpu or not math.isfinite(old_cpu):
+                parser.error(f"{name}: baseline CPU median is not positive ({old_cpu!r})")
+            row["speedup"] = old_cpu / cpu
         results[name] = row
         if not args.json:
             speedup = row.get("speedup")
-            suffix = f"  {speedup:.2f}x" if speedup else ""
+            suffix = f"  {speedup:.2f}x" if speedup is not None else ""
             print(
                 f"{name:24} CPU {cpu:.6f}s  wall {row['wall_seconds']:.6f}s{suffix}  [{BUILD_MODE}]"
             )

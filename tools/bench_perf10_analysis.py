@@ -40,12 +40,24 @@ DECOMP_ACCESSES = 24
 DECOMP_TYPES = 12
 
 
-def measure(fn: Callable[[], Any], *, cache_state: str, repeat: int = REPEAT) -> dict[str, Any]:
-    """Run *fn* once untimed, then *repeat* timed runs; keep CPU and wall samples."""
+def measure(
+    fn: Callable[[], Any],
+    *,
+    cache_state: str,
+    repeat: int = REPEAT,
+    reset: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    """Run *fn* once untimed, then *repeat* timed runs; keep CPU and wall samples.
+
+    *reset* runs untimed before each timed sample, for cold-cache claims;
+    without it a repeat timed run can be a memo hit.
+    """
     fn()
     cpu: list[float] = []
     wall: list[float] = []
     for _ in range(repeat):
+        if reset is not None:
+            reset()
         w0 = time.perf_counter_ns()
         c0 = time.process_time_ns()
         fn()
@@ -108,9 +120,22 @@ def bench_depgraph_build() -> dict[str, Any]:
         got = run()
         expected = EXPECTED["depgraph_build"]
         assert got == tuple(expected), (got, expected)
+
+        def reset() -> None:
+            # Cold per sample: without this, repeats time parse-memo hits
+            # (build_graph re-parses the same bytes; measured 312ms cold vs
+            # 77ms warm) and a parse regression reads as flat.
+            from rebrew.c_syntax.parser import clear_parse_caches
+            from rebrew.utils import clear_source_text_memo
+
+            clear_parse_caches()
+            clear_source_text_memo()
+
         out = measure(
             run,
-            cache_state="warm: process-level C syntax caches primed by one untimed run; "
+            reset=reset,
+            cache_state="cold per sample: parse and source-text memos dropped before every "
+            "timed run; tree-sitter parser and capstone handles stay primed; "
             "every timed result kept in a sink and counted",
         )
         assert len(sink) >= 2, "every timed run must reach build_graph"
@@ -206,9 +231,19 @@ def bench_struct_extract_recover() -> dict[str, Any]:
         got = run()
         expected = EXPECTED["struct_extract_recover"]
         assert got == tuple(expected), (got, expected)
+
+        def reset() -> None:
+            # Cold per sample: parse_decomp_for_structs memoizes by text, so
+            # warm repeats skip the extraction this workload exists to time.
+            from rebrew.c_syntax.parser import clear_parse_caches
+
+            clear_parse_caches()
+
         out = measure(
             run,
-            cache_state="warm: tree-sitter parser and compiled regexes primed by one untimed run; "
+            reset=reset,
+            cache_state="cold per sample: parse memos dropped before every timed run; "
+            "tree-sitter parser and compiled regexes stay primed; "
             "every timed result kept in a sink and counted",
         )
         assert len(sink) >= 2, "every timed run must reach the extractors"

@@ -12,9 +12,12 @@ from rebrew.depgraph import build_graph
 from tools import bench_perf10_analysis as bench
 
 
-def _once(fn: Any, *, cache_state: str, repeat: int = 0) -> dict[str, Any]:
+def _once(fn: Any, *, cache_state: str, repeat: int = 0, reset: Any = None) -> dict[str, Any]:
     """Stand-in for ``measure`` that runs the workload once without timing."""
     fn()
+    if reset is not None:
+        reset()
+        fn()
     return {"cache_state": cache_state}
 
 
