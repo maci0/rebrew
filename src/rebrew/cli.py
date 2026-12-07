@@ -191,7 +191,7 @@ def run_for_each_target(
                 with contextlib.redirect_stdout(buf):
                     run_one(name)
             else:
-                console.print(f"\n[bold cyan]=== Target {name} ===[/]")
+                console.print(f"\n[bold cyan]=== Target {untrusted_text(name)} ===[/]")
                 run_one(name)
         except typer.Exit as exc:
             code = int(getattr(exc, "exit_code", 0) or 0)
@@ -205,7 +205,8 @@ def run_for_each_target(
             failure = f"{type(exc).__name__}: {exc}"
             if not json_mode:
                 console.print(
-                    f"[yellow]warning:[/yellow] target {name} failed: {type(exc).__name__}: {exc}"
+                    f"[yellow]warning:[/yellow] target {untrusted_text(name)} failed:"
+                    f" {untrusted_text(type(exc).__name__)}: {untrusted_text(exc)}"
                 )
         if json_mode:
             raw = (buf.getvalue() if buf is not None else "").strip()
@@ -985,7 +986,7 @@ def configure_logging(verbose: int = 0, *, quiet: bool = False) -> None:
                 # Warn and keep the default rather than exit: `rebrew cfg effective`
                 # is the command that names the bad knob, and it is unusable while
                 # every run aborts on one.
-                console.print(f"[yellow]warning:[/yellow] {exc}")
+                console.print(f"[yellow]warning:[/yellow] {untrusted_text(exc)}")
                 level = DEFAULT_LOG_LEVEL
         _log_level = level
     logging.basicConfig(format=LOG_FORMAT, datefmt=LOG_DATE_FORMAT, level=level)

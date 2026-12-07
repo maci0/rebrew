@@ -628,16 +628,24 @@ _CFLAGS_TOKEN = re.compile(r"[/-][A-Za-z0-9_:=.+-]+")
 # are linker directives ``cl /link`` would act on, and ``/analyze:plugin=``
 # loads a plugin DLL. The remote backend applies the same rule (see module
 # doc).
+# Long options: gcc/clang accept ``--`` spellings of several path/output
+# options (verified against gcc 13 / clang: ``--include``, ``--output``,
+# ``--specs`` read or write the named file), so the single-dash list is
+# matched with an optional second dash. ``check_cflags`` is the gate for
+# caller flags reaching a local compiler; the remote backend revalidates.
 _CFLAGS_REFUSED = re.compile(
     r"/(?:F|I|Y|AI|Tc|Tp|LD)|/(?:E|EP|P)$|/[Ll][Ii][Nn][Kk]"
     r"|/(?:export|ALTERNATENAME|merge)(?:[:=]|$)"
     r"|/analyze:plugin"
-    r"|-(?:o|I|L|l|B|T|x|M|include|isystem|iquote|specs|wrapper|Xlinker|fplugin|dump)"
-    r"|--?"
-    r"(?:imacros|idirafter|iwithprefix|iwithprefixbefore|iprefix|isysroot|sysroot"
+    r"|-{1,2}(?:o|I|L|l|B|T|x|M|include|isystem|iquote|specs|wrapper"
+    r"|Xlinker|fplugin|dump|output|save-temps|aux-info|dumpbase|dumpdir"
+    r"|print-prog-name|print-file-name|print-search-dirs|dependency-file)"
+    r"|-{1,2}(?:imacros|idirafter|iwithprefix|iwithprefixbefore|iprefix|isysroot|sysroot"
     r"|resource-dir|ivfsoverlay|internal-isystem|gcc-toolchain"
     r"|Xpreprocessor|Xassembler|Xassembler-with-cpp|Xcompiler|Xclang|mllvm"
     r"|Wa|Wp|plugin)(?:$|[=])"
+    r"|-{1,2}(?:plugin-arg-|fplugin-arg-)|-{1,2}pass-exit-codes(?:$|[=])"
+    r"|^--?$|^---"
 )
 
 

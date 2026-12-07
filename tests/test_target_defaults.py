@@ -238,6 +238,24 @@ class TestRunForEachTarget:
         assert seen == ["alpha", "beta"]
         assert code == 2  # infrastructure error, sweep still finished
 
+    def test_markup_in_target_name_is_literal(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A target name from project config is untrusted terminal text:
+        # unbalanced Rich markup must not abort the sweep, and balanced
+        # markup must not restyle the banner or swallow following output.
+        # The shared console writes to stderr.
+        def run(n: str) -> None:
+            if n == "bad[/]":
+                raise RuntimeError("boom [bold]injected[/bold]")
+
+        code = run_for_each_target(["bad[/]", "[bold]evil[/bold]"], run, json_mode=False)
+        out = capsys.readouterr().err
+        assert code == 2
+        assert "=== Target bad[/] ===" in out
+        assert "=== Target [bold]evil[/bold] ===" in out
+        assert "boom [bold]injected[/bold]" in out
+
     def test_json_nested_envelope(self, capsys: pytest.CaptureFixture[str]) -> None:
         from rebrew.cli import json_print
 
