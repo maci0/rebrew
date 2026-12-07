@@ -6240,6 +6240,43 @@ class TestHttpTransport:
                 thread.join(timeout=5)
             assert not thread.is_alive()
 
+    def test_security_headers_are_sent_once(self) -> None:
+        """``_SECURITY_HEADERS`` already carries ``nosniff``.
+
+        ``_send`` and ``send_error`` each sent it explicitly and again from
+        the tuple, so every routed ops response carried the header twice
+        while the progress stream (tuple only) carried it once.  One copy
+        on each path, or a client reading headers as a dict loses which
+        value was authoritative.
+        """
+        from rebrew.ops import OpsServer
+
+        with OpsServer(("127.0.0.1", 0), WorkerConfig(), TOKEN, 1) as server:
+            port = server.server_address[1]
+            thread = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            thread.start()
+            try:
+                for headers in ({"Authorization": f"Bearer {TOKEN}"}, {}):
+                    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    try:
+                        connection.request("GET", "/health", headers=headers)
+                        response = connection.getresponse()
+                        response.read()
+                        nosniff = [
+                            value
+                            for name, value in response.getheaders()
+                            if name.lower() == "x-content-type-options"
+                        ]
+                        assert nosniff == ["nosniff"], response.status
+                    finally:
+                        connection.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+            assert not thread.is_alive()
+
     def test_idle_connections_are_capped_and_released(self) -> None:
         import socket
 

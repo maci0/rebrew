@@ -201,7 +201,8 @@ paths:
         reports failed siblings in `failures`. Portable mode lists readable
         `coverage-<target>.toml` documents; unparseable files are logged and
         skipped. Unpaged: the envelope reports `paged: false`, `limit` is the
-        row count, and `offset` is 0.  `limit`/`offset` are not accepted here.
+        row count, and `offset` is 0.  `limit`/`offset` are not parameters here: when sent they are
+        ignored, and the envelope always reports the row count and 0.
       responses:
         "200":
           description: The target list.
@@ -386,7 +387,8 @@ paths:
       description: |
         Unpaged: the section list is 1:1 on its key and small enough to send
         whole, so the envelope reports `paged: false` and `limit` is the row
-        count.  `limit`/`offset` are not accepted here.
+        count.  `limit`/`offset` are not parameters here: when sent they are
+        ignored, and the envelope always reports the row count and 0.
       parameters:
         - $ref: "#/components/parameters/Target"
       responses:
@@ -576,7 +578,7 @@ components:
       required: false
       description: |
         A literal substring of the row's name and, for functions, its symbol.
-        Search uses NFC normalization and ASCII-only case folding. A number
+        Search uses NFC normalization and Unicode case folding (`casefold`), so `CAFÉ` matches `café` and `STRASSE` matches `straße`. A number
         of 4–16 hex digits within the address ceiling, with or without a `0x`
         prefix, also matches that virtual address exactly. Surrounding
         whitespace is trimmed. A blank value applies no filter. A repeated
@@ -901,7 +903,9 @@ components:
             `identified_pct` are `matched_bytes` and `covered_bytes` over
             `total_bytes`, each floored.  Every one of the six keys is derived
             from the stored rows, so the server always populates exactly these
-            and never omits one.
+            six keys and never omits one.  No other key is sent, so
+            `additionalProperties` is false: a generated client rejects an
+            unexpected key instead of silently dropping a field it cannot read.
           required:
             - total
             - covered_bytes
@@ -939,7 +943,7 @@ components:
                 document stores them (a module is not folded here).  `""` is
                 the unset module and is a real key, not "no module".
               additionalProperties: { type: integer, minimum: 0 }
-          additionalProperties: true
+          additionalProperties: false
         coverage_pct:
           type: number
           description: >-

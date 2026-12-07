@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- **Fixed:** the ops server sent `X-Content-Type-Options: nosniff` twice on every routed response (once explicitly, once from `_SECURITY_HEADERS`); the progress stream sent it once. It is now sent once everywhere.
+- **Fixed:** `docs/dashboard-api.yaml` described dashboard search as ASCII-only folding (the server applies Unicode `casefold`), said unpaged routes reject `limit`/`offset` (it ignores them), and allowed extra `function_stats` keys beside its exactly-six-keys prose (`additionalProperties` is now `false`). No response field changed; only the published contract caught up with the wire.
+
+
 ### Changed
 
 - **Breaking:** `rebrew.source.merge_sweep.search_partitions` returns a fifth value, `exhausted`: `(partition, score, moves, compile_count, exhausted)`, where 6.116.0 returned four. A caller unpacking `final, best, moves, compiles` now raises `ValueError`; unpack five values, or index `[0]` to `[3]` when the flag is not needed. (D-engines12-004)

@@ -5838,6 +5838,49 @@ module = "SERVER"
 
         walk(spec)
 
+    def test_query_folding_is_documented_as_casefold_not_ascii(self, dashboard: Dashboard) -> None:
+        """``_fold`` is Unicode ``casefold``; the spec once said ASCII-only.
+
+        A client that ASCII-folds its ``q`` term never sends ``café`` for
+        ``CAFÉ`` and reports "no rows" for rows the server would have
+        matched.  The description has to name the fold the code applies.
+        """
+        from rebrew.coverage.dashboard import _fold
+
+        assert _fold("CAFÉ") == _fold("café") == "café"
+        assert _fold("STRASSE") == _fold("straße") == "strasse"
+        description = _spec()["components"]["parameters"]["Query"]["description"]
+        assert "ASCII-only" not in description
+        assert "casefold" in description
+
+    def test_unpaged_routes_document_limit_as_ignored(self) -> None:
+        """``/api/targets`` and ``/api/sections`` declare no ``limit``.
+
+        Neither route pages, so the spec must not promise a parameter it
+        does not declare; the handler ignores a sent ``limit`` and always
+        reports the row count, which is what the operation says.
+        """
+        spec = _spec()
+        for path in ("/api/targets", "/api/sections"):
+            for method in ("get", "head"):
+                names = [
+                    p["$ref"].rsplit("/", 1)[-1]
+                    for p in spec["paths"][path][method].get("parameters", [])
+                ]
+                assert "Limit" not in names and "Offset" not in names, (path, method)
+            assert "ignored" in spec["paths"][path]["get"]["description"], path
+
+    def test_function_stats_declares_no_extra_keys(self) -> None:
+        """``function_stats`` sends exactly its six keys.
+
+        ``additionalProperties: true`` beside "exactly these" prose let a
+        generated client accept a seventh key this server never sends,
+        hiding a server-side schema change until a reader dropped a field.
+        """
+        stats = _spec()["components"]["schemas"]["Summary"]["properties"]["function_stats"]
+        assert stats["additionalProperties"] is False
+        assert set(stats["properties"]) == set(stats["required"])
+
     def test_every_route_declares_a_500(self) -> None:
         """Every route declares a GET error envelope and a bodyless HEAD 500."""
         responses = _spec()["components"]["responses"]
@@ -6126,7 +6169,8 @@ class TestSummaryAggregateContract:
         for path in ("/api/targets", "/api/sections"):
             operation = spec["paths"][path]["get"]
             description = operation["description"]
-            assert "not accepted here" in description, path
+            assert "are not parameters here" in description, path
+            assert "ignored" in description, path
             # Only ``target``: the paging parameters every list route declares
             # are refused here, and a spec that listed them would invite the
             # client to send the one its envelope cannot honour.

@@ -617,7 +617,6 @@ class OpsHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", _JSON_CONTENT_TYPE)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
         for _name, _value in _SECURITY_HEADERS:
             self.send_header(_name, _value)
         self.send_header("Content-Security-Policy", _CSP)
@@ -639,7 +638,6 @@ class OpsHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
         for name, value in _SECURITY_HEADERS:
             self.send_header(name, value)
         self.send_header("Content-Security-Policy", _CSP)
