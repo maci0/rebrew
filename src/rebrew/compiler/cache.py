@@ -2147,7 +2147,13 @@ def get_compile_cache(
                 old = retired.pop(0)
                 try:
                     old.close()
-                except Exception:
+                except Exception as exc:
+                    logger.warning(
+                        "evicted compile cache close failed (%s: %s); "
+                        "handle queued for retry at exit",
+                        type(exc).__name__,
+                        exc,
+                    )
                     failed.append(old)
                 except BaseException:
                     failed.append(old)

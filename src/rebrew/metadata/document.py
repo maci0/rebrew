@@ -360,7 +360,13 @@ def load_metadata_doc(
     # store could not be read) leaves both layers cold for this read.
     try:
         digest = store.digest()
-    except Exception:  # a digest failure must not break the read
+    except Exception as exc:  # a digest failure must not break the read
+        logger.warning(
+            "metadata digest failed for %s; doc caches bypassed for this read: %s: %s",
+            path,
+            type(exc).__name__,
+            exc,
+        )
         digest = None
     # Cache entries are keyed on the fingerprint plus the digest part (see
     # the store below), so the hit test builds the same composite key.  The

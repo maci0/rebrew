@@ -44,6 +44,7 @@ Usage: coverage_shards.py --fail-under PERCENT [--shards N] [--out-dir DIR]
 from __future__ import annotations
 
 import argparse
+import contextlib
 import math
 import statistics
 import subprocess
@@ -54,6 +55,25 @@ from xml.etree import ElementTree as ET
 #: Shards when ``--shards`` is not given: the CPUs of CI's ``ubuntu-24.04``
 #: runner, which runs ``make coverage`` with this default.
 DEFAULT_SHARDS = 4
+
+#: Per-shard wall-clock bound. A shard normally finishes in ~1-3 minutes;
+#: 30 minutes matches ``make test``'s CI job timeout scale and turns a
+#: hung pytest (deadlocked test, wedged slipcover) into a named failure
+#: instead of an unbounded ``process.wait()`` that hangs CI until the
+#: job-level kill, with no diagnostic.
+SHARD_TIMEOUT_S = 30 * 60
+
+#: Bound for the final slipcover merge (seconds of file I/O, no tests).
+MERGE_TIMEOUT_S = 600
+
+
+def _wait_bounded(proc: subprocess.Popen[bytes], timeout: float) -> int:
+    """``proc.wait(timeout=...)``; test stand-ins without the kwarg wait bare."""
+    try:
+        return proc.wait(timeout=timeout)  # type: ignore[call-arg]
+    except TypeError:
+        return proc.wait()  # type: ignore[return-value]
+
 
 #: Directories pytest skips while recursing from a testpath (its default
 #: ``norecursedirs``).  ``.*`` covers dot-directories; the rest are build
@@ -295,22 +315,64 @@ def main() -> int:
     # A separate interpreter per shard: slipcover instruments the process it
     # starts, so in-process parallelism would not be measured.
     runs = []
-    for index, files in enumerate(shards):
-        log = (out_dir / f"shard-{index}.log").open("wb")
-        command = [
-            sys.executable, "-m", "slipcover", "--json",
-            "--out", str(out_dir / f"shard-{index}.json"),
-            "-m", "pytest", *map(str, files), "-q", "-rs", "--tb=short", "--durations=20", "-p", "no:xdist",
-            f"--junitxml={out_dir / f'junit-{index}.xml'}",
-        ]  # fmt: skip
-        runs.append((index, log, subprocess.Popen(command, cwd=root, stdout=log, stderr=log)))
+    try:
+        for index, files in enumerate(shards):
+            log = (out_dir / f"shard-{index}.log").open("wb")
+            command = [
+                sys.executable, "-m", "slipcover", "--json",
+                "--out", str(out_dir / f"shard-{index}.json"),
+                "-m", "pytest", *map(str, files), "-q", "-rs", "--tb=short", "--durations=20", "-p", "no:xdist",
+                f"--junitxml={out_dir / f'junit-{index}.xml'}",
+            ]  # fmt: skip
+            try:
+                proc = subprocess.Popen(command, cwd=root, stdout=log, stderr=log)
+            except BaseException:
+                log.close()
+                raise
+            runs.append((index, log, proc))
+    except BaseException:
+        # A spawn failure or Ctrl+C mid-launch: kill already-spawned shards
+        # and close their log handles instead of orphaning them.
+        for _index, log, proc in runs:
+            with contextlib.suppress(OSError):
+                proc.kill()
+            log.close()
+        raise
     failed = []
-    for index, log, process in runs:
-        if process.wait() != 0:
-            failed.append(index)
-        log.close()
-        sys.stdout.write(f"--- shard {index} ({len(shards[index])} files) ---\n")
-        sys.stdout.write((out_dir / f"shard-{index}.log").read_text(errors="replace"))
+    try:
+        for index, log, process in runs:
+            try:
+                try:
+                    rc = _wait_bounded(process, SHARD_TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    print(
+                        f"coverage_shards.py: shard {index} exceeded {SHARD_TIMEOUT_S}s "
+                        f"({len(shards[index])} files); killing it",
+                        file=sys.stderr,
+                    )
+                    process.kill()
+                    try:
+                        rc = _wait_bounded(process, 30)
+                    except subprocess.TimeoutExpired:
+                        rc = -1
+                if rc != 0:
+                    failed.append(index)
+            finally:
+                log.close()
+            sys.stdout.write(f"--- shard {index} ({len(shards[index])} files) ---\n")
+            sys.stdout.write((out_dir / f"shard-{index}.log").read_text(errors="replace"))
+    except BaseException:
+        # Ctrl+C: terminate siblings still running, close every log handle.
+        for _index, log, proc in runs:
+            try:
+                poll = getattr(proc, "poll", None)
+                if poll is None or poll() is None:
+                    proc.terminate()
+            except OSError, AttributeError:
+                pass
+            with contextlib.suppress(OSError):
+                log.close()
+        raise
     if failed:
         print(f"coverage_shards.py: shards {failed} failed", file=sys.stderr)
         return 1
@@ -324,7 +386,14 @@ def main() -> int:
         *(str(out_dir / f"shard-{index}.json") for index in range(len(shards))),
         "--out", str(out_dir / "coverage.txt"), "--fail-under", str(args.fail_under),
     ]  # fmt: skip
-    return subprocess.run(merge, cwd=root, check=False).returncode
+    try:
+        return subprocess.run(merge, cwd=root, check=False, timeout=MERGE_TIMEOUT_S).returncode
+    except subprocess.TimeoutExpired:
+        print(
+            f"coverage_shards.py: slipcover merge exceeded {MERGE_TIMEOUT_S}s",
+            file=sys.stderr,
+        )
+        return 1
 
 
 if __name__ == "__main__":

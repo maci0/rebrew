@@ -22,10 +22,10 @@ class TestParsedDocumentCache:
         parses = 0
         real = document._load_member
 
-        def counting(path: Path) -> dict[str, Any]:
+        def counting(path: Path, raw: bytes | None = None) -> dict[str, Any]:
             nonlocal parses
             parses += 1
-            return real(path)
+            return real(path, raw)
 
         monkeypatch.setattr(document, "_load_member", counting)
         first = load_metadata(tmp_path, deepcopy=False)
@@ -291,6 +291,46 @@ class TestParseMetadataDocValidation:
         with pytest.raises(ValueError, match="duplicate metadata"):
             parse_metadata_doc(document)
         assert document["SERVER.0x1000"] == {"size": 4}
+
+    def test_digest_failure_warns_and_reads_without_cache(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import logging
+
+        from rebrew.metadata.document import load_metadata_doc
+        from rebrew.metadata.storage import metadata_store
+
+        store_path = tmp_path / "rebrew-functions.toml"
+        store_path.write_text(
+            'format = 3\n["GAME.0x00001000"]\nname = "f"\nkind = "FUNCTION"\n',
+            encoding="utf-8",
+        )
+        real_store = metadata_store(store_path.resolve())
+
+        class _FailingDigest:
+            def __init__(self, inner: Any) -> None:
+                self._inner = inner
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(self._inner, name)
+
+            def digest(self) -> str | None:
+                # Only the functions store's digest fails; other probes delegate.
+                if self._inner is real_store:
+                    raise OSError("digest boom")
+                return self._inner.digest()
+
+        def _store(path: Path) -> Any:
+            inner = metadata_store(path)
+            return _FailingDigest(real_store if path == store_path.resolve() else inner)
+
+        monkeypatch.setattr("rebrew.metadata.document.metadata_store", _store)
+        with caplog.at_level(logging.WARNING, logger="rebrew.metadata.document"):
+            cache: Any = {}
+            doc = load_metadata_doc(store_path, cache, "function metadata", deepcopy=False)
+        assert doc[("GAME", 0x1000)]["name"] == "f"
+        assert "metadata digest failed" in caplog.text
+        assert "digest boom" in caplog.text
 
     def test_known_fields_read_without_warnings(self, caplog: pytest.LogCaptureFixture) -> None:
         from rebrew.metadata.document import parse_metadata_doc
