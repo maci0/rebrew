@@ -1001,6 +1001,11 @@ class OpsHandler(BaseHTTPRequestHandler):
         try:
             self._answer(server)
         finally:
+            # A claim still held here produced no reply (every answered
+            # path completes or abandons it): an escape between the claim
+            # and the reply — starting the caller watcher, joining it —
+            # must free the key, or a retry draws in-progress forever.
+            self._abandon_idempotency()
             self._free_slot()
             # In flight until the answer is written: drain waits for this, not for the slot.
             with server._idle:

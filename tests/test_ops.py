@@ -8317,6 +8317,83 @@ class TestCallerOpTable:
         assert replies == [(200, b'{"done": true}')]
         assert calls == 1
 
+    def test_a_claim_abandoned_when_the_watcher_cannot_start(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failure between claim and reply must not squat the key forever.
+
+        Starting the caller-watcher thread sits between the idempotency
+        claim and the answer try (thread exhaustion raises there), so that
+        escape used to leave the entry in flight with no timestamp: every
+        retry then drew 409 in-progress forever and the logical call could
+        never run.  The handler's finally abandons a claim no reply was
+        produced for, so the retry runs the op once.
+        """
+        from rebrew.ops import OpsServer, WorkerConfig
+        from rebrew.ops import http as ops_http
+
+        calls = 0
+
+        def answer(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
+            nonlocal calls
+            calls += 1
+            return 200, b'{"done": true}'
+
+        real_thread = threading.Thread
+        watcher_failures = 1
+
+        class FlakyThread(real_thread):  # type: ignore[type-arg]
+            def start(self) -> None:
+                nonlocal watcher_failures
+                target_name = getattr(self._target, "__name__", "")
+                if watcher_failures and target_name == "_watch_caller":
+                    watcher_failures -= 1
+                    raise RuntimeError("can't start new thread")
+                super().start()
+
+        def post(port: int) -> tuple[int, bytes | None]:
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+            try:
+                connection.request(
+                    "POST",
+                    "/engine.echo",
+                    body=b"{}",
+                    headers={
+                        "Authorization": f"Bearer {TOKEN}",
+                        "Content-Type": "application/json",
+                        "Idempotency-Key": "call-1",
+                    },
+                )
+                response = connection.getresponse()
+                return response.status, response.read()
+            except OSError, http.client.HTTPException:
+                return 0, None
+            finally:
+                connection.close()
+
+        monkeypatch.setattr(ops_http.threading, "Thread", FlakyThread)
+        with OpsServer(
+            ("127.0.0.1", 0), WorkerConfig(), TOKEN, 2, ops={"engine.echo"}, answer=answer
+        ) as server:
+            serving = real_thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            serving.start()
+            port = server.server_address[1]
+            try:
+                # The watcher fails to start: the handler dies before the
+                # answer, so the first attempt gets no reply.  The retry
+                # under the same key must run the op, not 409 forever.
+                first_status, _ = post(port)
+                assert first_status != 200
+                status, reply = post(port)
+                assert status == 200, reply
+                assert post(port) == (200, b'{"done": true}')
+            finally:
+                server.shutdown()
+                serving.join(WAIT_SECONDS)
+        assert calls == 1
+
 
 class TestDecompilersOffered:
     """The engine offers only the decompilers that can run here, says so in
