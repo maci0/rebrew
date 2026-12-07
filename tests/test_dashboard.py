@@ -5665,6 +5665,26 @@ class TestOpenApiSpec:
 
         assert set(_spec()["paths"]) == set(_KNOWN_ROUTES)
 
+    def test_no_schema_key_has_a_null_value(self) -> None:
+        """A comma inside a flow-mapping ``description:`` splits it into a
+        sibling key with a ``None`` value, so codegen clients lose the text
+        and gain schema keys the spec never declares.  No served schema
+        carries one."""
+        nulls: list[str] = []
+
+        def walk(node: object, path: str) -> None:
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if value is None and key != "nullable":
+                        nulls.append(f"{path}/{key}")
+                    walk(value, f"{path}/{key}")
+            elif isinstance(node, list):
+                for index, value in enumerate(node):
+                    walk(value, f"{path}[{index}]")
+
+        walk(_spec()["components"]["schemas"], "schemas")
+        assert nulls == []
+
     def test_every_route_is_get_and_head_only(self) -> None:
         for path, item in _spec()["paths"].items():
             assert set(item) == {"get", "head"}, path
