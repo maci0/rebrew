@@ -416,11 +416,6 @@ def data_raw_from_binary(bin_path: Path) -> bytes:
     return _data_raw_and_byte_order(bin_path)[0]
 
 
-def data_byte_order(bin_path: Path) -> str:
-    """The reference's ``struct`` byte-order prefix (``">"`` for big-endian targets)."""
-    return data_section_info(bin_path)[3]
-
-
 # ---------------------------------------------------------------------------
 # Ownership + source edits
 # ---------------------------------------------------------------------------
