@@ -32,7 +32,7 @@ from rebrew.cli import (
 )
 from rebrew.naming import normalize_name
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.metadata.bindings import SourceBinding, read_source_bindings, set_binding_field
+lazy from rebrew.metadata.bindings import SourceBinding, read_source_bindings
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 lazy from rebrew.utils import TerminalTable, fold_ident, preset_module_key
 
@@ -666,12 +666,13 @@ def main(
                 seen_keys.add(key)
 
     if fix_source:
-        updates = 0
-        # Read the function store once for the dry-run loop below: a get_entry
-        # per match re-reads and re-hashes the whole store on every call (the
-        # doc cache validates its fingerprint by content digest). The dry-run
-        # branch writes nothing, so this snapshot stays current throughout.
-        from rebrew.metadata.functions import load_metadata
+        # Read the function store once: a get_entry per match re-reads and
+        # re-hashes the whole store (the doc cache validates its fingerprint
+        # by content digest).  The annotations already carry each row's
+        # module, so writes go through one batch instead of a
+        # set_binding_field per match (each re-read its source file to
+        # resolve the module and rewrote the whole store).
+        from rebrew.metadata.functions import load_metadata, set_fields_batch
 
         function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
         best_by_va: dict[int, CrtMatch] = {}
@@ -680,31 +681,26 @@ def main(
             if best is None or match.confidence > best.confidence:
                 best_by_va[match.va] = match
 
+        batch: list[dict[str, Any]] = []
+        updates = 0
         for match in sorted(best_by_va.values(), key=lambda m: m.va):
             if not source_auto_writable(match):
                 continue
             pair = annotation_map.get(match.va)
             if pair is None:
                 continue
-            source_path, ann = pair
-            # SOURCE is metadata-routed: without an explicit metadata_dir,
-            # set_binding_field falls back to filepath.parent and would
-            # create a stray rebrew-functions.toml next to the library header.
-            if dry_run:
-                current = function_entries.get(
-                    (unicodedata.normalize("NFC", ann.module), match.va), {}
-                ).get("source", "")
-                if current != source_ref(match.source):
-                    updates += 1
+            _source_path, ann = pair
+            ref = source_ref(match.source)
+            current = function_entries.get(
+                (unicodedata.normalize("NFC", ann.module), match.va), {}
+            ).get("source", "")
+            if current == ref:
                 continue
-            if set_binding_field(
-                source_path,
-                match.va,
-                "SOURCE",
-                source_ref(match.source),
-                metadata_dir=cfg.metadata_dir,
-            ):
-                updates += 1
+            updates += 1
+            if not dry_run:
+                batch.append({"module": ann.module, "va": match.va, "fields": {"source": ref}})
+        if batch:
+            set_fields_batch(cfg.metadata_dir, batch)
 
         verb = "Would update" if dry_run else "Updated"
         if not json_output:

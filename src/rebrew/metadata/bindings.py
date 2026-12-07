@@ -872,6 +872,24 @@ def _metadata_module_index(
     return _module_index_copy(index)
 
 
+def _module_index_rows(
+    entries: dict[tuple[str, int], dict[str, Any]], key: tuple[str, int]
+) -> list[tuple[str, dict[str, Any]]]:
+    """Copies of the cached module-index rows for one ``(module, va)`` key only.
+
+    Anchor resolution looks up one key per anchor; copying the whole index
+    per lookup made a file with many misses O(anchors x rows).  The copies
+    still isolate row dicts, as in :func:`_metadata_module_index`.
+    """
+    ident = id(entries)
+    with _METADATA_FILE_INDEX_LOCK:
+        if _METADATA_MODULE_INDEX_OWNER.get(ident) is entries:
+            cached = _METADATA_MODULE_INDEX.get(ident)
+            if cached is not None:
+                return [(module, dict(entry)) for module, entry in cached.get(key, ())]
+    return [(module, dict(entry)) for module, entry in _metadata_module_index(entries).get(key, ())]
+
+
 def _file_index_rows(
     entries_by_key: dict[tuple[str, int], dict[str, Any]], rel: str
 ) -> list[tuple[str, int, dict[str, Any]]]:
@@ -1606,8 +1624,8 @@ def _binding_inputs(
                 return None
             anchored.append(stored)
             continue
-        matches = _metadata_module_index(function_entries).get(
-            (preset_module_key(anchor.module), anchor.va), []
+        matches = _module_index_rows(
+            function_entries, (preset_module_key(anchor.module), anchor.va)
         )
         if any(row.get("binding_history") for _module, row in matches):
             return None
@@ -1705,7 +1723,7 @@ def source_bindings(
                 functions = load_metadata(metadata_dir, deepcopy=False)
             stored = functions.get((anchor.module, anchor.va), {})
             if not stored:
-                matches = _metadata_module_index(functions).get((key[0], anchor.va), [])
+                matches = _module_index_rows(functions, key[:2])
                 if len(matches) > 1:
                     raise SourceRefusal(
                         f"{filepath}:{anchor.line}: ambiguous address anchor module"

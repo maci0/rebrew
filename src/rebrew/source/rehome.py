@@ -8,6 +8,7 @@ A renamed or moved file (``git mv``) leaves every function and data row that
 names it stale; ``--from OLD --to NEW`` retargets them all at once.
 """
 
+lazy import unicodedata
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 lazy from typing import Any
@@ -147,8 +148,8 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
     """
     from rebrew.config import target_module
     from rebrew.metadata.functions import (
-        get_entry,
         identity_file,
+        load_metadata,
         record_function_rows,
         validate_identity_file,
     )
@@ -158,6 +159,11 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
     metadata_dir = cfg.metadata_dir
     if not module:
         raise ValueError("no target module configured to address the function metadata")
+    # One snapshot for every spec: a get_entry per spec re-fingerprints and
+    # re-hashes the whole store each time.  Entries are only read here.
+    stored = load_metadata(metadata_dir, deepcopy=False)
+    module_key = unicodedata.normalize("NFC", module)
+    defined_by_path: dict[Path, set[str]] = {}
     rows: list[dict[str, Any]] = []
     evidence_moves: list[tuple[Path, Path, str, str]] = []
     for spec in specs:
@@ -166,14 +172,18 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
         if not sep or not value:
             raise ValueError(f"rehome wants 0xVA=PATH or 0xVA=PATH:NAME, got {spec!r}")
         va = int(va_s, 16)
-        entry = get_entry(metadata_dir, va, module)
+        entry = stored.get((module_key, va), {})
         old_name = _row_name(entry)
         if not old_name:
             raise ValueError(f"no function row at {module}.0x{va:x}")
         value, bind = _split_bind(value)
         name = bind or old_name
         path = _source(cfg, value)
-        if not _defines(path, _defined_names(path), name, entry):
+        # Specs often name one destination file for many rows; parse it once.
+        defined = defined_by_path.get(path)
+        if defined is None:
+            defined = defined_by_path[path] = _defined_names(path)
+        if not _defines(path, defined, name, entry):
             raise ValueError(f"{value} does not define {name}")
         owner_root = cfg.root if entry.get("kind") == "LIBRARY" else metadata_dir
         identity = validate_identity_file(identity_file(path, owner_root))
