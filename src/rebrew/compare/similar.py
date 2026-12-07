@@ -186,17 +186,23 @@ def _weighted_score(
     # A negative size is not a byte count; treating it as unknown keeps the
     # size term off, where a negative would score outside 0-100 (min/max of
     # two opposite-signed operands is negative).
-    size_a = (
-        max(0, int(sig_a.get("size") or 0))
-        if size_a is None and _positive_finite_size(sig_a.get("size") or 0)
-        else (0 if size_a is None or not _positive_finite_size(size_a) else max(0, size_a))
-    )
-    size_b = (
-        max(0, int(sig_b.get("size") or 0))
-        if size_b is None and _positive_finite_size(sig_b.get("size") or 0)
-        else (0 if size_b is None or not _positive_finite_size(size_b) else max(0, size_b))
-    )
-    hist = cosine * 100.0
+    # Byte counts are integral: a fractional size (99.9) must read as unknown
+    # rather than truncate to 99, inventing agreement/disagreement the
+    # signature never carried. ``float.is_integer`` below also rejects inf/nan
+    # via _positive_finite_size; bool is already excluded there.
+    def _size_or_zero(value: Any) -> int:
+        if not _positive_finite_size(value):
+            return 0
+        if isinstance(value, float) and not value.is_integer():
+            return 0
+        return max(0, int(value))
+
+    size_a = _size_or_zero(sig_a.get("size") if size_a is None else size_a)
+    size_b = _size_or_zero(sig_b.get("size") if size_b is None else size_b)
+    # ``cosine`` arrives from _unscale_cosine (0-1, finite) on every caller
+    # path today; clamp here too so a direct caller cannot poison the score
+    # with NaN (breaks the --min-score gate and JSON) or push it past 100.
+    hist = (min(1.0, max(0.0, cosine)) if math.isfinite(cosine) else 0.0) * 100.0
     calls = _ratio(sig_a["calls"], sig_b["calls"]) * 100.0
     branches = _ratio(sig_a["branches"], sig_b["branches"]) * 100.0
     if size_a and size_b:

@@ -763,7 +763,18 @@ def _similarity_mean(values: list[float]) -> float:
     as 0.0 (unmeasured) instead of raising ``ZeroDivisionError`` or
     poisoning JSON output with inf/NaN.
     """
-    finite = [value for value in values if math.isfinite(value)]
+    finite: list[float] = []
+    for value in values:
+        # Compare/isfinite in the input type first: math.isfinite coerces
+        # to float and raises OverflowError on a huge int past float range,
+        # where a finite huge entry's mean is beyond float anyway and the
+        # entry reads as unmeasured instead of crashing the report.
+        if isinstance(value, float) and not math.isfinite(value):
+            continue
+        try:
+            finite.append(float(value))
+        except OverflowError:
+            continue
     if not finite:
         return 0.0
     try:

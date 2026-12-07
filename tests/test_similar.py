@@ -260,6 +260,32 @@ class TestFindSimilarEdgeCases:
         assert similarity_score(neg, same) == 100.0
         assert similarity_score(same, same, size_a=huge, size_b=huge) == 100.0
 
+    def test_similarity_fractional_size_reads_unknown_not_truncated(self) -> None:
+        from rebrew.compare.similar import _weighted_score, similarity_score
+
+        # int(99.9) silently invented a 99-byte function: the size term then
+        # scored 99/100 agreement for a signature that carried no integral
+        # byte count. A fractional size is unknown (size term off, 60/20/20).
+        frac = {"histogram": {"mov": 1}, "calls": 1, "branches": 1, "size": 99.9}
+        whole = {"histogram": {"mov": 1}, "calls": 1, "branches": 1, "size": 100}
+        assert similarity_score(frac, whole) == 100.0
+        assert _weighted_score(whole, whole, 1.0, 99.9, 100.0) == 100.0  # type: ignore[arg-type]
+        # An integral float spelling of a byte count still sizes the term.
+        assert _weighted_score(whole, whole, 1.0, 100.0, 1000.0) == _weighted_score(  # type: ignore[arg-type]
+            whole, whole, 1.0, 100, 1000
+        )
+
+    def test_weighted_score_nonfinite_cosine_reads_zero(self) -> None:
+        from rebrew.compare.similar import _weighted_score
+
+        # A NaN/inf cosine poisoned the score (NaN breaks the min-score gate
+        # and JSON); out-of-range cosines clamp to the unit interval.
+        sig = {"histogram": {"mov": 1}, "calls": 1, "branches": 1, "size": 100}
+        assert _weighted_score(sig, sig, float("nan")) == 50.0
+        assert _weighted_score(sig, sig, float("inf")) == 50.0
+        assert _weighted_score(sig, sig, -0.5) == 50.0
+        assert _weighted_score(sig, sig, 1.5) == 100.0
+
 
 class TestDisasmSignatureIntConstants:
     def test_accepts_int_constants(self) -> None:
