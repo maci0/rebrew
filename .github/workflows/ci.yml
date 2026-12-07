@@ -76,6 +76,13 @@ jobs:
         run: |
           bash tools/ci_apt_install.sh clang-tidy
           make clang-tidy-check
+      - name: C unoptimized check
+        # `make c-unoptimized-check` warns and skips without cc/pkg-config/
+        # json-c, so this step installs the latter two (build-essential
+        # above already provides cc) or the gate never runs in CI.
+        run: |
+          bash tools/ci_apt_install.sh pkg-config libjson-c-dev
+          make c-unoptimized-check
       - name: Mypy type check
         run: make mypy
       - name: Dependency vulnerability audit

@@ -2362,6 +2362,24 @@ unshare() {
         for name in shipped:
             assert name in result.stdout, name
 
+    def test_c_unoptimized_check_runs_in_the_lint_job(self) -> None:
+        """The -O0 gate must run in CI, not only under local `make all`.
+
+        `make all` is not a CI command: the lint job runs its gates
+        individually, and this recipe warns and skips without
+        cc/pkg-config/json-c. A lint job that never installs
+        pkg-config/libjson-c-dev (build-essential already provides cc)
+        reports green having never compiled the shipped C at -O0, so
+        an -O0-only error reaches the edit loop first. Pin the install
+        before the step.
+        """
+        ci = CI_YML.read_text(encoding="utf-8")
+        lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
+        assert "make c-unoptimized-check" in lint_job
+        assert lint_job.index(
+            "bash tools/ci_apt_install.sh pkg-config libjson-c-dev"
+        ) < lint_job.index("          make c-unoptimized-check")
+
     def test_every_tracked_yaml_passes_the_configured_rules(self) -> None:
         """`.yamllint.yml` is the rule set; the tree must already pass it.
 
