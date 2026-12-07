@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 lazy import collections
 lazy import re
 lazy import secrets
@@ -261,9 +262,15 @@ def _agreeing_prefix(
     return done
 
 
+@lru_cache(maxsize=64)
+def _gap_pattern_for(run: int) -> re.Pattern[bytes]:
+    """Runs of at least *run* zero bytes, the gaps that leave bytes uncovered."""
+    return re.compile(rb"(?<!\x00)\x00{%d,}" % run)
+
+
 def _gap_pattern(window: int, starts: bytes) -> re.Pattern[bytes]:
     """Runs of at least *window* missing starts, the gaps that leave bytes uncovered."""
-    return re.compile(rb"(?<!\x00)\x00{%d,}" % min(window, len(starts) + 1))
+    return _gap_pattern_for(min(window, len(starts) + 1))
 
 
 def _covered(starts: bytes, window: int, gaps: re.Pattern[bytes], start: int, stop: int) -> int:

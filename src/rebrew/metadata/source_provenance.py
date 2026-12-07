@@ -271,9 +271,9 @@ def rename_source_provenance(
     with nullcontext() if dry_run else metadata_write_lock(directory, SOURCE_PROVENANCE_FILENAME):
         definition_paths, file_paths = _source_paths(path, metadata_format(path))
         edit_paths = {
-            file.resolve().relative_to(directory).as_posix()
+            resolved.relative_to(directory).as_posix()
             for file in edits
-            if file.resolve().is_relative_to(directory)
+            if (resolved := file.resolve()).is_relative_to(directory)
         }
         move_path = move[0].resolve().relative_to(directory).as_posix() if move else None
         if move:

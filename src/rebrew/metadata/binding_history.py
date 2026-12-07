@@ -154,7 +154,8 @@ def retired_source_elsewhere(
     current_file = str(entry.get("file") or "")
     current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
     current_path = (current_root / current_file).resolve() if current_file else None
-    if current_path == filepath.resolve() and entry.get("name") == name:
+    resolved_filepath = filepath.resolve()
+    if current_path == resolved_filepath and entry.get("name") == name:
         return False
     for event in validate_binding_history(entry["binding_history"]):
         # A retirement and a rebind both end this file's claim; the second is
@@ -167,7 +168,7 @@ def retired_source_elsewhere(
             continue
         root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
         previous_path = (root / previous_file).resolve()
-        if previous_path == filepath.resolve():
+        if previous_path == resolved_filepath:
             continue
         return True
     return False

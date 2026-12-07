@@ -996,6 +996,8 @@ class RemoteCompiles:
 #: A whole ledger line: ``+ <call>``, or ``<mark> <wait_ms> <call>``.
 _BEGIN_LINE = re.compile(r"\+ ([0-9a-f]{16})")
 _END_LINE = re.compile(r"([1b?0]) ([0-9]+) ([0-9a-f]{16})")
+#: A preprocessor line marker in :func:`preprocess_source` output.
+_LINE_MARKER = re.compile(r'^[ \t]*#[ \t]*(?:line[ \t]+)?([0-9]+)[ \t]+"([^"]+)"')
 
 
 def _ledger_totals(text: str) -> dict[str, int]:
@@ -2337,7 +2339,6 @@ def preprocess_source(
     if spec is None or spec.effective_arg_style not in {"msvc", "posix"} or recompile_url(cfg):
         raise ValueError("definition preprocessing requires a local MSVC or POSIX compiler")
     flag = "/P" if spec.effective_arg_style == "msvc" else "-E"
-    marker = re.compile(r'^[ \t]*#[ \t]*(?:line[ \t]+)?([0-9]+)[ \t]+"([^"]+)"')
     with TemporaryDirectory(prefix="rebrew-bind-source-") as directory:
         workdir = Path(directory)
         artifact, error = compile_to_obj(
@@ -2366,7 +2367,7 @@ def preprocess_source(
         own_file = False
         found_source = False
         for line in split_source_lines(text, keepends=True):
-            if match := marker.match(line):
+            if match := _LINE_MARKER.match(line):
                 source_line = int(match[1])
                 spelling = match[2].replace("\\\\", "\\").replace("\\", "/").removeprefix("./")
                 if spelling[:2].casefold() == "z:":
