@@ -33,6 +33,41 @@ def validate_identity_file(value: str) -> str:
     return text
 
 
+_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def _is_canonical_identity_file(file: Any) -> bool:
+    """True when *file* passes the provenance checks without a path parse.
+
+    The canonical spellings (``validate_identity_file`` returns *file*
+    unchanged and ``PurePosixPath(file).as_posix() == file``) are the hot
+    case, run per definition on every metadata load; building a
+    ``PurePosixPath`` per file dominated that load.  Absolute and escaping
+    identities still raise from ``validate_identity_file``, as before.
+    """
+    if not isinstance(file, str) or not file:
+        return False
+    if (
+        "\\" in file
+        or ".." in file
+        or file.startswith("/")
+        or (len(file) > 1 and file[1] == ":")
+        or file[0].isspace()
+        or file[-1].isspace()
+    ):
+        # Rare spellings keep the legacy verdicts (and raises) exactly.
+        return (
+            validate_identity_file(file) == file
+            and PurePosixPath(file).as_posix() == file
+            and "\\" not in file
+        )
+    # Canonical POSIX spellings carry no empty or ``.`` component and no
+    # trailing slash; ``PurePosixPath`` would rewrite each of those.
+    return not (
+        "//" in file or file.startswith("./") or "/./" in file or file.endswith(("/.", "/"))
+    )
+
+
 @dataclass(frozen=True)
 class AssemblyProvenance:
     """One reviewed definition, bound to its content and a target module."""
@@ -63,13 +98,7 @@ def validate_source_metadata(document: Any) -> tuple[AssemblyProvenance, ...]:
         raise ValueError("source provenance definitions must be a table")
     records = []
     for file, symbols in definitions.items():
-        if (
-            not isinstance(file, str)
-            or not file
-            or validate_identity_file(file) != file
-            or PurePosixPath(file).as_posix() != file
-            or "\\" in file
-        ):
+        if not _is_canonical_identity_file(file):
             raise ValueError(f"invalid source provenance file {file!r}")
         if not isinstance(symbols, dict):
             raise ValueError(f"source provenance for {file!r} must be a table")
@@ -94,7 +123,7 @@ def validate_source_metadata(document: Any) -> tuple[AssemblyProvenance, ...]:
                 if (
                     not isinstance(digest, str)
                     or len(digest) != 64
-                    or any(c not in "0123456789abcdef" for c in digest)
+                    or not _HEX_DIGITS.issuperset(digest)
                 ):
                     raise ValueError(f"invalid source hash for {symbol!r}")
                 if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 2000:
@@ -111,13 +140,7 @@ def validate_source_files(files: Any) -> tuple[SourceFilePurpose, ...]:
         raise ValueError("source metadata files must be a table")
     records = []
     for file, modules in files.items():
-        if (
-            not isinstance(file, str)
-            or not file
-            or validate_identity_file(file) != file
-            or PurePosixPath(file).as_posix() != file
-            or "\\" in file
-        ):
+        if not _is_canonical_identity_file(file):
             raise ValueError(f"invalid source metadata file {file!r}")
         if not isinstance(modules, dict):
             raise ValueError(f"source file targets for {file!r} must be a table")

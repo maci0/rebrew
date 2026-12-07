@@ -2455,6 +2455,23 @@ display prefix that would need normalization falls back to
 `rel_display_path`. Gate: `test_plain_rows_do_not_walk_display_paths` asserts
 zero `rel_display_path` calls for plain in-tree rows.
 
+## Source-provenance validation (2026-12-07)
+
+`validate_source_metadata`/`validate_source_files` ran `PurePosixPath(file).as_posix()`
+per definition on every metadata load; the parsed-path build dominated the
+cold `source_purposes` bench. Canonical identities now take a string-only
+fast path (rare spellings keep the legacy parsed check and raises), and the
+64-char hex digest check uses a frozenset superset test instead of a
+per-character generator. The include walk (`compiler/cache.py`) folds each
+component once per step instead of twice on a stale-index retry, and skips
+the NFC pass for ASCII names (already NFC, so the key is unchanged).
+
+Measured as process CPU (`tools/bench_hotpaths.py`, medians):
+
+| Path | Before | After |
+|---|---:|---:|
+| `source_purposes`, 200 definitions (cold) | 214 ms | 79 ms |
+
 ## Metadata drop-in hot paths (2026-10-19)
 
 Drop-in fragments are read on every cached metadata load and rewritten by every

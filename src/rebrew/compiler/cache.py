@@ -923,7 +923,9 @@ _DIR_INDEX_LOCK = threading.Lock()
 
 def fold_name(name: str) -> str:
     """Include-component comparison key: NFC-normalized, then case-folded."""
-    return unicodedata.normalize("NFC", name).casefold()
+    # ASCII is already NFC, so the normalize pass is a no-op there; the
+    # include walk folds one component per lookup on this hot path.
+    return name.casefold() if name.isascii() else unicodedata.normalize("NFC", name).casefold()
 
 
 def _drop_dir_index(directory: str) -> None:
@@ -1001,7 +1003,8 @@ def _walk_include_path_checked(
             candidate = os.path.join(candidate, part)  # noqa: PTH118 -- include-walk hot path
             st = None
             continue
-        matches = _folded_children(candidate, st).get(fold_name(part), ())
+        folded = fold_name(part)
+        matches = _folded_children(candidate, st).get(folded, ())
         if len(matches) > 1:
             raise ValueError("ambiguous case-insensitive include component")
         if not matches:
@@ -1014,7 +1017,7 @@ def _walk_include_path_checked(
             # built): drop it and retry this component against a fresh
             # listing before reporting a miss.
             _drop_dir_index(candidate)
-            matches = _folded_children(candidate).get(fold_name(part), ())
+            matches = _folded_children(candidate).get(folded, ())
             if len(matches) != 1:
                 return None
             child = matches[0]

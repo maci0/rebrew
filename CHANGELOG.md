@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Performance
+
+- Source-provenance validation no longer builds a `PurePosixPath` per definition on every metadata load, and the include walk folds each component once instead of twice on stale-index retries. The `source_purposes` bench (200 definitions, cold read) dropped from 214 ms to 84 ms CPU.
+
 - **Fixed:** the ops server sent `X-Content-Type-Options: nosniff` twice on every routed response (once explicitly, once from `_SECURITY_HEADERS`); the progress stream sent it once. It is now sent once everywhere.
 - **Fixed:** `docs/dashboard-api.yaml` described dashboard search as ASCII-only folding (the server applies Unicode `casefold`), said unpaged routes reject `limit`/`offset` (it ignores them), and allowed extra `function_stats` keys beside its exactly-six-keys prose (`additionalProperties` is now `false`). No response field changed; only the published contract caught up with the wire.
 
