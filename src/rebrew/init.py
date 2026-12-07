@@ -730,7 +730,9 @@ def _run_wizard(
 
     Resolves only the four wizard-covered inputs — every parameter passed
     explicitly on the command line keeps its value.  Aborting at the final
-    confirmation exits without writing anything."""
+    confirmation exits without writing anything.  Ctrl+C at any prompt echoes
+    the same nothing-written recovery as declining there, then the interrupt
+    propagates to the shared 130 report."""
     if ctx is None:
         # Direct Python call: no parameter-source information — treat every
         # value as user-provided and return the inputs unchanged.
@@ -742,8 +744,58 @@ def _run_wizard(
         return target_name, binary_name, compiler_profile, write_completion_scripts
 
     console.print("[bold]rebrew init — onboarding wizard[/] (pass --no-wizard to skip)")
+    # Answers sync into this dict as each prompt returns, so a Ctrl+C mid-flow
+    # echoes what was collected rather than the entry defaults.
+    answers = {
+        "target_name": target_name,
+        "binary_name": binary_name,
+        "compiler_profile": compiler_profile,
+        "write_completion_scripts": write_completion_scripts,
+    }
+    try:
+        return _wizard_questions(ctx, cwd, needed, answers)
+    except KeyboardInterrupt:
+        # Ctrl+C at a prompt is the same abort as declining the summary:
+        # nothing was written, and the collected answers would let a re-run
+        # reproduce the same project. Say so before re-raising to the shared
+        # interrupted report, which names no next step of its own.
+        console.print(
+            "Aborted — nothing was written. Re-run with flags to skip the wizard:\n  "
+            + shlex.join(
+                [
+                    "rebrew",
+                    "init",
+                    "--no-wizard",
+                    "--target",
+                    answers["target_name"],
+                    "--binary",
+                    answers["binary_name"],
+                    "--toolchain",
+                    answers["compiler_profile"],
+                ]
+                + (["--write-completions"] if answers["write_completion_scripts"] else [])
+            )
+        )
+        raise
+
+
+def _wizard_questions(
+    ctx: typer.Context,
+    cwd: Path,
+    needed: list[str],
+    answers: dict[str, Any],
+) -> tuple[str, str, str, bool]:
+    """Ask every wizard question, then confirm the settings summary.
+
+    Each answer lands in *answers* as its prompt returns, so the caller can
+    echo the collected values if the reader interrupts a later prompt."""
+    target_name = answers["target_name"]
+    binary_name = answers["binary_name"]
+    compiler_profile = answers["compiler_profile"]
+    write_completion_scripts = answers["write_completion_scripts"]
     if "binary_name" in needed:
         binary_name = _prompt_binary(cwd, binary_name)
+        answers["binary_name"] = binary_name
         console.print(f"[dim]binary: {markup_escape(binary_name)}[/]")
 
     suggestion, summary = _suggested_profile(cwd, binary_name)
@@ -769,9 +821,11 @@ def _run_wizard(
                 retry = compiler_profile
             answer = retry
         compiler_profile = answer
+        answers["compiler_profile"] = compiler_profile
 
     if "target_name" in needed:
         target_name = _prompt_target_name(binary_name, target_name)
+        answers["target_name"] = target_name
 
     # Every wizard question is asked before the summary: a prompt after the
     # confirmation would ask about a setting the user already said yes to.
@@ -779,6 +833,7 @@ def _run_wizard(
         write_completion_scripts = Confirm.ask(
             "Write shell completion scripts into completions/?", default=False, console=console
         )
+        answers["write_completion_scripts"] = write_completion_scripts
 
     rows = [
         ("target", target_name),

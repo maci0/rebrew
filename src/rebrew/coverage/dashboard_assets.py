@@ -1187,6 +1187,9 @@ BOOT_GUARD_JS = (
 #: ``td`` rule redundant. Keep both ``.views button.active`` rules: merging them lets the
 #: per-mark ``font-weight`` override inheritance, reducing the selected card's status mark from
 #: 700 to 600.
+#:
+#: At phone width the status reference stacks to one column: two columns squeeze
+#: the meaning beside a long token (SIZE_MISMATCH) into a narrow column.
 INDEX_HTML = """<!doctype html>
 <html lang="en">
 <head>
@@ -1283,6 +1286,8 @@ __STATUS_CSS__
     .filters > div { flex: 1 1 100%; }
     .card { min-width: 0; flex: 1 1 6rem; padding: .4rem .6rem; }
     .views .btn { flex: 1 1 auto; text-align: center; }
+    .legend dl { grid-template-columns: 1fr; gap: .15rem .5rem; }
+    .legend dd { margin-bottom: .35rem; }
   }
   @media (forced-colors: active) {
     button.card.active, .views button.active {

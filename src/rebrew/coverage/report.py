@@ -257,8 +257,12 @@ def _pager_nav(
         )
     # Two pages either side.  A wider window turns a long report's pager into
     # a second nav row; First/Last already reach the ends, so those two
-    # numbers are not linked a second time.
+    # numbers are not linked a second time.  An ellipsis marks each run of
+    # skipped pages between First/Previous or the window and Next/Last, so
+    # "Previous · 3" on page 5 of 10 does not read as consecutive pages.
     window = range(max(1, page - 2), min(total_pages, page + 2) + 1)
+    if window.start > 1 and window.start > 2:
+        items.append({"current": False, "ellipsis": True, "text": "…"})
     for number in window:
         if (number == 1 and page > 2) or (number == total_pages and page < total_pages - 1):
             continue
@@ -273,6 +277,8 @@ def _pager_nav(
                 "text": str(number),
             }
         )
+    if window.stop - 1 < total_pages and window.stop - 1 < total_pages - 1:
+        items.append({"current": False, "ellipsis": True, "text": "…"})
     if page < total_pages:
         items.append(
             {

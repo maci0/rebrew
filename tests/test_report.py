@@ -679,6 +679,16 @@ class TestReportPayloadShape:
         assert "Last</a>" not in last
         assert "Next</a>" not in last
         assert "aria-current='page'>Page 5 of 5</span>" in last
+        # A long report marks each run of skipped pages, so "Previous · 3"
+        # on page 5 of 10 does not read as consecutive pages; a short
+        # report whose window reaches both ends shows no gap.
+        long_middle = _pager_nav("index", 5, 10, _TABLE_PAGE_SIZE * 10, "functions")
+        assert long_middle.count("class='gap'") == 2
+        assert "aria-hidden='true'>…</span>" in long_middle
+        long_first = _pager_nav("index", 1, 10, _TABLE_PAGE_SIZE * 10, "functions")
+        assert long_first.count("class='gap'") == 1
+        assert "<a href='index-p10.html'" in long_first
+        assert "class='gap'" not in middle
         spanned = _pager_nav("index", 3, 5, total, "functions", span="0x10001000\u20130x10002000")
         assert "(0x10001000\u20130x10002000)" in spanned
         assert _page_va_span([0x10001000]) == "0x10001000"
@@ -1228,6 +1238,21 @@ class TestChromeTokens:
         from rebrew.coverage.report import _stylesheet
 
         assert "/*" not in _stylesheet()
+
+    def test_legend_stacks_on_narrow_viewports_on_both_surfaces(self) -> None:
+        """At phone width the status reference is one column on both shells.
+
+        Two columns squeeze the meaning beside a long token such as
+        SIZE_MISMATCH into a narrow column; stacking keeps each meaning
+        readable beside its token on the narrow viewport both surfaces
+        already reflow for.
+        """
+        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.report import _stylesheet
+
+        for shell in (_stylesheet(), _INDEX_HTML):
+            narrow = shell[shell.find("@media (max-width:40rem)") :]
+            assert ".legend dl{grid-template-columns:1fr" in narrow
 
     def test_tokens_resolve_in_the_report_css(self) -> None:
         from rebrew.coverage.dashboard import _INDEX_HTML

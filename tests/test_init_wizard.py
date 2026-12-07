@@ -299,6 +299,35 @@ class TestWizardConfirmAbort:
         assert not (tmp_path / "completions").exists()
 
 
+class TestWizardInterrupt:
+    """Ctrl+C at a prompt echoes the collected answers, then propagates."""
+
+    def test_interrupt_echoes_answers_collected_so_far(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Interrupting the Target prompt still names the binary and profile
+        already chosen, so the printed re-run reproduces those answers."""
+        from rebrew.init import Prompt
+
+        _place_mini_pe(tmp_path)
+        _force_wizard(monkeypatch)
+        monkeypatch.chdir(tmp_path)
+        answers = iter(["1", "msvc-6.0-sp6"])
+
+        def interrupt_at_target(prompt: str = "", **kwargs: Any) -> Any:
+            if "Target name" in prompt:
+                raise KeyboardInterrupt
+            return next(answers)
+
+        monkeypatch.setattr(Prompt, "ask", staticmethod(interrupt_at_target))
+        result = CliRunner().invoke(app, [])
+        # The shared interrupt report turns Ctrl+C into exit 130.
+        assert result.exit_code == 130, result.output + result.stderr
+        assert "Aborted — nothing was written" in result.stderr
+        assert "--binary mini_pe.exe --toolchain msvc-6.0-sp6" in " ".join(result.stderr.split())
+        assert not (tmp_path / "rebrew-project.toml").exists()
+
+
 class TestWizardFullyFlagged:
     """A fully-flagged run with the gate forced on produces zero prompts."""
 
