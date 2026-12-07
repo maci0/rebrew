@@ -1596,6 +1596,22 @@ def capstone_mode_for_arch(arch: str, fmt: str = "") -> int:
     return int(capstone.CS_MODE_32)
 
 
+def capstone_target_config(cfg: Any) -> tuple[int, int]:
+    """Capstone ``(cs_arch, mode)`` for a target config, read once per caller.
+
+    A project config's ``capstone_arch`` / ``capstone_mode`` (MIPS, PPC, ARM,
+    SH and their endianness).  A config without them, or none, is x86 in
+    :func:`capstone_mode_for_arch`'s mode.
+    """
+    import capstone
+
+    arch = getattr(cfg, "capstone_arch", None)
+    mode = getattr(cfg, "capstone_mode", None)
+    if arch is None or mode is None:
+        return int(capstone.CS_ARCH_X86), capstone_mode_for_arch(getattr(cfg, "arch", "") or "")
+    return int(arch), int(mode)
+
+
 def capstone_config_for(info: BinaryInfo) -> tuple[int, int]:
     """Capstone ``(cs_arch, mode)`` for the binary's detected arch/endianness.
 

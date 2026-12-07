@@ -1234,12 +1234,15 @@ class TestFlagSweepIncludeDirs:
 
         from rebrew.matcher.compiler import _sweep_scoring_params, flag_sweep
 
-        assert _sweep_scoring_params(None) == (int(capstone.CS_MODE_32), 4)
+        x86 = int(capstone.CS_ARCH_X86)
+        assert _sweep_scoring_params(None) == (x86, int(capstone.CS_MODE_32), 4)
         assert _sweep_scoring_params(SimpleNamespace(arch="x86_16")) == (
+            x86,
             int(capstone.CS_MODE_16),
             4,
         )
         assert _sweep_scoring_params(SimpleNamespace(arch="x86_16", pointer_size=2)) == (
+            x86,
             int(capstone.CS_MODE_16),
             2,
         )
@@ -2240,6 +2243,97 @@ class TestSweepsCheckBindings:
         )
         assert results
         assert {score < EXACT_SCORE_THRESHOLD for score, _flags in results} == {exact}
+
+
+class TestScoringArchitecture:
+    """The GA and both sweeps score in the target's architecture, not x86."""
+
+    _TARGET = bytes.fromhex("93e1fffc4e800020")  # stw r31,-4(r1); blr (PPC, big-endian)
+    _CAND = bytes.fromhex("b3e1fffc4e800020")  # sth r31,-4(r1); blr
+
+    def _cfg(self, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+        import capstone
+
+        from rebrew.matcher.core import BuildResult
+
+        result = BuildResult(ok=True, obj_bytes=self._CAND, reloc_offsets={})
+        monkeypatch.setattr("rebrew.compare.coff_reloc.build_name_to_va", lambda _cfg: {})
+        monkeypatch.setattr("rebrew.compare.coff_reloc.build_iat_region", lambda _cfg: frozenset())
+        monkeypatch.setattr("rebrew.matching.sweep.build_iat_region", lambda _cfg: frozenset())
+        monkeypatch.setattr("rebrew.compiler.compile.remote_installed_compilers", lambda _cfg: None)
+        monkeypatch.setattr(
+            "rebrew.matcher.compiler.build_candidate_obj_only", lambda *a, **k: result
+        )
+        return SimpleNamespace(
+            compiler_profile="msvc-6.0",
+            compile_timeout=60,
+            arch="ppc32",
+            pointer_size=4,
+            capstone_arch=capstone.CS_ARCH_PPC,
+            capstone_mode=capstone.CS_MODE_32 | capstone.CS_MODE_BIG_ENDIAN,
+        )
+
+    def _expected(self) -> float:
+        import capstone
+
+        from rebrew.matcher.scoring import score_candidate
+
+        mode = capstone.CS_MODE_32 | capstone.CS_MODE_BIG_ENDIAN
+        score = score_candidate(
+            self._TARGET, self._CAND, {}, cs_arch=capstone.CS_ARCH_PPC, cs_mode=mode
+        )
+        assert score.mnemonic_score == 50.0  # x86 decoding gives 100.0
+        return score.total
+
+    def test_ga_fitness(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.matcher.core import BuildResult
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        ga = BinaryMatchingGA(
+            seed_source="int f(void) { return 0; }",
+            target_bytes=self._TARGET,
+            cl_cmd="cl",
+            inc_dir="",
+            cflags="/O2",
+            symbol="_f",
+            out_dir=tmp_path,
+            num_generations=1,
+            pop_size=2,
+            num_jobs=1,
+            cfg=self._cfg(monkeypatch),
+        )
+        fitness = ga._compute_fitness(
+            BuildResult(ok=True, obj_bytes=self._CAND, reloc_offsets={}), "h", ""
+        )
+        assert fitness == self._expected()
+
+    def test_flag_sweep(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.matcher.compiler import flag_sweep
+
+        cfg = self._cfg(monkeypatch)
+        results = flag_sweep("", self._TARGET, "cl", "", "", "_f", 1, tier="quick", cfg=cfg)
+        assert {score for score, _flags in results} == {self._expected()}
+
+    def test_toolchain_sweep(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from rebrew.matching.sweep import run_single_toolchain_sweep
+
+        p = SimpleNamespace(
+            cfg=self._cfg(monkeypatch),
+            seed_src="",
+            seed_c=Path("probe.c"),
+            cflags="",
+            symbol="_f",
+            msvc_env=None,
+            cc=None,
+            target_bytes=self._TARGET,
+            va_int=0x1000,
+        )
+        run_single_toolchain_sweep(p, True, only="msvc-6.0")
+        rows = json.loads(capsys.readouterr().out)["results"]
+        assert rows
+        assert {row["score"] for row in rows} == {self._expected()}
 
 
 def _fail_result() -> Any:

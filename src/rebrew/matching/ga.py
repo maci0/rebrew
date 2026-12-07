@@ -19,11 +19,11 @@ lazy from collections.abc import Callable
 lazy from concurrent.futures import Future
 lazy from pathlib import Path
 
-lazy import capstone
 lazy import msgspec
 
 lazy from rebrew.compiler.cache import CacheBackend, source_digest
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.formats.binary_loader import capstone_target_config
 lazy from rebrew.matcher import compiler as compile_seam
 lazy from rebrew.matcher.core import EXACT_SCORE_THRESHOLD, BuildResult, GACheckpoint
 lazy from rebrew.matcher.mutator import (
@@ -243,11 +243,14 @@ def live_mutation_weights(params: BuildParams) -> dict[str, float] | None:
         )
         if not res.ok or not res.obj_bytes:
             return None
+        cs_arch, cs_mode = capstone_target_config(params.cfg)
         diag = analyze(
             params.target_bytes,
             res.obj_bytes,
             set(res.reloc_offsets or {}),
             params.va_int,
+            cs_arch=cs_arch,
+            cs_mode=cs_mode,
         )
         mutations = diag.get("mutations") or []
         if not mutations:
@@ -420,9 +423,10 @@ class BinaryMatchingGA:
         starting fresh from the seed source.
         """
         self.posix_style = posix_style
-        # 16-bit DOS/NE targets disassemble in 16-bit mode for structural
-        # scoring; None keeps the 32-bit default for PE/ELF targets.
-        self.cs_mode = cs_mode if cs_mode is not None else capstone.CS_MODE_32
+        # Structural scoring decodes in the target's architecture and mode
+        # (16-bit for DOS/NE); an explicit *cs_mode* overrides the mode.
+        self.cs_arch, cfg_mode = capstone_target_config(cfg)
+        self.cs_mode = cs_mode if cs_mode is not None else cfg_mode
         # Toolchain-backed profiles (borland-3.1/borland-2.0/watcom-2.0-win16/...) route GA
         # compiles through compile_to_obj (DOSBox); without these the GA
         # ran the DOS compiler binary natively.
@@ -513,7 +517,7 @@ class BinaryMatchingGA:
         # target precomputed in 32-bit mode has instruction boundaries and
         # mnemonics that differ from the candidate's 16-bit disassembly.
         self._pre_norm_target, self._pre_target_mnems = precompute_target(
-            target_bytes, cs_mode=self.cs_mode
+            target_bytes, cs_arch=self.cs_arch, cs_mode=self.cs_mode
         )
 
         # Stable fingerprint of the GA parameters — rejects stale checkpoints.
@@ -829,6 +833,7 @@ class BinaryMatchingGA:
             offsets,
             _pre_norm_target=self._pre_norm_target,
             _pre_target_mnems=self._pre_target_mnems,
+            cs_arch=self.cs_arch,
             cs_mode=self.cs_mode,
             # 16-bit targets carry 2-byte reloc slots (omf16 rel16/disp16) —
             # the 4-byte default would mask the bytes after every slot.

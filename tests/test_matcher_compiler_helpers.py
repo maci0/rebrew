@@ -121,9 +121,9 @@ class TestSweepScoringMode:
 
         from rebrew.matcher.compiler import _sweep_scoring_params
 
-        assert _sweep_scoring_params(SimpleNamespace(arch="x86_64"))[0] == capstone.CS_MODE_64
-        assert _sweep_scoring_params(SimpleNamespace(arch="x86_16"))[0] == capstone.CS_MODE_16
-        assert _sweep_scoring_params(SimpleNamespace(arch="x86_32"))[0] == capstone.CS_MODE_32
+        assert _sweep_scoring_params(SimpleNamespace(arch="x86_64"))[1] == capstone.CS_MODE_64
+        assert _sweep_scoring_params(SimpleNamespace(arch="x86_16"))[1] == capstone.CS_MODE_16
+        assert _sweep_scoring_params(SimpleNamespace(arch="x86_32"))[1] == capstone.CS_MODE_32
 
 
 class TestMalformedFlagSetProvider:

@@ -23,7 +23,7 @@ lazy from rich.markup import escape
 lazy from rebrew.cli import EXIT_MISMATCH, console, json_print
 lazy from rebrew.compiler.compile import resolve_compiler_env
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.formats.binary_loader import capstone_mode_for_arch, extract_raw_bytes
+lazy from rebrew.formats.binary_loader import extract_raw_bytes
 lazy from rebrew.limits import NO_DELTA, NO_MAX_SIZE
 lazy from rebrew.matcher import GACheckpoint, SolutionEntry, iter_ga_runs, load_ga_runs
 lazy from rebrew.matcher.core import EXACT_SCORE_THRESHOLD
@@ -321,7 +321,6 @@ def run_single_ga(
         posix_style=getattr(p.cfg, "posix_style", False),
         mutation_weights=mutation_weights,
         profile=getattr(p.cfg, "compiler_profile", ""),
-        cs_mode=capstone_mode_for_arch(getattr(p.cfg, "arch", "")),
         cfg=p.cfg,
     )
     ceiling_blocker: str | None = None
@@ -593,7 +592,6 @@ def _run_one_stub_ga(
         posix_style=getattr(cfg, "posix_style", False),
         resume_from=resume_from,
         mutation_weights=mutation_weights,
-        cs_mode=capstone_mode_for_arch(getattr(cfg, "arch", "")),
         profile=str(toolchain_name or getattr(cfg, "compiler_profile", "") or ""),
         cfg=cfg,
         collect_pairs_path=collect_pairs_path,
@@ -842,6 +840,7 @@ def _classify_ga_ceiling(
             res.obj_bytes,
             set(res.reloc_offsets or {}),
             va_int,
+            cs_arch=getattr(ga, "cs_arch", "CS_ARCH_X86"),
             cs_mode=getattr(ga, "cs_mode", "CS_MODE_32"),
         )
         if diag.get("verdict") == "MATCH":

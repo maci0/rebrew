@@ -491,8 +491,8 @@ def analyze(
     compiled_bytes: bytes,
     reloc_offsets: set[int] | None,
     va: int,
-    cs_arch: str = DEFAULT_CS_ARCH,
-    cs_mode: str = DEFAULT_CS_MODE,
+    cs_arch: str | int = DEFAULT_CS_ARCH,
+    cs_mode: str | int = DEFAULT_CS_MODE,
     *,
     explain_defs: bool = False,
 ) -> dict[str, Any]:

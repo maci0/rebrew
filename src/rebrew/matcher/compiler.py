@@ -54,20 +54,19 @@ lazy from .parsers import extract_function_from_binary, parse_obj_symbol_and_rel
 log = logging.getLogger(__name__)
 
 
-def _sweep_scoring_params(cfg: Any) -> tuple[int, int]:
-    """Capstone mode and pointer size for sweep scoring, from config.
+def _sweep_scoring_params(cfg: Any) -> tuple[int, int, int]:
+    """Capstone arch, mode and pointer size for sweep scoring, from config.
 
-    Shared by ``flag_sweep`` so the sweep scores in the same mode the GA in
-    ``rebrew.matching.ga`` uses (``binary_loader.capstone_mode_for_arch``): 16-bit for x86_16,
-    64-bit for x86_64, 32-bit otherwise.
+    Shared by ``flag_sweep`` so the sweep scores in the target's architecture, as
+    the GA in ``rebrew.matching.ga`` does (``binary_loader.capstone_target_config``).
     ``capstone`` and ``rebrew.formats.binary_loader`` import lazily: compiler.py loads
     early, and binary_loader must not be pulled in at import time.
     """
-    from rebrew.formats.binary_loader import capstone_mode_for_arch
+    from rebrew.formats.binary_loader import capstone_target_config
 
-    cs_mode = capstone_mode_for_arch(getattr(cfg, "arch", "") or "")
+    cs_arch, cs_mode = capstone_target_config(cfg)
     pointer_size = getattr(cfg, "pointer_size", 4) or 4
-    return cs_mode, int(pointer_size)
+    return cs_arch, cs_mode, int(pointer_size)
 
 
 def _filter_wine_stderr(text: str) -> str:
@@ -982,8 +981,8 @@ def flag_sweep(
     n_jobs = max(1, n_jobs)
 
     # Pre-compute target normalization and mnemonics once for all workers.
-    # Match the GA's disassembly mode and relocation width, including 16-bit targets.
-    sweep_cs_mode, sweep_ptr_size = _sweep_scoring_params(cfg)
+    # Score in the target's architecture and mode, as the GA does, with its relocation width.
+    sweep_cs_arch, sweep_cs_mode, sweep_ptr_size = _sweep_scoring_params(cfg)
     # With a project, each candidate's relocations are checked against the catalog the way
     # ``rebrew test`` checks them, so a candidate naming the wrong callee or global never
     # scores as exact (D-engines10-1206).  MIPS also scores only the validated slots.
@@ -998,7 +997,9 @@ def flag_sweep(
         if mips:
             sweep_ptr_size = 4
 
-    pre_norm_target, pre_target_mnems = precompute_target(target_bytes, cs_mode=sweep_cs_mode)
+    pre_norm_target, pre_target_mnems = precompute_target(
+        target_bytes, cs_arch=sweep_cs_arch, cs_mode=sweep_cs_mode
+    )
 
     # First compiler error(s) collected from workers — surfaced when the whole
     # sweep fails so a broken toolchain is visible, not a silent empty result.
@@ -1037,6 +1038,7 @@ def flag_sweep(
                 offsets,
                 _pre_norm_target=pre_norm_target,
                 _pre_target_mnems=pre_target_mnems,
+                cs_arch=sweep_cs_arch,
                 cs_mode=sweep_cs_mode,
                 pointer_size=sweep_ptr_size,
             )

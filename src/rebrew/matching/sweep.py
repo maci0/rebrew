@@ -21,7 +21,7 @@ from rebrew.cli import EXIT_MISMATCH, error_exit, json_print, parse_va
 from rebrew.compare.coff_reloc import build_iat_region, smart_reloc_compare
 from rebrew.compiler.compile import resolve_compiler_env
 from rebrew.config import ProjectConfig, target_module
-from rebrew.formats.binary_loader import capstone_mode_for_arch, extract_raw_bytes
+from rebrew.formats.binary_loader import capstone_target_config, extract_raw_bytes
 from rebrew.matcher import compiler as compile_seam
 from rebrew.matcher import (
     flag_sweep,
@@ -443,15 +443,15 @@ def run_single_flag_sweep(
         if len(obj_bytes) > len(p.target_bytes):
             obj_bytes = obj_bytes[: len(p.target_bytes)]
 
-        # Match the toolchain-sweep scoring path: 16-bit targets need
-        # 2-byte reloc slots; the default pointer_size=4 masks the bytes
-        # after every reloc and produces wrong mnemonics.
-        sim_cs_mode = capstone_mode_for_arch(getattr(p.cfg, "arch", ""))
+        # Score as the toolchain sweep does: the target's architecture and mode,
+        # and its pointer size (16-bit targets carry 2-byte reloc slots).
+        sim_cs_arch, sim_cs_mode = capstone_target_config(p.cfg)
         sim_ptr_size = getattr(p.cfg, "pointer_size", 4)
         sim_res = structural_similarity(
             p.target_bytes,
             obj_bytes,
             res.reloc_offsets,
+            cs_arch=sim_cs_arch,
             cs_mode=sim_cs_mode,
             pointer_size=sim_ptr_size,
         )
@@ -737,9 +737,11 @@ def run_single_toolchain_sweep(
     # once per toolchain (the flag sweep already precomputes them).
     from rebrew.matcher import precompute_target
 
-    cs_mode = capstone_mode_for_arch(getattr(p.cfg, "arch", ""))
+    cs_arch, cs_mode = capstone_target_config(p.cfg)
     ptr_size = getattr(p.cfg, "pointer_size", 4)
-    pre_norm_target, pre_target_mnems = precompute_target(p.target_bytes, cs_mode=cs_mode)
+    pre_norm_target, pre_target_mnems = precompute_target(
+        p.target_bytes, cs_arch=cs_arch, cs_mode=cs_mode
+    )
     results: list[tuple[float, bool, int, int, str]] = []
     for profile, cl_cmd, inc_dir in toolchains:
         res = compile_seam.build_candidate_obj_only(
@@ -768,6 +770,7 @@ def run_single_toolchain_sweep(
             res.reloc_offsets,
             _pre_norm_target=pre_norm_target,
             _pre_target_mnems=pre_target_mnems,
+            cs_arch=cs_arch,
             cs_mode=cs_mode,
             pointer_size=ptr_size,
         )
