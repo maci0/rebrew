@@ -31,6 +31,7 @@ from rebrew.errors import (
     WorkerAddressCommentPatternError,
 )
 lazy from rebrew.utils import (
+    is_racy_stat,
     path_is_relative_to,
     preset_module_key,
     resolved_path,
@@ -151,7 +152,7 @@ class AddressCommentLayout:
 #: Resolved source roots and comment dialects for one parsed document. The
 #: per-file walk otherwise called ``Path.resolve`` on every target root.
 #: One slot per path; the cap drops projects this process stopped reading.
-PROJECT_LAYOUT: dict[Path, tuple[tuple[int, int, int, int], AddressCommentLayout]] = {}
+PROJECT_LAYOUT: dict[Path, tuple[tuple[int, int, int, int, str | None], AddressCommentLayout]] = {}
 PROJECT_CACHE_MAX = 8
 #: Guards both project caches: the hit path pops and reinserts (a touch), and
 #: the store path evicts in a loop, so concurrent readers (verify -j / GA
@@ -178,7 +179,7 @@ def parse_address_comment_format(project: Any, target: Any = None) -> AddressCom
 #: Source discovery asks once per file (10,900 files on guild-rebrew).
 #: Each path has one entry, which a changed stat replaces. The cache caps
 #: the number of distinct paths it retains.
-PROJECT_TOML: dict[Path, tuple[tuple[int, int, int, int], dict[str, Any]]] = {}
+PROJECT_TOML: dict[Path, tuple[tuple[int, int, int, int, str | None], dict[str, Any]]] = {}
 
 
 def remember_project_cache(cache: dict[Path, Any], path: Path, value: Any) -> None:
@@ -210,13 +211,32 @@ def project_toml(path: Path) -> dict[str, Any]:
     st = path.stat()
     # ctime too: a same-length rewrite can keep mtime, size and inode, and a
     # stale parse would then bind every later source against the old config.
-    stamp = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+    # Inside the racily-clean window the stat stamp cannot tell a rewrite
+    # apart, so the stamp also carries a content hash (``metadata_fingerprint``
+    # rule); outside the window the stamp alone decides.
+    stamp: tuple[int, int, int, int, str | None] = (
+        st.st_mtime_ns,
+        st.st_size,
+        st.st_ino,
+        st.st_ctime_ns,
+        _content_hash(path) if is_racy_stat(st.st_mtime_ns) else None,
+    )
     raw = _touch_project_cache(PROJECT_TOML, path, stamp)
     if raw is not None:
         return raw
     raw = read_toml_doc(path)
     remember_project_cache(PROJECT_TOML, path, (stamp, raw))
     return raw
+
+
+def _content_hash(path: Path) -> str | None:
+    """Content digest for a racily-clean stamp, or ``None`` when unreadable."""
+    import hashlib
+
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
 
 
 def address_comment_layout(root: Path, raw: dict[str, Any]) -> AddressCommentLayout:
@@ -254,7 +274,14 @@ def address_comment_layout(root: Path, raw: dict[str, Any]) -> AddressCommentLay
 
 
 def _layout_at(root: Path, path: Path, st: stat_result) -> AddressCommentLayout:
-    stamp = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+    # Same stamp rule as ``project_toml``: content hash inside the window.
+    stamp: tuple[int, int, int, int, str | None] = (
+        st.st_mtime_ns,
+        st.st_size,
+        st.st_ino,
+        st.st_ctime_ns,
+        _content_hash(path) if is_racy_stat(st.st_mtime_ns) else None,
+    )
     layout = _touch_project_cache(PROJECT_LAYOUT, path, stamp)
     if layout is not None:
         return layout

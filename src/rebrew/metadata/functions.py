@@ -55,6 +55,7 @@ lazy from rebrew.metadata.storage import (
     metadata_write_lock,
 )
 lazy from rebrew.utils import (
+    clone_plain,
     parse_int_literal,
     portable_path_parts,
     resolved_path,
@@ -2066,7 +2067,8 @@ def parse_library_metadata(path: Path) -> dict[str, Any]:
     with _LIBRARY_CACHE_LOCK:
         cached = _LIBRARY_META_CACHE.get(key)
         if cached is not None and cached[0] == fp:
-            return dict(cached[1])
+            isolated: dict[str, Any] = clone_plain(cached[1])
+            return isolated
     try:
         raw = store.read(
             "library override", validate=lambda doc: validate_library_document(path, doc)
@@ -2080,11 +2082,15 @@ def parse_library_metadata(path: Path) -> dict[str, Any]:
         # Re-check: another worker may have filled it while we parsed.
         cached = _LIBRARY_META_CACHE.get(key)
         if cached is not None and cached[0] == fp:
-            return dict(cached[1])
+            isolated = clone_plain(cached[1])
+            return isolated
         if len(_LIBRARY_META_CACHE) >= _LIBRARY_META_CACHE_MAX:
             _LIBRARY_META_CACHE.clear()
         _LIBRARY_META_CACHE[key] = (fp, raw)
-    return dict(raw)
+    # Deep copy: a shallow ``dict()`` shares nested values (unknown keys are
+    # retained unvalidated) with the memoized document.
+    result: dict[str, Any] = clone_plain(raw)
+    return result
 
 
 def apply_library_presets(meta: dict[str, Any]) -> tuple[dict[str, Any], tuple[str, ...]]:

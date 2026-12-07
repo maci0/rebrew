@@ -1414,11 +1414,15 @@ def load_tomllib(path: Path) -> dict[str, Any]:
 #: helpers), so a multi-target run parsed the same file N+1 times.  Keyed on
 #: ``(ino, mtime_ns, ctime_ns, size)`` like the metadata-doc cache, so an
 #: atomic-rename rewrite (new inode) or any in-place edit (ctime/size change)
-#: misses; same-size in-place edits within one ctime tick are the accepted
-#: stale window, matching ``metadata.document``.  Bounded FIFO like that cache.
+#: misses.  Inside the racily-clean window (:func:`is_racy_stat`) a same-size
+#: rewrite can share the fingerprint, so the hit is validated against a
+#: content hash of the bytes the parse came from (same rule as
+#: ``metadata_fingerprint``).  Bounded FIFO like that cache.
 _TOML_CACHE_MAX = 64
 _TOML_CACHE_LOCK = threading.Lock()
-_TOML_CACHE: OrderedDict[Path, tuple[tuple[int, int, int, int], dict[str, Any]]] = OrderedDict()
+_TOML_CACHE: OrderedDict[Path, tuple[tuple[int, int, int, int], str, dict[str, Any]]] = (
+    OrderedDict()
+)
 
 
 def _toml_fingerprint(path: Path) -> tuple[int, int, int, int] | None:
@@ -1435,13 +1439,27 @@ def _load_tomllib_cached(path: Path) -> dict[str, Any]:
         with _TOML_CACHE_LOCK:
             hit = _TOML_CACHE.get(path)
             if hit is not None and hit[0] == fingerprint:
-                return clone_plain(hit[1])
-    result = tomllib.loads(read_toml_text(path))
+                if not is_racy_stat(fingerprint[1]):
+                    isolated: dict[str, Any] = clone_plain(hit[2])
+                    return isolated
+                # Racily clean: the fingerprint cannot distinguish a
+                # same-size rewrite; only the bytes can.
+                if (
+                    hashlib.sha256(
+                        read_toml_text(path).encode("utf-8", errors="surrogateescape")
+                    ).hexdigest()
+                    == hit[1]
+                ):
+                    isolated = clone_plain(hit[2])
+                    return isolated
+    text = read_toml_text(path)
+    result = tomllib.loads(text)
     if fingerprint is not None and _toml_fingerprint(path) == fingerprint:
+        digest = hashlib.sha256(text.encode("utf-8", errors="surrogateescape")).hexdigest()
         with _TOML_CACHE_LOCK:
             if len(_TOML_CACHE) >= _TOML_CACHE_MAX and path not in _TOML_CACHE:
                 _TOML_CACHE.popitem(last=False)
-            _TOML_CACHE[path] = (fingerprint, clone_plain(result))
+            _TOML_CACHE[path] = (fingerprint, digest, clone_plain(result))
     return result
 
 

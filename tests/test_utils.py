@@ -99,6 +99,16 @@ def test_load_tomllib_caches_unchanged_and_isolates_mutation(tmp_path: Path) -> 
     assert load_tomllib(path) == {"name": "v2"}
 
 
+def test_load_tomllib_reparses_inside_racy_window(tmp_path: Path) -> None:
+    """A same-size rewrite inside one timestamp tick shares the fingerprint
+    and must not be served the stale parse (racily-clean rule)."""
+    path = tmp_path / "x.toml"
+    path.write_text('name = "ok"\n')
+    assert load_tomllib(path) == {"name": "ok"}
+    path.write_text('name = "v9"\n')
+    assert load_tomllib(path) == {"name": "v9"}
+
+
 def test_container_runtime_empty_treated_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", "   ")
     assert container_runtime() == "docker"

@@ -34,6 +34,16 @@ class TestLibraryMetadata:
     def test_absent_file_returns_empty(self, tmp_path: Path) -> None:
         assert parse_library_metadata(tmp_path / LIBRARY_METADATA_FILE) == {}
 
+    def test_returned_document_is_isolated_from_the_memo(self, tmp_path: Path) -> None:
+        """Mutating a returned nested table must not poison later reads."""
+        path = tmp_path / LIBRARY_METADATA_FILE
+        path.write_text('toolchain = "msvc-6.0"\n[extra]\nnote = "x"\n', encoding="utf-8")
+        first = parse_library_metadata(path)
+        first["extra"]["note"] = "poisoned"
+        first["toolchain"] = "gcc-14.2.0"
+        second = parse_library_metadata(path)
+        assert second == {"toolchain": "msvc-6.0", "extra": {"note": "x"}}
+
     def test_malformed_toml_raises(self, tmp_path: Path) -> None:
         from rebrew.metadata.functions import LibraryOverrideError
 
