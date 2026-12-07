@@ -187,7 +187,10 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   can submit runs (admitted image, mounts, env, argv, timeout) that the
   server executes in namespace-confined warm sandboxes as its own user;
   `_decode_request` bounds the request shape, but there is no token,
-  peer-credential check, connection cap, or per-request audit log. Safe
+  peer-credential check, connection cap, or per-request audit log for an
+  accepted request (`_answer` now logs only a non-`UnshareError` fault as
+  `warm session request failed` with traceback, without peer/image/argv
+  attribution). Safe
   on a single-user host; on a multi-user host treat socket reachability
   as compile authority. See the
   [warm-sessions threats](docs/THREAT_MODEL.md#4-threats-per-boundary-stride-concrete).
@@ -392,4 +395,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `src/rebrew/ops/handlers_analysis.py`.
 - **Toolchain 7z extraction.** `validate_7z_listing` in
   `src/rebrew/toolchain_cli/vendor.py` refuses absolute, `..`-escaping and
-  symlink 7z members from the pre-extraction listing before `7z x` runs.
+  symlink 7z members from the pre-extraction listing before extraction runs.
+- **Parser load failures are logged, not swallowed.** `find_import_stub_slots`
+  in `src/rebrew/formats/import_table.py` warns when `load_binary` cannot load
+  the target instead of reporting no stubs in silence, and
+  `matching/round_trip.py` warns via `_log()` when a compiled `.obj` cannot be
+  read or its COFF/ELF parse fails, instead of degrading string/label
+  resolution in silence. The fallback COFF `parse is None` in
+  `_extract_string_symbols` and `_extract_local_labels` still return `{}` silently.
