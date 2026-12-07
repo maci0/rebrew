@@ -763,12 +763,17 @@ def _plan(
     sites = constants or array_bounds
     names = _constant_sites(raw, sites) if sites else None
     contexts: dict[tuple[str, ...], set[str]] = {}
+    resolved_source = source.resolve()
     for cfg in configs:
         module = target_module(cfg)
         roots = [cfg.reversed_dir, *([cfg.shared_dir] if cfg.shared_dir is not None else [])]
-        selected = [source] if any(source.is_relative_to(path.resolve()) for path in roots) else []
+        selected = (
+            [source]
+            if any(resolved_source.is_relative_to(path.resolve()) for path in roots)
+            else []
+        )
         files, _ = collect_target_sources(cfg, module, sources=selected)
-        if source not in {file.resolve() for file in files}:
+        if resolved_source not in {file.resolve() for file in files}:
             continue
         rel = identity_file(source, cfg.metadata_dir)
         rows = [

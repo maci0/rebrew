@@ -1379,7 +1379,9 @@ def _merge_include_inputs(
                 f"{context.target_name}: include closure is incomplete or changed for "
                 f"{item['context']}: {', '.join(item.get('missing', []))}"
             )
-        watched.update(path.resolve() for path in closure if path.resolve() not in selected)
+        watched.update(
+            resolved_path for path in closure if (resolved_path := path.resolve()) not in selected
+        )
         for path, resolved in lexical:
             if identities[path]["links"]:
                 raise ValueError(f"{path}: symlinked include search context requires manual review")

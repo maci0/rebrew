@@ -665,15 +665,17 @@ def _docker_include_rewrite(
     mounts: list[tuple[str, str]] = []
     seen_mounts: set[str] = set()
     out: list[str] = []
+    resolved_workdir = workdir.resolve()
     for flag in flags:
         if flag.startswith(("/I", "-I")) and len(flag) > 2:
             d = flag[2:].strip('"').strip("'")
             p = Path(d)
+            resolved_p = p.resolve()
             try:
-                rel = p.resolve().relative_to(workdir.resolve())
+                rel = resolved_p.relative_to(resolved_workdir)
                 out.append(flag[:2] + rel.as_posix())
             except ValueError:
-                host = str(p.resolve())
+                host = str(resolved_p)
                 host_path = Path(host)
                 if roots and not any(
                     host_path == root or host_path.is_relative_to(root) for root in roots
@@ -1290,15 +1292,16 @@ def remote_include_bundle(
     # [compiler] includes outside the project, or in its toolchain layout
     # (``toolchain/``, resolve_msvc_toolchain), is the toolchain's own header
     # tree, which the service's image carries: neither searched nor shipped.
+    toolchain_dir = root / _PROJECT_TOOLCHAIN_DIR
     tail = [
         d
         for d in tail
-        if _within(Path(d).resolve(), root)
-        and not Path(d).resolve().is_relative_to(root / _PROJECT_TOOLCHAIN_DIR)
+        if _within((resolved_d := Path(d).resolve()), root)
+        and not resolved_d.is_relative_to(toolchain_dir)
     ]
     search = [*lead, *extract_include_dirs(flags), *tail]
     anchor = next(
-        (Path(d).resolve() for d in lead if _within(Path(d).resolve(), root)),
+        (resolved_lead for d in lead if _within((resolved_lead := Path(d).resolve()), root)),
         root,
     )
     msvc = spec is None or spec.flags_style == "msvc"

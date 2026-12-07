@@ -1639,16 +1639,20 @@ def scan_include_closure(
                         consistent = False
                     contents[found_str] = raw
                 header_text = raw.decode("utf-8", errors="surrogateescape")
+                # Lazy: resolve only when a branch below needs it. A header whose
+                # parent cannot alias back (identities is None and alias_parent set)
+                # never resolves; resolving unconditionally here broke that saving.
+                resolved_lexical_parent: Path | None = None
                 if (
                     identities is not None
-                    and lexical_parent.resolve() != found.parent
+                    and (resolved_lexical_parent := lexical_parent.resolve()) != found.parent
                     and any(
                         kind in {"quote", "next"} for kind, _ in _iter_include_specs(header_text)
                     )
                 ):
                     raise ValueError(f"{spelled_path}: ambiguous symlinked include parent")
                 if _scan(header_text, lexical_parent, found, next_parents) and (
-                    lexical_parent.resolve() != found.parent
+                    (resolved_lexical_parent or lexical_parent.resolve()) != found.parent
                     if alias_parent is None
                     else alias_parent and _include_path(alias_parent) != found.parent
                 ):

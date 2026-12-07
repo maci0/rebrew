@@ -113,7 +113,8 @@ def collect(
     # target and need CMake flags too, and the glob honours source_ext
     # (a bare "*.c" drops every .cpp source).
     for src in iter_sources(cfg.reversed_dir, cfg):
-        if source_paths is not None and src.resolve() not in source_paths:
+        resolved_src = src.resolve()
+        if source_paths is not None and resolved_src not in source_paths:
             continue
         entries = [
             e
@@ -153,7 +154,7 @@ def collect(
                 f"{' '.join(sorted(dropped))} not emitted (the shipped "
                 f"build does not define them)"
             )
-        files[src.resolve()] = " ".join(
+        files[resolved_src] = " ".join(
             t for t in seen[0][1].split() if not t.startswith(("/D", "-D"))
         )
     return files, problems, notes

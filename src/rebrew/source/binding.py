@@ -516,11 +516,12 @@ def _change(
         foreign_paths = {path.resolve() for path in foreign}
     for path in sources:
         text, _ = read_source_text(path)
+        resolved_path = path.resolve()
         if (
             new_key is not None
             and identity is not None
-            and path.resolve() != source
-            and path.resolve() not in foreign_paths
+            and resolved_path != source
+            and resolved_path not in foreign_paths
         ):
             _refuse_conflicting_prototype(text, identity["name"], new_key, path, cfg)
         if not old_name or old_name not in text:

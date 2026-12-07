@@ -448,11 +448,12 @@ def migrate_context_hashes(cfg: ProjectConfig, *, dry_run: bool = False) -> list
             return []
         doc = store.read("type metadata", validate=validate_type_document, roundtrip=True)
         migrated: list[str] = []
+        resolved_directory = directory.resolve()
         for record in validate_type_document(doc):
             if record["module"] != module or record.get("path_revalidation_required"):
                 continue
             file = (directory / record["file"]).resolve()
-            file.relative_to(directory.resolve())
+            file.relative_to(resolved_directory)
             inputs = _inputs(cfg, file, record["symbol"], record["cflags"])
             legacy = _context_digest(cfg, record["cflags"], portable=False)
             if record["context_hash"] == legacy != inputs["context_hash"] and all(
@@ -477,6 +478,7 @@ def check_types(cfg: ProjectConfig, *, compile_layouts: bool = False) -> list[di
     # Every record measures the same target binary. Hash it on the first
     # usable record instead of re-reading the image once per record.
     binary_hash: str | None = None
+    resolved_metadata_dir = cfg.metadata_dir.resolve()
     for record in records:
         issue = ""
         if record["module"] not in known:
@@ -488,7 +490,7 @@ def check_types(cfg: ProjectConfig, *, compile_layouts: bool = False) -> list[di
         else:
             try:
                 file = (cfg.metadata_dir / record["file"]).resolve()
-                file.relative_to(cfg.metadata_dir.resolve())
+                file.relative_to(resolved_metadata_dir)
                 if binary_hash is None:
                     binary_hash = sha256_file(cfg.target_binary)
                 inputs = _inputs(

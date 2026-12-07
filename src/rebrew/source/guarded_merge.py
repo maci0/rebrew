@@ -39,6 +39,9 @@ def prepare_guarded_inputs(
     are refused. This prevents declaration, macro and static-instance changes.
     """
     report = guard_contexts(list(readings))
+    definitions_by_file: dict[Path, list[dict[str, Any]]] = {}
+    for _item in report["definitions"]:
+        definitions_by_file.setdefault(Path(_item["file"]).resolve(), []).append(_item)
     if report["declaration_conflicts"]:
         raise ValueError("guarded interleave has incompatible or unassessed declarations")
     masks: dict[Path, str] = {}
@@ -135,7 +138,7 @@ def prepare_guarded_inputs(
                     explicit_conventions[name] = modifier.group().decode("ascii")
                 continue
             pending_nodes.extend(node.named_children)
-        rows = [item for item in report["definitions"] if Path(item["file"]).resolve() == path]
+        rows = definitions_by_file.get(path.resolve(), [])
         chains = {tuple(g["directive"] for g in item["guards"]) for item in rows}
         if len(chains) != 1 or len(next(iter(chains))) > 1:
             raise ValueError(f"{path}: nested or differing guard groups require manual review")

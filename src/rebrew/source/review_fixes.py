@@ -215,8 +215,9 @@ def _scope(
         roots = [cfg.reversed_dir]
         if cfg.shared_dir is not None:
             roots.append(cfg.shared_dir)
+        resolved_roots = [root.resolve() for root in roots]
         sources = [
-            path for path in changes if any(path.is_relative_to(root.resolve()) for root in roots)
+            path for path in changes if any(path.is_relative_to(root) for root in resolved_roots)
         ]
         if not sources:
             continue

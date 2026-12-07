@@ -1312,6 +1312,7 @@ def run_all(
     stub_seeds: list[list[str]] = []
     stub_seed_cflags: list[str | None] = []
     stub_seed_mutations: list[tuple[str, ...]] = []
+    resolved_root = cfg.root.resolve()
     for stub in stubs:
         extra_ga_paths: list[str] = []
         seed_cflags: str | None = None
@@ -1334,7 +1335,7 @@ def run_all(
                     # only a path that stays inside this project's root may
                     # be seeded from.
                     sol_path = (cfg.root / sol.source_file).resolve()
-                    if sol_path.is_relative_to(cfg.root.resolve()) and sol_path.exists():
+                    if sol_path.is_relative_to(resolved_root) and sol_path.exists():
                         extra_ga_paths.append(str(sol_path))
                         if not json_output:
                             console.print(
