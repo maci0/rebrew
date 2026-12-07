@@ -1727,7 +1727,11 @@ def _listing_renderer_cached() -> str:
             out = run_process_group(["nasm", "-v"], capture_output=True, timeout=5)
         except subprocess.TimeoutExpired, OSError:  # no answer: reported as none
             out = None
-        words = out.stdout.decode(errors="replace").split() if out and out.returncode == 0 else []
+        words = (
+            out.stdout.decode("utf-8", errors="replace").split()
+            if out and out.returncode == 0
+            else []
+        )
         if len(words) > 2 and words[:2] == ["NASM", "version"]:
             nasm = words[2]
     return f"{LISTING_RENDERER}+capstone-{capstone.__version__}+nasm-{nasm}"

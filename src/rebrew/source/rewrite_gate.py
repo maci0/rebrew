@@ -195,6 +195,8 @@ def apply_verified_rewrite(
                         stdin=subprocess.DEVNULL,
                         capture_output=True,
                         text=True,
+                        encoding="utf-8",
+                        errors="replace",
                         timeout=900,
                     )
                 except subprocess.TimeoutExpired as exc:

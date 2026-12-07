@@ -229,6 +229,8 @@ def wine_load(
                 timeout=timeout,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
             )
             if build.returncode:
                 raise ValueError(f"loader build failed: {build.stderr.strip()}")
@@ -241,6 +243,8 @@ def wine_load(
                 timeout=timeout,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
             )
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         error_exit(str(exc), json_mode=json_output)

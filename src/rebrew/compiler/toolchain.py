@@ -1571,6 +1571,8 @@ def _container_compile(
                     [runtime, "container", "inspect", "--format", "{{.Image}}", container_id],
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=10,
                 )
                 if inspected.returncode == 0:
@@ -1609,6 +1611,8 @@ def _container_compile(
                         [runtime, "rm", "-f", container_id],
                         capture_output=True,
                         text=True,
+                        encoding="utf-8",
+                        errors="replace",
                         timeout=10,
                     )
                     if removed.returncode and not _ALREADY_GONE_RE.search(removed.stderr or ""):
@@ -1645,6 +1649,8 @@ def _nerdctl_task_exited(runtime: str, container_id: str, exit_code: int) -> boo
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
         )
     except OSError, subprocess.SubprocessError:

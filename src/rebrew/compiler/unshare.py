@@ -796,7 +796,7 @@ def _short_path(address: str) -> Generator[str]:
 
 
 def _universal_newlines(data: bytes) -> str:
-    """*data* decoded as ``subprocess.run(text=True, errors="replace")`` decodes it."""
+    """*data* decoded as UTF-8 with replacement, newlines universalized."""
     return data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
 
 

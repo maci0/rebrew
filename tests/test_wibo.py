@@ -464,6 +464,19 @@ class TestTrustedRedirects:
             wibo_mod._read_release_metadata()
         assert fetched == [_WIBO_API_URL]
 
+    def test_host_allowlist_folds_trailing_dot_and_case(self) -> None:
+        """``fold_host``, not ``lower()``: ``api.github.com.`` is the same host."""
+        assert (
+            wibo_mod._trusted_wibo_metadata_url("https://api.github.com./repos/x")
+            == "https://api.github.com./repos/x"
+        )
+        assert (
+            wibo_mod._trusted_wibo_download_url("https://objects.githubusercontent.com./a")
+            == "https://objects.githubusercontent.com./a"
+        )
+        with pytest.raises(RuntimeError, match="not https://api.github.com"):
+            wibo_mod._trusted_wibo_metadata_url("https://api.github.com.evil.example/x")
+
     def test_metadata_same_host_redirect_is_followed(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """The tag URL is a same-host 302; that hop must still parse."""
         tag_url = "https://api.github.com/repos/decompals/wibo/releases/123"

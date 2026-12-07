@@ -2452,6 +2452,21 @@ class TestTrustedToolchainDownload:
         )
         assert gnu.startswith("https://ftp.gnu.org/")
 
+    def test_host_folding_accepts_trailing_dot_and_case_variants(self) -> None:
+        """``fold_host`` (NFC + casefold + IDNA), not ``lower()``: a trailing-dot
+        or upper-case spelling of an allow-listed host names the same host."""
+        from rebrew.toolchain_cli.vendor import (
+            trusted_toolchain_download_host,
+            trusted_toolchain_download_url,
+        )
+
+        assert trusted_toolchain_download_host("GITHUB.COM.")
+        assert trusted_toolchain_download_host("straße.GitHub.com")
+        assert trusted_toolchain_download_host("STRASSE.github.com")
+        assert trusted_toolchain_download_url("https://GITHUB.COM./x/y").startswith("https://")
+        assert not trusted_toolchain_download_host("github.com.evil.example")
+        assert not trusted_toolchain_download_host("evilgithub.com")
+
     def test_redirect_off_list_is_refused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

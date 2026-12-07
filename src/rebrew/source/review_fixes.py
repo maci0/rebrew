@@ -122,7 +122,8 @@ def _patch(root: Path, raw: bytes, strip: int) -> dict[Path, tuple[bytes, bytes]
             )
             if result.returncode:
                 raise ValueError(
-                    result.stderr.decode(errors="replace").strip() or "Git rejected the patch"
+                    result.stderr.decode("utf-8", errors="replace").strip()
+                    or "Git rejected the patch"
                 )
             if not isinstance(result.stdout, bytes):
                 raise ValueError("Git returned no patch data")

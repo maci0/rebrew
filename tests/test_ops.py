@@ -7148,6 +7148,30 @@ def test_without_host_paths_cuts_windows_spellings() -> None:
     assert without_host_paths(r"failed: C:\other\a.c", [Path(r"C:\srv\ws")]) == "failed: a.c"
 
 
+class TestSurrogatePaths:
+    def test_valid_path_rejects_surrogateescape_name_without_crashing(self) -> None:
+        """A filename with non-UTF-8 bytes (``os.fsdecode`` surrogateescape) is
+        invalid, not a ``UnicodeEncodeError`` crash."""
+        import os
+
+        from rebrew.ops.named_snapshot import _valid_path
+
+        assert not _valid_path(os.fsdecode(b"src/caf\xe9.c"))
+        assert not _valid_path("src/café.c")
+        assert _valid_path("src/caf\u00e9.c")
+
+    def test_binary_project_rejects_lone_surrogate_project_id(self) -> None:
+        from rebrew.ops.core import OpsError
+        from rebrew.ops.handlers_analysis import _binary_project
+
+        class _Cfg:
+            def require_workspace(self) -> Path:
+                return Path("/nonexistent-workspace")
+
+        with pytest.raises(OpsError, match="lone surrogates"):
+            _binary_project(_Cfg(), "\ud800bad", "0" * 64)  # type: ignore[arg-type]
+
+
 class TestImportArchive:
     def test_every_target_of_an_archive_is_confined_not_only_the_selected_one(
         self, analysed_project: tuple[WorkerConfig, Path, Path], tmp_path: Path

@@ -32,9 +32,13 @@ def _valid_path(path: str) -> bool:
     from rebrew.utils import portable_path_parts
 
     parts = portable_path_parts(path)
+    try:
+        encoded = path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
     return (
         bool(parts)
-        and len(path.encode("utf-8")) <= 1024
+        and len(encoded) <= 1024
         and len(parts) <= 32
         and unicodedata.normalize("NFC", path) == path
     )

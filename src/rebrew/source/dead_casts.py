@@ -615,7 +615,7 @@ def _clang_ast(
         timeout=90,
     )
     if result.returncode:
-        detail = result.stderr.decode(errors="replace").strip().splitlines()
+        detail = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
         raise ValueError(detail[0] if detail else f"Clang failed for {path}")
     try:
         ast = json.loads(result.stdout)

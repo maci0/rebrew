@@ -1213,7 +1213,11 @@ def _command_refusal(stderr: str) -> tuple[str, str]:
 
 def _binary_project(config: WorkerConfig, project_id: str, sha256: str) -> str:
     """The workspace-relative directory of a stored binary's project in *project_id*'s scope."""
-    if len(project_id.encode("utf-8")) > 256 or "\x00" in project_id:
+    try:
+        project_bytes = project_id.encode("utf-8")
+    except UnicodeEncodeError:
+        raise invalid_request("project_id must be UTF-8 text without lone surrogates") from None
+    if len(project_bytes) > 256 or "\x00" in project_id:
         raise invalid_request("project_id must be at most 256 UTF-8 bytes without NUL")
     workspace = config.require_workspace()
     if not project_id:
@@ -1542,13 +1546,17 @@ def capture_project(
         ):
             for row in raw:
                 va, name = row["va"], row["name"]
+                try:
+                    name_bytes = name.encode("utf-8") if isinstance(name, str) else b""
+                except UnicodeEncodeError:
+                    name_bytes = b"x" * 4097
                 if (
                     type(va) is not int
                     or not 0 <= va <= 2**63 - 1
                     or va in seen
                     or not isinstance(name, str)
                     or not name
-                    or len(name.encode("utf-8")) > 4096
+                    or len(name_bytes) > 4096
                 ):
                     raise capture_failed(f"invalid {what} report identity")
                 entry = {"va": va, "name": name}

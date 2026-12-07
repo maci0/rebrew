@@ -535,7 +535,10 @@ def _compile_inputs(
             raise invalid_request("the library settings changed during verification")
         documents.append({"path": library.relative_to(root).as_posix(), "logical_sha256": digest})
     return {
-        "files": sorted(files, key=lambda item: item["path"].encode("utf-8")),
+        "files": sorted(
+            files,
+            key=lambda item: item["path"].encode("utf-8", errors="surrogateescape"),
+        ),
         "documents": documents,
     }
 

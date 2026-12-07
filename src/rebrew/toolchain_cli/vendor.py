@@ -13,6 +13,7 @@ lazy import tenacity
 
 lazy from rebrew.cli import error_exit
 lazy from rebrew.compiler.toolchain import ToolchainError
+lazy from rebrew.utils import fold_host
 
 __all__ = [
     "DOWNLOAD_REDIRECT_LIMIT",
@@ -87,7 +88,7 @@ def trusted_toolchain_download_host(hostname: str | None) -> bool:
     """True when *hostname* is exactly an allow-listed suffix or a subdomain."""
     if not hostname:
         return False
-    host = hostname.lower().rstrip(".")
+    host = fold_host(hostname)
     return any(
         host == suffix or host.endswith("." + suffix) for suffix in TOOLCHAIN_DOWNLOAD_HOST_SUFFIXES
     )
@@ -103,7 +104,7 @@ def trusted_toolchain_download_url(url: str) -> str:
     from urllib.parse import urlparse
 
     parsed = urlparse(url.strip())
-    host = (parsed.hostname or "").lower()
+    host = fold_host(parsed.hostname or "")
     if parsed.scheme != "https" or not trusted_toolchain_download_host(host) or not parsed.path:
         raise ToolchainError(
             f"toolchain download URL is not a trusted https host: {url!r}", kind="validation"

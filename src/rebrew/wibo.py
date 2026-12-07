@@ -23,7 +23,7 @@ lazy from collections.abc import Callable
 lazy from urllib.parse import urljoin, urlparse
 
 lazy from rebrew.errors import RebrewError
-lazy from rebrew.utils import atomic_write_bytes, read_capped_body
+lazy from rebrew.utils import atomic_write_bytes, fold_host, read_capped_body
 
 
 class WiboError(RebrewError, RuntimeError):
@@ -98,7 +98,7 @@ def _trusted_wibo_download_url(url: str) -> str:
     refuse off-GitHub hosts before fetching bytes (or following redirects).
     """
     parsed = urlparse(url.strip())
-    host = (parsed.hostname or "").lower()
+    host = fold_host(parsed.hostname or "")
     if parsed.scheme != "https" or host not in _WIBO_DOWNLOAD_HOSTS or not parsed.path:
         raise WiboError(
             f"wibo release asset download URL is not a trusted GitHub https host: {url!r}"
@@ -160,7 +160,7 @@ def _download_with_trusted_redirects(url: str, asset_name: str) -> bytes:
 def _trusted_wibo_metadata_url(url: str) -> str:
     """Return *url* when it is https on ``api.github.com``; else raise."""
     parsed = urlparse(url.strip())
-    host = (parsed.hostname or "").lower()
+    host = fold_host(parsed.hostname or "")
     if parsed.scheme != "https" or host not in _WIBO_METADATA_HOSTS or not parsed.path:
         raise WiboError(f"wibo release metadata URL is not https://api.github.com: {url!r}")
     return url.strip()

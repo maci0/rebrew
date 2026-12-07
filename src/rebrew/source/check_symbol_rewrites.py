@@ -168,6 +168,8 @@ def _native_bindings(cfg: ProjectConfig, path: Path) -> dict[str, list[dict[str,
         timeout=600,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if run.returncode not in (0, 1):
         raise ValueError(f"native comparison exited {run.returncode}: {run.stderr.strip()[:300]}")
