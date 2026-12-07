@@ -193,7 +193,7 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   `rebrew build check --objects` runs host `make -q -f <build.make>` in the
   build directory, and analysis helpers run host rizin/r2, kuna, objconv,
   llvm-pdbutil, diec, objdump, and nasm against target binaries. Linked-exe GA
-  (`matching/ga.py` `_compile_source` / `matcher/compiler.py` `build_candidate`)
+  (`matching/ga.py` `compile_source` / `matcher/compiler.py` `build_candidate`)
   runs that host compiler only when the profile has no docker image; a
   profile whose spec has an image raises instead of starting host wine.
   `rebrew doctor` smoke-runs host wine or wibo plus `CL.EXE` only on that
@@ -481,10 +481,14 @@ These are checked behaviors, not guarantees beyond their stated scope.
   child's deadline; a negative value for either is refused as a
   malformed knob, not read as an already-expired budget, by
   `check_env_unix_time` in `src/rebrew/config/env.py`, commit
-  ce10f3bb4; a remaining budget over one year or a deadline more than
-  one year ahead is likewise refused there and in `call_deadline`
-  (`src/rebrew/compiler/compile.py`), commit a0397440d), and
-  `REBREW_JOB_COMPILE_SOCKET`), and
+  ce10f3bb4; since commit a0397440d the same parser also refuses a
+  remaining budget past one year (31536000 s) or an absolute deadline past
+  now+1yr, and `call_deadline` in `src/rebrew/compiler/compile.py`
+  re-refuses at use), `REBREW_OPS_MAX_DOWNLOAD` (≤16 GiB) /
+  `REBREW_OPS_CONCURRENCY` / `REBREW_OPS_MAX_JOBS` (≤1024) via
+  `check_env_ops_positive_int`, with the `serve_command` Typer bounds and
+  `WorkerConfig.__post_init__` in `src/rebrew/ops/core.py` re-refusing
+  programmatic values), and `REBREW_JOB_COMPILE_SOCKET`), and
   `src/rebrew/telemetry.py`
   `ENDPOINT_ENV` aliases that single source. The endpoint still admits
   plain `http` (above); `configure()` warns on a non-loopback `http://`
