@@ -49,12 +49,23 @@ _FIXTURE = _REPO_ROOT / "tests" / "fixtures" / "mini_pe.exe"
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 
 
-def measure(fn: Callable[[], Any], repeat: int = 7) -> dict[str, Any]:
-    """Warm once and retain CPU/wall samples; descheduling is excluded from CPU time."""
+def measure(
+    fn: Callable[[], Any],
+    repeat: int = 7,
+    *,
+    reset: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    """Warm once and retain CPU/wall samples; descheduling is excluded from CPU time.
+
+    *reset* runs untimed before each timed sample, for workloads whose claim
+    is cold-cache work; without it a repeat timed run can be a memo hit.
+    """
     fn()
     cpu: list[float] = []
     wall: list[float] = []
     for _ in range(repeat):
+        if reset is not None:
+            reset()
         w0 = time.perf_counter_ns()
         c0 = time.process_time_ns()
         fn()
@@ -80,6 +91,12 @@ def _write_project_config(root: Path) -> None:
     )
 
 
+def _clear_parse_caches() -> None:
+    from rebrew.c_syntax.parser import clear_parse_caches
+
+    clear_parse_caches()
+
+
 def bench_annotation_parsing() -> dict[str, Any]:
     """read_source_bindings over a synthetic 200-function .c."""
     from rebrew.metadata.bindings import read_source_bindings
@@ -100,7 +117,7 @@ def bench_annotation_parsing() -> dict[str, Any]:
             annos = read_source_bindings(src, metadata_dir=None)
             assert len(annos) == 200
 
-        return {"ops": 200, **measure(run, repeat=10)}
+        return {"ops": 200, **measure(run, repeat=10, reset=_clear_parse_caches)}
 
 
 def bench_metadata_load() -> dict[str, Any]:
@@ -387,7 +404,7 @@ def bench_parse_tree() -> dict[str, Any]:
             anns = read_source_bindings(src, metadata_dir=meta_dir)
             assert len(anns) == 1000
 
-        return {"ops": 1000, **measure(run, repeat=5)}
+        return {"ops": 1000, **measure(run, repeat=5, reset=_clear_parse_caches)}
 
 
 def bench_diff_structural() -> dict[str, Any]:
@@ -481,7 +498,7 @@ def bench_status_aggregation() -> dict[str, Any]:
             report = collect_status(cfg)
             assert report.total_functions >= 500
 
-        return {"ops": 500, **measure(run, repeat=5)}
+        return {"ops": 500, **measure(run, repeat=5, reset=_clear_parse_caches)}
 
 
 def bench_compile_cache() -> dict[str, Any]:
@@ -548,12 +565,17 @@ def bench_mutation_apply() -> dict[str, Any]:
         "}\n"
     )
 
+    sink: list[str] = []
+
     def run() -> None:
         rng = random.Random(42)
         for _ in range(200):
-            mutate_code(src, rng)
+            sink.append(mutate_code(src, rng))
 
-    return {"ops": 200, **measure(run, repeat=5)}
+    row = measure(run, repeat=5)
+    assert len(sink) == 200 * 6
+    assert any(out != src for out in sink)
+    return {"ops": 200, **row}
 
 
 def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
@@ -606,21 +628,21 @@ def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
                 assert bindings[0].name == path.stem
                 assert {b.kind for b in bindings} == {"FUNCTION", "DATA"}
 
-        return {"ops": len(paths), **measure(scan)}
+        return {"ops": len(paths), **measure(scan, reset=_clear_parse_caches)}
 
 
 def bench_bindings_small() -> dict[str, Any]:
-    """Warm source scan with anchors, 100 functions and 200 data rows."""
+    """Cold-per-sample source scan with anchors, 100 functions and 200 data rows."""
     return _binding_tree(200, True)
 
 
 def bench_bindings_large() -> dict[str, Any]:
-    """Warm source scan with anchors, 100 functions and 2000 data rows."""
+    """Cold-per-sample source scan with anchors, 100 functions and 2000 data rows."""
     return _binding_tree(2000, True)
 
 
 def bench_bindings_metadata_only() -> dict[str, Any]:
-    """Warm source scan without anchors, 100 functions and 2000 data rows."""
+    """Cold-per-sample source scan without anchors, 100 functions and 2000 data rows."""
     return _binding_tree(2000, False)
 
 

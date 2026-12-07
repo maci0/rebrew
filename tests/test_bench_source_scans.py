@@ -18,3 +18,15 @@ class TestParseCache:
             run = scans.workload(case, tmp_path)
             out = run()
             assert isinstance(out, list) and out
+
+
+def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
+    # A repeat must redo the work and return the full result, not a shortcut.
+    for case in scans.CASES:
+        run = scans.workload(case, tmp_path)
+        first = run()
+        assert first is not None and first != [], case
+        again = run()
+        assert again is not None and again != [], case
+        if isinstance(first, list):
+            assert len(again) == len(first), case

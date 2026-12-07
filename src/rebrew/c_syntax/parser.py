@@ -148,6 +148,28 @@ def _remember_parse_tree(
     setattr(_tls, byte_attr, total)
 
 
+def clear_parse_caches() -> None:
+    """Drop this thread's parse and source-value memos; keep the parser itself."""
+    for attr in (
+        "parse_memo",
+        "variable_tree_memo",
+        "function_trees_memo",
+        "comments_literals_mask_memo",
+        "function_definitions_memo",
+        "extern_definition_memo",
+        "extern_variable_memo",
+        "msvc_mask_memo",
+        "function_signatures_memo",
+        "metadata_comment_memo",
+    ):
+        memo = getattr(_tls, attr, None)
+        if memo is not None:
+            memo.clear()
+            byte_attr = f"{attr}_bytes"
+            if hasattr(_tls, byte_attr):
+                setattr(_tls, byte_attr, 0)
+
+
 def recall_source_value(attr: str, source: str) -> Any | None:
     """A result this thread computed earlier for exactly *source*, or None."""
     memo: OrderedDict[str, Any] | None = getattr(_tls, attr, None)

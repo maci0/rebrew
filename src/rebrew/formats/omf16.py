@@ -271,6 +271,12 @@ _OBJECT_MEMO: dict[str, tuple[bytes, Omf16Module]] = {}
 _OBJECT_MEMO_LOCK = threading.Lock()
 
 
+def clear_object_memo() -> None:
+    """Drop every retained decoded object."""
+    with _OBJECT_MEMO_LOCK:
+        _OBJECT_MEMO.clear()
+
+
 def _parse_object_memoized(path: Path, data: bytes) -> Omf16Module:
     """Decode *data* once per unchanged object; evict the oldest path past the cap."""
     key = str(path)
@@ -310,4 +316,4 @@ def parse_obj_omf16(
     return _match_symbol(mod, symbol)
 
 
-__all__ = ["Omf16Error", "Omf16Module", "code_relocs", "is_omf16", "parse_obj_omf16", "parse_omf16"]
+__all__ = ["Omf16Error", "Omf16Module", "clear_object_memo", "code_relocs", "is_omf16", "parse_obj_omf16", "parse_omf16"]

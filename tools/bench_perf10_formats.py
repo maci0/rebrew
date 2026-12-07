@@ -11,8 +11,8 @@ Inputs come from a fixed seed. Fixture setup and imports sit outside the
 timed region; every run asserts the exact decoded result, so a no-op cannot
 pass. CPU time (``process_time_ns``) is primary, wall time is reported beside
 it. Cache state: the archive/object files are read once before timing (OS page
-cache warm), capstone is imported and primed, and ``formats/`` keeps no
-result cache, so every timed run parses from bytes.
+cache warm), capstone is imported and primed. The OMF decode memo is cleared
+before every run, so every timed run parses from bytes.
 
     python tools/bench_perf10_formats.py --json
 """
@@ -37,7 +37,7 @@ _SEED = 20261029
 _SAMPLES = 9
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 _CACHE_STATE = (
-    "warm: file in OS page cache, capstone imported and primed, no in-process result cache"
+    "warm: file in OS page cache, capstone primed, OMF decode memo cleared per run"
 )
 
 # archive workload dimensions
@@ -191,18 +191,33 @@ def _build_optimized(
 # --- harness --------------------------------------------------------------
 
 
-def _measure(fn: Callable[[], Any], inner: int) -> dict[str, Any]:
-    """Prime once, then take ``_SAMPLES`` samples of ``inner`` runs each."""
+def _measure(
+    fn: Callable[[], Any],
+    inner: int,
+    *,
+    reset: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    """Prime once, then take ``_SAMPLES`` samples of ``inner`` runs each.
+
+    *reset* runs untimed before every run, for workloads whose claim is a
+    fresh decode; without it repeats time the object memo, not parsing.
+    """
     fn()
     cpu: list[float] = []
     wall: list[float] = []
     for _ in range(_SAMPLES):
-        w0 = time.perf_counter_ns()
-        c0 = time.process_time_ns()
+        sample_cpu = 0.0
+        sample_wall = 0.0
         for _ in range(inner):
+            if reset is not None:
+                reset()
+            w0 = time.perf_counter_ns()
+            c0 = time.process_time_ns()
             fn()
-        cpu.append((time.process_time_ns() - c0) / 1e9)
-        wall.append((time.perf_counter_ns() - w0) / 1e9)
+            sample_cpu += (time.process_time_ns() - c0) / 1e9
+            sample_wall += (time.perf_counter_ns() - w0) / 1e9
+        cpu.append(sample_cpu)
+        wall.append(sample_wall)
     return {
         "cpu_median_seconds": statistics.median(cpu),
         "wall_median_seconds": statistics.median(wall),
@@ -240,7 +255,7 @@ def _bench_archive(work: Path) -> dict[str, Any]:
 
 
 def _bench_omf16(work: Path) -> dict[str, Any]:
-    from rebrew.formats.omf16 import parse_obj_omf16
+    from rebrew.formats.omf16 import clear_object_memo, parse_obj_omf16
 
     rng = random.Random(_SEED)
     funcs = [_function(rng) for _ in range(_OMF_FUNCS)]
@@ -280,7 +295,7 @@ def _bench_omf16(work: Path) -> dict[str, Any]:
             "symbol_lookups": len(lookups) + 1,
             "relocs_checked": total_relocs,
         },
-        **_measure(run, _OMF_INNER),
+        **_measure(run, _OMF_INNER, reset=clear_object_memo),
     }
 
 

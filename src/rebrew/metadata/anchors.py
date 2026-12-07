@@ -153,6 +153,14 @@ _ANCHOR_CACHE_MAX_ENTRIES = 8192
 _ANCHOR_LOCK = threading.RLock()
 
 
+def clear_anchor_cache() -> None:
+    """Drop every retained anchor result."""
+    global _ANCHOR_CACHE_CHARS
+    with _ANCHOR_LOCK:
+        _ANCHOR_CACHE.clear()
+        _ANCHOR_CACHE_CHARS = 0
+
+
 def parse_address_anchors(
     source: str, *, syntax: AddressCommentFormat | None = None
 ) -> list[AddressAnchor]:

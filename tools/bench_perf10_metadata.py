@@ -8,8 +8,9 @@ Two synthetic, seeded workloads, each with an exact-result assertion:
    each sample parses and validates the TOML.
 2. ``binding_resolution_inventory``: ``iter_source_bindings(inventory_only=True)``
    over many sources against already-loaded function and data stores. The
-   parsed-document caches are warm; the per-store file index is cleared before
-   each sample, so each sample rebuilds it and resolves every source.
+   parsed-document caches are warm; the per-store file index and parse caches
+   are cleared before each sample, so each sample rebuilds it and resolves
+   every source. Every timed result is kept in a sink and counted.
 
 Run:
 
@@ -286,18 +287,25 @@ def bench_binding_resolution() -> dict[str, Any]:
         result: dict[str, Any] = {}
 
         def before() -> None:
+            from rebrew.c_syntax.parser import clear_parse_caches
+
+            clear_parse_caches()
             with bindings._METADATA_FILE_INDEX_LOCK:
                 bindings._METADATA_FILE_INDEX.clear()
                 bindings._METADATA_FILE_INDEX_OWNER.clear()
 
+        sink: list[Any] = []
+
         def run() -> None:
-            result["pairs"] = iter_source_bindings(
+            pairs = iter_source_bindings(
                 sources,
                 metadata_dir=root,
                 base_dir=root,
                 inventory_only=True,
                 function_entries=function_entries,
             )
+            sink.append(pairs)
+            result["pairs"] = pairs
 
         timing = measure(run, before=before)
         pairs = result["pairs"]
@@ -312,10 +320,14 @@ def bench_binding_resolution() -> dict[str, Any]:
         assert _digest(sorted(parts)) == fixture.expected["digest"], (
             "bindings differ from the store"
         )
+        assert len(sink) == SAMPLES + 1, "every timed run must do the binding work"
+        assert all(len(p) == fixture.expected["sources"] for p in sink)
         return {
             "cache_state": "warm document caches (function and data stores already loaded); "
-            "per-store file index cleared before each sample, so each sample rebuilds it",
+            "per-store file index and parse caches cleared before each sample, so each "
+            "sample rebuilds the index and re-resolves every source",
             "dimensions": fixture.dims,
+            "timed_runs_checked": len(sink),
             **timing,
         }
 

@@ -96,17 +96,25 @@ def bench_depgraph_build() -> dict[str, Any]:
         root = Path(d)
         funcs, _ = _make_dep_tree(root, rng)
 
+        sink: list[tuple[int, int]] = []
+
         def run() -> tuple[int, int]:
             nodes, edges, dispatch = build_graph(root)
             assert not dispatch
-            return len(nodes), len(edges)
+            got = (len(nodes), len(edges))
+            sink.append(got)
+            return got
 
         got = run()
         expected = EXPECTED["depgraph_build"]
         assert got == tuple(expected), (got, expected)
         out = measure(
-            run, cache_state="warm: process-level C syntax caches primed by one untimed run"
+            run,
+            cache_state="warm: process-level C syntax caches primed by one untimed run; "
+            "every timed result kept in a sink and counted",
         )
+        assert len(sink) >= 2, "every timed run must reach build_graph"
+        assert all(g == tuple(expected) for g in sink)
         out["dimensions"] = {
             "files": DEP_FILES,
             "functions": funcs,
@@ -173,6 +181,8 @@ def bench_struct_extract_recover() -> dict[str, Any]:
         header = Path(d) / "types.h"
         _make_header(header, rng)
 
+        sink: list[tuple[int, int, int, int]] = []
+
         def run() -> tuple[int, int, int, int]:
             structs = list(extract_structs_from_file(header))
             named = 0
@@ -189,15 +199,20 @@ def bench_struct_extract_recover() -> dict[str, Any]:
                             rendered += 1
                         except ValueError:
                             pass
-            return len(structs), named, anon, rendered
+            got = (len(structs), named, anon, rendered)
+            sink.append(got)
+            return got
 
         got = run()
         expected = EXPECTED["struct_extract_recover"]
         assert got == tuple(expected), (got, expected)
         out = measure(
             run,
-            cache_state="warm: tree-sitter parser and compiled regexes primed by one untimed run",
+            cache_state="warm: tree-sitter parser and compiled regexes primed by one untimed run; "
+            "every timed result kept in a sink and counted",
         )
+        assert len(sink) >= 2, "every timed run must reach the extractors"
+        assert all(g == tuple(expected) for g in sink)
         out["dimensions"] = {
             "header_structs": STRUCT_COUNT,
             "decompilations": DECOMP_FUNCS,

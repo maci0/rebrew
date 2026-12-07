@@ -40,7 +40,7 @@ CASES = (
 def workload(case: str, root: Path) -> Callable[[], Any]:
     """Prepare deterministic inputs outside the timed region."""
     from rebrew.c_syntax import parser as c_parser
-    from rebrew.metadata.anchors import parse_address_anchors
+    from rebrew.metadata.anchors import clear_anchor_cache, parse_address_anchors
     from rebrew.metadata.bindings import source_bindings
     from rebrew.metadata.data import save_data_metadata
     from rebrew.metadata.functions import save_metadata
@@ -80,9 +80,16 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
             f'int f{i}(void) {{ const char *s = "/* not a comment */"; return {i}; }}\n'
             for i in range(200)
         )
-        return lambda: parse_address_anchors(source)
+        variants = [f"/* {i} */\n" + source for i in range(5)]
+
+        def run_anchor() -> Any:
+            clear_anchor_cache()
+            c_parser.clear_parse_caches()
+            return [parse_address_anchors(s) for s in variants]
+
+        return run_anchor
     if case == "data_bindings":
-        source = "".join(f"/* ADDRESS: S 0x{0x8000 + i * 4:x} */\nint g{i};\n" for i in range(1000))
+        base = "".join(f"/* ADDRESS: S 0x{0x8000 + i * 4:x} */\nint g{i};\n" for i in range(1000))
         save_data_metadata(
             root,
             {
@@ -91,7 +98,16 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
             },
             expected_hash=None,
         )
-        return lambda: source_bindings(source, root / "many.c", "S", root, root)
+        # Distinct text per timed repeat: one repeated source is served by
+        # the metadata-comment and anchor memos after the first call.
+        variants = [f"/* {i} */\n" + base for i in range(5)]
+
+        def run_data() -> Any:
+            clear_anchor_cache()
+            c_parser.clear_parse_caches()
+            return [source_bindings(s, root / "many.c", "S", root, root) for s in variants]
+
+        return run_data
     if case == "prototype_lines":
         save_metadata(
             root,
@@ -100,7 +116,14 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
                 for i in range(500)
             },
         )
-        return lambda: source_bindings(functions, root / "many.c", "S", root, root)
+        variants = [f"/* {i} */\n" + functions for i in range(5)]
+
+        def run_proto() -> Any:
+            clear_anchor_cache()
+            c_parser.clear_parse_caches()
+            return [source_bindings(s, root / "many.c", "S", root, root) for s in variants]
+
+        return run_proto
     if case == "variable_lines":
         source = "".join(f"/* {'padding ' * 10} */\nextern int g{i};\n" for i in range(3000))
         variants = [f"/* {i} */\n" + source for i in range(5)]
@@ -122,13 +145,15 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
 
         (root / "local.h").write_text("int provider;\n")
         source = '#include "local.h"\nint table[] = {' + ",".join(map(str, range(5000))) + "};\n"
-        return lambda: rebase_includes(source, root, root / "out")
+        variants = [f"/* {i} */\n" + source for i in range(5)]
+        return lambda: [rebase_includes(s, root, root / "out") for s in variants]
     if case == "struct_scan":
         from rebrew.c_syntax.type_metadata import struct_definition_names
 
         source = "typedef struct ITEM { int value; } Item;\nint table[] = {"
         source += ",".join(map(str, range(5000))) + "};\n"
-        return lambda: sorted(struct_definition_names(source))
+        variants = [f"/* {i} */\n" + source for i in range(5)]
+        return lambda: [sorted(struct_definition_names(s)) for s in variants]
     if case == "named_string_reuse":
         from rebrew.source.inline_strings import inline_named_strings
 
@@ -146,7 +171,12 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
             + " */\n"
             + "".join(f"int f{i}(void) {{ return {i}; }}\n" for i in range(200))
         )
-        return lambda: inline_named_strings(owner, "s_", [other], True)
+
+        def run() -> Any:
+            c_parser.clear_parse_caches()
+            return inline_named_strings(owner, "s_", [other], True)
+
+        return run
     raise ValueError(case)
 
 
