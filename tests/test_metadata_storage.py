@@ -249,6 +249,29 @@ class TestBackendContract:
             "src/a/rebrew-libraries.toml",
         ]
 
+    def test_named_digests_fallback_excludes_case_and_wildcard_decoys(self, tmp_path: Path) -> None:
+        # A non-managed name takes the unindexed fallback in
+        # ``_read_named_digests``: ``LIKE`` there is ASCII case-insensitive
+        # and treats ``_`` as a wildcard, leaking decoys into the token.
+        # The exact suffix predicate must return only the true document.
+        _project(tmp_path, "sqlite")
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        store.write({"format": 3}, "test")
+        path = tmp_path / DATABASE_FILENAME
+        path.chmod(0o644)
+        with sqlite3.connect(path) as connection:
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, 1, ?)",
+                [
+                    ("src/x/weird_name.toml", "a"),
+                    ("src/x/weirdXname.toml", "decoy"),
+                    ("src/x/WEIRD_NAME.TOML", "decoy"),
+                ],
+            )
+        documents = store.provisioned_documents_named("weird_name.toml")
+        assert documents is not None
+        assert [doc_path for doc_path, _digest in documents] == ["src/x/weird_name.toml"]
+
     def test_sqlite_prefixed_decoy_object_fails_schema_check(self, tmp_path: Path) -> None:
         # ``NOT LIKE 'sqlite_%'`` treats ``_`` as a wildcard, so a decoy
         # named ``sqliteXevil`` slipped past the exact-schema check.

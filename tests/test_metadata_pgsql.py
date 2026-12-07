@@ -97,7 +97,10 @@ class TestPgsqlConfig:
             ("schema_version", "integer", True),
         ]
 
-        def make_connection(pk_columns: Any, check_defs: Any) -> Any:
+        def make_connection(pk_columns: Any, check_defs: Any, defaults: Any = None) -> Any:
+            if defaults is None:
+                defaults = [("revision", "1"), ("schema_version", "1")]
+
             class _Cursor:
                 def __init__(self, rows: Any) -> None:
                     self._rows = rows
@@ -115,6 +118,8 @@ class TestPgsqlConfig:
                         return _Cursor([("public.rebrew_metadata_documents",)])
                     if "unnest(i.indkey)" in sql:
                         return _Cursor([(name,) for name in pk_columns])
+                    if "pg_attrdef" in sql:
+                        return _Cursor(defaults)
                     if "pg_attribute" in sql:
                         return _Cursor(columns)
                     if "pg_constraint" in sql:
@@ -150,6 +155,18 @@ class TestPgsqlConfig:
                 MetadataStorageError, match="unsupported PostgreSQL metadata schema"
             ):
                 store._present(make_connection(pk_columns, check_defs))
+        # ``write_text`` omits ``revision`` and relies on ``DEFAULT 1``; a
+        # table without it (or with a different default) must be rejected
+        # here rather than failing the first write.
+        for defaults in (
+            [("revision", None), ("schema_version", "1")],
+            [("revision", "2"), ("schema_version", "1")],
+            [("revision", "1"), ("schema_version", None)],
+        ):
+            with pytest.raises(
+                MetadataStorageError, match="unsupported PostgreSQL metadata schema"
+            ):
+                store._present(make_connection(ok_pk, ok_checks, defaults))
 
         # Absence is not cached.  A catalog read that fails is reported as
         # unavailable by the caller; remembering it as "no table" would make

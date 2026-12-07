@@ -532,10 +532,17 @@ class SqliteStore:
                 (name, "/" + name),
             ).fetchall()
         else:
+            # No tail index for this length, but keep the exact suffix
+            # predicate: ``LIKE '%/' || name`` is ASCII case-insensitive and
+            # treats ``%``/``_`` in *name* as wildcards, leaking decoy
+            # documents (``weirdXname.toml``, ``WEIRD_NAME.TOML``) into the
+            # digest token.  Length and suffix are both bound parameters
+            # (``substr`` takes the length as an ordinary expression), so
+            # no SQL text is built from the name.
             rows = connection.execute(
                 "SELECT path, content FROM metadata_documents "
-                "WHERE path = ? OR path LIKE ? ORDER BY path",
-                (name, "%/" + name),
+                "WHERE path = ? OR substr(path, -length(?)) = ? ORDER BY path",
+                (name, "/" + name, "/" + name),
             ).fetchall()
         return tuple(
             (str(path), hashlib.sha256(str(content).encode("utf-8")).hexdigest())

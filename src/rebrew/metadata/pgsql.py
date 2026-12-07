@@ -132,6 +132,22 @@ class PgsqlStore:
             ("schema_version", "integer", True),
         ]:
             raise MetadataStorageError("unsupported PostgreSQL metadata schema")
+        # ``write_text`` omits ``revision`` from its INSERT and relies on
+        # ``DEFAULT 1``; a table created without that default (or with a
+        # different one) passes the column check above yet fails every
+        # first write with a NOT NULL violation.  Reject it here, as the
+        # SQLite backend rejects a drifted DDL, before any write is tried.
+        defaults = {
+            str(name): str(expr)
+            for name, expr in connection.execute(
+                "SELECT attname, pg_get_expr(adbin, adrelid) FROM pg_attribute "
+                "LEFT JOIN pg_attrdef ON adrelid = attrelid AND adnum = attnum "
+                "WHERE attrelid = to_regclass(%s) AND attname IN ('revision', 'schema_version')",
+                (_TABLE,),
+            ).fetchall()
+        }
+        if defaults.get("revision") != "1" or defaults.get("schema_version") != "1":
+            raise MetadataStorageError("unsupported PostgreSQL metadata schema")
         # Columns alone cannot tell a table whose primary key or CHECKs were
         # dropped apart from the one this store creates — the SQLite backend
         # rejects that by exact DDL comparison, so mirror it here: the
