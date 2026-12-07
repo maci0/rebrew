@@ -43,6 +43,7 @@ lazy from rebrew.metadata.document import (
     parse_stamp,
     pop_metadata_doc_cache,
     resolve_metadata_key,
+    resolved_store_path,
     stamp_format,
     stamp_now,
 )
@@ -228,21 +229,6 @@ def metadata_path(directory: Path | str | Any) -> Path:
     return resolve_metadata_dir(directory) / METADATA_FILENAME
 
 
-def _resolved_metadata_path(directory: str) -> Path:
-    """``<directory>/rebrew-functions.toml`` under the caller's spelling.
-
-    The path is absolute but not symlink-resolved: reads follow the current
-    link target, so a project symlink retargeted during a long-lived process
-    reaches the new store, and a relative spelling after a ``chdir`` cannot
-    keep the previous working directory.  Resolving eagerly would cache the
-    first target for the process, and would also re-resolve whenever a store
-    write bumps the directory mtime.
-    """
-    # abspath normalizes dot segments without following symlinks; resolve()
-    # would pin the current target, which is what this function avoids.
-    return Path(os.path.abspath(directory)) / METADATA_FILENAME  # noqa: PTH100
-
-
 def load_metadata(
     directory: Path | str | Any,
     *,
@@ -275,7 +261,7 @@ def load_metadata(
     # once per annotating command, and the resolve itself walks every path component
     # with an lstat.  A symlink re-pointed mid-process is the only way the
     # answer changes, and the doc cache re-stats the file on every read.
-    path = _resolved_metadata_path(str(dir_path))
+    path = resolved_store_path(dir_path, METADATA_FILENAME)
     return load_metadata_doc(
         path,
         _metadata_cache,

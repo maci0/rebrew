@@ -35,7 +35,7 @@ from rebrew.ops.requests import (
 lazy from rebrew import telemetry
 lazy from rebrew.cli import console, error_exit
 lazy from rebrew.metadata.bindings import DATA_KINDS
-lazy from rebrew.utils import atomic_write_text, sha256_file
+lazy from rebrew.utils import atomic_write_text, escape_log_text as escape_log_text, sha256_file
 
 
 def ops_binding(name: str, default: Any) -> Any:
@@ -76,22 +76,6 @@ def next_request_id() -> str:
 #: The request in flight on this thread, for the logger records a library
 #: warning raises inside the request path (see ``rebrew.coverage.dashboard._stamp_request``).
 REQUEST_LOCAL = threading.local()
-
-#: Control characters escaped in request-derived log text, plus backslash.
-_LOG_CONTROL_CHARS = {code: f"\\x{code:02x}" for code in (*range(0x20), *range(0x7F, 0xA0))}
-_LOG_CONTROL_CHARS[ord("\\")] = "\\\\"
-
-
-def escape_log_text(text: str) -> str:
-    """One-line, terminal-safe form of request-derived text for the log stream.
-
-    Strips bidi-format characters and escapes control characters, exactly as
-    the dashboard's access log does: a path or Host carrying a newline or
-    bidi override must not forge a second log line or reorder the first.
-    """
-    from rebrew.utils import strip_bidi_format
-
-    return strip_bidi_format(text).translate(_LOG_CONTROL_CHARS)
 
 
 def stamp_request(request_id: str) -> None:

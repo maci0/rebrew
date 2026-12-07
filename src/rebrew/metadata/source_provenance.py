@@ -3,7 +3,6 @@
 import contextlib
 import threading
 lazy import hashlib
-lazy import os
 lazy from collections.abc import Sequence
 lazy from contextlib import nullcontext
 lazy from copy import deepcopy
@@ -28,6 +27,7 @@ lazy from rebrew.metadata.document import (
     load_metadata_for_write,
     metadata_format,
     parse_metadata_doc,
+    resolved_store_path,
 )
 lazy from rebrew.metadata.source_schema import (
     AssemblyProvenance,
@@ -139,22 +139,9 @@ def _read(
     return result
 
 
-def _resolved_store_path(directory: Path) -> Path:
-    """Store path under the directory's current spelling.
-
-    The path is absolute but not symlink-resolved: reads follow the current
-    link target, so a project symlink retargeted during a long-lived process
-    reaches the new store, and a relative spelling after a ``chdir`` cannot
-    keep the previous working directory.
-    """
-    # abspath normalizes dot segments without following symlinks; resolve()
-    # would pin the current target, which is what this function avoids.
-    return Path(os.path.abspath(directory)) / SOURCE_PROVENANCE_FILENAME  # noqa: PTH100
-
-
 def load_source_provenance(directory: Path) -> tuple[AssemblyProvenance, ...]:
     """Read immutable records, rejecting malformed stores instead of trusting evidence."""
-    path = _resolved_store_path(directory)
+    path = resolved_store_path(directory, SOURCE_PROVENANCE_FILENAME)
     metadata_format(path)
     store = metadata_store(path)
     fingerprint = store.fingerprint()
@@ -468,7 +455,7 @@ def _move_source_provenance(
 
 def load_source_files(directory: Path) -> tuple[SourceFilePurpose, ...]:
     """Read validated file metadata; source comments never supply file purpose."""
-    path = _resolved_store_path(directory)
+    path = resolved_store_path(directory, SOURCE_PROVENANCE_FILENAME)
     metadata_format(path)
     store = metadata_store(path)
     fingerprint = store.fingerprint()

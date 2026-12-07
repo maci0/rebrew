@@ -120,6 +120,7 @@ lazy from rebrew.coverage.toml import (
 lazy from rebrew.metadata.bindings import FUNCTION_KINDS as FUNCTION_KINDS
 lazy from rebrew.metadata.functions import canonical_status
 lazy from rebrew.utils import (
+    escape_log_text,
     floor_pct,
     fold_host,
     preset_module_key,
@@ -172,9 +173,6 @@ _WireEncoding = WireEncoding
 _PAGING_DIGIT_LIMIT = 64
 _ACTIVE_CONNECTIONS = 0
 
-_LOG_CONTROL_CHARS = {code: f"\\x{code:02x}" for code in (*range(0x20), *range(0x7F, 0xA0))}
-_LOG_CONTROL_CHARS[ord("\\")] = "\\\\"
-
 #: Correlation id per request: the access line, the 5xx line, and the escaped
 #: traceback all carry it, so an operator can pivot from a failure back to the
 #: request that produced it even while other threads interleave their lines.
@@ -214,7 +212,7 @@ def _trace_id() -> str:
 def _request_context() -> tuple[str, str]:
     """The stamped ``(request_id, request_line)``, escaped for the log stream."""
     request_id = getattr(_REQUEST_LOCAL, "request_id", "-")
-    line = _escape_log_text(getattr(_REQUEST_LOCAL, "request_line", ""))
+    line = escape_log_text(getattr(_REQUEST_LOCAL, "request_line", ""))
     return request_id, line or "-"
 
 
@@ -1507,10 +1505,6 @@ def _send_over_capacity(
         )
 
 
-def _escape_log_text(text: str) -> str:
-    return strip_bidi_format(text).translate(_LOG_CONTROL_CHARS)
-
-
 def _stamped(level: str, message: str) -> str:
     """The leading stamp every line on the server's console stream carries.
 
@@ -1546,7 +1540,7 @@ class _CorrelatedFormatter(logging.Formatter):
     @override
     def format(self, record: logging.LogRecord) -> str:
         request_id, _ = _request_context()
-        line = _escape_log_text(super().format(record))
+        line = escape_log_text(super().format(record))
         if request_id == "-":
             return line
         # The trace id rides the same prefix as the request id, so a library
@@ -1644,9 +1638,9 @@ def _log_failed_request(reason: str, path: str, exc: BaseException, request_id: 
         "%s %s for %s trace_id=%s\n%s",
         request_id,
         reason,
-        _escape_log_text(path),
+        escape_log_text(path),
         _trace_id(),
-        _escape_log_text(frames),
+        escape_log_text(frames),
     )
 
 
@@ -1729,8 +1723,8 @@ class _Handler(BaseHTTPRequestHandler):
             log.warning(
                 "%s rejected request with Host %r from %s trace_id=%s",
                 self._request_id,
-                _escape_log_text(self.headers.get("Host", "")) or "-",
-                _escape_log_text(str(peer[0]) if peer else "-"),
+                escape_log_text(self.headers.get("Host", "")) or "-",
+                escape_log_text(str(peer[0]) if peer else "-"),
                 _trace_id(),
             )
             status, content_type, body = self.dashboard._error(
@@ -1805,7 +1799,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "%s dashboard %s %s returned %d trace_id=%s",
                 self._request_id,
                 method,
-                _escape_log_text(self.path),
+                escape_log_text(self.path),
                 status,
                 _trace_id(),
             )
@@ -1993,9 +1987,9 @@ class _Handler(BaseHTTPRequestHandler):
             logging.ERROR if code >= 500 else logging.WARNING,
             "%s rejected %s: code %d, message %s trace_id=%s",
             self._request_id,
-            _escape_log_text(getattr(self, "requestline", "")) or "-",
+            escape_log_text(getattr(self, "requestline", "")) or "-",
             code,
-            _escape_log_text(message or status.phrase),
+            escape_log_text(message or status.phrase),
             _trace_id(),
         )
         # Scrub like every routed body (``Dashboard._json``): http.server's own
@@ -2032,7 +2026,7 @@ class _Handler(BaseHTTPRequestHandler):
         # logs is personal data with no investigation use the request id,
         # route, and trace id do not already give.
         console.print(
-            _escape_log_text(_stamped("INFO", fmt % args)),
+            escape_log_text(_stamped("INFO", fmt % args)),
             markup=False,
             soft_wrap=not console.is_terminal,
         )
@@ -2057,9 +2051,9 @@ class _Handler(BaseHTTPRequestHandler):
         log.warning(
             "%s %s trace_id=%s: %s",
             self._request_id,
-            _escape_log_text(format),
+            escape_log_text(format),
             _trace_id(),
-            _escape_log_text(" ".join(str(arg) for arg in args)),
+            escape_log_text(" ".join(str(arg) for arg in args)),
         )
 
     @override
@@ -2113,7 +2107,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._request_id,
                 elapsed_ms,
                 _trace_id(),
-                _escape_log_text(getattr(self, "requestline", "-")),
+                escape_log_text(getattr(self, "requestline", "-")),
             )
         self.log_message(
             '%s "%s" %s %s %.1fms trace_id=%s',
@@ -2228,7 +2222,7 @@ class _DashboardServer(ThreadingHTTPServer):
             log.warning(
                 "%s refusing connection from %s trace_id=%s: %d already in flight (cap %d)",
                 request_id,
-                _escape_log_text(str(client_address)),
+                escape_log_text(str(client_address)),
                 _trace_id(),
                 active,
                 self._max_active_connections,
@@ -2306,10 +2300,10 @@ class _DashboardServer(ThreadingHTTPServer):
             "%s unhandled %s from %s serving %s trace_id=%s\n%s",
             request_id,
             type(exc).__name__,
-            _escape_log_text(str(client_address)),
+            escape_log_text(str(client_address)),
             line,
             _trace_id(),
-            _escape_log_text(traceback.format_exc().rstrip()),
+            escape_log_text(traceback.format_exc().rstrip()),
         )
 
 

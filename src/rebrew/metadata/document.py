@@ -7,6 +7,7 @@ Writes go through the storage API.
 """
 
 import logging
+import os
 import threading
 from collections import OrderedDict
 from pathlib import Path
@@ -28,6 +29,21 @@ lazy from rebrew.utils import atomic_write_text, clone_plain
 FORMAT_KEY = "format"
 FORMAT_VERSION = 2
 FUNCTION_FORMAT_VERSION = 3
+
+
+def resolved_store_path(directory: Path | str, filename: str) -> Path:
+    """``<directory>/<filename>`` under the caller's spelling.
+
+    The path is absolute but not symlink-resolved: reads follow the current
+    link target, so a project symlink retargeted during a long-lived process
+    reaches the new store, and a relative spelling after a ``chdir`` cannot
+    keep the previous working directory.  Resolving eagerly would cache the
+    first target for the process, and would also re-resolve whenever a store
+    write bumps the directory mtime.
+    """
+    # abspath normalizes dot segments without following symlinks; resolve()
+    # would pin the current target, which is what this function avoids.
+    return Path(os.path.abspath(directory)) / filename  # noqa: PTH100
 
 
 def stamp_format(doc: Any, *, version: int | None = None) -> None:

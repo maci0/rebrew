@@ -75,6 +75,9 @@ from rebrew.ops.core import (
     AUTO_DECOMPILER as AUTO_DECOMPILER,
 )
 from rebrew.ops.core import (
+    BINDING_CONFLICT_DETAIL as BINDING_CONFLICT_DETAIL,
+)
+from rebrew.ops.core import (
     BUSY_RETRY_AFTER_SECONDS as BUSY_RETRY_AFTER_SECONDS,
 )
 from rebrew.ops.core import (
@@ -1213,17 +1216,6 @@ def _run_op(config: WorkerConfig, name: str, op: Op, body: bytes) -> Mapping[str
     if name in COMPILING_OPS:
         return _counting_remote_compiles(config, name, op, request)
     return run_parsed(config, name, op, request)
-
-
-#: Exceptions an op never turns into a refusal: the process is ending.
-
-
-#: The detail of a write refused for a function record and source that disagree; the
-#: record's key goes to the worker log.
-BINDING_CONFLICT_DETAIL = (
-    "invalid project config: a function record names another function than its source's "
-    "address anchor; rebrew doctor lists such records and a re-analysis repairs a generated stub"
-)
 
 
 def _undeclared_skipped_records(name: str, skipped: set[tuple[str, int]]) -> None:
