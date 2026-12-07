@@ -3032,6 +3032,7 @@ class TestDockerBuildProcessGroup:
         assert calls[0]["argv"] == [
             "docker",
             "build",
+            "--pull=never",
             "--build-arg",
             "SOURCE_DATE_EPOCH=1767225600",
             "-t",

@@ -2436,6 +2436,11 @@ def docker_build(
     an unset epoch pins 0, the reproducible-builds.org default, rather
     than leaking real time. ``source_date_epoch()`` validates the value
     first, so a malformed epoch fails here instead of inside the build.
+
+    ``--pull=never``: the base chain is built oldest-first from local tags
+    by the caller, and a missing local base must fail here rather than be
+    silently fetched from a registry under the same tag. Pulling stays
+    the explicit ``rebrew toolchain pull`` operation, as on the run path.
     """
     run_proc = run_fn if run_fn is not None else run_process_group
     get_runtime = runtime_fn if runtime_fn is not None else container_runtime
@@ -2443,6 +2448,7 @@ def docker_build(
     argv = [
         get_runtime(),
         "build",
+        "--pull=never",
         "--build-arg",
         f"SOURCE_DATE_EPOCH={epoch}",
         "-t",

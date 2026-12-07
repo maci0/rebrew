@@ -28,14 +28,36 @@ RETRY_BASE_DELAY_SECONDS=5
 dest="${1:-${REBREW_BIOME_DIR:-${HOME}/.cache/rebrew/biome}}"
 bin_dir="${dest}"
 
-# Already installed and matching the pin: nothing to download.
+# checksum tool reads as an empty digest and the caller exits on the mismatch
+# below instead of installing unchecked (command substitution disables
+# errexit for the callee; SC2311).
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | cut -d' ' -f1
+  else
+    echo ""
+  fi
+}
+
+# Already installed and matching both pins: nothing to download. The
+# reported version alone is not a pin: a restored cache entry, a
+# hand-placed binary, or a tampered file can print the right version
+# string while being different bytes, and the gate would then run
+# unchecked code under the pinned name.
 if [[ -x "${bin_dir}/biome" ]]; then
   have="$("${bin_dir}/biome" --version 2>/dev/null | sed 's/.*Version: //' || true)"
-  if [[ "${have}" == "${BIOME_VERSION}"* ]]; then
+  have_sha="$(sha256_of "${bin_dir}/biome")"
+  if [[ "${have}" == "${BIOME_VERSION}"* && "${have_sha}" == "${BIOME_SHA256}" ]]; then
     echo "${bin_dir}"
     exit 0
   fi
-  echo "replacing biome ${have:-unknown} at ${dest} (pin: ${BIOME_VERSION})" >&2
+  if [[ "${have}" == "${BIOME_VERSION}"* ]]; then
+    echo "replacing biome ${have} at ${dest} (sha256 ${have_sha:-unavailable}, pin: ${BIOME_SHA256})" >&2
+  else
+    echo "replacing biome ${have:-unknown} at ${dest} (pin: ${BIOME_VERSION})" >&2
+  fi
   rm -rf -- "${dest}"
 fi
 
@@ -47,18 +69,7 @@ if ! command -v curl >/dev/null 2>&1; then
   exit 1
 fi
 
-# checksum tool reads as an empty digest and the caller exits on the mismatch
-# below instead of installing unchecked (command substitution disables
-# errexit for the callee; SC2311).
-sha256_of() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | cut -d' ' -f1
-  else
-    shasum -a 256 "$1" | cut -d' ' -f1
-  fi
-}
-
-# A version-mismatched install was removed above. Stage its replacement
+# A version- or digest-mismatched install was removed above. Stage its replacement
 # beside dest and move it into place only after both checks pass.
 staging="${dest}.incoming.$$"
 archive="${staging}.bin"
@@ -75,10 +86,20 @@ while [[ ${attempt} -lt ${MAX_ATTEMPTS} ]]; do
   if curl --proto '=https' --proto-redir '=https' --tlsv1.2 -sSfL --retry 2 -o "${archive}" "${BIOME_URL}"; then
     got="$(sha256_of "${archive}")"
     if [[ "${got}" != "${BIOME_SHA256}" ]]; then
-      echo "biome binary sha256 ${got}, expected ${BIOME_SHA256}" >&2
-      echo "Upstream republished the ${BIOME_VERSION} release asset; update BIOME_VERSION" >&2
-      echo "and BIOME_SHA256 in tools/ci_install_biome.sh together." >&2
-      exit 1
+      # A truncated or corrupted download reads exactly like a
+      # republished asset here. Retry it like a failed fetch; only a
+      # digest mismatch on the last attempt names the pin, so a flaky
+      # mirror cannot fail the job with a republish diagnosis.
+      rm -f -- "${archive}"
+      if [[ ${attempt} -eq ${MAX_ATTEMPTS} ]]; then
+        echo "biome binary sha256 ${got}, expected ${BIOME_SHA256}" >&2
+        echo "Upstream republished the ${BIOME_VERSION} release asset; update BIOME_VERSION" >&2
+        echo "and BIOME_SHA256 in tools/ci_install_biome.sh together." >&2
+        exit 1
+      fi
+      echo "biome download sha256 mismatch (attempt ${attempt}/${MAX_ATTEMPTS}); retrying" >&2
+      sleep $((attempt * RETRY_BASE_DELAY_SECONDS))
+      continue
     fi
     mkdir -p -- "${staging}"
     mv -- "${archive}" "${staging}/biome"

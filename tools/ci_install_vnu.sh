@@ -20,10 +20,41 @@ RETRY_BASE_DELAY_SECONDS=5
 dest="${1:-${REBREW_VNU_DIR:-${HOME}/.cache/rebrew/vnu}}"
 bin_dir="${dest}/vnu-runtime-image/bin"
 
-# Already installed and matching the pin: nothing to download.
+# checksum tool reads as an empty digest and the caller exits on the mismatch
+# below instead of installing unchecked (command substitution disables
+# errexit for the callee; SC2311).
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | cut -d' ' -f1
+  else
+    echo ""
+  fi
+}
+
+# Already installed and matching both pins: nothing to download. The
+# launcher is a generated script that only execs the jar beside it, so
+# its own digest proves nothing; verify the jar it runs. A cached tree
+# whose launcher prints the right version while the jar differs would
+# otherwise validate HTML with unchecked bytes.
 if [[ -x "${bin_dir}/vnu" ]]; then
   have="$("${bin_dir}/vnu" --version 2>/dev/null || true)"
-  if [[ "${have}" == "${VNU_VERSION}"* ]]; then
+  # The installed jar is the tarball member byte-for-byte; the pin above
+  # is over the whole tarball, so the jar digest is recorded beside the
+  # install by the download path and must still match here. A tree with
+  # no recorded digest (restored from a cache saved before this check,
+  # or hand-placed) is re-downloaded rather than trusted on version alone.
+  jar="${dest}/vnu-runtime-image/vnu.jar"
+  recorded_sha=""
+  if [[ -f "${dest}/.vnu-jar.sha256" ]]; then
+    recorded_sha="$(cat -- "${dest}/.vnu-jar.sha256" 2>/dev/null || true)"
+  fi
+  jar_sha=""
+  if [[ -f "${jar}" ]]; then
+    jar_sha="$(sha256_of "${jar}")"
+  fi
+  if [[ "${have}" == "${VNU_VERSION}"* && -n "${recorded_sha}" && "${jar_sha}" == "${recorded_sha}" ]]; then
     echo "${bin_dir}"
     exit 0
   fi
@@ -41,17 +72,6 @@ for tool in curl tar java; do
   fi
 done
 
-# checksum tool reads as an empty digest and the caller exits on the mismatch
-# below instead of installing unchecked (command substitution disables
-# errexit for the callee; SC2311).
-sha256_of() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | cut -d' ' -f1
-  else
-    shasum -a 256 "$1" | cut -d' ' -f1
-  fi
-}
-
 # Extract into a sibling directory, move it into place, then check the version.
 staging="${dest}.incoming.$$"
 archive="${staging}.tgz"
@@ -68,13 +88,28 @@ while [[ ${attempt} -lt ${MAX_ATTEMPTS} ]]; do
   if curl --proto '=https' --proto-redir '=https' --tlsv1.2 -sSfL --retry 2 -o "${archive}" "${VNU_URL}"; then
     got="$(sha256_of "${archive}")"
     if [[ "${got}" != "${VNU_SHA256}" ]]; then
-      echo "vnu archive sha256 ${got}, expected ${VNU_SHA256}" >&2
-      echo "The registry tarball for ${VNU_VERSION} changed; update VNU_VERSION" >&2
-      echo "and VNU_SHA256 in tools/ci_install_vnu.sh together." >&2
-      exit 1
+      # A truncated or corrupted download reads exactly like a changed
+      # tarball here. Retry it like a failed fetch; only a digest
+      # mismatch on the last attempt names the pin, so a flaky mirror
+      # cannot fail the job with a republish diagnosis.
+      rm -f -- "${archive}"
+      if [[ ${attempt} -eq ${MAX_ATTEMPTS} ]]; then
+        echo "vnu archive sha256 ${got}, expected ${VNU_SHA256}" >&2
+        echo "The registry tarball for ${VNU_VERSION} changed; update VNU_VERSION" >&2
+        echo "and VNU_SHA256 in tools/ci_install_vnu.sh together." >&2
+        exit 1
+      fi
+      echo "vnu download sha256 mismatch (attempt ${attempt}/${MAX_ATTEMPTS}); retrying" >&2
+      sleep $((attempt * RETRY_BASE_DELAY_SECONDS))
+      continue
     fi
     mkdir -p -- "${staging}/vnu-runtime-image/bin"
     tar --no-same-owner --no-same-permissions -xzf "${archive}" -C "${staging}/vnu-runtime-image" --strip-components=3 "${VNU_JAR_MEMBER}"
+    # Record the installed jar's digest for the fast path above: the
+    # version string alone does not prove the jar beside the launcher
+    # is the jar the verified tarball shipped.
+    jar_sha="$(sha256_of "${staging}/vnu-runtime-image/vnu.jar")"
+    printf '%s\n' "${jar_sha}" > "${staging}/.vnu-jar.sha256"
     cat > "${staging}/vnu-runtime-image/bin/vnu" <<'LAUNCHER'
 #!/usr/bin/env bash
 exec java -jar "$(dirname -- "${BASH_SOURCE[0]}")/../vnu.jar" "$@"

@@ -980,8 +980,13 @@ class TestCiPins:
         assert text.index('got="$(sha256_of') < text.index("tar --no-same-owner")
         assert 'have="$("${bin_dir}/vnu" --version' in text
         # Idempotent: a warm cache must not re-download, which makes
-        # the actions/cache step in ci.yml worth having.
-        assert "Already installed and matching the pin" in text
+        # the actions/cache step in ci.yml worth having. The fast path
+        # must check the jar digest beside the launcher, not only the
+        # version the launcher prints: a restored cache whose jar was
+        # replaced under a correct launcher would otherwise run
+        # unchecked bytes. The digest is recorded at install time.
+        assert "Already installed and matching both pins" in text
+        assert '.vnu-jar.sha256' in text
         assert 'rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"' in text
         # Prints the bin dir for the caller's PATH; the workflow depends on it.
         assert 'echo "${bin_dir}"' in text
@@ -1022,7 +1027,9 @@ class TestCiPins:
         assert "replacing vnu 20.6.30" in result.stderr
         assert "vnu archive sha256" in result.stderr
         assert not dest.exists()
-        assert (tmp_path / "curl.calls").read_text().splitlines() == ["fetch"]
+        # A corrupt download is retried like a failed fetch, so all
+        # MAX_ATTEMPTS fetches happen before the pin is named.
+        assert (tmp_path / "curl.calls").read_text().splitlines() == ["fetch"] * 3
 
     def test_biome_install_helper_pins_and_verifies(self) -> None:
         """The linter binary is verified before it can run the gate.
@@ -1064,8 +1071,12 @@ class TestCiPins:
         assert text.index('got="$(sha256_of') < text.index("chmod +x")
         assert 'have="$("${staging}/biome" --version' in text
         # Idempotent: a warm cache must not re-download, which makes
-        # the actions/cache step in ci.yml worth having.
-        assert "Already installed and matching the pin" in text
+        # the actions/cache step in ci.yml worth having. The fast path
+        # must digest the cached binary itself, not only trust the
+        # version it prints: a tampered cache entry can print the pin
+        # while being different bytes.
+        assert "Already installed and matching both pins" in text
+        assert 'have_sha="$(sha256_of' in text
         assert 'rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"' in text
         # Prints the bin dir for the caller's PATH; the workflow depends on it.
         assert 'echo "${bin_dir}"' in text
