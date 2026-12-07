@@ -190,9 +190,10 @@ def align_and_classify(
     mirrored conditional jump → equivalent, anything else → structural).
     Unique byte-identical instructions pin the alignment
     (:class:`~rebrew.compare.pinned_diff.SequenceMatcherWithPins`), so structural
-    churn in one island cannot scramble later blocks.  Target bytes at
-    relocation sites are neutralised and counted as ``reloc``.  Unpaired
-    target instructions (insertion/deletion) count as structural.
+    churn in one island cannot scramble later blocks.  A pair whose compiled
+    instruction covers one of *reloc_offsets* (offsets into the compiled
+    bytes) counts its target bytes as ``reloc``.  Unpaired target
+    instructions (insertion/deletion) count as structural.
 
     Returns ``(byte_counts, first_mismatch)`` — *first_mismatch* is the
     earliest non-match (dtk ``dol diff``-style decisive diagnosis): the
@@ -241,7 +242,7 @@ def align_and_classify(
         tgt_span = target_insns[b0:b1]
         if len(tgt_span) == len(comp_span) and tgt_span:
             for t, c in zip(tgt_span, comp_span, strict=True):
-                if _insn_reloc_bytes(t, base, reloc_offsets):
+                if _insn_reloc_bytes(c, base, reloc_offsets):
                     byte_counts["reloc"] += t.size
                 else:
                     cat = classify_pair(t, c)

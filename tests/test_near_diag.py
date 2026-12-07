@@ -209,6 +209,20 @@ class TestAlignAndClassify:
         assert counts["reloc"] == 5
         assert counts["match"] == 1
 
+    def test_reloc_sites_are_read_at_the_compiled_instruction(self) -> None:
+        """Reloc offsets are positions in the compiled bytes; after an inserted
+        instruction the paired target instruction sits elsewhere."""
+        call = b"\xe8\x00\x00\x00\x00"  # call rel32, relocation field at +1
+        # The extra mov shifts the compiled call to +5, its relocation to +6.
+        counts = self._run(call + RET, MOV_EAX_1 + call + RET, relocs={6})
+        assert counts["reloc"] == len(call)
+        assert counts["structural"] == len(MOV_EAX_1)
+        # The target mov covers compiled offset 6; the compiled mov it pairs
+        # with does not, so it is an ordinary match.
+        counts = self._run(XOR_EAX_EAX + MOV_EAX_1 + RET, MOV_EAX_1 + call + RET, relocs={6})
+        assert counts["reloc"] == 0
+        assert counts["match"] == len(MOV_EAX_1) + len(RET)
+
     def test_first_mismatch_register_pair(self) -> None:
         # The decisive diagnosis points at the FIRST differing instruction
         # (dtk dol diff-style): the mov at 0x1000, classified register, with
