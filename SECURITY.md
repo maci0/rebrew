@@ -539,7 +539,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `src/rebrew/config/schema.py` refuses DOS-device stems, trailing dots and
   Windows-forbidden characters in target names (NFC-normalized, collisions
   refused), and `safe_shlex_split` in `src/rebrew/utils.py` keeps backslashes
-  in Windows-spelled flag paths instead of silently rewriting the argv.
+  in Windows-spelled flag paths instead of silently rewriting the argv. A dash-leading relative path reaching a host tool (rizin, kuna, objconv, llvm-pdbutil, 7z, diec, `patch`) is spelled `./`-prefixed by `argv_operand` in `src/rebrew/utils.py` (commit 7237d6bde), container callers pass `--` before the image/target, `make -q` gets `--` before its objects, and `ToolchainSpec` in `src/rebrew/compiler/toolchain_spec.py` refuses a dash-leading toolchain image outright.
   `pe_runner_name` in `src/rebrew/config/env.py` recognizes `wine.exe` /
   backslash-spelled runner names at every recognition site.
 - **Splat path containment.** `_rel` in `buildsys/splat_config.py` resolves paths against the
@@ -583,7 +583,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `src/rebrew/metadata/functions.py` alias-fold/upper-case the value
   and require it in `KNOWN_STATUSES` (empty allowed) before writing
   (commit 30aacd242), so no writer persists a spelling readers will
-  not recognize.
+  not recognize. The trusted coverage bind (`TrustedCoverage.bind` in `src/rebrew/workspace/status.py`, commit cdcf2dd99) canonicalizes a worker verdict the same way (`exact`/`NEAR_MATCH` bind as `EXACT`/`NEAR_MATCHING`), refuses bool `va`/`size`/`match_count`, and refuses a partial `STUB`/`NEAR_MATCHING` verdict claiming every byte.
 - **Content-digest cache keys.** The verify-cache sidecar/memo and the metadata document/member caches key on a SHA-256 content digest on every read, so an equal-size rewrite — including one with a restored mtime on an aged file, where stat alone cannot distinguish the new bytes — is not served pre-rewrite bytes/verdicts (`_content_hash` in `src/rebrew/verify/cache.py`, `_parsed_member` in `src/rebrew/metadata/files.py`, `store.digest()` beside the fingerprint in `src/rebrew/metadata/document.py` `cache_key`; a changed file mid-read is not memoized). Inside 2 s after mtime — where an equal-size rewrite can share one stat tick on coarse-timestamp filesystems — the source/headers fingerprints likewise revalidate by SHA-256 (2 s window via `_is_racy`/`is_racy_stat` in `src/rebrew/verify/hash.py`/`utils.py`). The plain in-process stat-keyed memos with no content-hash fallback — `_obj_table` in `src/rebrew/data/layout.py`, `image_sha256` in `src/rebrew/buildsys/linked_exact.py`, `_source_sha` in `src/rebrew/matcher/solutions.py` — instead skip both lookup and publish inside the racy window (`is_racy_stat`/`_is_racy`), so a same-tick rewrite re-reads/re-parses rather than serving previous bytes. `_source_body` in `src/rebrew/verify/hash.py` is the exception since commit e85dec66f: inside the racy window its hit is never served blindly — the file is re-read, the digest checked before serving, a changed body replaces the stale entry under the same key, and no new entry is published under a shareable stat identity. Older files keep the stat fast path for the fingerprint memos.
 - **Ops download client lifetime.** `download_file` closes its `httpx.Client`
   through a context manager.
@@ -613,7 +613,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `compiler/unshare.py` `_unpack`) refuses absolute/drive members and
   maps unreadable archives to `ToolchainError`/`UnshareError`;
   `tests/fuzz_toolchain_tar.py`, `tests/fuzz_unshare_tar.py`, and
-  `tests/fuzz_c_ast.py` are the coverage-guided harnesses for these parsers.
+  `tests/fuzz_c_ast.py`, `tests/fuzz_rich_header.py` (Rich-header decoder over the DOS stub) and `tests/fuzz_pe_image.py` are the coverage-guided harnesses for these parsers.
 - **Ops idempotency reclaim.** An ops `Idempotency-Key` claim still held
   when the handler produces no reply is freed (`_abandon_idempotency` in
   `src/rebrew/ops/http.py`, commit 00f4048fa), so a retry does not draw
