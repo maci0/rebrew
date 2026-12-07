@@ -3051,7 +3051,7 @@ unshare() {
             assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe, target
             if target == "clang-tidy-check":
                 assert "env -u CPATH" in recipe, target
-                assert "LC_ALL=C TZ=UTC clang-tidy" in recipe, target
+                assert "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) clang-tidy" in recipe, target
             for name in shipped:
                 assert name not in recipe, f"{name} hard-coded in {target}"
 
@@ -3487,10 +3487,11 @@ class TestCiAptInstall:
         if capability == "present":
             assert not calls.exists(), "available capabilities should avoid apt entirely"
         else:
-            assert calls.read_text().splitlines() == [
-                "update -qq",
-                f"install -y --no-install-recommends {package}",
-            ]
+            lines = calls.read_text().splitlines()
+            assert lines[0] == "update -qq"
+            # Pinned installs carry `=version`; bare names in the assertion
+            # still match the capability the helper was called with.
+            assert lines[1].startswith(f"install -y --no-install-recommends {package}")
         if capability == "missing":
             assert f"apt-get reported success but {package} is still unavailable" in result.stderr
 

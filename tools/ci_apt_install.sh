@@ -7,7 +7,21 @@
 #
 # Usage: bash tools/ci_apt_install.sh <package>...
 # Exit 1 if update/install exhausts MAX_ATTEMPTS or a required capability stays unavailable.
+# Bare names resolve through APT_PINS (noble, ubuntu-24.04) so a mirror update
+# cannot silently move the host toolchain; `pkg=version` overrides the pin.
 set -euo pipefail
+declare -A APT_PINS=(
+  [nasm]=2.16.01-1build1 [patch]=2.7.6-7build3 [build-essential]=12.10ubuntu1
+  [pkg-config]=1.8.1-2build1 [libjson-c-dev]=0.17-1build1 [default-jdk]=2:1.21-75+exp1
+  [clang]=1:18.0-59~exp2 [clang-format]=1:18.0-59~exp2 [clang-tidy]=1:18.0-59~exp2
+  [shellcheck]=0.9.0-1 [yamllint]=1.33.0-1 [jq]=1.7.1-3ubuntu0.24.04.3
+)
+pinned() {
+  local n="${1%%=*}"
+  if [[ "${1}" == *=* ]]; then printf '%s' "${1}";
+  elif [[ -n "${APT_PINS[${n}]:-}" ]]; then printf '%s=%s' "${n}" "${APT_PINS[${n}]}";
+  else printf '%s' "${1}"; fi
+}
 
 MAX_ATTEMPTS=3
 RETRY_BASE_DELAY_SECONDS=5
@@ -71,11 +85,12 @@ package_available() {
 }
 
 missing=()
-for pkg in "$@"; do
+for spec in "$@"; do
+  pkg="${spec%%=*}"
   # This predicate intentionally returns false for an unavailable capability.
   # shellcheck disable=SC2310
   if ! package_available "${pkg}"; then
-    missing+=("${pkg}")
+    missing+=("$(pinned "${spec}")")
   fi
 done
 if [[ ${#missing[@]} -eq 0 ]]; then
@@ -108,15 +123,16 @@ retry "apt-get install ${missing[*]}" run_root env DEBIAN_FRONTEND=noninteractiv
 
 # Record installed versions with dpkg-query to distinguish rebuilds. Fail if apt
 # installed a package dpkg cannot report: every shipped tool needs a record.
+bare=("${missing[@]%%=*}")
 # shellcheck disable=SC2016,SC2310
 if command -v dpkg-query >/dev/null 2>&1; then
-  run_root dpkg-query -W -f='${Package}=${Version}\n' "${missing[@]}" || {
-    echo "installed but dpkg-query cannot report versions for: ${missing[*]}" >&2
+  run_root dpkg-query -W -f='${Package}=${Version}\n' "${bare[@]}" || {
+    echo "installed but dpkg-query cannot report versions for: ${bare[*]}" >&2
     exit 1
   }
 fi
 
-for pkg in "${missing[@]}"; do
+for pkg in "${bare[@]}"; do
   # This predicate intentionally returns false for an unavailable capability.
   # shellcheck disable=SC2310
   if ! package_available "${pkg}"; then
