@@ -510,8 +510,10 @@ class TestCiPins:
         assert "sleep $((attempt * RETRY_BASE_DELAY_SECONDS))" in text
         apt = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
-            value = re.search(rf"(?m)^{name}=(\d+)$", text).group(1)
-            assert re.search(rf"(?m)^{name}=(\d+)$", apt).group(1) == value, name
+            value_match = re.search(rf"(?m)^{name}=(\d+)$", text)
+            apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
+            assert value_match is not None and apt_match is not None, name
+            assert apt_match.group(1) == value_match.group(1), name
         assert "GIT_TERMINAL_PROMPT=0" in text
         assert "basename is not 'resembl'" in text
         # A host without git fails every attempt the same way, so the retry
@@ -668,8 +670,10 @@ class TestCiPins:
         # state the same two values and their docstrings point at each other.
         apt = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
-            value = re.search(rf"(?m)^{name}=(\d+)$", text).group(1)
-            assert re.search(rf"(?m)^{name}=(\d+)$", apt).group(1) == value, name
+            value_match = re.search(rf"(?m)^{name}=(\d+)$", text)
+            apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
+            assert value_match is not None and apt_match is not None, name
+            assert apt_match.group(1) == value_match.group(1), name
         # A missing curl/tar/java fails every attempt identically, so the loop
         # would name a dead mirror for a host that cannot fetch at all.
         assert "not on PATH, so vnu cannot be installed" in text
@@ -750,8 +754,10 @@ class TestCiPins:
         # state the same two values and their docstrings point at each other.
         apt = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
-            value = re.search(rf"(?m)^{name}=(\d+)$", text).group(1)
-            assert re.search(rf"(?m)^{name}=(\d+)$", apt).group(1) == value, name
+            value_match = re.search(rf"(?m)^{name}=(\d+)$", text)
+            apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
+            assert value_match is not None and apt_match is not None, name
+            assert apt_match.group(1) == value_match.group(1), name
         # A missing curl fails every attempt identically, so the loop would
         # name a dead mirror for a host that cannot fetch at all.
         assert "not on PATH, so biome cannot be installed" in text
@@ -2583,7 +2589,9 @@ class TestCiAptInstall:
             "default-jdk": ("javac", "java"),
         }[package]
         for command in ("env", "seq"):
-            (bindir / command).symlink_to(shutil.which(command))
+            source = shutil.which(command)
+            assert source is not None, command
+            (bindir / command).symlink_to(source)
         for command, body in {
             "sudo": '[ "$1" = -n ] && shift; exec "$@"',
             "sleep": "exit 0",
@@ -2749,8 +2757,9 @@ class TestCiUvSync:
         apt = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
         for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
             value = re.search(rf"(?m)^{name}=(\d+)$", helper)
-            assert value is not None, name
-            assert re.search(rf"(?m)^{name}=(\d+)$", apt).group(1) == value.group(1), name
+            apt_match = re.search(rf"(?m)^{name}=(\d+)$", apt)
+            assert value is not None and apt_match is not None, name
+            assert apt_match.group(1) == value.group(1), name
 
     @pytest.mark.skipif(shutil.which("make") is None, reason="make not on PATH")
     def test_make_setup_syncs_through_the_helper(self) -> None:
@@ -3067,7 +3076,7 @@ class TestRequireExtras:
             probed.append(name)
             return object() if name in {"angr", "rapidfuzz", "resembl"} else None
 
-        monkeypatch.setattr(require_extras.importlib.util, "find_spec", find_spec)
+        monkeypatch.setattr("importlib.util.find_spec", find_spec)
         assert require_extras.main() == 0
         assert probed == ["angr", "rapidfuzz", "resembl"]
 

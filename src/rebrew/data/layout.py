@@ -33,7 +33,6 @@ lazy from collections.abc import Iterator, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
-from rebrew.c_syntax.parser import CALLING_CONVENTION  # noqa: F401
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.metadata.data import iter_data_symbols, load_data_document

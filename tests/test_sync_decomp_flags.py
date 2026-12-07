@@ -12,7 +12,7 @@ class LanguageFlagSet:
     # `id` is the real attribute name on declib's flag set, and the format
     # assertions below pin its repr: a renamed parameter would stop this
     # stand-in from standing in.
-    def __init__(self, id: str, flags: dict) -> None:  # noqa: A002
+    def __init__(self, id: str, flags: dict[str, str]) -> None:  # noqa: A002
         self.id = id
         self.flags = flags
 
@@ -43,7 +43,7 @@ class TestFormatFlagsList:
 
 class TestCountCombos:
     def test_all(self) -> None:
-        items = [
+        items: list[Any] = [
             FlagSet(id="o", flags=("/O1", "/O2")),  # 3
             Checkbox(id="zi", flag="/ZI"),  # 2
             LanguageFlagSet(id="lang", flags={"C": "/TC"}),  # 2
@@ -51,9 +51,9 @@ class TestCountCombos:
         assert sdf.count_combos(items) == 3 * 2 * 2
 
     def test_tier_filter(self) -> None:
-        items = [FlagSet(id="o", flags=("/O1", "/O2")), Checkbox(id="zi", flag="/ZI")]
-        assert sdf.count_combos(items, tier_ids={"zi"}) == 2  # only the checkbox
-        assert sdf.count_combos(items, tier_ids={"o"}) == 3
+        items: list[Any] = [FlagSet(id="o", flags=("/O1", "/O2")), Checkbox(id="zi", flag="/ZI")]
+        assert sdf.count_combos(items, tier_ids=["zi"]) == 2  # only the checkbox
+        assert sdf.count_combos(items, tier_ids=["o"]) == 3
 
     def test_empty(self) -> None:
         assert sdf.count_combos([]) == 1
@@ -129,7 +129,7 @@ class TestCloneRef:
             commands.append(command)
             return None
 
-        monkeypatch.setattr(sdf.subprocess, "run", fake_run)
+        monkeypatch.setattr("tools.sync_decomp_flags.subprocess.run", fake_run)
         sdf.clone_decomp_me(str(tmp_path), "v1.2.3")
         assert commands[0][commands[0].index("--branch") + 1] == "v1.2.3"
 
@@ -140,6 +140,6 @@ class TestCloneRef:
             commands.append(command)
             return None
 
-        monkeypatch.setattr(sdf.subprocess, "run", fake_run)
+        monkeypatch.setattr("tools.sync_decomp_flags.subprocess.run", fake_run)
         sdf.clone_decomp_me(str(tmp_path))
         assert "--branch" not in commands[0]

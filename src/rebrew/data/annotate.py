@@ -13,7 +13,6 @@ lazy from datetime import UTC, datetime
 lazy from pathlib import Path
 lazy from typing import Any
 
-from rebrew.c_syntax.parser import CALLING_CONVENTION, is_pointer_to_array  # noqa: F401
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.metadata.data import iter_data_symbols, load_data_document
 lazy from rebrew.utils import (

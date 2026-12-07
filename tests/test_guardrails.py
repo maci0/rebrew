@@ -10,6 +10,7 @@ lazy from pathlib import Path
 import pytest
 from source_util import SourceFixture, write_source
 
+from rebrew.compare.coff_reloc import smart_reloc_compare
 from rebrew.metadata.bindings import (
     make_function_binding,
     read_function_fields,
@@ -17,7 +18,6 @@ from rebrew.metadata.bindings import (
 )
 from rebrew.metadata.functions import get_entry, update_source_status
 from rebrew.naming import sanitize_name
-from rebrew.verify.test import smart_reloc_compare
 
 # ---------------------------------------------------------------------------
 # Helpers
