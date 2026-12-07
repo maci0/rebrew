@@ -31,7 +31,7 @@ lazy from rebrew.metadata.bindings import (
     strict_bindings,
 )
 lazy from rebrew.source.rename_ops import reuse_bound_sources
-lazy from rebrew.utils import rel_display_path, safe_shlex_split
+lazy from rebrew.utils import rel_display_path, safe_shlex_split, split_source_lines
 
 #: Options a plan line may not carry: the batch sets the first two for every line.
 _LINE_REFUSED_OPTIONS = ("--dry-run", "--json", "--help", "-h")
@@ -126,7 +126,7 @@ def main(
     items: list[dict[str, Any]] = []
     # Lines reread the tree; a source's bindings are reused while its inputs are unchanged.
     with reuse_source_bindings(), reuse_bound_sources():
-        for number, line in enumerate(text.splitlines(), start=1):
+        for number, line in enumerate(split_source_lines(text), start=1):
             try:
                 # safe_shlex_split, not POSIX shlex.split: a plan line
                 # carrying a Windows path (--file=sub\dir\new.c) lost

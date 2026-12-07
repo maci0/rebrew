@@ -172,7 +172,10 @@ def _body_view(raw: bytes) -> tuple[list[tuple[str, bytes]], list[bytes], list[b
     for node in iter_c_nodes(parsed.tree.root_node):
         if node.type.startswith("preproc_"):
             # Line continuations belong to the directive before its controlled body.
-            for line in raw[node.start_byte : node.end_byte].splitlines():
+            # Split on ``\n`` only: ``bytes.splitlines`` also breaks on
+            # VT/FF/NEL bytes that can sit inside a directive comment.
+            for line in raw[node.start_byte : node.end_byte].split(b"\n"):
+                line = line.removesuffix(b"\r")
                 static_data.append(line)
                 if not line.endswith(b"\\"):
                     break

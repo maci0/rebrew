@@ -72,6 +72,16 @@ class TestIncludeShadowProbes:
 
 
 class TestPersistentIncludeClosures:
+    def test_surrogateescape_path_skips_memo_persist(self, tmp_path: Path) -> None:
+        """A non-UTF-8 closure path must not fail the command on memo write."""
+        path = tmp_path / "closures.json"
+        with cache.include_closure_cache(path):
+            entries, used = cache._INCLUDE_CLOSURE_DISK.get()  # type: ignore[union-attr]
+            entry = (("Caf\udce9.h",), False, (), (), ())
+            entries["k"] = entry
+            used["k"] = entry  # type: ignore[assignment]
+        assert not path.exists()
+
     def test_unreadable_memo_warns(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:

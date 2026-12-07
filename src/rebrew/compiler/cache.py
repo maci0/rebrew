@@ -1198,9 +1198,15 @@ def include_closure_cache(path: Path) -> Generator[None]:
     ):
         return
     entries.update(used)
-    body = msgspec.json.encode(entries)
-    if len(body) > _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
-        body = msgspec.json.encode(used)
+    try:
+        body = msgspec.json.encode(entries)
+        if len(body) > _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
+            body = msgspec.json.encode(used)
+    except UnicodeEncodeError:
+        # A non-UTF-8 disk path (surrogateescape) in a closure cannot
+        # round-trip through JSON; skip the memo instead of failing the
+        # command that just computed the answer.
+        return
     raw = b"\n".join((version, hashlib.sha256(body).hexdigest().encode(), body))
     if len(raw) <= _INCLUDE_CLOSURE_MEMO_MAX_BYTES:
         with contextlib.suppress(OSError):

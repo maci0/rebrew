@@ -128,6 +128,15 @@ def test_non_utf8_and_bom_files_stay_in_scan(tmp_path: Path) -> None:
     assert bom_info["todos"] == 1
 
 
+def test_unicode_line_boundary_inside_string_is_one_line(tmp_path: Path) -> None:
+    """U+2028 inside a string literal must not inflate the line count."""
+    path = tmp_path / "mod.py"
+    path.write_text("s = 'a b'\n# TODO\n", encoding="utf-8")
+    info = _analyse_file(path, tmp_path)
+    assert info["lines"] == 2
+    assert info["todos"] == 1
+
+
 def test_a_readable_file_reports_no_error(tmp_path: Path) -> None:
     """The other side of the boundary: an error key appears only when the
     read actually failed."""

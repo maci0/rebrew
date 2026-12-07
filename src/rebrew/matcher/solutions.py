@@ -33,7 +33,13 @@ lazy from typing import Any
 lazy import msgspec
 
 from rebrew.utils import BoundedLRU
-lazy from rebrew.utils import atomic_write_bytes, file_lock, is_racy_stat, parse_int_literal
+lazy from rebrew.utils import (
+    atomic_write_bytes,
+    file_lock,
+    is_racy_stat,
+    parse_int_literal,
+    replace_lone_surrogates,
+)
 
 log = logging.getLogger(__name__)
 
@@ -778,6 +784,23 @@ def record_ga_run(
         if mutations:
             record["mutations"] = list(mutations)
         record["solved_at"] = _normalise_ts(solved_at or finished)
+    # A symbol or source path carrying surrogateescape code points (a
+    # non-UTF-8 disk name, a legacy-encoded source read) makes
+    # ``msgspec.json.encode`` raise UnicodeEncodeError after the GA run
+    # already finished; replace them with U+FFFD first, as the metadata
+    # writers do, so the record lands degraded instead of being lost.
+    record = {
+        key: (
+            replace_lone_surrogates(value)
+            if isinstance(value, str)
+            else [
+                replace_lone_surrogates(item) if isinstance(item, str) else item for item in value
+            ]
+            if isinstance(value, list)
+            else value
+        )
+        for key, value in record.items()
+    }
     p = _ensure_runs_dir(project_root)
     line = msgspec.json.encode(record).decode("utf-8") + "\n"
     key = _run_key(record)

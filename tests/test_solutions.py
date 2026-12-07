@@ -1030,6 +1030,24 @@ class TestMutationsProvenance:
         record = json.loads(content.strip())
         assert record["score"] is None
 
+    def test_record_ga_run_surrogateescape_symbol(self, tmp_path: Path) -> None:
+        """A non-UTF-8 symbol/path lands as U+FFFD instead of crashing msgspec."""
+        import json
+
+        p = record_ga_run(
+            tmp_path,
+            target="T",
+            va="0x1000",
+            symbol="_Caf\udce9",
+            matched=True,
+            source_file="src/Caf\udce9.c",
+            mutations=["m\udce9"],
+        )
+        record = json.loads(p.read_text(encoding="utf-8").strip())
+        assert record["symbol"] == "_Caf�"
+        assert record["source_file"] == "src/Caf�.c"
+        assert record["mutations"] == ["m�"]
+
 
 # -------------------------------------------------------------------------
 # Source pinning: a solution is a claim about specific bytes

@@ -65,6 +65,18 @@ def test_plan_line_windows_path_keeps_backslashes(
     assert "unparsable line" in report["items"][1]["error"]
 
 
+def test_plan_line_unicode_separator_in_quoted_name_stays_one_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """U+2028 inside a quoted argument must not split the plan line in two."""
+    root = _project(tmp_path)
+    plan = "srv_Tick 'srv_Step x'\nsrv_Step srv_Loop\n"
+    result = _batch(root, monkeypatch, plan, "--dry-run", "--json")
+    report = cli_payload(result)
+    assert report["items"][0]["arguments"] == ["srv_Tick", "srv_Step x"]
+    assert report["items"][1]["arguments"] == ["srv_Step", "srv_Loop"]
+
+
 def test_rename_batch_is_mounted() -> None:
     from click.testing import CliRunner
 

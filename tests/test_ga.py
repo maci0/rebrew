@@ -899,6 +899,35 @@ class TestRunAllParallel:
         ga2._write_pair(src, b"\x55\x8c", 3.0)  # different bytes → append
         assert pairs.read_text(encoding="utf-8").count("\n") == 2
 
+    def test_write_pair_stores_surrogateescape_source(self, tmp_path: Path) -> None:
+        """Legacy-encoded source (surrogateescape) lands as U+FFFD, deduped."""
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        pairs = tmp_path / "pairs.jsonl"
+        symbol = "_Caf\udce9"
+        ga = BinaryMatchingGA(
+            seed_source="int f(void){return 0;}",
+            target_bytes=b"\x90\x90",
+            cl_cmd="cl",
+            inc_dir=str(tmp_path),
+            cflags="/O2",
+            symbol=symbol,
+            out_dir=tmp_path,
+            pop_size=2,
+            num_generations=1,
+            num_jobs=1,
+            collect_pairs_path=pairs,
+            verbose=0,
+        )
+        src = "int f(void){return 0x\udce9;}"
+        ga._write_pair(src, b"\x55\x8b", 1.0)
+        rows = [json.loads(line) for line in pairs.read_text(encoding="utf-8").splitlines()]
+        assert len(rows) == 1
+        assert rows[0]["source"] == "int f(void){return 0x�;}"
+        assert rows[0]["symbol"] == "_Caf�"
+        ga._write_pair(src, b"\x55\x8b", 2.0)
+        assert pairs.read_text(encoding="utf-8").count("\n") == 1
+
     def test_write_pair_fsyncs_before_return(self, tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
         """Collect-pairs append must fsync the fd before _write_pair returns.
 

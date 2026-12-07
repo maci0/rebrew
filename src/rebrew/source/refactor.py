@@ -15,7 +15,7 @@ lazy from typing import Any
 import typer
 
 lazy from rebrew.cli import console, json_print
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, split_source_lines
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -86,7 +86,9 @@ def _analyse_file(path: Path, root: Path) -> dict[str, Any]:
     except OSError as exc:
         return {"file": relative, "error": f"cannot read: {exc}"}
 
-    lines = text.splitlines()
+    # ``split_source_lines`` (``\n`` only): ``str.splitlines`` also breaks
+    # on U+0085/U+2028/U+2029 inside a string literal, overcounting lines.
+    lines = split_source_lines(text)
     num_lines = len(lines)
     too_long = num_lines > 500
     many_todos = sum(1 for line in lines if "TODO" in line.upper())

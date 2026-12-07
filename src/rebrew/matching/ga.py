@@ -41,6 +41,7 @@ lazy from rebrew.utils import (
     filename_component,
     interruptible_pool,
     read_json_text,
+    replace_lone_surrogates,
 )
 
 if TYPE_CHECKING:
@@ -992,7 +993,17 @@ class BinaryMatchingGA:
 
     def _write_pair_locked(self, src: str, obj_bytes: bytes, score: float) -> None:
         assert self.collect_pairs_path is not None
-        key = _pair_fingerprint(src, obj_bytes, self.cflags, self.symbol)
+        # Legacy-encoded source text arrives with surrogateescape code
+        # points that ``msgspec.json.encode`` refuses; store U+FFFD instead
+        # (as the metadata writers do) and fingerprint the stored text, so
+        # a re-scan of the corpus dedups against the record as written.
+        src = replace_lone_surrogates(src)
+        key = _pair_fingerprint(
+            src,
+            obj_bytes,
+            replace_lone_surrogates(self.cflags),
+            replace_lone_surrogates(self.symbol),
+        )
         pairs_lock = Path(str(self.collect_pairs_path) + ".lock")
         with (
             _COLLECT_PAIRS_LOCK,
@@ -1031,8 +1042,8 @@ class BinaryMatchingGA:
                 # training row that reads it back as a number; omit it
                 # (``None``) so readers skip the score instead of the pair.
                 "score": round(score, 4) if math.isfinite(score) else None,
-                "cflags": self.cflags,
-                "symbol": self.symbol,
+                "cflags": replace_lone_surrogates(self.cflags),
+                "symbol": replace_lone_surrogates(self.symbol),
             }
             line = msgspec.json.encode(record) + b"\n"
             # Durable append: this corpus is the only record of the compile
