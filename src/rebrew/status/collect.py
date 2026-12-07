@@ -549,14 +549,6 @@ def attach_file_similarity(report: StatusReport, cfg: ProjectConfig) -> None:
         }
 
 
-def _entry_va(entry_data: dict[str, Any]) -> int | None:
-    """The VA of a verify-cache row, or None when it has none or it is malformed."""
-    try:
-        return int(str(entry_data.get("va")), 16)
-    except ValueError:
-        return None
-
-
 def load_cache_raw(cfg: ProjectConfig) -> dict[str, Any] | None:
     """The verify-cache document for *cfg*, or None when it is not ours.
 
@@ -616,7 +608,11 @@ def load_verify_info(
         # counted as failed.
         if not entry_data.get("status"):
             continue
-        on_library = _entry_va(entry_data) in library_vas
+        try:
+            _va = int(str(entry_data.get("va")), 16)
+        except ValueError:
+            _va = None
+        on_library = _va in library_vas
         library_total += on_library
         if entry_data.get("passed", False):
             passed += 1

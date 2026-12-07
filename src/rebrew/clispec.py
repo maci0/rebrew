@@ -585,7 +585,9 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
     if args:
         entry["args"] = args
     bypass = _CONFIRMATION.get(path)
-    if bypass is not None and _has_flag(cmd, bypass):
+    if bypass is not None and any(
+        bypass in getattr(p, "opts", ()) for p in getattr(cmd, "params", ())
+    ):
         entry["confirmation_bypass_arg"] = bypass
     return entry
 
@@ -596,10 +598,6 @@ def _plain(text: str) -> str:
     except MarkupError:
         plain = text
     return " ".join(plain.split())
-
-
-def _has_flag(cmd: Any, flag: str) -> bool:
-    return any(flag in getattr(param, "opts", ()) for param in getattr(cmd, "params", ()))
 
 
 def _injected_log_flag(param: Any, opts: list[str]) -> bool:

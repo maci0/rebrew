@@ -1107,10 +1107,6 @@ def _name_map_key(identity: str, tokens: dict[str, list[int] | None]) -> str:
     return hasher.hexdigest()
 
 
-def _name_map_cache_path(cfg: ProjectConfig) -> Path:
-    return Path(cfg.root) / ".rebrew" / _NAME_MAP_CACHE_FILENAME
-
-
 def _remember_name_map(key: str, mapping: dict[str, int]) -> dict[str, int]:
     stored = dict(mapping)
     with _name_map_cache_lock:
@@ -1311,7 +1307,7 @@ def _load_test_name_map(cfg: ProjectConfig) -> dict[str, int]:
     cached = _cached_name_map(key)
     if cached is not None:
         return cached
-    path = _name_map_cache_path(cfg)
+    path = Path(cfg.root) / ".rebrew" / _NAME_MAP_CACHE_FILENAME
     payload = _read_name_map_payload(path)
     if payload is not None and payload.get("key") == key:
         loaded = _valid_name_map(payload.get("map"))

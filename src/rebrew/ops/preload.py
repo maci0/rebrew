@@ -15,13 +15,7 @@ import sys
 
 import rebrew
 
-
-def _eager(*_import: object) -> bool:
-    """The lazy-import filter of the walk: no import stays lazy."""
-    return False
-
-
-sys.set_lazy_imports_filter(_eager)
+sys.set_lazy_imports_filter(lambda *_import: False)
 try:
     for _module in pkgutil.walk_packages(rebrew.__path__, "rebrew."):
         try:

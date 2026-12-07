@@ -243,10 +243,6 @@ def _bare_url(match: re.Match[str]) -> str:
     return url.rstrip("/")
 
 
-def _home_tail(match: re.Match[str]) -> str:
-    return match.group(1) or match.group(2) or "[redacted-home]"
-
-
 def redact_log_personal_data(text: str) -> str:
     """*text* with email addresses, URL queries, and home paths removed.
 
@@ -258,7 +254,7 @@ def redact_log_personal_data(text: str) -> str:
     """
     text = _LOG_URL_RE.sub(_bare_url, text)
     text = _LOG_EMAIL_RE.sub("[redacted-email]", text)
-    return _LOG_HOME_PATH_RE.sub(_home_tail, text)
+    return _LOG_HOME_PATH_RE.sub(lambda m: m.group(1) or m.group(2) or "[redacted-home]", text)
 
 
 def escape_log_text(text: str) -> str:
@@ -2860,7 +2856,7 @@ def _git_driver_refusal(root: Path, timeout: float) -> str:
             errors="surrogateescape",
             timeout=timeout,
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         return ""
     if listed.returncode != 0:
         return ""

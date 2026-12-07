@@ -12,7 +12,7 @@ Usage::
     rebrew todo --json              Machine-readable output
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 lazy import json
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
@@ -137,48 +137,6 @@ lazy from rebrew.naming import (
 lazy from rebrew.utils import floor_pct
 
 
-def _effective_status(ann_status: str, cached: str | None) -> str:
-    from rebrew.status import effective_status
-
-    return effective_status(ann_status, cached)
-
-
-def _angr_available() -> bool:
-    from rebrew.matching.prove import angr_available
-
-    return angr_available()
-
-
-def _infer_module(name: str, default: str) -> str:
-    from rebrew.library.identify import infer_module
-
-    return infer_module(name, default)
-
-
-def _stock_lib_fns() -> tuple[Any, Any, Any, Any]:
-    from rebrew.library.match import index_library, match_bytes, stock_lib_cache, stock_lib_valid
-
-    return stock_lib_cache, stock_lib_valid, index_library, match_bytes
-
-
-def _copied_ranges(cfg: ProjectConfig) -> list[tuple[int, int]]:
-    from rebrew.status import postlink_copied_ranges
-
-    return postlink_copied_ranges(cfg)
-
-
-def _span_is_copied(va: int, size: int, copied: list[tuple[int, int]]) -> bool:
-    from rebrew.status import span_is_copied
-
-    return span_is_copied(va, size, copied)
-
-
-def _find_built_image(root: Path, target_name: str, raw_link: Path | None = None) -> Path | None:
-    from rebrew.status import find_built_image
-
-    return find_built_image(root, target_name, raw_link)
-
-
 def collect_all(
     cfg: ProjectConfig,
     ghidra_funcs: list[FunctionEntry],
@@ -189,6 +147,16 @@ def collect_all(
     scanned: Sequence[Path] | None = None,
 ) -> list[TodoItem]:
     """Collect and rank actions by affected bytes, using effort to break ties."""
+    from rebrew.library.identify import infer_module
+    from rebrew.library.match import index_library, match_bytes, stock_lib_cache, stock_lib_valid
+    from rebrew.matching.prove import angr_available
+    from rebrew.status import (
+        effective_status,
+        find_built_image,
+        postlink_copied_ranges,
+        span_is_copied,
+    )
+
     return _collect_all_impl(
         cfg,
         ghidra_funcs,
@@ -196,13 +164,13 @@ def collect_all(
         covered_vas,
         exclude_vas,
         scanned=scanned,
-        effective_status_fn=_effective_status,
-        prover_available_fn=_angr_available,
-        infer_module_fn=_infer_module,
-        stock_lib_fns=_stock_lib_fns(),
-        copied_ranges_fn=_copied_ranges,
-        span_is_copied_fn=_span_is_copied,
-        find_built_image_fn=_find_built_image,
+        effective_status_fn=effective_status,
+        prover_available_fn=angr_available,
+        infer_module_fn=infer_module,
+        stock_lib_fns=(stock_lib_cache, stock_lib_valid, index_library, match_bytes),
+        copied_ranges_fn=postlink_copied_ranges,
+        span_is_copied_fn=span_is_copied,
+        find_built_image_fn=find_built_image,
     )
 
 
