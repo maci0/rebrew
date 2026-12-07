@@ -246,7 +246,9 @@ def _generate_bss_fix(
     # Skip the rewrite when the generated body is byte-identical — a
     # no-op re-run must not bump mtime (verify cache / git dirty).
     new_text = "\n".join(lines)
-    if not out_file.exists() or out_file.read_text(encoding="utf-8") != new_text:
+    # newline="": a CRLF file must not collapse to the LF canonical text and
+    # skip the rewrite that would leave it byte-identical to new_text.
+    if not out_file.exists() or out_file.read_text(encoding="utf-8", newline="") != new_text:
         atomic_write_text(out_file, new_text, encoding="utf-8")
     file_rel = identity_file(out_file, meta_dir)
     identity_rows: list[dict[str, Any]] = []

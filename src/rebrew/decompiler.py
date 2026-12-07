@@ -274,8 +274,10 @@ def _re_init_project(binary: Path, tool: str, root: Path) -> str | None:
         return None
     try:
         bin_fp = binary_fingerprint(binary)
+        # newline="": on Windows the default translates "\n" to CRLF, so the
+        # marker bytes would differ per platform for identical content.
         Path(proj_dir, "rebrew_tool.sha256").write_text(
-            f"{tool}\n{digest}\n{bin_fp}\n", encoding="utf-8"
+            f"{tool}\n{digest}\n{bin_fp}\n", encoding="utf-8", newline=""
         )
     except OSError as e:
         warnings.warn(f"{tool} could not stamp project dir {proj_dir}: {e}", stacklevel=3)

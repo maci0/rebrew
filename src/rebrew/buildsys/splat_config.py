@@ -1598,7 +1598,9 @@ def _write_target_metadata(plan: ImportPlan, root: Path) -> bool:
     }
     lay_text = tomlkit.dumps(lay)
     lay_path = pkg_dir / "rebrew-layout.toml"
-    if not lay_path.is_file() or lay_path.read_text(encoding="utf-8") != lay_text:
+    # newline="": crash-safety compare must see a CRLF checkout as different
+    # from the LF canonical text, not collapse to it (universal newlines).
+    if not lay_path.is_file() or lay_path.read_text(encoding="utf-8", newline="") != lay_text:
         atomic_write_text(lay_path, lay_text, encoding="utf-8")
         changed = True
     return changed

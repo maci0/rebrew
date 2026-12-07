@@ -668,7 +668,9 @@ class TomlStore:
         if not paths:
             return None
         if paths == (self.path,):
-            return self.path.read_text(encoding="utf-8")
+            # newline="": verbatim means verbatim — a CRLF TOML must read back
+            # with its CRs, since callers compare/write it as the stored text.
+            return self.path.read_text(encoding="utf-8", newline="")
         joined = _joined_text([read_toml_text(member) for member in paths])
         if joined is not None:
             return joined

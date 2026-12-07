@@ -1522,7 +1522,12 @@ def _run_build(
     cmake_path = root / "CMakeLists.txt"
     cmake_backup = cmake_path.with_name(cmake_path.name + _CMAKE_BACKUP_SUFFIX)
     _recover_interrupted_build(cmake_path, cmake_backup, exclude_file)
-    original_cmake = cmake_path.read_text(encoding="utf-8") if cmake_path.exists() else None
+    # newline="": the backup/restore below must round-trip a CRLF
+    # CMakeLists.txt byte-for-byte; universal-newline reads would strip the
+    # CRs and atomic_write_text would then restore an LF-only file.
+    original_cmake = (
+        cmake_path.read_text(encoding="utf-8", newline="") if cmake_path.exists() else None
+    )
     patched_cmake: str | None = None
     renamed: tuple[Path, Path] | None = None
 

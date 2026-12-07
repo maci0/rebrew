@@ -299,8 +299,13 @@ def _helper(root: Path) -> Path:
         partial.chmod(0o700)
         digest = hashlib.sha256(partial.read_bytes()).hexdigest()
         partial.replace(helper)
+        # newline="": LF manifest bytes must stay LF on every platform; the
+        # reader at line ~217 strips, but a Windows CRLF write would still
+        # make the on-disk digest record platform-dependent.
         manifest.write_text(
-            f"{digest}\ncc={cc_version}\nepoch={epoch}\npkg={pkg_flags}\n", encoding="utf-8"
+            f"{digest}\ncc={cc_version}\nepoch={epoch}\npkg={pkg_flags}\n",
+            encoding="utf-8",
+            newline="",
         )
     finally:
         partial.unlink(missing_ok=True)
@@ -433,7 +438,7 @@ def _image(root: Path, image_id: str) -> tuple[Path, dict[str, Any]]:
         archive.unlink()
         _initialize_wineprefix(filesystem, info, _helper(root))
         (staging / "image.json").write_text(
-            msgspec.json.encode(info).decode("utf-8") + "\n", encoding="utf-8"
+            msgspec.json.encode(info).decode("utf-8") + "\n", encoding="utf-8", newline=""
         )
         staging.replace(directory)
     finally:
