@@ -409,8 +409,14 @@ class _Session:
                     stack.enter_context(state.transaction())
                 self.states[name], _ = _load(state)
                 self.contexts[name] = stack
-            except OSError, MetadataUnavailableError:
+            except (OSError, MetadataUnavailableError) as exc:
                 stack.close()
+                logger.warning(
+                    "metadata replica %s unavailable at open (%s: %s); queued for reconciliation",
+                    name,
+                    type(exc).__name__,
+                    exc,
+                )
                 self.pending.add(name)
             except BaseException:
                 stack.close()
@@ -423,7 +429,15 @@ class _Session:
                 continue
             try:
                 record = _observed(self.route.store(name, key), self.states[name].get(key))
-            except OSError, MetadataUnavailableError:
+            except (OSError, MetadataUnavailableError) as exc:
+                logger.warning(
+                    "metadata replica %s unreadable while collecting %s (%s: %s); "
+                    "queued for reconciliation",
+                    name,
+                    key,
+                    type(exc).__name__,
+                    exc,
+                )
                 self.pending.add(name)
                 continue
             if record is not None:
@@ -595,9 +609,22 @@ class _Session:
                 stack.__exit__(
                     type(cause) if cause else None, cause, cause.__traceback__ if cause else None
                 )
-            except OSError, MetadataStorageError:
+            except (OSError, MetadataStorageError) as exc:
                 if not self.committed and error is None:
                     raise
+                # The transaction is rolling back (or the commit is already
+                # journalled): a failed __exit__ leaves this replica
+                # inconsistent with the journal. Queue it for reconciliation
+                # and say which backend and why, instead of discarding the
+                # failure silently — the next read must not trust a replica
+                # whose rollback never completed.
+                logger.warning(
+                    "metadata replica %s transaction close failed (%s: %s); "
+                    "queued for reconciliation",
+                    name,
+                    type(exc).__name__,
+                    exc,
+                )
                 self.pending.add(name)
         self.contexts.clear()
 
@@ -682,7 +709,18 @@ class RoutedStore:
             if name != preferred:
                 try:
                     receipts[name], _ = _load(self.state(name), local)
-                except OSError, MetadataUnavailableError:
+                except (OSError, MetadataUnavailableError) as exc:
+                    # A failed receipt load is not an empty receipt: dropping
+                    # it silently hides an external edit on that backend and
+                    # the view resolves as if it never happened.
+                    logger.warning(
+                        "metadata replica %s receipt unreadable for %s (%s: %s); "
+                        "external edits on that backend will not be seen",
+                        name,
+                        self.key,
+                        type(exc).__name__,
+                        exc,
+                    )
                     continue
         return receipts
 
@@ -695,7 +733,15 @@ class RoutedStore:
                 continue
             try:
                 current = _observed(self.store(name, key), recorded)
-            except OSError, MetadataUnavailableError:
+            except (OSError, MetadataUnavailableError) as exc:
+                logger.warning(
+                    "metadata replica %s unreadable while checking external edits for %s "
+                    "(%s: %s); that edit will not be seen",
+                    name,
+                    key,
+                    type(exc).__name__,
+                    exc,
+                )
                 continue
             if current is not None and current is not recorded:
                 yield current

@@ -999,7 +999,13 @@ class _SessionWorker:
     def _log_tail(self) -> str:
         try:
             text = (self._bundle / "session.log").read_text(encoding="utf-8", errors="replace")
-        except OSError:
+        except OSError as exc:
+            logging.getLogger(__name__).warning(
+                "warm session log %s unreadable (%s: %s)",
+                self._bundle / "session.log",
+                type(exc).__name__,
+                exc,
+            )
             return ""
         return f": {text.strip()[-_LOG_TAIL_CHARS:]}" if text.strip() else ""
 

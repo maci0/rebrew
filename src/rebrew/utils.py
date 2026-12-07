@@ -1678,14 +1678,21 @@ def _fsync_path(path: Path) -> None:
 
     A filesystem that refuses the open or the sync (some container overlay
     mounts, Windows without ``O_RDONLY`` on a directory) must not fail an
-    otherwise successful write.
+    otherwise successful write. The failure is logged: a silently skipped
+    fsync reads as durable when the write may not survive a crash.
     """
-    with contextlib.suppress(OSError):
+    fd: int | None = None
+    try:
         fd = os.open(path, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        os.fsync(fd)
+    except OSError as exc:
+        logger.warning(
+            "fsync of %s failed (%s: %s); write may not be durable", path, type(exc).__name__, exc
+        )
+    finally:
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
 
 
 def _make_writable_for_replace(filepath: Path) -> bool:
