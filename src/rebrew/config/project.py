@@ -774,18 +774,18 @@ def find_root(start: Path | str | None = None) -> Path:
 
 
 def lint_enum(value: Any, allowed: frozenset[str], field_name: str) -> str:
-    """Return a known lint enum value, warning and falling back on typos.
+    """Return a known lint enum value, raising on a typo.
 
     A misspelled ``naming_convention = "snake-case"`` used to pass load and
     then silently disable the style rule (``!= "none"`` but matches no branch).
+    Failing at load matches the env/log-level parsers: the value the
+    operator wrote names the rule they meant, so it must not resolve to
+    ``"none"`` unnoticed.
     """
     text = as_str(value, "none", field_name)
     if text in allowed:
         return text
-    config_warn(
-        f"{field_name} = {text!r} is not one of {sorted(allowed)}; using 'none'",
-    )
-    return "none"
+    raise ConfigError(f"{field_name} = {text!r} is not one of {sorted(allowed)}")
 
 
 def load_lint_settings(project_raw: Mapping[str, Any]) -> dict[str, Any]:
@@ -1353,10 +1353,10 @@ def load_config(
         if v is None or isinstance(v, str):
             return v
         # A version read unquoted (linker_version = 6.0) is a TOML float, not
-        # the string --fix-headers matches on.  Warn rather than drop it: a
-        # silent drop looks like a parity mismatch the user cannot explain.
-        config_warn(f"Expected string for link.{key}, got {v!r}; ignoring")
-        return None
+        # the string --fix-headers matches on.  Fail at load rather than warn
+        # and drop it: a silent drop looks like a parity mismatch the user
+        # cannot explain, and the value the operator wrote was a version.
+        raise ConfigError(f"Expected string for link.{key}, got {v!r}; quote the version")
 
     tsaware_raw = link_raw.get("tsaware")
     if tsaware_raw is None:
@@ -1365,10 +1365,10 @@ def load_config(
         tsaware_val = tsaware_raw
     else:
         # Match _as_bool: reject stringy "false" (bool("false") is True).
-        config_warn(
-            f"Expected boolean for link.tsaware, got {tsaware_raw!r}; ignoring",
+        raise ConfigError(
+            f"Expected boolean for link.tsaware, got {tsaware_raw!r}; "
+            "write a TOML boolean (true/false)"
         )
-        tsaware_val = None
 
     cfg.link = LinkConfig(
         file_align=parse_optional_int(link_raw.get("file_align"), "link.file_align"),

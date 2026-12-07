@@ -464,8 +464,8 @@ file_align = 512
             cfg = load_config(root)
         assert cfg.link.file_align == 512
 
-    def test_link_tsaware_non_bool_warns(self, tmp_path: Path) -> None:
-        """Stringy link.tsaware must not be silently ignored (bool("false") is True)."""
+    def test_link_tsaware_non_bool_fails_load(self, tmp_path: Path) -> None:
+        """Stringy link.tsaware must fail load (bool("false") is True)."""
         toml = """\
 [project]
 default_target = "main"
@@ -477,9 +477,8 @@ binary = "test.exe"
 tsaware = "false"
 """
         root = _make_project(tmp_path, toml)
-        with pytest.warns(UserWarning, match="link.tsaware"):
-            cfg = load_config(root)
-        assert cfg.link.tsaware is None
+        with pytest.raises(ConfigError, match="link.tsaware"):
+            load_config(root)
 
     def test_link_bool_is_not_an_integer(self, tmp_path: Path) -> None:
         """TOML true is a bool, and bool is an int subclass (True == 1)."""
@@ -955,8 +954,8 @@ binary = "test.exe"
         with pytest.warns(UserWarning, match=r"\[project\.lint\].*unrecognized keys.*indent_size"):
             load_config(root)
 
-    def test_lint_typo_enum_falls_back(self, tmp_path: Path) -> None:
-        """A typo'd naming_convention must not silently disable the style rule."""
+    def test_lint_typo_enum_fails_load(self, tmp_path: Path) -> None:
+        """A typo'd naming_convention must fail load, not silently disable the rule."""
         toml = """\
 [project]
 default_target = "main"
@@ -969,15 +968,8 @@ indent_style = "space"
 binary = "test.exe"
 """
         root = _make_project(tmp_path, toml)
-        with pytest.warns(ConfigWarning) as caught:
-            cfg = load_config(root)
-        messages = [str(w.message) for w in caught]
-        assert any("project.lint.naming_convention" in m for m in messages)
-        assert any("project.lint.brace_style" in m for m in messages)
-        assert any("project.lint.indent_style" in m for m in messages)
-        assert cfg.lint_naming_convention == "none"
-        assert cfg.lint_brace_style == "none"
-        assert cfg.lint_indent_style == "none"
+        with pytest.raises(ConfigError, match=r"project\.lint\.naming_convention"):
+            load_config(root)
 
     def test_lint_valid_enums(self, tmp_path: Path) -> None:
         toml = """\
@@ -1181,7 +1173,7 @@ GAME = ""
         assert cfg.cflags_presets == {"GAME": "", "ZLIB": "/O1"}
 
     def test_recompile_emit_assembly_rejects_stringy_bool(self, tmp_path: Path) -> None:
-        """``bool("false")`` is True — a string must not enable the training tap."""
+        """``bool("false")`` is True — a string must fail load, not silently resolve."""
         toml = """\
 [project]
 default_target = "main"
@@ -1193,11 +1185,42 @@ recompile_emit_assembly = "false"
 binary = "test.exe"
 """
         root = _make_project(tmp_path, toml)
-        with pytest.warns(
-            UserWarning, match=r"Expected boolean for compiler\.recompile_emit_assembly"
+        with pytest.raises(
+            ConfigError, match=r"Expected boolean for compiler\.recompile_emit_assembly"
         ):
-            cfg = load_config(root)
-        assert cfg.recompile_emit_assembly is False
+            load_config(root)
+
+    def test_check_known_bindings_stringy_true_fails_load(self, tmp_path: Path) -> None:
+        """``check_known_bindings = "true"`` must fail, not run with the check off."""
+        toml = """\
+[project]
+default_target = "main"
+
+[targets.main]
+binary = "test.exe"
+check_known_bindings = "true"
+"""
+        root = _make_project(tmp_path, toml)
+        with pytest.raises(
+            ConfigError, match=r"Expected boolean for targets\.main\.check_known_bindings"
+        ):
+            load_config(root)
+
+    def test_link_linker_version_unquoted_fails_load(self, tmp_path: Path) -> None:
+        """``linker_version = 6.0`` (a float) must fail, not drop the version."""
+        toml = """\
+[project]
+default_target = "main"
+
+[targets.main]
+binary = "test.exe"
+
+[link]
+linker_version = 6.0
+"""
+        root = _make_project(tmp_path, toml)
+        with pytest.raises(ConfigError, match=r"Expected string for link\.linker_version"):
+            load_config(root)
 
     def test_recompile_retries_defaults_and_overrides(self, tmp_path: Path) -> None:
         toml = """\

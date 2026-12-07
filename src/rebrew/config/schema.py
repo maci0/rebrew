@@ -638,20 +638,21 @@ def normalized_targets(targets: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def as_bool(value: Any, field_name: str) -> bool:
-    """Return a bool config value, warning and using ``False`` on bad types.
+    """Return a bool config value, raising on a non-boolean.
 
     TOML booleans are real ``bool``s.  Reject stringy ``"false"``/``"0"`` —
     ``bool("false")`` is ``True`` in Python, which would silently enable an
-    assembly-output flag like ``recompile_emit_assembly``.
+    assembly-output flag like ``recompile_emit_assembly``.  A stringy value
+    that was meant to enable a flag (``"true"``) must fail at load instead
+    of warning and running with the flag off, matching ``parse_env_bool``.
     """
     if value is None:
         return False
     if isinstance(value, bool):
         return value
-    config_warn(
-        f"Expected boolean for {field_name}, got {value!r}; using default False",
+    raise ConfigError(
+        f"Expected boolean for {field_name}, got {value!r}; write a TOML boolean (true/false)"
     )
-    return False
 
 
 def resolve_path(root: Path, rel: str | Path | None) -> Path | None:
