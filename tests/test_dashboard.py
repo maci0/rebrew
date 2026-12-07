@@ -4302,12 +4302,14 @@ class TestParseRejectionLog:
     ) -> None:
         with caplog.at_level(logging.WARNING, logger="rebrew.coverage.dashboard"):
             self._handler().send_error(400, "Bad request syntax")
-        assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
-            (
-                "WARNING",
-                "r51 rejected GET /unknown: code 400, message Bad request syntax trace_id=-",
-            )
-        ]
+        # The refusal runs under a span, so its line now carries that span's
+        # trace id (was trace_id=- before routing: no span existed to join).
+        assert next((r.levelname, r.getMessage()) for r in caplog.records)[0] == "WARNING"
+        message = caplog.records[0].getMessage()
+        assert message.startswith(
+            "r51 rejected GET /unknown: code 400, message Bad request syntax trace_id="
+        )
+        assert not message.endswith("trace_id=-")
 
     def test_server_side_rejection_logs_at_error(self, caplog: pytest.LogCaptureFixture) -> None:
 
@@ -5073,6 +5075,45 @@ class TestRequestSpans:
             stop()
         assert self._attributes(wire)["http.route"] == "/unknown"
         assert self._attributes(wire)["http.response.status_code"] == "404"
+
+    def test_parse_error_is_a_span_not_trace_id_dash(
+        self, dashboard: Dashboard, collector: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A malformed request line runs under one span (was trace_id=-, no span)."""
+        import socket
+
+        from rebrew import telemetry
+        from rebrew.coverage.dashboard import _Handler, allowed_hosts_for
+
+        stop = telemetry.configure(collector.url, "relumea-rebrew", "1.2.3")
+        server = _DashboardServer(("127.0.0.1", 0), _Handler)
+        server.daemon_threads = True
+        monkeypatch.setattr(_Handler, "dashboard", dashboard, raising=False)
+        monkeypatch.setattr(
+            _Handler, "allowed_hosts", allowed_hosts_for("127.0.0.1", server.server_port)
+        )
+        serve = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
+        serve.start()
+        try:
+            with socket.create_connection(("127.0.0.1", server.server_port), timeout=5) as sock:
+                sock.sendall(b"BADREQUEST\r\n\r\n")
+                data = b""
+                while chunk := sock.recv(4096):
+                    data += chunk
+            assert data.startswith(b"HTTP/1.1 400 ")
+            wire = collector.named("BADREQUEST /unknown")
+            assert collector.spans == {"BADREQUEST /unknown": wire}, list(collector.spans)
+        finally:
+            server.shutdown()
+            serve.join(timeout=5)
+            server.server_close()
+            stop()
+        attributes = self._attributes(wire)
+        assert attributes["http.route"] == "/unknown"
+        assert attributes["http.response.status_code"] == "400"
+        assert attributes["rebrew.request_id"].startswith("r")
 
 
 class TestHealthRoute:

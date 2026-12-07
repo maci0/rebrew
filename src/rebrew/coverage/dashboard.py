@@ -2079,13 +2079,18 @@ class _Handler(BaseHTTPRequestHandler):
         the same trace id as the span it describes.
         """
         route = urlparse(self.path).path
+        bounded = route if route in _KNOWN_ROUTES else "/unknown"
+        opened_now = telemetry.current()
+        if opened_now is not None and opened_now.kind == telemetry.KIND_SERVER:
+            self._respond(method)
+            return
         with telemetry.span(
-            f"{method} {route if route in _KNOWN_ROUTES else '/unknown'}",
+            f"{method} {bounded}",
             kind=telemetry.KIND_SERVER,
             traceparent=self.headers.get("traceparent"),
         ) as opened:
             opened.set("http.request.method", method)
-            opened.set("http.route", route if route in _KNOWN_ROUTES else "/unknown")
+            opened.set("http.route", bounded)
             opened.set("rebrew.request_id", self._request_id)
             self._respond(method)
 
@@ -2127,6 +2132,31 @@ class _Handler(BaseHTTPRequestHandler):
             # carries trace_id=- while every GET/HEAD twin carries one.
             self._traced_respond(self.command)
             return
+        # Parse errors (400/414/431/505) arrive before routing, outside any
+        # span: their access/error lines carried trace_id=- and no span
+        # existed to pivot to, unlike every routed twin.  Run the refusal
+        # under one KIND_SERVER span (route /unknown: the path is untrusted
+        # or unparsed) so send_response's status fails it on a 5xx.
+        if telemetry.current() is None:
+            method = self.command or ((getattr(self, "requestline", "").split() or ["-"])[0])
+            with telemetry.span(
+                f"{method} /unknown",
+                kind=telemetry.KIND_SERVER,
+                # A request line that fails to parse never reached
+                # parse_headers, so ``headers`` may not exist yet and no
+                # traceparent can be continued.
+                traceparent=getattr(self, "headers", {}).get("traceparent"),
+            ) as opened:
+                opened.set("http.request.method", method)
+                opened.set("http.route", "/unknown")
+                opened.set("rebrew.request_id", self._request_id)
+                self._send_error_parsed(code, message)
+            return
+        self._send_error_parsed(code, message)
+
+    def _send_error_parsed(
+        self, code: int, message: str | None, explain: str | None = None
+    ) -> None:
         _stamp_request(self._request_id, getattr(self, "requestline", ""))
         status = HTTPStatus(code)
         # Rejected before routing, so there is no route to log the failure:

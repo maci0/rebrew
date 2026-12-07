@@ -557,6 +557,7 @@ class OpsServer(ThreadingHTTPServer):
         # read against a concurrent admission or release.
         with self._idle:
             active = self._active
+            draining = self._draining
         with self._metrics_lock:
             return (
                 {
@@ -570,6 +571,7 @@ class OpsServer(ThreadingHTTPServer):
                     if self._request_count
                     else 0.0,
                     "in_flight": active,
+                    "draining": int(draining),
                     "busy_refusals": self._busy_refusals,
                     "unhandled_errors": self._unhandled_errors,
                     "timeouts": self._timeouts,
@@ -1195,9 +1197,11 @@ class OpsHandler(BaseHTTPRequestHandler):
             return True
 
     def _not_post(self) -> None:
-        # GET/HEAD (health, metrics, 404/405 refusals) reached here with no
-        # span while POST carried one, so trace_id=- on those access lines
-        # and health probes minted no span at all.  Mirror do_POST.
+        # One span per non-POST request: an existing KIND_SERVER span (from
+        # _traced/_not_post_traced or the 501 path) already named it, so
+        # opening a second nested KIND_SERVER span exported two traces per
+        # probe and ``_record_answer`` failed only the inner one, leaving
+        # the outer 5xx probe green.  Reuse it like _traced does.
         server = typing.cast("OpsServer", self.server)
         name = urlsplit(self.path).path.removeprefix("/")
         route = (
@@ -1206,6 +1210,10 @@ class OpsHandler(BaseHTTPRequestHandler):
             else "/unknown"
         )
         method = self.command or "GET"
+        opened_now = telemetry.current()
+        if opened_now is not None and opened_now.kind == telemetry.KIND_SERVER:
+            self._not_post_inner(server)
+            return
         with telemetry.span(
             f"{method} {route}",
             kind=telemetry.KIND_SERVER,
@@ -1228,8 +1236,11 @@ class OpsHandler(BaseHTTPRequestHandler):
         if path in ("/health", "/metrics") and self.command in ("GET", "HEAD"):
             snapshot, latency_buckets, per_op = server.metrics_snapshot()
             if path == "/health":
+                # Readiness distinct from liveness: a draining server refuses
+                # new ops calls 503, so a probe must not keep routing to it
+                # on a hardcoded "up" (its in-flight calls still drain).
                 payload = {
-                    "status": "up",
+                    "status": "draining" if snapshot.get("draining") else "up",
                     "requests": snapshot["request_count"],
                     "errors": snapshot["error_count"],
                     "server_errors": snapshot["server_error_count"],
@@ -1276,6 +1287,9 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# HELP rebrew_ops_in_flight Calls currently holding a worker slot.",
                 "# TYPE rebrew_ops_in_flight gauge",
                 f"rebrew_ops_in_flight {snapshot['in_flight']}",
+                "# HELP rebrew_ops_draining 1 while the server refuses new calls during shutdown.",
+                "# TYPE rebrew_ops_draining gauge",
+                f"rebrew_ops_draining {snapshot.get('draining', 0)}",
                 "# HELP rebrew_ops_busy_refusals_total Calls refused with 503 because no worker slot was free.",
                 "# TYPE rebrew_ops_busy_refusals_total counter",
                 f"rebrew_ops_busy_refusals_total {snapshot.get('busy_refusals', 0)}",

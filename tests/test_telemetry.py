@@ -665,3 +665,48 @@ def test_ops_health_request_is_a_span_in_the_callers_trace(
     assert (wire["traceId"], wire["parentSpanId"], wire["kind"]) == (TRACE_ID, PARENT_ID, 2)
     assert _attributes(wire)["http.route"] == "/health"
     assert _attributes(wire)["http.response.status_code"] == "200"
+
+    # _not_post_traced wrapped _not_post's own span: two KIND_SERVER spans
+    # exported per probe, indistinguishable by name.
+    assert [s["name"] for s in collector.spans] == ["GET /health"]
+
+
+def test_ops_draining_health_is_not_up() -> None:
+    """A draining server refuses new calls, so /health must not read "up"."""
+    from rebrew.ops import OpsServer, WorkerConfig
+
+    with OpsServer(("127.0.0.1", 0), WorkerConfig(), TOKEN, 1) as server:
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
+        thread.start()
+        port = server.server_address[1]
+        auth = {"Authorization": f"Bearer {TOKEN}"}
+        try:
+            # request_stop() also ends serve_forever, after which no probe
+            # can be answered at all; set the drain flag it sets so the
+            # already-accepted probe path is what is under test.
+            server.request_stop()
+            thread.join(timeout=WAIT_SECONDS)
+            assert not thread.is_alive()
+            server._draining = True
+            serving = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            serving.start()
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+            conn.request("GET", "/health", headers=auth)
+            resp = conn.getresponse()
+            payload = json.loads(resp.read())
+            conn.close()
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+            conn.request("GET", "/metrics", headers=auth)
+            metrics = conn.getresponse().read().decode()
+            conn.close()
+            server.shutdown()
+            serving.join(timeout=WAIT_SECONDS)
+        finally:
+            server.shutdown()
+            thread.join(timeout=WAIT_SECONDS)
+    assert payload["status"] == "draining"
+    assert "rebrew_ops_draining 1" in metrics

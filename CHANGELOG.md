@@ -18,6 +18,7 @@
 - Source-provenance validation no longer builds a `PurePosixPath` per definition on every metadata load, and the include walk folds each component once instead of twice on stale-index retries. The `source_purposes` bench (200 definitions, cold read) dropped from 214 ms to 84 ms CPU.
 
 - **Fixed:** the ops server sent `X-Content-Type-Options: nosniff` twice on every routed response (once explicitly, once from `_SECURITY_HEADERS`); the progress stream sent it once. It is now sent once everywhere.
+- **Fixed:** non-POST ops requests (`/health`, `/metrics`, 404/405 refusals) exported two nested server spans per request, and a draining ops server still reported `/health` `status:"up"` while refusing new calls; now one span per request, `/health` reads `"draining"`, and `/metrics` carries `rebrew_ops_draining`. Dashboard request-line parse errors (400/414/431/505) now run under a server span instead of logging `trace_id=-` with no span to open.
 - **Fixed:** `docs/dashboard-api.yaml` described dashboard search as ASCII-only folding (the server applies Unicode `casefold`), said unpaged routes reject `limit`/`offset` (it ignores them), and allowed extra `function_stats` keys beside its exactly-six-keys prose (`additionalProperties` is now `false`). No response field changed; only the published contract caught up with the wire.
 
 
