@@ -616,7 +616,7 @@ def gen_globals_header(
         try:
             existing = out.read_text(encoding="utf-8")
             is_identical = strip_generated_timestamp(existing) == strip_generated_timestamp(content)
-        except OSError:
+        except OSError, UnicodeDecodeError:
             existing = ""
         if not is_identical and not force:
             raise FileExistsError(f"{out} already exists. Use --force to overwrite.")

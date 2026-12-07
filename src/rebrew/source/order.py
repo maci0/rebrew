@@ -15,7 +15,7 @@ import typer
 from rebrew.cli import TargetOption, console, error_exit, json_print
 lazy from rebrew.buildsys.link_order import order_sources
 lazy from rebrew.config import ConfigError, ConfigNotFoundError, load_config, target_module
-lazy from rebrew.utils import untrusted_ident
+lazy from rebrew.utils import split_source_lines, untrusted_ident
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -85,8 +85,8 @@ def main(
             )
     if first_va_file is not None:
         try:
-            lines = first_va_file.read_text(encoding="utf-8-sig").splitlines()
-        except OSError as exc:
+            lines = split_source_lines(first_va_file.read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeDecodeError) as exc:
             error_exit(f"--first-va-file: {exc}", json_mode=json_output)
         for lineno, line in enumerate(lines, start=1):
             text = line.split("#", 1)[0].strip()

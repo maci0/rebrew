@@ -16,7 +16,7 @@ lazy from rebrew.metadata.document import (
     parse_metadata_key,
 )
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.utils import git_text, run_process_group
+lazy from rebrew.utils import git_text, run_process_group, split_source_lines
 
 _RANK = {
     status: rank
@@ -86,7 +86,11 @@ def _exceptions(path: Path | None) -> dict[Key, str]:
     result: dict[Key, str] = {}
     if path is None:
         return result
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    try:
+        lines = split_source_lines(path.read_text(encoding="utf-8"))
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{path}: exceptions file is not valid UTF-8: {exc}") from exc
+    for number, line in enumerate(lines, 1):
         fields = line.partition("#")[0].split(maxsplit=2)
         if not fields:
             continue

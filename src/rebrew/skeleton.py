@@ -69,6 +69,7 @@ lazy from rebrew.utils import (
     rel_display_path,
     source_backup,
     source_newline,
+    split_source_lines,
     untrusted_ident,
 )
 
@@ -85,7 +86,7 @@ def _decomp_comment_lines(decomp_code: str, decomp_backend: str) -> list[str]:
     """
     return [
         f"/* === Decompilation ({c_comment_safe(decomp_backend)}) === */\n",
-        *(f"/* {c_comment_safe(line)} */\n" for line in decomp_code.splitlines()),
+        *(f"/* {c_comment_safe(line)} */\n" for line in split_source_lines(decomp_code)),
         "/* === End decompilation === */\n",
     ]
 

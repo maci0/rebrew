@@ -3404,3 +3404,16 @@ class TestVerifyCacheLineParse:
         assert loaded is not None
         assert loaded.version == 2
         assert loaded.entries["0x00000010"].message == 'say "hi"'
+
+
+class TestCatalogHashUnicode:
+    def test_nfd_and_nfc_names_hash_alike(self) -> None:
+        import unicodedata
+
+        nfd = unicodedata.normalize("NFD", "café")
+        assert catalog_hash({nfd: 0x1000}) == catalog_hash(
+            {unicodedata.normalize("NFC", "café"): 0x1000}
+        )
+
+    def test_lone_surrogate_name_does_not_raise(self) -> None:
+        assert catalog_hash({"bad" + chr(0xDC80): 1})

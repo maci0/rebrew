@@ -24,6 +24,7 @@ lazy import logging
 lazy import math
 lazy import os
 lazy import tomllib
+lazy import unicodedata
 lazy from collections.abc import Generator
 lazy from pathlib import Path
 
@@ -764,8 +765,16 @@ def binary_id(cfg: ProjectConfig) -> str:
 
 
 def catalog_hash(name_to_va: dict[str, int]) -> str:
-    """SHA-256 of the symbol catalog's sorted ``(name, va)`` pairs."""
-    return hashlib.sha256(json.dumps(sorted(name_to_va.items())).encode()).hexdigest()
+    """SHA-256 of the symbol catalog's sorted ``(name, va)`` pairs.
+
+    Names are NFC-normalized first: one catalog keyed from an NFD source
+    tree and one from NFC metadata must hash alike, or every volume that
+    decomposes file names invalidates the cache on spelling alone.
+    ``ensure_ascii`` (the default) also keeps a lone surrogate in a
+    PE-derived name encodable instead of raising in the hasher.
+    """
+    pairs = sorted((unicodedata.normalize("NFC", name), va) for name, va in name_to_va.items())
+    return hashlib.sha256(json.dumps(pairs).encode("utf-8")).hexdigest()
 
 
 _VERIFY_CACHE_LOCK = threading.Lock()

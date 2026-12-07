@@ -850,6 +850,21 @@ class TestDecompBody:
         assert [name for name, _line in find_c_function_definitions(content)] == ["my_func"]
         assert "* /" in content  # the breakout is defused, not deleted
 
+    def test_decomp_line_separator_stays_one_comment_line(self, tmp_path: Path) -> None:
+        # U+2028 is not a C line break; str.splitlines would split the
+        # decompiled line there and emit two comment lines for one source line.
+        cfg = self._cfg(tmp_path)
+        content = generate_skeleton(
+            cfg,
+            0x1000,
+            "my_func",
+            decomp_code="int a;" + chr(0x2028) + "int b;",
+            decomp_backend="ghidra",
+            decomp_body=False,
+        )
+        body = [line for line in content.splitlines() if "int a" in line]
+        assert len(body) == 1 and "int b" in body[0]
+
     def test_complete_decomp_body_exceeds_only_the_ga_budget(self, tmp_path: Path) -> None:
         from rebrew.c_syntax.parser import function_source_error
         from rebrew.matching.llm_seed import valid_c_source

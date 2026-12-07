@@ -639,7 +639,7 @@ def pull_data(
     if out_file.exists():
         try:
             existing = out_file.read_text(encoding="utf-8")
-        except OSError:
+        except OSError, UnicodeDecodeError:
             existing = ""
         if existing and strip_generated_timestamp(existing) == strip_generated_timestamp(
             header_text

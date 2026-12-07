@@ -1,5 +1,6 @@
 """Tests for rebrew.buildsys.link_order VA-ordered source helpers (order-sources CLI)."""
 
+import unicodedata
 from pathlib import Path
 
 from source_util import SourceFixture, write_source
@@ -38,6 +39,15 @@ class TestFileVa:
 
 
 class TestBaseKey:
+    def test_nfd_name_matches_nfc_key(self, tmp_path: Path) -> None:
+        nfd = unicodedata.normalize("NFD", "caf\u00e9.c")
+        nfc = unicodedata.normalize("NFC", "caf\u00e9.c")
+        assert _base_key(nfd) == _base_key(nfc)
+        src = _write(tmp_path / nfd, "int x;\n")
+        other = _write(tmp_path / "lo.c", "int y;\n")
+        ordered, _ = order_sources([other, src], first_va={nfc: 0x1000})
+        assert ordered[0] == src
+
     def test_posix_and_windows_separators(self) -> None:
         assert _base_key("zlib/adler32.c") == "adler32.c"
         assert _base_key("zlib\\adler32.c") == "adler32.c"
@@ -87,6 +97,20 @@ class TestFirstVaFile:
 
 
 class TestOrderSources:
+    def test_non_utf8_first_va_file_is_an_error(self, tmp_path: Path) -> None:
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app
+
+        src = _write(tmp_path / "a.c", "int a(void){return 0;}\n")
+        order = tmp_path / "order.txt"
+        order.write_bytes(b"caf" + bytes([0xE9]) + b".c=0x10001000\n")
+        result = CliRunner().invoke(
+            app, ["build", "order-sources", str(src), "--first-va-file", str(order)]
+        )
+        assert result.exit_code != 0
+        assert "first-va-file" in result.output
+
     def test_migrated_sources_keep_function_order(self, tmp_path: Path) -> None:
         sources = tmp_path / "nested"
         sources.mkdir()

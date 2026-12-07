@@ -119,6 +119,16 @@ class TestCheckpoint:
         rows = checkpoint._base_rows(tmp_path, tmp_path, "HEAD")
         assert rows[("A", 0x401000)]["status"] == "EXACT"
 
+    def test_non_utf8_exceptions_file_is_a_value_error(self, tmp_path: Path) -> None:
+        path = tmp_path / "exc.txt"
+        path.write_bytes(b"SERVER 0x1000 caf" + bytes([0xE9]) + b"\n")
+        try:
+            checkpoint._exceptions(path)
+        except ValueError as exc:
+            assert "UTF-8" in str(exc)
+        else:
+            raise AssertionError("expected ValueError")
+
 
 class TestChildFailureDetail:
     """The verify child's JSON envelope message surfaces without its stderr noise."""
