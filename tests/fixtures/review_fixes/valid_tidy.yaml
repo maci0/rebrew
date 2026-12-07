@@ -1,0 +1,9 @@
+Diagnostics:
+  - DiagnosticMessage:
+      Replacements:
+        - FilePath: a.c
+          Offset: 12
+          Length: 1
+          ReplacementText: '1'
+    Notes: []
+    BuildDirectory: ''

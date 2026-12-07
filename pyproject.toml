@@ -688,6 +688,7 @@ files = [
     "tests/fuzz_pe_headers.py",
     "tests/fuzz_splat_config.py",
     "tests/fuzz_include_specs.py",
+    "tests/fuzz_review_fixes.py",
     "tests/test_fuzz_security_scan.py",
     "tests/test_fuzz_struct_recover.py",
     "tests/test_fuzz_pe_image.py",

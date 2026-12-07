@@ -1,0 +1,9 @@
+Diagnostics:
+  - DiagnosticMessage:
+      Replacements:
+        - FilePath: ../evil.c
+          Offset: 0
+          Length: 1
+          ReplacementText: 'x'
+    Notes: []
+    BuildDirectory: ''
