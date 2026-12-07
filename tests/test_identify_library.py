@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -48,6 +49,18 @@ class TestInferModule:
 
     def test_unclassified_uses_default(self) -> None:
         assert infer_module("DeflateInit", "ZLIB") == "ZLIB"
+
+
+class TestLibCandidateAsDict:
+    def test_nonfinite_confidence_reads_zero_and_serializes(self) -> None:
+        # ``round(nan/inf, 2)`` is still nan/inf, and the ``--json`` printer
+        # (``allow_nan=False``) raised on it instead of reporting the row.
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            row = LibCandidate(
+                va=0x1000, name="_malloc", module="MSVCRT", kind="crt", confidence=bad
+            ).as_dict()
+            assert row["confidence"] == 0.0
+            json.dumps(row, allow_nan=False)
 
 
 class TestCollectCandidates:

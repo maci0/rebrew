@@ -164,6 +164,11 @@ class TestContiguityScore:
         score, _ = _contiguity_score(gaps)
         assert score == 0.40
 
+    def test_long_gap_list_stays_on_exact_hundredths(self) -> None:
+        # Repeated float subtraction drifts; integer hundredths stay exact.
+        assert _contiguity_score(["jump_table"] * 7)[0] == 0.65
+        assert _contiguity_score(["jump_table"] * 1000 + ["small_nonpadding"])[0] == 0.40
+
     def test_evidence_breakdown(self) -> None:
         _, evidence = _contiguity_score(["padding", "jump_table", "small_nonpadding"])
         assert any("1 padding" in e for e in evidence)

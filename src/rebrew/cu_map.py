@@ -101,21 +101,25 @@ def _contiguity_score(gap_classes: list[str]) -> tuple[float, list[str]]:
     if not gap_classes:
         return 1.0, ["single function"]
 
-    score = 1.0
     evidence: list[str] = []
     n_padding = 0
     n_jt = 0
     n_small = 0
     n_unknown = 0
 
+    # Integer hundredths: repeated ``-= 0.05`` accumulates binary error over
+    # long gap lists (thousands of functions), so the floored score could
+    # read a hair under its exact hundredth and round the wrong way.
+    hundredths = 100
+
     for gc in gap_classes:
         if gc == "padding":
             n_padding += 1
         elif gc == "jump_table":
-            score -= 0.05
+            hundredths -= 5
             n_jt += 1
         elif gc == "small_nonpadding":
-            score -= 0.10
+            hundredths -= 10
             n_small += 1
         elif gc == "unknown":
             n_unknown += 1
@@ -134,8 +138,7 @@ def _contiguity_score(gap_classes: list[str]) -> tuple[float, list[str]]:
             parts.append(f"{n_unknown} unknown")
         evidence.append("gaps: " + ", ".join(parts))
 
-    score = max(score, 0.40)
-    return round(score, 2), evidence
+    return max(hundredths, 40) / 100, evidence
 
 
 # ---------------------------------------------------------------------------

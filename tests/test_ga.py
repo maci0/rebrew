@@ -936,6 +936,33 @@ class TestRunAllParallel:
         assert calls, "collect-pairs append returned without fsync"
         assert pairs.read_text(encoding="utf-8").count("\n") == 1
 
+    def test_write_pair_nonfinite_score_writes_null_keep_pair(self, tmp_path: Path) -> None:
+        # A NaN/inf fitness persisted via msgspec as null if round() alone;
+        # pinning it to None keeps the pair row parseable with no score
+        # instead of a fabricated finite number.
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        pairs = tmp_path / "pairs.jsonl"
+        ga = BinaryMatchingGA(
+            seed_source="int f(void){return 0;}",
+            target_bytes=b"\x90\x90",
+            cl_cmd="cl",
+            inc_dir=str(tmp_path),
+            cflags="/O2",
+            symbol="_f",
+            out_dir=tmp_path,
+            pop_size=2,
+            num_generations=1,
+            num_jobs=1,
+            collect_pairs_path=pairs,
+            verbose=0,
+        )
+        ga._write_pair("int f(void){return 1;}", b"\x55\x8b", float("nan"))
+        ga._write_pair("int f(void){return 2;}", b"\x55\x8c", float("inf"))
+        ga._write_pair("int f(void){return 3;}", b"\x55\x8d", 1.25)
+        rows = [json.loads(line) for line in pairs.read_text(encoding="utf-8").splitlines()]
+        assert [row["score"] for row in rows] == [None, None, 1.25]
+
     def test_write_pair_concurrent_dedup(self, tmp_path: Path) -> None:
         """Concurrent _write_pair calls must safely dedup without race or corruption."""
         import concurrent.futures

@@ -2905,6 +2905,25 @@ class TestImportSize:
         assert ci.import_size(23, None) == 23
         assert ci.import_size(23, b"") == 23
 
+    def test_size_band_is_exact_at_large_magnitudes(self) -> None:
+        # The 0.8/1.25 float gate lost one-byte steps past 2**53; the
+        # integer cross-multiplied band keeps the boundary exact.
+        from rebrew.cross_import.evidence import _size_within_band
+
+        ref = (1 << 60) + 12345
+        assert _size_within_band(ref, ref)
+        # Just over the 1.25 boundary fails; just inside passes.
+        small = 100
+        assert _size_within_band(125, small)
+        assert not _size_within_band(126, small)
+        assert _size_within_band(80, small)
+        assert not _size_within_band(79, small)
+        assert not _size_within_band(0, small)
+        assert not _size_within_band(small, 0)
+        # Huge equal sizes stay inside the band without float conversion.
+        assert _size_within_band(10**30, 10**30)
+        assert not _size_within_band(10**30 * 2, 10**30)
+
 
 #: A body tree-sitter cannot parse (MSVC inline asm): no ``function_definition``
 #: node comes out of the file, so a name read from the syntax tree is lost.

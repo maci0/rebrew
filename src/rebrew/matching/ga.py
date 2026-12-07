@@ -7,6 +7,7 @@ and argument hash, and the checkpoint reader.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from typing import TYPE_CHECKING, Any, cast
 lazy import hashlib
@@ -1004,7 +1005,11 @@ class BinaryMatchingGA:
                 "source": src,
                 "compiled_bytes": obj_bytes.hex(),
                 "target_bytes": self._target_hex,
-                "score": round(score, 4),
+                # A non-finite fitness (NaN/inf from a corrupt scorer) would
+                # persist as ``null`` via msgspec and poison every downstream
+                # training row that reads it back as a number; omit it
+                # (``None``) so readers skip the score instead of the pair.
+                "score": round(score, 4) if math.isfinite(score) else None,
                 "cflags": self.cflags,
                 "symbol": self.symbol,
             }

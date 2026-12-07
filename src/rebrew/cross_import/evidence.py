@@ -31,6 +31,19 @@ class Instructions:
     size: int
 
 
+def _size_within_band(size: int, reference: int) -> bool:
+    """True when *size* is within ``[0.8, 1.25]`` of *reference*, in integers.
+
+    The float form (``0.8 * reference``) converts both operands to binary
+    float, so past 2**53 a one-byte step vanishes: a size just over the
+    1.25 band boundary rounded onto it and passed the gate.  Cross-multiplying
+    keeps the test exact at any magnitude; a non-positive side matches nothing.
+    """
+    if reference <= 0 or size <= 0:
+        return False
+    return 5 * size >= 4 * reference and 4 * size <= 5 * reference
+
+
 def _decode(decoder: Any, content: bytes, va: int, image: Any) -> Instructions | None:
     from capstone.x86 import X86_OP_IMM, X86_OP_MEM
 
@@ -181,8 +194,7 @@ def pairing_candidates(
                             source,
                         )
                         for source in source_vas
-                        if donors[source].size > 0
-                        and 0.8 * donors[source].size <= size <= 1.25 * donors[source].size
+                        if _size_within_band(size, donors[source].size)
                     ),
                     reverse=True,
                 )
@@ -239,7 +251,7 @@ def global_pair_candidates(
             # A zero-size side (directly constructed Instructions) would
             # pass 0 <= 0 <= 0 and score SequenceMatcher([], []) as a
             # perfect 100.0 match; an empty function matches nothing.
-            if left.size <= 0 or not 0.8 * left.size <= right.size <= 1.25 * left.size:
+            if not _size_within_band(right.size, left.size):
                 continue
             matcher.set_seq1(right.mnemonics)
             if 100 * matcher.quick_ratio() < min_score - min_gap:

@@ -21,6 +21,7 @@ written (same rule as ``rebrew library crt-match --fix-source``).
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+lazy import math
 lazy import re
 lazy from collections.abc import Iterator
 lazy from pathlib import Path, PureWindowsPath
@@ -154,13 +155,21 @@ class LibCandidate:
         return bool(self.name) and bool(self.module) and not self.signature_file
 
     def as_dict(self) -> dict[str, Any]:
-        """The CLI and dispatch report row for this candidate."""
+        """The CLI and dispatch report row for this candidate.
+
+        A non-finite confidence (a corrupt backend row) reads as ``0.0``:
+        ``round(inf, 2)``/``round(nan, 2)`` survives as that float and the
+        ``--json`` printer (``allow_nan=False``) then raises instead of
+        reporting the candidate.
+        """
+        conf = self.confidence
+        safe_conf = round(conf, 2) if math.isfinite(conf) else 0.0
         return {
             "va": f"0x{self.va:08x}",
             "name": self.name,
             "module": self.module,
             "kind": self.kind,
-            "confidence": round(self.confidence, 2),
+            "confidence": safe_conf,
             "modules": list(self.modules),
             "more_modules": self.more_modules,
             **({"names": list(self.names)} if self.names else {}),

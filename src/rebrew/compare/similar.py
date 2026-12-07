@@ -161,6 +161,21 @@ def similarity_score(
     )
 
 
+def _positive_finite_size(value: Any) -> bool:
+    """True when *value* names a positive byte count usable in a ratio.
+
+    ``math.isfinite`` coerces to float, so a huge int (past float range)
+    raised ``OverflowError`` before the size term could be skipped; the
+    comparison alone stays exact for ints, and floats check finiteness.
+    Bools and non-numbers read as unknown, like a missing size.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, float) and not math.isfinite(value):
+        return False
+    return value > 0
+
+
 def _weighted_score(
     sig_a: dict[str, Any],
     sig_b: dict[str, Any],
@@ -173,13 +188,13 @@ def _weighted_score(
     # two opposite-signed operands is negative).
     size_a = (
         max(0, int(sig_a.get("size") or 0))
-        if size_a is None and math.isfinite(sig_a.get("size") or 0)
-        else (0 if size_a is None else max(0, size_a))
+        if size_a is None and _positive_finite_size(sig_a.get("size") or 0)
+        else (0 if size_a is None or not _positive_finite_size(size_a) else max(0, size_a))
     )
     size_b = (
         max(0, int(sig_b.get("size") or 0))
-        if size_b is None and math.isfinite(sig_b.get("size") or 0)
-        else (0 if size_b is None else max(0, size_b))
+        if size_b is None and _positive_finite_size(sig_b.get("size") or 0)
+        else (0 if size_b is None or not _positive_finite_size(size_b) else max(0, size_b))
     )
     hist = cosine * 100.0
     calls = _ratio(sig_a["calls"], sig_b["calls"]) * 100.0

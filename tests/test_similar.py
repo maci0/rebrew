@@ -246,6 +246,20 @@ class TestFindSimilarEdgeCases:
         assert _ratio(-2, -10) == 1.0
         assert 0.0 <= _ratio(-5, 10) <= 1.0
 
+    def test_similarity_huge_int_size_does_not_overflow(self) -> None:
+        from rebrew.compare.similar import similarity_score
+
+        # ``math.isfinite(size)`` coerced the huge int to float and raised
+        # OverflowError before the size term could be scored; two equal
+        # huge sizes are a perfect size match, and a huge negative reads
+        # as unknown (size term off) rather than crashing the search.
+        huge = 10**400
+        same = {"histogram": {"mov": 1}, "calls": 1, "branches": 1, "size": huge}
+        assert similarity_score(same, same) == 100.0
+        neg = {"histogram": {"mov": 1}, "calls": 1, "branches": 1, "size": -huge}
+        assert similarity_score(neg, same) == 100.0
+        assert similarity_score(same, same, size_a=huge, size_b=huge) == 100.0
+
 
 class TestDisasmSignatureIntConstants:
     def test_accepts_int_constants(self) -> None:
