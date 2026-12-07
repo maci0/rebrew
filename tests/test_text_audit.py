@@ -594,3 +594,38 @@ class TestCorrectListOption:
         result = CliRunner().invoke(app, ["--json"])
         assert result.exit_code == 0, result.output
         assert "correct_list" not in cli_payload(result)
+
+
+class TestFieldsSelection:
+    def test_json_fields_selects_row_keys(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.text_audit import app
+
+        monkeypatch.chdir(_project(tmp_path, {"a.c": _TWO_FUNCS_C, "b.c": _TWO_FILES_B}))
+        (tmp_path / "build" / "game").write_bytes(b"MZ")
+        _patch_layout(monkeypatch, objects=[(0x10, {"alpha": 0}), (0x20, {"beta": 0})])
+        result = CliRunner().invoke(app, ["--json", "--fields", "symbol,delta"])
+        assert result.exit_code == 1, result.output
+        payload = cli_payload(result)
+        assert payload["misplaced_list"] == [{"symbol": "beta", "delta": -16}]
+        assert payload["offset"] == 0
+        assert payload["truncated"] is False
+
+    def test_fields_requires_json(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.text_audit import app
+
+        monkeypatch.chdir(_project(tmp_path, {"a.c": _TWO_FUNCS_C}))
+        result = CliRunner().invoke(app, ["--fields", "symbol"])
+        assert result.exit_code == 2
+        assert "--fields requires JSON" in result.output
+
+    def test_fields_unknown_value_errors(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.text_audit import app
+
+        monkeypatch.chdir(_project(tmp_path, {"a.c": _TWO_FUNCS_C}))
+        result = CliRunner().invoke(app, ["--json", "--fields", "bogus"])
+        assert result.exit_code == 2
+        assert "Unknown --fields value" in result.output

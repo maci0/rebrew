@@ -26,6 +26,7 @@ from rebrew.cli import (
     option_default,
     require_config,
     require_non_negative,
+    select_output_fields,
     untrusted_ident,
 )
 lazy from rebrew.data.layout import built_data_va
@@ -39,7 +40,8 @@ _EPILOG = (
     "  # Score candidate size shifts after this VA\n"
     "  rebrew build check-data-placement --cut 0x100273e0\n\n"
     "  # Machine-readable result\n"
-    "  rebrew build check-data-placement --target win16 --json\n"
+    "  rebrew build check-data-placement --target win16 --json\n\n"
+    "  rebrew build check-data-placement --json --fields symbol,delta  # Select row fields\n"
 )
 
 
@@ -96,9 +98,17 @@ def main(
     shift_step: int = typer.Option(8, "--shift-step", help="Bytes between candidate size shifts"),
     shifts: int = typer.Option(4, "--shifts", help="Candidate shifts to try on each side of zero"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    fields: str | None = typer.Option(
+        None,
+        "--fields",
+        help="Comma-separated JSON row fields for misplaced_list",
+    ),
     target: str | None = TargetOption,
 ) -> None:
     """Compare .data symbol VAs from an existing build with the metadata."""
+    selected_fields = select_output_fields(
+        fields, ("symbol", "expected", "actual", "delta"), json_mode=json_output
+    )
     limit = require_non_negative(option_default(limit, 15), "--limit", json_mode=json_output)
     offset = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     cfg = require_config(target=target, json_mode=json_output)
@@ -198,16 +208,20 @@ def main(
     truncated = len(placed) > limit
 
     if json_output:
+
+        def _row(s: str, e: int, a: int) -> dict[str, Any]:
+            full = {"symbol": s, "expected": f"0x{e:x}", "actual": f"0x{a:x}", "delta": a - e}
+            if not selected_fields:
+                return full
+            return {key: full[key] for key in selected_fields}
+
         json_print(
             {
                 "symbols": len(here),
                 "matched": good + bad,
                 "correct": good,
                 "misplaced": bad,
-                "misplaced_list": [
-                    {"symbol": s, "expected": f"0x{e:x}", "actual": f"0x{a:x}", "delta": a - e}
-                    for s, e, a in shown
-                ],
+                "misplaced_list": [_row(s, e, a) for s, e, a in shown],
                 "offset": offset,
                 "limit": limit,
                 "truncated": truncated,

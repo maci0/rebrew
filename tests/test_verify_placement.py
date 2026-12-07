@@ -278,6 +278,38 @@ class TestVerifyPlacement:
         assert result.exit_code == 1
         assert "mean delta -0.50B" in result.output
 
+    def test_json_fields_selects_row_keys(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.verify.placement import app
+
+        monkeypatch.chdir(_project(tmp_path))
+        _patch_layout(monkeypatch, objects=[(16, {"sym_a": 0}), (16, {"sym_b": 8})])
+        result = CliRunner().invoke(app, ["--json", "--fields", "symbol,delta"])
+        assert result.exit_code == 1, result.output
+        payload = cli_payload(result)
+        assert payload["misplaced_list"] == [{"symbol": "sym_b", "delta": -8}]
+        assert payload["offset"] == 0
+        assert payload["truncated"] is False
+
+    def test_fields_requires_json(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.verify.placement import app
+
+        monkeypatch.chdir(_project(tmp_path))
+        result = CliRunner().invoke(app, ["--fields", "symbol"])
+        assert result.exit_code == 2
+        assert "--fields requires JSON" in result.output
+
+    def test_fields_unknown_value_errors(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.verify.placement import app
+
+        monkeypatch.chdir(_project(tmp_path))
+        result = CliRunner().invoke(app, ["--json", "--fields", "bogus"])
+        assert result.exit_code == 2
+        assert "Unknown --fields value" in result.output
+
 
 def test_data_symbols_keeps_only_the_requested_module(tmp_path: Path) -> None:
     """A project with several binaries stores one address per name per target."""

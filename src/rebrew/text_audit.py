@@ -27,6 +27,7 @@ from rebrew.cli import (
     option_default,
     require_config,
     require_non_negative,
+    select_output_fields,
 )
 lazy from rebrew.data.layout import built_text_va
 lazy from rebrew.utils import untrusted_ident
@@ -40,6 +41,7 @@ _EPILOG = (
     "  # Compare built .text VAs against metadata addresses\n"
     "  rebrew build check-text-placement\n\n"
     "  rebrew build check-text-placement --json  # Machine-readable mismatch list\n\n"
+    "  rebrew build check-text-placement --json --fields symbol,delta  # Select row fields\n\n"
     "  # Report linked extents shorter than the reference rounding\n"
     "  rebrew build check-text-placement --rounding\n"
 )
@@ -266,9 +268,17 @@ def main(
         help="Also report functions whose linked extent is shorter than the reference rounding",
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    fields: str | None = typer.Option(
+        None,
+        "--fields",
+        help="Comma-separated JSON row fields for misplaced_list and correct_list",
+    ),
     target: str | None = TargetOption,
 ) -> None:
     """Compare built .text function addresses with metadata; build the project first."""
+    selected_fields = select_output_fields(
+        fields, ("symbol", "status", "expected", "actual", "delta"), json_mode=json_output
+    )
     limit = require_non_negative(option_default(limit, 15), "--limit", json_mode=json_output)
     offset = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     cfg = require_config(target=target, json_mode=json_output)
@@ -297,19 +307,25 @@ def main(
     )
 
     if json_output:
+
+        def _project(row: dict[str, Any]) -> dict[str, Any]:
+            if not selected_fields:
+                return row
+            return {key: row.get(key) for key in selected_fields}
+
         payload: dict[str, Any] = {
             "functions": len(expected),
             "found": n_ok + n_bad,
             "correct": n_ok,
             "misplaced": n_bad,
             "missing": n_missing,
-            "misplaced_list": shown,
+            "misplaced_list": [_project(row) for row in shown],
             "offset": offset,
             "limit": limit,
             "truncated": truncated,
         }
         if list_correct:
-            payload["correct_list"] = correct_entries(rows)
+            payload["correct_list"] = [_project(row) for row in correct_entries(rows)]
         if rounding_report is not None:
             payload["rounding"] = rounding_report
         json_print(payload)

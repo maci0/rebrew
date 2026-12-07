@@ -41,6 +41,7 @@ _READ_ONLY_PATHS = frozenset(
         "binary ne-compare",
         "binary pdb show",
         "binary pe",
+        "binary preview-extents",
         "binary relocs",
         "binary resource compare",
         "binary score",
@@ -89,6 +90,7 @@ _READ_ONLY_PATHS = frozenset(
         "similarity function",
         "skills list",
         "skills show",
+        "source check-readability",
         "source findings",
         "source organize check",
         "source organize guards",
@@ -98,6 +100,7 @@ _READ_ONLY_PATHS = frozenset(
         "status",
         "sync summary",
         "todo",
+        "toolchain check-updates",
         "toolchain detect",
         "toolchain list",
         "toolchain status",
@@ -500,6 +503,7 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         # with --offset must see the declaration.
         entry["cardinality"] = "unbounded"
         entry["pagination"] = {"style": "offset", "offset_arg": "--offset", "limit_arg": "--limit"}
+        entry["fields_arg"] = "--fields"
         entry["stdout_schema"] = {}
     elif path == "cfg target list":
         entry["cardinality"] = "bounded"
