@@ -410,6 +410,28 @@ class TestMultiSectionScan:
         assert {n for m in data["matches"] for n in m["names"]} == {"fn_B"}
 
 
+class TestMissingFlirtBinding:
+    """A skipped python-flirt source build must degrade, not AttributeError."""
+
+    def test_parse_and_compile_raise_signature_file_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.library.flirt as flirt_mod
+        from rebrew.library.flirt import (
+            SignatureFileError,
+            compile_signatures,
+            parse_signature_file,
+        )
+
+        monkeypatch.setattr(flirt_mod, "flirt", None)
+        sig = tmp_path / "x.pat"
+        sig.write_text("x", encoding="utf-8")
+        with pytest.raises(SignatureFileError, match="python-flirt is not installed"):
+            parse_signature_file(sig)
+        with pytest.raises(SignatureFileError, match="python-flirt is not installed"):
+            compile_signatures([])
+
+
 class _FakeMatch:
     def __init__(self, name: str) -> None:
         self.names = [(name, "public", 0)]

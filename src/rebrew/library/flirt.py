@@ -16,7 +16,7 @@ lazy from typing import Any
 
 try:
     import flirt
-except ImportError:  # optional dependency
+except ImportError:  # core dep, but a source build can be skipped; degrade, don't crash
     flirt = None
 
 import typer
@@ -41,6 +41,16 @@ lazy from rebrew.utils import (
     portable_path_parts,
     read_json_text,
     sha256_file,
+)
+
+#: Shown wherever the binding is absent. python-flirt is a pinned direct-URL
+#: dependency (no PyPI release), so the fix is reinstalling rebrew itself
+#: (which rebuilds it from source), never ``uv add python-flirt``.
+FLIRT_MISSING_MSG = (
+    "python-flirt is not installed; FLIRT signature scanning is unavailable. "
+    "Reinstall rebrew so its pinned python-flirt release archive builds: "
+    "uv tool install --reinstall rebrew @ git+https://github.com/maci0/rebrew.git "
+    "(or from a checkout: make setup)"
 )
 
 _MAX_FUNC_SCAN = 4096
@@ -612,6 +622,8 @@ def parse_signature_file(path: Path) -> list[Any]:
     byte merges distinct names (``b"foo\xe9"`` would become the unrelated ``"foo"``).
     Raises :class:`OSError` when the file cannot be read.
     """
+    if flirt is None:
+        raise SignatureFileError(FLIRT_MISSING_MSG)
     content = path.read_bytes()
     is_sig = path.suffix.lower() == ".sig"
     if is_sig:
@@ -635,6 +647,8 @@ def compile_signatures(sigs: list[Any]) -> Any:
     module cannot be imported, so it is matched by module and name and becomes
     :class:`SignatureFileError`.  Anything else propagates.
     """
+    if flirt is None:
+        raise SignatureFileError(FLIRT_MISSING_MSG)
     try:
         return flirt.compile(sigs)
     except BaseException as exc:
@@ -1258,7 +1272,7 @@ def main(
     final_exe = binary or cfg.target_binary
 
     if flirt is None:
-        error_exit("python-flirt is not installed", json_mode=json_output)
+        error_exit(FLIRT_MISSING_MSG, json_mode=json_output)
 
     # 1. Identify the target first: its architecture decides which signatures
     # are worth loading (the full library does not fit in one matcher).

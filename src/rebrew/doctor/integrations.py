@@ -217,7 +217,11 @@ def check_flirt_sigs(cfg: ProjectConfig, *, parse_signature_fn: Any = None) -> C
             name="FLIRT signatures",
             status=SKIP,
             message=f"{len(sig_files)} sig file(s) found, but python-flirt is not installed",
-            fix="Install python-flirt to use 'rebrew library scan-signatures': 'uv add python-flirt'.",
+            fix=(
+                "Reinstall rebrew so its pinned python-flirt archive builds "
+                "(uv tool install --reinstall rebrew @ git+https://github.com/maci0/rebrew.git); "
+                "the PyPI namesake is a different package, do not 'uv add python-flirt'."
+            ),
         )
     if parse_signature_fn is None:
         return CheckResult(

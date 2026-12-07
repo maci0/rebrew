@@ -1547,6 +1547,8 @@ class TestSdistManifest:
             with tarfile.open(sdist) as tf:
                 raw = tf.extractfile(setup_cfgs[0])
                 assert raw is not None
+                stub = raw.read().decode("utf-8")
+            assert stub == "[egg_info]\ntag_build = \ntag_date = 0\n\n", stub
         assert any(n.endswith("src/rebrew/py.typed") for n in names)
         assert any(n.endswith("src/rebrew/workspace/py.typed") for n in names)
         assert any(n.endswith("src/rebrew/PRINCIPLES.md") for n in names)
