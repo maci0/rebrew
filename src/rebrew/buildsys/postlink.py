@@ -631,13 +631,19 @@ def _fix_pe_metadata(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo)
         if e_r + hdr_size > size_of_headers:
             raise ValueError("headers would overlap the first section")
         # The block below is zero-filled out to SizeOfHeaders, a forgeable
-        # reference field; the headers precede every section, so it fits in
-        # the built image.
+        # reference field, over whatever the built image holds there.
         if size_of_headers > len(b):
             raise ValueError(
                 f"reference SizeOfHeaders {size_of_headers:#x} runs past the end of the "
                 f"{len(b):#x}-byte built image"
             )
+        for s in sections_at(b, e_b + 24 + opt_size, n):
+            if s.size_of_raw_data and s.pointer_to_raw_data < size_of_headers:
+                raise ValueError(
+                    f"built {s.name} starts at file offset {s.pointer_to_raw_data:#x}, below "
+                    f"the reference SizeOfHeaders {size_of_headers:#x}; relink with the "
+                    "reference's FileAlignment"
+                )
         new = bytearray()
         new += header[:e_r]  # reference DOS stub (carries e_lfanew = e_r)
         new += b[e_b : e_b + hdr_size]

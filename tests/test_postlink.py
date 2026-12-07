@@ -665,8 +665,9 @@ class TestPeMetadataFixer:
     def test_header_pad_uses_reference_size_of_headers(self, tmp_path: Path) -> None:
         """The DOS-stub relocation pads to the reference's SizeOfHeaders,
         not a hardcoded 0x1000: with a reference claiming SizeOfHeaders
-        0x2000 the pad must reach 0x2000 and the tail beyond it must be
-        the built bytes (pre-fix the pad stopped at 0x1000)."""
+        0x800 the pad stops at 0x800 and the built bytes from there on stay
+        (a hardcoded pad would zero 0x800..0x1000). A reference value past
+        the built .text is refused (D-engines10-1609)."""
         import dataclasses
         import struct
 
@@ -678,14 +679,16 @@ class TestPeMetadataFixer:
         meta = extract_layout(ref.read_bytes(), "ref.dll")
         header = bytearray(meta.header)
         struct.pack_into("<I", header, 0x3C, 0x40)  # reference e_lfanew
-        struct.pack_into("<I", header, 0x40 + 24 + 60, 0x2000)  # SizeOfHeaders
+        struct.pack_into("<I", header, 0x40 + 24 + 60, 0x800)  # SizeOfHeaders
         meta = dataclasses.replace(meta, header=bytes(header))
 
-        built = _write(tmp_path, "built.dll", make_full_pe())
+        image = bytearray(make_full_pe())
+        image[0x800:0x1000] = b"\xab" * 0x800
+        built = _write(tmp_path, "built.dll", bytes(image))
         blob = bytearray(built.read_bytes())
         _fix_pe_metadata(blob, meta, load_binary(built))
-        assert bytes(blob[0x40 + 0x198 : 0x2000]) == b"\x00" * (0x2000 - 0x40 - 0x198)
-        assert bytes(blob[0x2000:]) == built.read_bytes()[0x2000:]
+        assert bytes(blob[0x40 + 0x198 : 0x800]) == b"\x00" * (0x800 - 0x40 - 0x198)
+        assert bytes(blob[0x800:]) == built.read_bytes()[0x800:]
 
     def test_fixers_see_fresh_geometry(self, tmp_path: Path) -> None:
         """Fixers after the first must see the headers earlier fixers wrote,
@@ -984,6 +987,14 @@ FORGED_HEADER_CASES: list[tuple[str, list[tuple[int, int]], list[tuple[int, int]
         [(_DOS_STUB, 0x11111111)],
         [(_SIZE_OF_HEADERS, FORGED_FIELD)],
         "reference SizeOfHeaders",
+    ),
+    (
+        # A smaller built FileAlignment: the header zero fill would overwrite the
+        # start of .text (D-engines10-1609).
+        "reference-size-of-headers-past-built-section",
+        [(_DOS_STUB, 0x11111111)],
+        [(_SIZE_OF_HEADERS, _HEADERS + 0x200)],
+        "built .text starts at file offset 0x1000, below the reference SizeOfHeaders 0x1200",
     ),
     (
         "built-text-virtual-size",
