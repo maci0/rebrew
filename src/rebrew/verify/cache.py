@@ -23,6 +23,7 @@ lazy import json
 lazy import logging
 lazy import math
 lazy import os
+lazy import time
 lazy import tomllib
 lazy from collections.abc import Generator
 lazy from pathlib import Path
@@ -52,7 +53,11 @@ CACHE_VERSION = 2
 #: that produced it: bump this when the decode or document shape changes so a
 #: deploy cannot serve a document decoded by older semantics.  Version 2 also
 #: fingerprints change time, so an in-place rewrite that restores the old mtime
-#: cannot keep serving the previous document.
+#: cannot keep serving the previous document.  The sidecar also carries a
+#: content hash: an equal-size rewrite inside one stat tick (coarse
+#: mtime/ctime steps) leaves the stat fingerprint unchanged, so only the
+#: bytes can tell it apart (a sidecar without the hash never matches a
+#: racy-window read).
 _VERIFY_JSON_VERSION = 2
 
 #: The verify cache's canonical filename.  It sits beside the coverage
@@ -202,6 +207,11 @@ _VERIFY_CACHE_MEMO: LRUCache[tuple[str, int, int, int, int], dict[str, Any] | No
     maxsize=_VERIFY_CACHE_MEMO_MAX
 )
 _VERIFY_CACHE_MEMO_LOCK = threading.Lock()
+#: Content hash per memo key, only trusted inside the racy window below.
+_VERIFY_CACHE_MEMO_HASH: dict[tuple[str, int, int, int, int], str | None] = {}
+#: A file whose mtime is this recent may have been rewritten in place at the
+#: same stat tick (coarse mtime/ctime steps); validate by content hash then.
+_VERIFY_CACHE_RACY_NS = 2_000_000_000
 
 
 @atexit.register
@@ -211,6 +221,7 @@ def _release_verify_cache_memo() -> None:
         return  # A daemon reader may hold the lock during shutdown.
     try:
         _VERIFY_CACHE_MEMO.clear()
+        _VERIFY_CACHE_MEMO_HASH.clear()
     finally:
         _VERIFY_CACHE_MEMO_LOCK.release()
 
@@ -271,6 +282,20 @@ def _drop_memo_for(path_key: str) -> None:
     """Drop every memo fingerprint for *path_key*.  Caller holds the lock."""
     for old in [k for k in _VERIFY_CACHE_MEMO if k[0] == path_key]:
         del _VERIFY_CACHE_MEMO[old]
+        _VERIFY_CACHE_MEMO_HASH.pop(old, None)
+
+
+def _content_hash(cache_path: Path) -> str | None:
+    """SHA-256 of the TOML bytes, or None when unreadable.
+
+    Stat alone cannot distinguish an equal-size rewrite inside one tick on a
+    filesystem with coarse mtime/ctime steps; the hash can.
+    """
+    try:
+        data = cache_path.read_bytes()
+    except OSError:
+        return None
+    return hashlib.sha256(data).hexdigest()
 
 
 def _read_cache_document(cache_path: Path) -> dict[str, Any]:
@@ -291,8 +316,10 @@ def _read_cache_document(cache_path: Path) -> dict[str, Any]:
     return raw
 
 
-def _read_verify_json(cache_path: Path, st: os.stat_result) -> dict[str, Any] | None:
-    """Decoded document when the sidecar matches *st*, else None."""
+def _read_verify_json(
+    cache_path: Path, st: os.stat_result, content_hash: str | None = None
+) -> dict[str, Any] | None:
+    """Decoded document when the sidecar matches *st* and *content_hash*, else None."""
     token = [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns]
     path = cache_path.with_suffix(".json")
     try:
@@ -311,6 +338,7 @@ def _read_verify_json(cache_path: Path, st: os.stat_result) -> dict[str, Any] | 
         not isinstance(payload, dict)
         or payload.get("version") != _VERIFY_JSON_VERSION
         or payload.get("fingerprint") != token
+        or (content_hash is not None and payload.get("content_hash") != content_hash)
     ):
         return None
     document = payload.get("document")
@@ -319,12 +347,15 @@ def _read_verify_json(cache_path: Path, st: os.stat_result) -> dict[str, Any] | 
     return document
 
 
-def _write_verify_json(cache_path: Path, st: os.stat_result, document: dict[str, Any]) -> None:
+def _write_verify_json(
+    cache_path: Path, st: os.stat_result, document: dict[str, Any], content_hash: str | None = None
+) -> None:
     """Store *document* for the next process. A failure leaves the TOML path working."""
     path = cache_path.with_suffix(".json")
     payload = {
         "version": _VERIFY_JSON_VERSION,
         "fingerprint": [st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns],
+        "content_hash": content_hash,
         "document": document,
     }
     try:
@@ -388,11 +419,32 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
         return None
     path_key = _memo_path_key(cache_path)
     key = (path_key, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
-    with _VERIFY_CACHE_MEMO_LOCK:
-        if key in _VERIFY_CACHE_MEMO:
-            cached = _VERIFY_CACHE_MEMO[key]
-            return copy.deepcopy(cached) if isolate and cached is not None else cached
-    raw = _read_verify_json(cache_path, st)
+    # A same-size in-place rewrite inside one stat tick leaves the key
+    # unchanged (mtime/ctime steps of 4ms+ on some filesystems).  Inside a
+    # 2s racy window after mtime, validate by content hash instead of stat;
+    # older files keep the stat-only fast path.
+    racy = time.time_ns() - st.st_mtime_ns < _VERIFY_CACHE_RACY_NS
+    content_hash: str | None = None
+    if racy:
+        content_hash = _content_hash(cache_path)
+        with _VERIFY_CACHE_MEMO_LOCK:
+            if (
+                key in _VERIFY_CACHE_MEMO
+                and content_hash is not None
+                and _VERIFY_CACHE_MEMO_HASH.get(key) == content_hash
+            ):
+                cached = _VERIFY_CACHE_MEMO[key]
+                return copy.deepcopy(cached) if isolate and cached is not None else cached
+            if key in _VERIFY_CACHE_MEMO:
+                # Same stat, different bytes: drop the stale memo entry.
+                _VERIFY_CACHE_MEMO.pop(key, None)
+                _VERIFY_CACHE_MEMO_HASH.pop(key, None)
+    else:
+        with _VERIFY_CACHE_MEMO_LOCK:
+            if key in _VERIFY_CACHE_MEMO:
+                cached = _VERIFY_CACHE_MEMO[key]
+                return copy.deepcopy(cached) if isolate and cached is not None else cached
+    raw = _read_verify_json(cache_path, st, content_hash)
     if raw is None:
         try:
             raw = _read_cache_document(cache_path)
@@ -403,7 +455,21 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
             )
             raw = None
         else:
-            _write_verify_json(cache_path, st, raw)
+            _write_verify_json(cache_path, st, raw, content_hash)
+    try:
+        after = cache_path.stat()
+    except OSError:
+        after = None
+    stable = after is not None and (
+        after.st_mtime_ns,
+        after.st_size,
+        after.st_ino,
+        after.st_ctime_ns,
+    ) == (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+    if not stable:
+        # File changed (or vanished) mid-read: return what we read without
+        # memoizing it under a key that may already describe other bytes.
+        return copy.deepcopy(raw) if isolate and raw is not None else raw
     with _VERIFY_CACHE_MEMO_LOCK:
         # Another thread may have filled the same key while we decoded.
         if key in _VERIFY_CACHE_MEMO:
@@ -413,6 +479,7 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
         # verify rewrite orphans a full decoded dict under the old mtime key.
         _drop_memo_for(path_key)
         _VERIFY_CACHE_MEMO[key] = raw
+        _VERIFY_CACHE_MEMO_HASH[key] = content_hash
     return copy.deepcopy(raw) if isolate and raw is not None else raw
 
 
@@ -691,6 +758,12 @@ def binary_id(cfg: ProjectConfig) -> str:
     except OSError, TypeError, AttributeError:
         return ""
     token = f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_ctime_ns}"
+    if time.time_ns() - st.st_mtime_ns < _VERIFY_CACHE_RACY_NS:
+        try:
+            body = Path(cfg.target_binary).read_bytes()
+        except OSError:
+            body = b""
+        token += ":" + hashlib.sha256(body).hexdigest()
     return hashlib.sha256(token.encode()).hexdigest()
 
 

@@ -22,6 +22,17 @@ lazy from typing import Any
 from rebrew.utils import BYTES_PER_MIB, path_is_relative_to, resolved_path
 lazy from rebrew.config import ProjectConfig, compiler_dir, source_date_epoch
 
+#: mtime within this window of now may sit on a coarse stat tick: an
+#: equal-size rewrite then shares mtime/ctime/inode, so stat-keyed memos
+#: below validate by content hash instead.
+_RACY_NS = 2_000_000_000
+
+
+def _is_racy(mtime_ns: int) -> bool:
+    time_ns = getattr(time, "time_ns", None)
+    return time_ns is None or time_ns() - mtime_ns < _RACY_NS
+
+
 #: Sentinel stored in VerifyCacheEntry.toolchain when no override names a
 #: compiler (the project's default profile applies).  Distinct from ``""`` so
 #: legacy entries (written before the field existed) are re-verified once.
@@ -239,10 +250,52 @@ def fresh_entry_fingerprint(
             ino,
             ctime_ns,
         ):
-            return fingerprint
+            if _is_racy(mtime_ns):
+                try:
+                    now = hashlib.sha256(Path(path_str).read_bytes()).hexdigest()
+                except OSError:
+                    now = None
+                if now is not None and fingerprint.source_hash == now:
+                    return fingerprint
+                if now is not None:
+                    # Same stat, new bytes: the stat-keyed body memo would
+                    # serve the old body into the recompute below.
+                    with _SOURCE_MEMO_LOCK:
+                        gone = _SOURCE_MEMO.pop((path_str, mtime_ns, size, ino, ctime_ns), None)
+                        if gone is not None:
+                            globals()["_SOURCE_MEMO_BYTES"] -= len(gone[0])
+            else:
+                return fingerprint
         if require_same_stat:
             return None
-    return entry_fingerprint(cfg, entry)
+    fingerprint = entry_fingerprint(cfg, entry)
+    if fingerprint is not None and _is_racy(fingerprint.mtime_ns):
+        try:
+            now = hashlib.sha256(Path(fingerprint.path).read_bytes()).hexdigest()
+        except OSError:
+            now = None
+        if now is not None and now != fingerprint.source_hash:
+            # No stash (unweakrefable entry): the stat-keyed body memo just
+            # served bytes the file no longer holds.
+            if require_same_stat:
+                return None
+            try:
+                st = Path(fingerprint.path).stat()
+            except OSError:
+                return fingerprint
+            key = (
+                str(resolved_path(Path(fingerprint.path))),
+                st.st_mtime_ns,
+                st.st_size,
+                st.st_ino,
+                st.st_ctime_ns,
+            )
+            with _SOURCE_MEMO_LOCK:
+                gone = _SOURCE_MEMO.pop(key, None)
+                if gone is not None:
+                    globals()["_SOURCE_MEMO_BYTES"] -= len(gone[0])
+            return entry_fingerprint(cfg, entry)
+    return fingerprint
 
 
 def cflags_equivalent(stored: str, current: str) -> bool:
@@ -267,7 +320,7 @@ def cflags_equivalent(stored: str, current: str) -> bool:
         return False
 
 
-def _package_source_fingerprint() -> tuple[tuple[str, int, int, int, int], ...]:
+def _package_source_fingerprint() -> tuple[tuple[str, int, int, int, int, str], ...]:
     """``(path, mtime_ns, size, ino, ctime_ns)`` for every ``.py`` file in the package.
 
     Calls reuse the package-wide stat snapshot within the TTL. Parallel
@@ -284,7 +337,7 @@ def _package_source_fingerprint() -> tuple[tuple[str, int, int, int, int], ...]:
         if cached_fp is not None and now - cached_at < _PACKAGE_FP_TTL_SECONDS:
             return cached_fp
     pkg_root = Path(rebrew.__file__).resolve().parent
-    entries: list[tuple[str, int, int, int, int]] = []
+    entries: list[tuple[str, int, int, int, int, str]] = []
     for path in pkg_root.rglob("*.py"):
         try:
             st = path.stat()
@@ -294,9 +347,15 @@ def _package_source_fingerprint() -> tuple[tuple[str, int, int, int, int], ...]:
             # existed is re-served as current.  An unreadable marker keeps
             # the key distinct (same rule as
             # ``compiler.cache.include_fingerprint``).
-            entries.append((f"{path}\0unreadable", 0, 0, 0, 0))
+            entries.append((f"{path}\0unreadable", 0, 0, 0, 0, ""))
             continue
-        entries.append((str(path), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns))
+        content = ""
+        if _is_racy(st.st_mtime_ns):
+            try:
+                content = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                content = "unreadable"
+        entries.append((str(path), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, content))
     fingerprint = tuple(sorted(entries))
     with _PACKAGE_FP_LOCK:
         _PACKAGE_FP_MEMO = (fingerprint, now)
@@ -307,14 +366,14 @@ def _package_source_fingerprint() -> tuple[tuple[str, int, int, int, int], ...]:
 #: processes pick up edits without repeating the walk for every cache key.
 _PACKAGE_FP_TTL_SECONDS = 1.0
 _PACKAGE_FP_LOCK = threading.Lock()
-_PACKAGE_FP_MEMO: tuple[tuple[tuple[str, int, int, int, int], ...] | None, float] = (None, 0.0)
+_PACKAGE_FP_MEMO: tuple[tuple[tuple[str, int, int, int, int, str], ...] | None, float] = (None, 0.0)
 
 
 #: Memo for :func:`_compare_logic_hash`, guarded by the package-source stat
 #: fingerprint.  Lock-guarded: ``verify -j N`` computes cache identity from
 #: worker threads.
 _COMPARE_LOGIC_MEMO_LOCK = threading.Lock()
-_COMPARE_LOGIC_MEMO: tuple[tuple[tuple[str, int, int, int, int], ...], str] | None = None
+_COMPARE_LOGIC_MEMO: tuple[tuple[tuple[str, int, int, int, int, str], ...], str] | None = None
 
 
 def _compare_logic_hash() -> str:
@@ -338,7 +397,7 @@ def _compare_logic_hash() -> str:
     h = hashlib.sha256()
     # Deterministic order; only .py source (skip vendored binaries,
     # __pycache__, .so/.pyd extensions).
-    for path_str, _mtime_ns, _size, _ino, _ctime_ns in fingerprint:
+    for path_str, _mtime_ns, _size, _ino, _ctime_ns, *_content in fingerprint:
         if path_str.endswith("\0unreadable"):
             h.update(f"\0unreadable\0{path_str}\0".encode("utf-8", errors="surrogateescape"))
             h.update(b"\x00")
@@ -492,10 +551,12 @@ def headers_hash(cfg: ProjectConfig) -> str:
         *((fingerprint_name, *stat) for _path, _rel, fingerprint_name, stat in entries),
         ext_digest,
     )
-    with _HEADERS_HASH_CACHE_LOCK:
-        cached = _HEADERS_HASH_CACHE.get(stat_fp)
-        if cached is not None:
-            return cached
+    racy = any(_is_racy(stat[0]) for _p, _r, _f, stat in entries if stat[0] >= 0)
+    if not racy:
+        with _HEADERS_HASH_CACHE_LOCK:
+            cached = _HEADERS_HASH_CACHE.get(stat_fp)
+            if cached is not None:
+                return cached
 
     h = hashlib.sha256()
     for hfile, rel, _fingerprint_name, _stat in entries:
@@ -518,13 +579,14 @@ def headers_hash(cfg: ProjectConfig) -> str:
     h.update(b"\x03")
     digest = h.hexdigest()
     with _HEADERS_HASH_CACHE_LOCK:
-        # Re-check: another worker may have filled (or cleared) while we hashed.
-        cached = _HEADERS_HASH_CACHE.get(stat_fp)
-        if cached is not None:
-            return cached
-        if len(_HEADERS_HASH_CACHE) >= _HEADERS_HASH_CACHE_MAX:
-            _HEADERS_HASH_CACHE.clear()
-        _HEADERS_HASH_CACHE[stat_fp] = digest
+        if not racy:
+            # Re-check: another worker may have filled (or cleared) while we hashed.
+            cached = _HEADERS_HASH_CACHE.get(stat_fp)
+            if cached is not None:
+                return cached
+            if len(_HEADERS_HASH_CACHE) >= _HEADERS_HASH_CACHE_MAX:
+                _HEADERS_HASH_CACHE.clear()
+            _HEADERS_HASH_CACHE[stat_fp] = digest
     return digest
 
 
@@ -675,6 +737,20 @@ def source_hash(filepath: Path) -> str:
     read_bytes would fail too — do not pretend a fallback hash exists.
     """
     st = filepath.stat()
+    if _is_racy(st.st_mtime_ns):
+        data = filepath.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        key = (str(resolved_path(filepath)), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+        with _SOURCE_MEMO_LOCK:
+            evicted = _SOURCE_MEMO.pop(key, None)
+            if evicted is not None:
+                globals()["_SOURCE_MEMO_BYTES"] -= len(evicted[0])
+            _SOURCE_MEMO[key] = (data, digest)
+            globals()["_SOURCE_MEMO_BYTES"] += len(data)
+            while _SOURCE_MEMO_BYTES > _SOURCE_MEMO_MAX_BYTES and len(_SOURCE_MEMO) > 1:
+                _, (gone, _) = _SOURCE_MEMO.popitem(last=False)
+                globals()["_SOURCE_MEMO_BYTES"] -= len(gone)
+        return digest
     return _source_body(
         str(resolved_path(filepath)), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns
     )[1]

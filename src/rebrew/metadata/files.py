@@ -3,6 +3,7 @@
 import contextlib
 lazy import hashlib
 lazy import os
+lazy import time
 lazy import tomllib
 lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
@@ -54,7 +55,9 @@ def metadata_paths(path: Path) -> tuple[Path, ...]:
     return tuple(paths)
 
 
-def metadata_fingerprint(path: Path) -> tuple[tuple[str, int, int, int, int], ...]:
+def metadata_fingerprint(
+    path: Path,
+) -> tuple[tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str], ...]:
     """Identify all input files, including additions, removals and atomic replacements.
 
     Stats each input exactly once: the main file, then every direct `.d/*.toml`.
@@ -67,7 +70,19 @@ def metadata_fingerprint(path: Path) -> tuple[tuple[str, int, int, int, int], ..
     except FileNotFoundError:
         pass
     else:
-        result.append((str(path), stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino))
+        entry: tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str] = (
+            str(path),
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
+            stat.st_size,
+            stat.st_ino,
+        )
+        if time.time_ns() - stat.st_mtime_ns < 2_000_000_000:
+            try:
+                entry = (*entry, hashlib.sha256(path.read_bytes()).hexdigest())
+            except OSError:
+                entry = (*entry, "unreadable")
+        result.append(entry)
     try:
         with os.scandir(path.with_suffix(".d")) as entries:
             members = sorted(
@@ -79,9 +94,19 @@ def metadata_fingerprint(path: Path) -> tuple[tuple[str, int, int, int, int], ..
                     stat = entry.stat()
                 except FileNotFoundError:
                     continue
-                result.append(
-                    (entry.path, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
+                member: tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str] = (
+                    entry.path,
+                    stat.st_mtime_ns,
+                    stat.st_ctime_ns,
+                    stat.st_size,
+                    stat.st_ino,
                 )
+                if time.time_ns() - stat.st_mtime_ns < 2_000_000_000:
+                    try:
+                        member = (*member, hashlib.sha256(Path(entry.path).read_bytes()).hexdigest())
+                    except OSError:
+                        member = (*member, "unreadable")
+                result.append(member)
     except FileNotFoundError, NotADirectoryError:
         pass
     return tuple(result)
@@ -136,7 +161,7 @@ def _delete_record(doc: Any, keys: tuple[str, ...]) -> None:
 
 
 _PARSED_MEMBERS_MAX = 8
-_PARSED_MEMBERS: BoundedLRU[tuple[Path, tuple[int, int, int, int]], dict[str, Any]] = BoundedLRU(
+_PARSED_MEMBERS: BoundedLRU[tuple[Path, tuple[int, int, int, int], str], dict[str, Any]] = BoundedLRU(
     _PARSED_MEMBERS_MAX
 )
 
@@ -148,7 +173,15 @@ def _load_member(path: Path) -> dict[str, Any]:
 
 def _parsed_member(path: Path, fingerprint: tuple[int, int, int, int]) -> dict[str, Any]:
     """Reuse parsed input; callers receive copies and still run every validator."""
-    key = (path, fingerprint)
+    # Same-size rewrite inside one stat tick shares this fingerprint; the
+    # content hash (only inside the racy window) tells the bytes apart.
+    content = ""
+    if time.time_ns() - fingerprint[0] < 2_000_000_000:
+        try:
+            content = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            content = "unreadable"
+    key = (path, fingerprint, content)
     cached = _PARSED_MEMBERS.get(key)
     if cached is not None:
         return cached
