@@ -3057,3 +3057,17 @@ class TestCompilerListingFailures:
             gate.hold_off(120)
         assert compile_mod.remote_installed_compilers(cfg) is None
         assert asked == []
+
+
+class TestRemoteBundleDigest:
+    def test_digest_hashes_surrogateescape_header_name(self) -> None:
+        """A header named with non-UTF-8 bytes (surrogateescape from the
+        disk walk) digests over its on-disk bytes instead of crashing
+        before the bundle validation that refuses such a name."""
+        from rebrew.compiler.compile import RemoteBundle
+
+        bundle = RemoteBundle(source_dir="src", includes={"caf\udce9.h": "int x;\n"}, flags=[])
+        same = RemoteBundle(source_dir="src", includes={"caf\udce9.h": "int x;\n"}, flags=[])
+        other = RemoteBundle(source_dir="src", includes={"cafe.h": "int x;\n"}, flags=[])
+        assert bundle.digest == same.digest
+        assert bundle.digest != other.digest

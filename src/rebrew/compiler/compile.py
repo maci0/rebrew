@@ -1352,11 +1352,18 @@ class RemoteBundle:
 
     @property
     def digest(self) -> str:
-        """SHA-256 over the source directory and each header's path and bytes."""
-        h = hashlib.sha256(self.source_dir.encode("utf-8") + b"\0")
+        """SHA-256 over the source directory and each header's path and bytes.
+
+        Paths encode with ``surrogateescape``: a header named with
+        non-UTF-8 bytes reaches the bundle as surrogateescape text, and
+        the digest must hash the on-disk bytes (distinct names stay
+        distinct) rather than crash before the bundle validation that
+        refuses such a name cleanly.
+        """
+        h = hashlib.sha256(self.source_dir.encode("utf-8", "surrogateescape") + b"\0")
         for path, text in sorted(self.includes.items()):
-            h.update(path.encode("utf-8") + b"\0")
-            h.update(hashlib.sha256(text.encode("utf-8")).digest())
+            h.update(path.encode("utf-8", "surrogateescape") + b"\0")
+            h.update(hashlib.sha256(text.encode("utf-8", "surrogateescape")).digest())
         return h.hexdigest()
 
 

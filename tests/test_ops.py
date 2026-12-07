@@ -7199,6 +7199,52 @@ class TestSurrogatePaths:
         with pytest.raises(OpsError, match="lone surrogates"):
             _binary_project(_Cfg(), "\ud800bad", "0" * 64)  # type: ignore[arg-type]
 
+    def test_error_body_replaces_surrogateescape_in_detail(self) -> None:
+        """A detail naming a non-UTF-8 disk path must not crash the refusal."""
+        import json
+
+        from rebrew.ops.core import error_body
+
+        body = error_body("invalid_request", "bad path caf\udce9 file", 400)
+        detail = json.loads(body)["detail"]
+        assert detail == "bad path caf\ufffd file"
+
+    def test_call_scans_answers_uncacheable_answer_without_crashing(self) -> None:
+        """An answer carrying surrogateescape text is served, just not kept."""
+        from rebrew.ops.core import CallScans
+
+        scans = CallScans(max_entries=8, max_bytes=1 << 20)
+        calls = 0
+
+        def scan() -> tuple[dict[str, str], bool]:
+            nonlocal calls
+            calls += 1
+            return {"path": "caf\udce9"}, True
+
+        assert scans.answer(("/root", "abc"), scan) == {"path": "caf\udce9"}
+        assert scans.answer(("/root", "abc"), scan) == {"path": "caf\udce9"}
+        assert calls == 2
+
+    def test_dispatch_refuses_answer_carrying_surrogateescape(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An answer naming a non-UTF-8 disk path fails as a 500 here, not
+        as a malformed-JSON decode error at the msgspec client."""
+        import json
+
+        import rebrew.ops as ops_mod
+
+        def fake_answer(config: Any, name: str, body: bytes) -> dict[str, Any]:
+            del config, name, body
+            return {"path": "caf\udce9"}
+
+        monkeypatch.setattr(ops_mod, "_answer", fake_answer)
+        status, body = dispatch(WorkerConfig(), "rebrew.fingerprint", b"{}")
+        assert status == 500
+        assert json.loads(body)["detail"] == (
+            "rebrew.fingerprint produced a reply that is not JSON"
+        )
+
 
 class TestImportArchive:
     def test_every_target_of_an_archive_is_confined_not_only_the_selected_one(

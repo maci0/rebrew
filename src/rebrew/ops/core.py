@@ -1173,9 +1173,18 @@ def error_body(
     *,
     op: str | None = None,
 ) -> bytes:
-    """Build a refusal, with explicit zero totals for a compiling op refused without any calls."""
+    """Build a refusal, with explicit zero totals for a compiling op refused without any calls.
+
+    *detail* may name a disk path carrying non-UTF-8 bytes as
+    ``surrogateescape`` code points (U+DC80-U+DCFF), which
+    ``msgspec.json.encode`` refuses: the refusal path must never crash on
+    the text it exists to explain, so each surrogate becomes U+FFFD (the
+    same replacement :func:`rebrew.utils.toml_safe` uses).
+    """
     from rebrew.utils import strip_bidi_format
 
+    if has_lone_surrogate(detail):
+        detail = "".join("\ufffd" if 0xD800 <= ord(char) <= 0xDFFF else char for char in detail)
     if remote_compile is None and op in COMPILING_OPS:
         remote_compile = dict.fromkeys(("count", "billed_undelivered", "unsettled", "wait_ms"), 0)
     return msgspec.json.encode(
@@ -1359,7 +1368,13 @@ class CallScans:
             event.set()
 
     def _keep(self, key: CallScanKey, answer: Mapping[str, Any]) -> None:
-        encoded = msgspec.json.encode(answer)
+        try:
+            encoded = msgspec.json.encode(answer)
+        except UnicodeEncodeError:
+            # An answer naming a non-UTF-8 disk path (surrogateescape code
+            # points) cannot be held as JSON; caching is optional, so the
+            # answer stands uncached instead of crashing the call.
+            return
         if len(encoded) > self._max_bytes:
             return
         with self._lock:

@@ -1354,6 +1354,12 @@ def dispatch(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
         answer = _answer(config, name, body)
         if name in COMPILING_OPS:
             remote_compile = answer["remote_compile"]
+        if _has_lone_surrogate(answer):
+            # A disk-derived name with non-UTF-8 bytes (surrogateescape)
+            # would round-trip through stdlib json as a ``\udcXX`` escape
+            # the msgspec client refuses as malformed; fail as a 500 here,
+            # where the log line names the op, not as a client decode error.
+            raise ValueError("answer carries a lone surrogate")
         reply = json.dumps(answer, allow_nan=False).encode("utf-8")
     except OpsError as exc:
         headers = REPLY_HEADERS_VAR.get()
