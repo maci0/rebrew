@@ -991,8 +991,8 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
     # than of every run.  Only the printed tail is a window, and it says so.
     total = 0
     matched = 0
-    score_sum = 0.0
     scored_count = 0
+    score_mean = 0.0
     best_score: float | None = None
     try:
         for rec in iter_ga_runs(cfg.root, target=target):
@@ -1009,8 +1009,12 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
                     score_value = float(score)
                 except OverflowError:
                     continue
-                score_sum += score_value
                 scored_count += 1
+                # Running mean, not sum-then-divide: two finite 1e308
+                # scores overflow the sum to inf, and round(inf, 2) then
+                # breaks json_print (allow_nan=False). The incremental
+                # form stays finite for every finite score.
+                score_mean += (score_value - score_mean) / scored_count
                 best_score = score_value if best_score is None else min(best_score, score_value)
     except OSError:
         log.warning("GA run history truncated: log unreadable", exc_info=True)
@@ -1019,7 +1023,7 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
         "total": total,
         "matched": matched,
         "matched_pct": floor_pct(matched, total),
-        "avg_score": round(score_sum / scored_count, 2) if scored_count else None,
+        "avg_score": round(score_mean, 2) if scored_count else None,
         "best_score": round(best_score, 2) if best_score is not None else None,
         "recent": records,
     }

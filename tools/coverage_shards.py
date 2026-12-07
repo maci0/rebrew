@@ -39,6 +39,7 @@ Usage: coverage_shards.py --fail-under PERCENT [--shards N] [--out-dir DIR]
 from __future__ import annotations
 
 import argparse
+import math
 import statistics
 import subprocess
 import sys
@@ -99,11 +100,19 @@ def partition(
     shards: list[list[Path]] = [[] for _ in range(min(count, len(files)))]
     if not shards:
         return shards
-    fallback = statistics.median(weights.values()) if weights else None
+    # Defense in depth for direct callers: a non-finite or negative weight
+    # (recorded_weights drops those now) must not poison the median or the
+    # least-loaded picks below; read a file's sanitized load, once.
+    usable = (
+        {path: value for path, value in weights.items() if math.isfinite(value) and value >= 0}
+        if weights
+        else None
+    )
+    fallback = statistics.median(usable.values()) if usable else None
 
     def load(path: Path) -> float:
-        if weights is not None and path in weights:
-            return weights[path]
+        if usable is not None and path in usable:
+            return usable[path]
         if fallback is not None:
             return fallback
         return float(path.stat().st_size)
@@ -179,6 +188,14 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
             try:
                 seconds = float(raw_time)  # type: ignore[arg-type]
             except TypeError, ValueError:
+                dropped += 1
+                continue
+            # A junit record from a corrupt or hand-edited run can carry
+            # ``nan``/``inf``/negative times: NaN poisons the median and
+            # every shard load (min() then piles all files on one shard),
+            # and a negative load wins every least-loaded pick. Drop the
+            # case like an unparseable time instead of crediting it.
+            if not math.isfinite(seconds) or seconds < 0:
                 dropped += 1
                 continue
             weights[path] = weights.get(path, 0.0) + seconds

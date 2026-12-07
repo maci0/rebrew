@@ -275,6 +275,38 @@ def test_recorded_weights_drop_missing_or_empty_time(
     assert "dropped 2 testcase(s) in junit-0.xml" in err
 
 
+def test_partition_survives_nonfinite_and_negative_weights(tmp_path: Path) -> None:
+    # A hand-edited junit record can carry nan/inf/negative times: NaN
+    # poisons the median and every shard load (min() then piles all files
+    # on one shard), so direct weights are sanitized the same way
+    # recorded_weights drops bad cases.
+    files = _files(tmp_path, [10, 10, 10, 10])
+    weights = {files[0]: float("nan"), files[1]: 1.0, files[2]: float("inf"), files[3]: -5.0}
+    shards = partition(files, 2, weights)
+    assert all(shards)
+    assert sorted(path for shard in shards for path in shard) == sorted(files)
+
+
+def test_recorded_weights_drop_nonfinite_and_negative_times(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "tests").mkdir(exist_ok=True)
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "junit-0.xml").write_text(
+        "<testsuites><testsuite>"
+        '<testcase classname="tests.test_alpha" name="test_a" time="nan"/>'
+        '<testcase classname="tests.test_alpha" name="test_b" time="inf"/>'
+        '<testcase classname="tests.test_alpha" name="test_c" time="-1"/>'
+        '<testcase classname="tests.test_alpha" name="test_d" time="2"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    weights = recorded_weights(tmp_path, tmp_path)
+    assert weights == {tmp_path / "tests" / "test_alpha.py": 2.0}
+    err = capsys.readouterr().err
+    assert "dropped 3 testcase(s) in junit-0.xml" in err
+
+
 def test_recorded_weights_ignore_unreadable_record(tmp_path: Path) -> None:
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
