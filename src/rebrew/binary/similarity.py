@@ -187,6 +187,8 @@ def aggregate_similarity(
     """
     import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
+    from rebrew.utils import floor_pct
+
     sig_a: list[dict[str, Any]] = []
     meta_a: list[tuple[int, int, str]] = []  # (va, size, name)
     for f in funcs_a:
@@ -239,8 +241,6 @@ def aggregate_similarity(
         # Floor like every other percent in rebrew (floor_pct): rounding
         # to nearest read 99995/100000 bytes as 100.0% while the diverged
         # bucket still held the remaining 5 bytes.
-        from rebrew.utils import floor_pct
-
         buckets.append(
             {
                 "label": label,
@@ -261,12 +261,14 @@ def aggregate_similarity(
                 "va": f"0x{va:08x}",
                 "size": size,
                 "name": name,
-                "score": round(float(best_scores[i]), 1),
+                # Floored like overall/mean/median below: rounding a 94.98
+                # to 95.0 puts it across the ">= 95" bucket edge it is not in.
+                "score": floor_pct(float(best_scores[i]), 100.0, 1)
+                if math.isfinite(float(best_scores[i]))
+                else 0.0,
                 "matches": {"va": f"0x{bva:08x}", "size": bsize, "name": bname},
             }
         )
-
-    from rebrew.utils import floor_pct
 
     return {
         "functions_a": n_a,
