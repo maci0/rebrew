@@ -10,6 +10,7 @@ lazy from rich.panel import Panel
 lazy from rich.text import Text
 
 import rebrew.doctor.checks as checks_mod
+from rebrew import __version__
 from rebrew.cli import console
 from rebrew.doctor.checks import (
     FAIL,
@@ -219,7 +220,7 @@ def check_flirt_sigs(cfg: ProjectConfig, *, parse_signature_fn: Any = None) -> C
             message=f"{len(sig_files)} sig file(s) found, but python-flirt is not installed",
             fix=(
                 "Reinstall rebrew so its pinned python-flirt archive builds "
-                "(uv tool install --reinstall rebrew @ git+https://github.com/maci0/rebrew.git); "
+                f"(uv tool install --reinstall rebrew @ git+https://github.com/maci0/rebrew.git@v{__version__}); "
                 "the PyPI namesake is a different package, do not 'uv add python-flirt'."
             ),
         )

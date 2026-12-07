@@ -21,6 +21,7 @@ except ImportError:  # core dep, but a source build can be skipped; degrade, don
 
 import typer
 
+from rebrew import __version__  # module statement below reads it while loading
 from rebrew.cli import (
     TargetOption,
     console,
@@ -45,11 +46,13 @@ lazy from rebrew.utils import (
 
 #: Shown wherever the binding is absent. python-flirt is a pinned direct-URL
 #: dependency (no PyPI release), so the fix is reinstalling rebrew itself
-#: (which rebuilds it from source), never ``uv add python-flirt``.
+#: (which rebuilds it from source), never ``uv add python-flirt``. The git
+#: URL is pinned to this release: an unpinned ``git+`` URL tracks the moving
+#: default branch and would rebuild FLIRT against a different rebrew.
 FLIRT_MISSING_MSG = (
     "python-flirt is not installed; FLIRT signature scanning is unavailable. "
     "Reinstall rebrew so its pinned python-flirt release archive builds: "
-    "uv tool install --reinstall rebrew @ git+https://github.com/maci0/rebrew.git "
+    f"uv tool install --reinstall rebrew @ git+https://github.com/maci0/rebrew.git@v{__version__} "
     "(or from a checkout: make setup)"
 )
 
