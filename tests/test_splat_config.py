@@ -251,6 +251,26 @@ class TestYamlSubset:
         assert "line 4" in str(exc.value)
 
 
+def _assert_yaml_subset_value(val: Any) -> None:
+    """``parse_yaml_subset`` returns {} for an empty document, else a mapping
+    or sequence at the root; nested values are YAML scalars/containers only,
+    with None only as a nested value (a root null is refused, see parser)."""
+    assert type(val) in (dict, list), f"root must be dict/list, got {type(val).__name__}: {val!r}"
+    _assert_yaml_subset_tree(val)
+
+
+def _assert_yaml_subset_tree(val: Any) -> None:
+    if isinstance(val, dict):
+        for k, v in val.items():
+            assert isinstance(k, str), f"non-str key {k!r}"
+            _assert_yaml_subset_tree(v)
+    elif isinstance(val, list):
+        for item in val:
+            _assert_yaml_subset_tree(item)
+    else:
+        assert val is None or type(val) in (str, int, float, bool), f"bad scalar {val!r}"
+
+
 class TestYamlSubsetFuzz:
     @settings(max_examples=200, deadline=None)
     @given(st.text())
@@ -261,7 +281,7 @@ class TestYamlSubsetFuzz:
             val = parse_yaml_subset(text)
         except ValueError:
             return
-        assert isinstance(val, (dict, list, str, int, float, bool)) or val is None
+        _assert_yaml_subset_value(val)
 
     @settings(max_examples=200, deadline=None)
     @given(
@@ -277,7 +297,7 @@ class TestYamlSubsetFuzz:
             val = parse_yaml_subset(text)
         except ValueError:
             return
-        assert isinstance(val, (dict, list, str, int, float, bool)) or val is None
+        _assert_yaml_subset_value(val)
 
     @settings(max_examples=100, deadline=None)
     @given(

@@ -274,6 +274,15 @@ class TestLinkOrderCli:
         )
         result = _invoke(tmp_path, monkeypatch, "--check")
         assert result.exit_code == 0, result.output
+        assert "src/other.c" not in result.output
+        # --check is read-only: the other target's file must not leak into
+        # this target's SOURCES on disk either.
+        assert (tmp_path / "CMakeLists.txt").read_text(encoding="utf-8") == "set(SOURCES src/a.c)\n"
+        applied = _invoke(tmp_path, monkeypatch, "--apply")
+        assert applied.exit_code == 0, applied.output
+        text = (tmp_path / "CMakeLists.txt").read_text(encoding="utf-8")
+        assert "other.c" not in text
+        assert text == "set(SOURCES src/a.c)\n"
 
     def test_extra_source_appended_on_apply(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

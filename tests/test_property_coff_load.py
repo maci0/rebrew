@@ -18,6 +18,7 @@ copies of both, so the success branch is reached by construction.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -37,13 +38,13 @@ def _mutate(seed: bytes) -> st.SearchStrategy[bytes]:
     return st.binary(max_size=len(seed) + 64)
 
 
-def _load_coff_or_none(data: bytes) -> tuple[object, list[str]] | None:
+def _load_coff_or_none(data: bytes) -> tuple[object, list[Any], list[str]] | None:
     """Call ``load_coff``; only a ``None`` verdict may escape."""
     result = load_coff(data)
     if result is None:
         return None
     binary, symbols, names = result
-    return binary, names
+    return binary, symbols, names
 
 
 class TestLoadCoffFuzz:
@@ -53,35 +54,35 @@ class TestLoadCoffFuzz:
         out = _load_coff_or_none(data)
         if out is None:
             return
-        _binary, names = out
+        _binary, _symbols, names = out
         assert isinstance(names, list)
         assert all(isinstance(n, str) for n in names)
+
+    @staticmethod
+    def _assert_names_match_contract(symbols: list[Any], names: list[str], raw: list[str]) -> None:
+        """Per-index ``load_coff`` contract: LIEF's name, or the raw fallback
+        when LIEF left it empty and the counts line up, or "" when they do not."""
+        assert len(names) == len(symbols), "one canonical name per symbol"
+        for i, (sym, name) in enumerate(zip(symbols, names, strict=True)):
+            expected = str(sym.name) or (raw[i] if len(raw) == len(symbols) else "")
+            assert name == expected, (i, name, expected)
 
     @_SETTINGS
     @given(st.binary(max_size=512))
     def test_names_agree_with_raw_reader(self, data: bytes) -> None:
-        """On a successful parse, the canonical and raw name lists have the
-        same length, and each nonempty raw name appears in the canonical list."""
         out = _load_coff_or_none(data)
         if out is None:
             return
-        _binary, names = out
-        raw = _coff_symbol_names(data)
-        # load_coff falls back to raw names only when LIEF left a name
-        # empty and the counts line up; otherwise it returns LIEF's names.
-        assert len(names) == len(raw), "canonical names must count-match the raw table"
-        for raw_name in raw:
-            if raw_name:
-                assert raw_name in names or raw_name == ""
+        _binary, symbols, names = out
+        self._assert_names_match_contract(symbols, names, _coff_symbol_names(data))
 
     def test_seed_corpus_mini_obj(self) -> None:
         data = _MINI_OBJ.read_bytes()
         out = _load_coff_or_none(data)
         assert out is not None
-        _binary, names = out
+        _binary, symbols, names = out
         assert names, "mini.obj must yield at least one symbol name"
-        raw = _coff_symbol_names(data)
-        assert raw == names or len(raw) == len(names)
+        self._assert_names_match_contract(symbols, names, _coff_symbol_names(data))
 
     def test_seed_corpus_thumb_arm_is_coff_none_but_arch_ok(self) -> None:
         data = _THUMB_ARM.read_bytes()
@@ -108,13 +109,13 @@ class TestLoadCoffFuzz:
         out = _load_coff_or_none(bytes(seed))
         if out is None:
             return
-        _binary, names = out
+        _binary, symbols, names = out
         assert isinstance(names, list)
-        # A successful parse must not invent names: every name is either
-        # a LIEF name or a raw-table name from the same bytes.
-        raw = _coff_symbol_names(bytes(seed))
-        for name in names:
-            assert name == "" or name in raw or name.encode("utf-8", "replace")
+        assert len(names) == len(symbols)
+        # A successful parse must not invent names: per index, the name is
+        # LIEF's, or the raw-table fallback when LIEF left it empty and the
+        # counts line up, or "" when they do not (``load_coff`` contract).
+        self._assert_names_match_contract(symbols, names, _coff_symbol_names(bytes(seed)))
 
 
 class TestObjectArchFuzz:

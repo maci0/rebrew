@@ -905,9 +905,10 @@ def test_parse_omf16_random_bytes_no_crash(blob: bytes) -> None:
 
     from rebrew.formats.omf16 import Omf16Error, is_omf16, parse_omf16
 
-    assert isinstance(is_omf16(blob), bool)
     with suppress(Omf16Error):
         _assert_omf16_module_shape(parse_omf16(blob))
+        # A parse that found code must agree is_omf16 saw a code record.
+        assert is_omf16(blob) is True
 
 
 @settings(max_examples=200, deadline=None)
@@ -941,8 +942,7 @@ def test_parse_omf16_fixture_mutation_no_crash(fixture_idx: int, noise: bytes) -
     fixtures = Path(__file__).parent / "fixtures"
     names = ("tg_msvc16.obj", "tg_msvc16_o1.obj", "tg_msvc16_far.obj")
     path = fixtures / names[fixture_idx]
-    if not path.exists():
-        return
+    assert path.is_file(), f"committed omf16 fixture missing: {path}"
     base = bytearray(path.read_bytes())
     rng = random.Random(fixture_idx * 1000 + len(noise))
     # Splice a noise window, then flip a few bytes.
@@ -952,9 +952,9 @@ def test_parse_omf16_fixture_mutation_no_crash(fixture_idx: int, noise: bytes) -
     for _ in range(rng.randint(1, 8)):
         base[rng.randrange(len(base))] = rng.randrange(256)
     blob = bytes(base)
-    assert isinstance(is_omf16(blob), bool)
     with suppress(Omf16Error):
         _assert_omf16_module_shape(parse_omf16(blob))
+        assert is_omf16(blob) is True
 
 
 # ---------------------------------------------------------------------------
