@@ -2703,9 +2703,7 @@ def _library_header_rows(cfg: Any) -> dict[int, Mapping[str, str]]:
     # Publish an immutable view: the cache hands this same mapping to
     # concurrent readers, so a caller must not be able to mutate a row (or
     # the row set) another worker is reading.
-    frozen: dict[int, Mapping[str, str]] = {
-        va: MappingProxyType(row) for va, row in rows.items()
-    }
+    frozen: dict[int, Mapping[str, str]] = {va: MappingProxyType(row) for va, row in rows.items()}
     # Bounded LRU, not clear-on-miss: ``verify --all-targets`` walks one
     # target per iteration in this process, and a single slot re-parsed the
     # whole ``library_*.h`` tree on every target's turn.

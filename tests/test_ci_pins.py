@@ -963,7 +963,9 @@ class TestCiPins:
         text = MAKEFILE.read_text(encoding="utf-8")
         for target in ("test:", "test-one:", "coverage:"):
             recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
-            assert "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0" in recipe, target
+            assert (
+                "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0" in recipe
+            ), target
 
     def test_buildinfo_rule_rebuilds_on_a_source_edit(self) -> None:
         """A stale dist/ must not pass `sdist-check` / `smoke-wheel`.

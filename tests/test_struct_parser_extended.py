@@ -4,7 +4,8 @@ lazy from pathlib import Path
 
 import pytest
 
-from rebrew.c_syntax.struct_parser import _iter_definitions, get_ts_parser
+from rebrew.c_syntax.parser import get_ts_parser
+from rebrew.c_syntax.struct_parser import _iter_definitions
 
 
 def test_parser_unavailable_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:

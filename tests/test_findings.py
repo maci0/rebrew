@@ -44,7 +44,12 @@ class TestFindings:
         assert result.exit_code == 0, result.output
         assert cli_payload(result)["hits"][0]["text"] == "0x1000 [measured]"
 
-    @pytest.mark.parametrize("field", ["window", "context"])
-    def test_rejects_negative_limits(self, tmp_path: Path, field: str) -> None:
+    @pytest.mark.parametrize("limit", [-1])
+    def test_rejects_negative_window(self, tmp_path: Path, limit: int) -> None:
         with pytest.raises(ValueError, match="non-negative"):
-            find_documented_addresses(tmp_path, [1], **{field: -1})
+            find_documented_addresses(tmp_path, [1], window=limit)
+
+    @pytest.mark.parametrize("limit", [-1])
+    def test_rejects_negative_context(self, tmp_path: Path, limit: int) -> None:
+        with pytest.raises(ValueError, match="non-negative"):
+            find_documented_addresses(tmp_path, [1], context=limit)
