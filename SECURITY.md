@@ -115,7 +115,11 @@ The `package` job alone adds `attestations: write` and `id-token: write`.
 Its `actions/attest-build-provenance` steps record SLSA build provenance
 for the wheel, sdist, the SBOM (`dist/rebrew.cdx.json`), and the
 buildinfo (`dist/rebrew.buildinfo`) under the workflow's
-Sigstore identity, and the job runs only when the lint, test,
+Sigstore identity, and they run **before** the `actions/upload-artifact`
+step that publishes `rebrew-dist-<sha>` (commit 339b8a010, asserted in
+`tests/test_ci_pins.py` `test_package_job_attests_before_upload`), so a
+failed attestation cannot leave an unsigned artifact behind for a later
+step to fetch; the job runs only when the lint, test,
 platforms, pre-commit, and cli-contract jobs pass (`needs:` in
 `ci.yml`). A maintainer attaches the verified files to a GitHub
 release by hand. The attestation identifies what CI built. Distribution
@@ -221,8 +225,10 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   `compiler/unshare.py`) and the bound socket is pinned owner-only
   (`chmod(0o600)` at bind in `serve_sessions`); the wrapped command
   runs in its own session (`start_new_session`, commit 3445e451b) so
-  interrupt/timeout teardown kills its whole process group instead of
-  orphaning grandchildren, but there is no token,
+  interrupt/timeout teardown — and, since commit 67c6b6625, a successful
+  wrapped-command exit (15 s grace, then SIGKILL of the still-live group
+  before pool teardown) — kills its whole process group instead of
+  orphaning grandchildren that pin the pool's pipes, but there is no token,
   peer-credential check, or per-request audit log for an
   accepted request (`_answer` now logs only a non-`UnshareError` fault as
   `warm session request failed` with traceback, without peer/image/argv
@@ -466,7 +472,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
   at most 12 significant digits), `REBREW_PROGRESS_FD`, `REBREW_CALL_DEADLINE`,
   `REBREW_CALL_REMAINING` (the monotonic remaining-seconds companion
   that wins when both are set, so a wall-clock step cannot shift a
-  child's deadline), and `REBREW_JOB_COMPILE_SOCKET`), and
+  child's deadline; a negative value for either is refused as a
+  malformed knob, not read as an already-expired budget, by
+  `check_env_unix_time` in `src/rebrew/config/env.py`, commit
+  ce10f3bb4), and `REBREW_JOB_COMPILE_SOCKET`), and
   `src/rebrew/telemetry.py`
   `ENDPOINT_ENV` aliases that single source. The endpoint still admits
   plain `http` (above); `configure()` warns on a non-loopback `http://`
@@ -504,7 +513,13 @@ These are checked behaviors, not guarantees beyond their stated scope.
   symbol-rewrite and readability scans) pin `_GIT_EXEC_PINS` on the argv
   (`core.fsmonitor=`, `core.hooksPath=<devnull>`, `credential.helper=`,
   pagers to `cat`, and the BinSync set), so a received tree's `.git/config`
-  cannot execute a program through those reads. A BinSync peer name is
+  cannot execute a program through those reads. A tree whose local (or
+  tree-internally included) config defines a filter/diff/merge driver
+  (`filter.<name>.{clean,smudge,process}`, `diff.<name>.{textconv,command}`,
+  `merge.<name>.driver` — sender-chosen names no `-c` pin can cover) is
+  refused before the command runs (`_git_driver_refusal` in
+  `src/rebrew/utils.py`, which lists config with the same pinned argv,
+  commit c44a6d85f). A BinSync peer name is
   refused unless it is one plain path component under the peers root
   (`_peer_dir` in `src/rebrew/binsync/repo.py`).
 - **Target names and flag splitting.** `validate_target_name` in
@@ -633,8 +648,12 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `0600` (`_INCLUDE_CLOSURES_MODE`, commit 6cbb16418). Intake's
   stale-stub prune snapshots the functions store first
   (`_snapshot_functions_store` in `src/rebrew/intake.py`, commit
-  bcb96cf28), so a prune mistake is restorable there as under
-  `orphans prune`. An absolute `--output` outside the tree
+  bcb96cf28); non-SQLite snapshots ride under
+  `.rebrew/prune-snapshots/<store path>.before-prune` via
+  `preserve_prune_snapshot` in `src/rebrew/metadata/sqlite.py`
+  (commit 5ae761532) and are carried in bundles like the SQLite
+  `.before-prune` snapshots, so a prune mistake is restorable there as
+  under `orphans prune`. An absolute `--output` outside the tree
   remains the operator's separate copy. Bundle staging fsyncs before
   rename and preserved-copy rotation is bounded at 1024 slots
   (commit 57f66e065).
