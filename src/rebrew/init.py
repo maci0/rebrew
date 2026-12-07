@@ -62,6 +62,7 @@ lazy from rebrew.cli import console
 lazy from rebrew.compiler.toolchain import toolchain_link_candidates
 lazy from rebrew.utils import (
     ascii_slug,
+    atomic_write_bytes,
     atomic_write_text,
     read_json_text,
     untrusted_ident,
@@ -416,8 +417,10 @@ def _copy_agent_skills(dest: Path, target_name: str) -> None:
         out.parent.mkdir(parents=True, exist_ok=True)
         # Skip a byte-equal file, so a re-run leaves the skill tree's mtimes
         # alone instead of reporting a regeneration that did not happen.
+        # Atomic + durable: a crash mid-write must not truncate the skill the
+        # on-disk manifest (atomic) still claims rebrew owns.
         if not out.is_file() or out.read_bytes() != data:
-            out.write_bytes(data)
+            atomic_write_bytes(out, data)
             written += 1
         rendered[rel_path.as_posix()] = data
 
@@ -1071,7 +1074,12 @@ def _refresh_agents(
         if path.is_file() and path.read_bytes() == data_bytes:
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data_bytes)
+        # Resolve first: an in-project symlink stays a symlink and its target
+        # receives the bytes (external links were refused above). The atomic
+        # write then fsyncs and replaces in place, so a crash cannot leave a
+        # truncated AGENTS.md/PRINCIPLES.md beside a manifest claiming the
+        # new bytes landed.
+        atomic_write_bytes(path.resolve(), data_bytes)
         written += 1
     kept = _prune_stale_scaffold(cwd, stale)
     for rel in kept:
@@ -1556,8 +1564,14 @@ def main(
     principles_src = _require_packaged_asset(_PRINCIPLES_SRC)
     principles_dest = cwd / "PRINCIPLES.md"
     if not principles_dest.exists():
-        # Packaged SELinux labels must not follow files onto shared project volumes.
-        shutil.copy(principles_src, principles_dest)
+        # Packaged SELinux labels must not follow files onto shared project volumes:
+        # copy bytes + mode only, atomically, so a killed init cannot leave a
+        # truncated PRINCIPLES.md that the exists-guard above then preserves.
+        atomic_write_bytes(
+            principles_dest,
+            principles_src.read_bytes(),
+            mode=principles_src.stat().st_mode & 0o777,
+        )
         console.print("[green]Created PRINCIPLES.md[/] (Project design principles)")
 
     # 8. Optionally download wibo runner

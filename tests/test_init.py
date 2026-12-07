@@ -387,17 +387,31 @@ class TestInit:
     def test_quote_and_backslash_names_write_a_loadable_config(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Directory, target and binary names reach the TOML escaped."""
+        """Directory and binary names reach the TOML escaped; a quote in the
+        target name is refused, since the target becomes a path component
+        (``src/<target>/``) that Windows cannot name."""
         import tomllib
 
+        from rebrew.cli import CommandExit
         from rebrew.config import load_config
 
         for dirname in ('a"b', 'c\\d"'):
             project = tmp_path / dirname
             project.mkdir()
             monkeypatch.chdir(project)
+            with pytest.raises(CommandExit) as caught:
+                main(
+                    target_name='t"q',
+                    binary_name='x"y.exe',
+                    compiler_profile="msvc-6.0",
+                    install_wibo=False,
+                    json_output=False,
+                    write_completion_scripts=False,
+                )
+            assert caught.value.exit_code == 2
+            assert not (project / "rebrew-project.toml").exists()
             main(
-                target_name='t"q',
+                target_name="main",
                 binary_name='x"y.exe',
                 compiler_profile="msvc-6.0",
                 install_wibo=False,
@@ -406,11 +420,11 @@ class TestInit:
             )
             data = tomllib.loads((project / "rebrew-project.toml").read_text(encoding="utf-8"))
             assert data["project"]["name"] == dirname
-            assert data["targets"]['t"q']["binary"] == 'original/x"y.exe'
+            assert data["targets"]["main"]["binary"] == 'original/x"y.exe'
         cfg = load_config(tmp_path / 'a"b')
-        assert cfg.target_name == 't"q'
+        assert cfg.target_name == "main"
         assert cfg.target_binary == tmp_path / 'a"b' / "original" / 'x"y.exe'
-        assert cfg.reversed_dir == tmp_path / 'a"b' / "src" / 't"q'
+        assert cfg.reversed_dir == tmp_path / 'a"b' / "src" / "main"
 
     def test_project_root_with_a_backslash_loads(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2042,6 +2056,33 @@ class TestRefreshAgentsPrunesStaleSkills:
         self._render(root, {"keep/SKILL.md": b"# new\n"}, monkeypatch)
         assert skill.is_symlink()
         assert target.read_bytes() == b"# new\n"
+
+    def test_failed_scaffold_write_leaves_prior_bytes_intact(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A crash mid-refresh must not truncate the scaffold it rewrites."""
+        import rebrew.init as init_mod
+        import rebrew.utils as utils_mod
+
+        root = self._project(tmp_path)
+        self._render(root, {"keep/SKILL.md": b"# old\n"}, monkeypatch)
+        skill = root / ".agents/skills/keep/SKILL.md"
+        agents = root / "AGENTS.md"
+        before_skill, before_agents = skill.read_bytes(), agents.read_bytes()
+        real_write = utils_mod.atomic_write_bytes
+
+        def flaky(filepath: Path, data: bytes, *args: object, **kwargs: Any) -> None:
+            if filepath.name == "SKILL.md":
+                raise OSError("simulated crash during scaffold write")
+            real_write(filepath, data, *args, **kwargs)
+
+        monkeypatch.setattr(init_mod, "agent_skill_files", lambda _t: {"keep/SKILL.md": b"# new\n"})
+        monkeypatch.setattr(init_mod, "atomic_write_bytes", flaky)
+        with pytest.raises(OSError, match="simulated crash"):
+            init_mod._refresh_agents(root, root / "rebrew-project.toml", json_output=False)
+        assert skill.read_bytes() == before_skill
+        assert agents.read_bytes() == before_agents
+        assert not list(root.rglob("*.tmp"))
 
     def test_refresh_removes_a_dropped_skill(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
