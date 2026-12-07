@@ -989,6 +989,9 @@ class TestLoadErrors:
     def test_enter_searches_once_and_a_failure_clears_its_hint(self) -> None:
         _run_script("dashboard_search_and_failure.mjs")
 
+    def test_escape_clear_never_announces_an_interim_zero(self) -> None:
+        _run_script("dashboard_escape_clear.mjs")
+
     def test_summary_retry_reloads_saved_function_filters(self) -> None:
         _run_script("dashboard_summary_filter_retry.mjs")
 
@@ -2903,7 +2906,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11881), ("gzip", None)],
+        [("zstd", 11937), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
@@ -3054,6 +3057,10 @@ class TestEncodingNegotiation:
         # The sticky band is about 3.5rem tall (1.5rem padding + title line):
         # focusing a control below it must scroll it clear (WCAG 2.4.11).
         assert "html{scroll-padding-top:5rem;scroll-padding-bottom:5rem}" in _INDEX_HTML
+        # Inside the capped region the page padding does not apply: rows
+        # scrolled to the region top sit under the sticky title band, so
+        # the region needs the same clearance for keyboard focus.
+        assert ".table-scroll{scroll-padding-top:6rem}" in _INDEX_HTML
         # The capped region scrolls its rows under the header: without a
         # sticky header row the column names scroll away with the first
         # rows, and on Sections (15 columns) the reader loses which count

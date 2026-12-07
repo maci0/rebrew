@@ -725,7 +725,6 @@ function bindControls() {
       clearTimeout(searchTimer);
       resetPaging();
       loadFunctions();
-      setListPageMessage({ count: 0, total: 0, noun: "functions", nounOne: "function", hintId: "results-hint", moreWrapId: "show-more-wrap", moreBtnId: "show-more", tip: "Use Show more below, or narrow Status, Module, or Search.", tipCapped: "", filtered: false });
       $("q").focus();
       updateFilterActions();
     }
@@ -742,7 +741,6 @@ function bindControls() {
       clearTimeout(globalsSearchTimer);
       resetGlobalsPaging();
       loadGlobalsWhenReady();
-      setListPageMessage({ count: 0, total: 0, noun: "globals", nounOne: "global", hintId: "globals-hint", moreWrapId: "globals-show-more-wrap", moreBtnId: "show-more-globals", tip: "Use Show more below, or narrow the search.", tipCapped: "", filtered: false });
       $("gq").focus();
       updateFilterActions();
     }
@@ -759,7 +757,6 @@ function bindControls() {
       clearTimeout(historySearchTimer);
       resetHistoryPaging();
       loadHistoryWhenReady();
-      setListPageMessage({ count: 0, total: 0, noun: "history entries", nounOne: "history entry", hintId: "history-hint", moreWrapId: "history-show-more-wrap", moreBtnId: "show-more-history", tip: "Use Show more below to load older entries, or narrow the search.", tipCapped: "", filtered: false });
       $("hq").focus();
       updateFilterActions();
     }
@@ -929,6 +926,10 @@ function bindControls() {
       return;
     } else return;
     ev.preventDefault();
+    // Roving tabindex follows focus, not selection (APG tabs): Tab back into
+    // the tablist lands on the tab the reader left, selected or not.
+    tabs.forEach((t) => { t.tabIndex = -1; });
+    tabs[next].tabIndex = 0;
     tabs[next].focus();
   };
 }
@@ -1246,6 +1247,11 @@ __STATUS_CSS__
     h1 { margin: -1rem -1rem 1rem; padding: .75rem 1rem; }
     .table-scroll { max-height: 60vh; overflow-y: auto; }
     h1 { position: sticky; top: 0; z-index: 1; }
+    /* The sticky title bar covers the top of whatever scrolls under it,
+       including a keyboard-focused row inside .table-scroll. Keep focused
+       content clear of it in both scrollers (WCAG 2.4.11 Focus Not Obscured). */
+    html { scroll-padding-top: 6rem; }
+    .table-scroll { scroll-padding-top: 6rem; }
     select, input { min-width: 0; width: 100%; }
     .filters > div { flex: 1 1 100%; }
     .card { min-width: 0; flex: 1 1 6rem; padding: .4rem .6rem; }

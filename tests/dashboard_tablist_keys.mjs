@@ -121,11 +121,14 @@ for (const [key, expected] of [
 	current = expected;
 }
 
-// Roving tabindex follows focus, not selection, under manual activation.
+// Roving tabindex follows focus, not selection, under manual activation:
+// after the arrow walk above focus sits on History (End), so History is the
+// one tab stop even though Functions is still the selected tab. Tabbing
+// away and back lands where the reader left it (WCAG 2.4.3).
 assert.deepEqual(
 	tabs.map((t) => t.tabIndex),
-	[0, -1, -1, -1],
-	"focus starts on the selected tab",
+	[-1, -1, -1, 0],
+	"the focused tab is the one tab stop, selected or not",
 );
 
 // Enter activates the focused tab.
@@ -144,6 +147,11 @@ assert.deepEqual(
 // Space activates the focused tab too.
 press(tabs[3], "ArrowLeft");
 assert.equal(active(), "globals", "ArrowLeft moves focus to globals");
+assert.deepEqual(
+	tabs.map((t) => t.tabIndex),
+	[-1, -1, 0, -1],
+	"roving tabindex moved with that focus",
+);
 assert.ok(press(tabs[2], " "), "Space is handled");
 assert.equal(
 	tabs[2].attributes["aria-selected"],
