@@ -1201,10 +1201,10 @@ def _render_rich(report: dict[str, Any]) -> None:
 
     # --- Subtitle (verdict) ---
     if match:
-        subtitle = "[bold green]✔ match[/bold green]"
+        subtitle = "[bold green]match[/bold green]"
     else:
         n = len(mismatches)
-        subtitle = f"[bold red]✗ {n} mismatch{'es' if n != 1 else ''}[/bold red]"
+        subtitle = f"[bold red]{n} mismatch{'es' if n != 1 else ''}[/bold red]"
 
     # --- Assemble panel ---
     all_content: list[Text | TerminalTable] = [*summary_items, *table_items]

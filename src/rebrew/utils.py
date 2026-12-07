@@ -458,7 +458,7 @@ def truncate_text(text: str, max_chars: int) -> str:
     """*text* cut at *max_chars* code points without splitting a grapheme cluster.
 
     ``text[:max_chars]`` can end in the middle of a combining sequence
-    (``e`` + U+0301), a ZWJ emoji (``👨‍👩‍👧``), a variation selector, or a
+    (``e`` + U+0301), a ZWJ emoji sequence, a variation selector, or a
     base + combining mark pair, leaving a dangling mark or a broken emoji
     that renders as ``�`` or a stray ZWJ. Back off while the next code
     point would continue the cluster. Regional indicators (a flag is two
@@ -2240,9 +2240,7 @@ def load_toml_for_write(path: Path, description: str) -> TOMLDocument:
     *description* names the store in the warning (e.g. ``"metadata"``).
     """
     try:
-        return tomlkit.parse(read_toml_text(path))
-    except FileNotFoundError:
-        return tomlkit.document()
+        return _parse_toml_for_write(path)
     except InternalParserError:
         raise
     except (ParseError, UnicodeDecodeError) as exc:
@@ -2270,13 +2268,19 @@ def load_toml_for_write_strict(path: Path, description: str) -> TOMLDocument:
     *description* names the store in the message (e.g. ``"metadata"``).
     """
     try:
-        return tomlkit.parse(read_toml_text(path))
-    except FileNotFoundError:
-        return tomlkit.document()
+        return _parse_toml_for_write(path)
     except InternalParserError:
         raise
     except (ParseError, UnicodeDecodeError) as exc:
         raise ValueError(f"refusing to overwrite unparseable {description} {path}: {exc}") from exc
+
+
+def _parse_toml_for_write(path: Path) -> TOMLDocument:
+    """Parse *path*, or an empty document when missing."""
+    try:
+        return tomlkit.parse(read_toml_text(path))
+    except FileNotFoundError:
+        return tomlkit.document()
 
 
 @contextlib.contextmanager

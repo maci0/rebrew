@@ -802,7 +802,7 @@ def execute_data(
         if scan.type_conflicts:
             console.print()
             for c in scan.type_conflicts:
-                console.print(f"  [bold red]⚠ {untrusted_ident(c['name'])}[/]:")
+                console.print(f"  [bold red]! {untrusted_ident(c['name'])}[/]:")
                 for t, files in c["types"].items():
                     console.print(
                         f"    {untrusted_ident(t):30s} ← "
@@ -812,7 +812,7 @@ def execute_data(
         render_globals(console, scan)
         if scan.type_conflicts:
             console.print(
-                f"\n  [yellow]⚠ {len(scan.type_conflicts)} type conflict(s) detected — run with --conflicts for details[/]"
+                f"\n  [yellow]! {len(scan.type_conflicts)} type conflict(s) detected — run with --conflicts for details[/]"
             )
 
     console.print()

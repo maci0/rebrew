@@ -134,7 +134,7 @@ def render_bss(console: Console, report: BssReport) -> None:
             )
         console.print(gap_tbl)
     else:
-        console.print("  [green]✓ No gaps detected in BSS layout[/]")
+        console.print("  [green]No gaps detected in BSS layout[/]")
 
 
 # ---------------------------------------------------------------------------
@@ -183,7 +183,7 @@ def render_globals(console: Console, scan: ScanResult, conflicts_only: bool = Fa
         type_cell.rstrip()
         type_cell.no_wrap = False
         if entry.conflict:
-            type_cell.append(" ⚠ CONFLICT", style="bold red")
+            type_cell.append(" ! CONFLICT", style="bold red")
         owners = (
             entry.defined_in
             + entry.generated_owners

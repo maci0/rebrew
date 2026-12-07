@@ -633,7 +633,6 @@ def _analyze_var_declarator(declarator: Any, raw: bytes) -> tuple[str, bool, str
     if declarator is None or declares_function(declarator):
         return None
 
-    # Check if there is a parenthesized_declarator in the declarator chain.
     outer_array_count = 0
     found_paren: Any = None
     probe = declarator

@@ -153,19 +153,46 @@ class TestSafeShlex:
         assert result == ["/FIforced.h", "/nologo"]
 
 
+def _compile_cfg(tmp_path: Path, **overrides: Any) -> Any:
+    cfg: dict[str, Any] = {
+        "root": tmp_path,
+        "compiler_includes": tmp_path,
+        "base_cflags": "/nologo",
+        "compile_timeout": 3,
+        "compiler_command": "CL.EXE",
+        "compiler_runner": "",
+        "compiler_libs": tmp_path,
+        "compiler_profile": "msvc-6.0",
+        "posix_style": False,
+        "msvc_env": dict,
+    }
+    cfg.update(overrides)
+    return SimpleNamespace(**cfg)
+
+
+class _FakeCache:
+    """In-memory compile cache recording keys/values for assertions."""
+
+    def __init__(self) -> None:
+        self.stored: dict[str, bytes] = {}
+        self.gets: list[str] = []
+        self.seen: list[str] = []
+        self.stale: bytes | None = None
+
+    def get(self, key: str) -> bytes | None:
+        self.gets.append(key)
+        self.seen.append(key)
+        return self.stale
+
+    def put(self, key: str, data: bytes) -> None:
+        self.stored[key] = data
+
+
 class TestCompileToObj:
     def test_returns_copy_error_when_source_copy_fails(self, tmp_path: Path, monkeypatch) -> None:
         # A directory squatting on the workdir source name fails the write.
         (tmp_path / "f.c").mkdir()
-        cfg: Any = SimpleNamespace(
-            compiler_includes=tmp_path,
-            base_cflags="/nologo",
-            compile_timeout=3,
-            msvc_env=dict,
-            compiler_command="CL.EXE",
-            compiler_runner="",
-            root=tmp_path,
-        )
+        cfg = _compile_cfg(tmp_path)
         # Keep source outside the workdir to exercise copying. In-workdir
         # sources are served in place.
         src_dir = tmp_path / "src"
@@ -190,18 +217,7 @@ class TestCompileToObj:
         monkeypatch.setattr("rebrew.compiler.compile.run_toolchain", _fake_run)
         monkeypatch.setattr("rebrew.compiler.compile.get_project_cache", lambda *a, **k: None)
 
-        cfg: Any = SimpleNamespace(
-            root=tmp_path,
-            compiler_includes=tmp_path,
-            base_cflags='/FI"my forced.h" /nologo',
-            compile_timeout=3,
-            compiler_command="CL.EXE",
-            compiler_runner="",
-            compiler_libs=tmp_path,
-            compiler_profile="msvc-6.0",
-            posix_style=False,
-            msvc_env=dict,
-        )
+        cfg = _compile_cfg(tmp_path, base_cflags='/FI"my forced.h" /nologo')
         src_dir = tmp_path / "src"
         src_dir.mkdir()
         source = src_dir / "f.c"
@@ -218,14 +234,7 @@ class TestCompileToObj:
         """extra_include_dirs are compile inputs (they add /I flags and bind
         mounts); two compiles differing only in them must not share a cache
         entry."""
-        seen: list[str] = []
-
-        class _FakeCache:
-            def get(self, key: str):
-                seen.append(key)
-
-            def put(self, key: str, data: bytes) -> None:
-                pass
+        fake_cache = _FakeCache()
 
         def _fake_run(spec, args, *, workdir, timeout, mounts=None, image_id=None):
             (workdir / "f.obj").write_bytes(b"\x00")
@@ -235,22 +244,9 @@ class TestCompileToObj:
         monkeypatch.setattr(
             "rebrew.compiler.compile.cached_image_digest", lambda *_a, **_k: "sha256:" + "ab" * 32
         )
-        monkeypatch.setattr(
-            "rebrew.compiler.compile.get_project_cache", lambda *a, **k: _FakeCache()
-        )
+        monkeypatch.setattr("rebrew.compiler.compile.get_project_cache", lambda *a, **k: fake_cache)
 
-        cfg: Any = SimpleNamespace(
-            root=tmp_path,
-            compiler_includes=tmp_path,
-            base_cflags="/nologo",
-            compile_timeout=3,
-            compiler_command="CL.EXE",
-            compiler_runner="",
-            compiler_libs=tmp_path,
-            compiler_profile="msvc-6.0",
-            posix_style=False,
-            msvc_env=dict,
-        )
+        cfg = _compile_cfg(tmp_path)
         src_dir = tmp_path / "src"
         src_dir.mkdir()
         source = src_dir / "f.c"
@@ -258,17 +254,19 @@ class TestCompileToObj:
         workdir = tmp_path / "work"
         workdir.mkdir()
 
-        compile_to_obj(cast("ProjectConfig", cfg), source, ["/O2"], workdir, cache=_FakeCache())
+        compile_to_obj(cast("ProjectConfig", cfg), source, ["/O2"], workdir, cache=fake_cache)
         compile_to_obj(
             cast("ProjectConfig", cfg),
             source,
             ["/O2"],
             workdir,
-            cache=_FakeCache(),
+            cache=fake_cache,
             extra_include_dirs=["/proj/other/inc"],
         )
-        assert len(seen) == 2
-        assert seen[0] != seen[1], "cache key must differ with extra_include_dirs"
+        assert len(fake_cache.seen) == 2
+        assert fake_cache.seen[0] != fake_cache.seen[1], (
+            "cache key must differ with extra_include_dirs"
+        )
 
     def test_compiles_keyed_text_when_source_rewritten(self, tmp_path: Path, monkeypatch) -> None:
         """A source rewritten after the key is computed (GA splice, editor
@@ -277,20 +275,13 @@ class TestCompileToObj:
 
         old = "int f(void){return 1;}\n"
         compiled: list[str] = []
-        stored: dict[str, bytes] = {}
+        fake_cache = _FakeCache()
         real_key = C._cache_key_for
 
         def _key_then_rewrite(*args: Any, **kwargs: Any) -> str | None:
             key = real_key(*args, **kwargs)
             source.write_text("int f(void){return 2;}\n", encoding="utf-8")
             return key
-
-        class _FakeCache:
-            def get(self, key: str) -> None:
-                return None
-
-            def put(self, key: str, data: bytes) -> None:
-                stored[key] = data
 
         def _fake_run(spec, args, *, workdir, timeout, mounts=None, image_id=None):
             compiled.append((workdir / "f.c").read_text(encoding="utf-8"))
@@ -300,18 +291,7 @@ class TestCompileToObj:
         monkeypatch.setattr(C, "cached_image_digest", lambda *_a, **_k: "sha256:" + "ab" * 32)
         monkeypatch.setattr(C, "_cache_key_for", _key_then_rewrite)
         monkeypatch.setattr(C, "run_toolchain", _fake_run)
-        cfg: Any = SimpleNamespace(
-            root=tmp_path,
-            compiler_includes=tmp_path,
-            base_cflags="/nologo",
-            compile_timeout=3,
-            compiler_command="CL.EXE",
-            compiler_runner="",
-            compiler_libs=tmp_path,
-            compiler_profile="msvc-6.0",
-            posix_style=False,
-            msvc_env=dict,
-        )
+        cfg = _compile_cfg(tmp_path)
         src_dir = tmp_path / "src"
         src_dir.mkdir()
         source = src_dir / "f.c"
@@ -319,9 +299,9 @@ class TestCompileToObj:
         workdir = tmp_path / "work"
         workdir.mkdir()
 
-        compile_to_obj(cast("ProjectConfig", cfg), source, ["/O2"], workdir, cache=_FakeCache())
+        compile_to_obj(cast("ProjectConfig", cfg), source, ["/O2"], workdir, cache=fake_cache)
         assert compiled == [old]
-        assert len(stored) == 1
+        assert len(fake_cache.stored) == 1
 
     def test_in_place_source_edit_during_compile_is_not_cached(
         self, tmp_path: Path, monkeypatch
@@ -329,14 +309,7 @@ class TestCompileToObj:
         """An in-place compile must not return or store bytes from a rewritten source."""
         import rebrew.compiler.compile as C
 
-        stored: dict[str, bytes] = {}
-
-        class _FakeCache:
-            def get(self, key: str) -> None:
-                return None
-
-            def put(self, key: str, data: bytes) -> None:
-                stored[key] = data
+        fake_cache = _FakeCache()
 
         def _fake_run(spec, args, *, workdir, timeout, mounts=None, image_id=None):
             del spec, args, timeout, mounts, image_id
@@ -346,27 +319,16 @@ class TestCompileToObj:
 
         monkeypatch.setattr(C, "cached_image_digest", lambda *_a, **_k: "sha256:" + "ab" * 32)
         monkeypatch.setattr(C, "run_toolchain", _fake_run)
-        cfg: Any = SimpleNamespace(
-            root=tmp_path,
-            compiler_includes=tmp_path,
-            base_cflags="/nologo",
-            compile_timeout=3,
-            compiler_command="CL.EXE",
-            compiler_runner="",
-            compiler_libs=tmp_path,
-            compiler_profile="msvc-6.0",
-            posix_style=False,
-            msvc_env=dict,
-        )
+        cfg = _compile_cfg(tmp_path)
         source = tmp_path / "f.c"
         source.write_text("int f(void){return 1;}\n", encoding="utf-8")
 
         obj_path, err = compile_to_obj(
-            cast("ProjectConfig", cfg), source, ["/O2"], tmp_path, cache=_FakeCache()
+            cast("ProjectConfig", cfg), source, ["/O2"], tmp_path, cache=fake_cache
         )
         assert obj_path is None
         assert "Source changed during compilation" in err
-        assert stored == {}
+        assert fake_cache.stored == {}
 
     def test_header_edit_during_compile_is_not_cached(self, tmp_path: Path, monkeypatch) -> None:
         """A header saved while the compiler runs must not be stored under the old key.
@@ -377,14 +339,7 @@ class TestCompileToObj:
         """
         import os
 
-        stored: dict[str, bytes] = {}
-
-        class _FakeCache:
-            def get(self, key: str) -> None:
-                return None
-
-            def put(self, key: str, data: bytes) -> None:
-                stored[key] = data
+        fake_cache = _FakeCache()
 
         header_box: dict[str, Path] = {}
 
@@ -400,18 +355,7 @@ class TestCompileToObj:
         monkeypatch.setattr(
             "rebrew.compiler.compile.cached_image_digest", lambda *_a, **_k: "sha256:" + "ab" * 32
         )
-        cfg: Any = SimpleNamespace(
-            root=tmp_path,
-            compiler_includes=tmp_path,
-            base_cflags="/nologo",
-            compile_timeout=3,
-            compiler_command="CL.EXE",
-            compiler_runner="",
-            compiler_libs=tmp_path,
-            compiler_profile="msvc-6.0",
-            posix_style=False,
-            msvc_env=dict,
-        )
+        cfg = _compile_cfg(tmp_path)
         src_dir = tmp_path / "src"
         src_dir.mkdir()
         header = src_dir / "h.h"
@@ -423,11 +367,11 @@ class TestCompileToObj:
         workdir.mkdir()
 
         obj_path, err = compile_to_obj(
-            cast("ProjectConfig", cfg), source, ["/O2"], workdir, cache=_FakeCache()
+            cast("ProjectConfig", cfg), source, ["/O2"], workdir, cache=fake_cache
         )
         assert err == ""
         assert obj_path is not None
-        assert stored == {}
+        assert fake_cache.stored == {}
 
     def test_remote_backend_does_not_use_the_compile_cache(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -440,8 +384,8 @@ class TestCompileToObj:
         import rebrew.compiler.recompile_client as rc
 
         posted: list[str] = []
-        gets: list[str] = []
-        stored: dict[str, bytes] = {}
+        fake_cache = _FakeCache()
+        fake_cache.stale = b"stale-local"
         digest_calls: list[str] = []
 
         def _fake_compile_source(url: str, **kwargs: Any) -> Any:
@@ -456,27 +400,7 @@ class TestCompileToObj:
         monkeypatch.setattr("rebrew.compiler.compile.cached_image_digest", _digest)
         monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
 
-        class _FakeCache:
-            def get(self, key: str) -> bytes:
-                gets.append(key)
-                return b"stale-local"
-
-            def put(self, key: str, data: bytes) -> None:
-                stored[key] = data
-
-        cfg: Any = SimpleNamespace(
-            root=tmp_path,
-            compiler_includes=tmp_path,
-            base_cflags="/nologo",
-            compile_timeout=3,
-            compiler_command="CL.EXE",
-            compiler_runner="",
-            compiler_libs=tmp_path,
-            compiler_profile="msvc-6.0",
-            posix_style=False,
-            msvc_env=dict,
-            recompile_url="http://svc",
-        )
+        cfg = _compile_cfg(tmp_path, recompile_url="http://svc")
         src_dir = tmp_path / "src"
         src_dir.mkdir()
         source = src_dir / "f.c"
@@ -486,15 +410,15 @@ class TestCompileToObj:
             workdir = tmp_path / name
             workdir.mkdir()
             obj_path, err = compile_to_obj(
-                cast("ProjectConfig", cfg), source, ["/O2"], workdir, cache=_FakeCache()
+                cast("ProjectConfig", cfg), source, ["/O2"], workdir, cache=fake_cache
             )
             assert err == ""
             assert obj_path is not None
             assert Path(obj_path).read_bytes() == b"\xaa\xbb"
 
         assert posted == ["http://svc", "http://svc"]
-        assert gets == []
-        assert stored == {}
+        assert fake_cache.gets == []
+        assert fake_cache.stored == {}
         assert digest_calls == []
 
     def test_remote_failure_is_not_cached(
@@ -504,7 +428,7 @@ class TestCompileToObj:
         that later serves as a durable compile failure."""
         import rebrew.compiler.recompile_client as rc
 
-        stored: dict[str, bytes] = {}
+        fake_cache = _FakeCache()
 
         def _fake_compile_source(url: str, **kwargs: Any) -> Any:
             return rc.RecompileResult(ok=False, log="error C2065")
@@ -512,26 +436,7 @@ class TestCompileToObj:
         monkeypatch.setattr(rc, "compile_source", _fake_compile_source)
         monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
 
-        class _FakeCache:
-            def get(self, key: str) -> None:
-                return None
-
-            def put(self, key: str, data: bytes) -> None:
-                stored[key] = data
-
-        cfg: Any = SimpleNamespace(
-            root=tmp_path,
-            compiler_includes=tmp_path,
-            base_cflags="/nologo",
-            compile_timeout=3,
-            compiler_command="CL.EXE",
-            compiler_runner="",
-            compiler_libs=tmp_path,
-            compiler_profile="msvc-6.0",
-            posix_style=False,
-            msvc_env=dict,
-            recompile_url="http://svc",
-        )
+        cfg = _compile_cfg(tmp_path, recompile_url="http://svc")
         src_dir = tmp_path / "src"
         src_dir.mkdir()
         source = src_dir / "f.c"
@@ -540,12 +445,12 @@ class TestCompileToObj:
         workdir.mkdir()
 
         obj_path, err = compile_to_obj(
-            cast("ProjectConfig", cfg), source, ["/O2"], workdir, cache=_FakeCache()
+            cast("ProjectConfig", cfg), source, ["/O2"], workdir, cache=fake_cache
         )
 
         assert obj_path is None
         assert "C2065" in err
-        assert stored == {}
+        assert fake_cache.stored == {}
 
 
 class TestCompileToObjPosix:
