@@ -18,23 +18,25 @@ from rebrew.theme import TOKENS
 from rebrew.workspace.status import MATCHED_STATUSES
 
 # Canonical Rich colour tags for status strings, used across CLI tools for
-# consistent output formatting.
+# consistent output formatting. Every verdict is bold: in a monochrome or
+# colour-blind terminal the weight is the second channel beside hue, and the
+# status token itself is always printed as text (WCAG 1.4.1).
 STATUS_COLORS: dict[str, str] = {
-    "LIBRARY": TERMINAL["library"],
+    "LIBRARY": f"bold {TERMINAL['library']}",
     "EXACT": f"bold {TERMINAL['exact']}",
-    "RELOC": TERMINAL["reloc"],
+    "RELOC": f"bold {TERMINAL['reloc']}",
     "PROVEN": f"bold {TERMINAL['proven']}",
-    "NEAR_MATCHING": TERMINAL["near"],
-    "SIZE_MISMATCH": TERMINAL["fail"],
-    "STUB": TERMINAL["stub"],
-    "COMPILE_ERROR": TERMINAL["fail"],
-    "EXTRACT_ERROR": TERMINAL["fail"],
-    "MISSING_FILE": TERMINAL["fail"],
-    "MISSING_SIZE": TERMINAL["fail"],
-    "INVALID_VA": TERMINAL["fail"],
-    "INTERNAL_ERROR": TERMINAL["fail"],
-    "NOT_RUN": TERMINAL["fail"],
-    "SKIP": TERMINAL["stub"],
+    "NEAR_MATCHING": f"bold {TERMINAL['near']}",
+    "SIZE_MISMATCH": f"bold {TERMINAL['fail']}",
+    "STUB": f"bold {TERMINAL['stub']}",
+    "COMPILE_ERROR": f"bold {TERMINAL['fail']}",
+    "EXTRACT_ERROR": f"bold {TERMINAL['fail']}",
+    "MISSING_FILE": f"bold {TERMINAL['fail']}",
+    "MISSING_SIZE": f"bold {TERMINAL['fail']}",
+    "INVALID_VA": f"bold {TERMINAL['fail']}",
+    "INTERNAL_ERROR": f"bold {TERMINAL['fail']}",
+    "NOT_RUN": f"bold {TERMINAL['fail']}",
+    "SKIP": f"bold {TERMINAL['stub']}",
 }
 
 # Web words follow the approved brand palette. Graphs use the same words as

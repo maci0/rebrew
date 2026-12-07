@@ -300,3 +300,11 @@ class TestStatusMarks:
             digits = STATUS_HEX[name].lstrip("#")
             r, g, b = (int(digits[i : i + 2], 16) for i in (0, 2, 4))
             assert max(r, g, b) - min(r, g, b) <= 22, (name, STATUS_HEX[name])
+
+
+def test_terminal_status_styles_are_bold() -> None:
+    """Monochrome/colour-blind second channel: every verdict is bold (1.4.1)."""
+    from rich.style import Style
+
+    for status, style in STATUS_COLORS.items():
+        assert Style.parse(style).bold, (status, style)

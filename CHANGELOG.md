@@ -151,6 +151,12 @@
 
 ### Fixed
 
+- Accessibility gaps on generated surfaces: string-table disclosure summaries
+  name the string or reference list they expand, the spilled call-graph
+  heading is `h2` like the inline one, standalone progress SVGs and the
+  favicon declare `lang="en"`, every terminal status style is bold so hue is
+  not the only channel, disabled dashboard controls keep a readable faint
+  label, and the static report prints every deferred row.
 - Remote compile and decomp.me replies are read through byte caps while they
   arrive (16 MiB for a compile POST reply, the existing 32 MiB artifact cap,
   1 MiB for decomp.me replies) instead of buffering whole before the size

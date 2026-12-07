@@ -246,3 +246,7 @@ def test_progress_svg_paints_from_the_shared_chrome_tokens() -> None:
     # The shared 2px radius, and the mono stack: no 16px filler, no sans.
     assert {el.attrib["rx"] for el in root.iter(f"{namespace}rect") if "rx" in el.attrib} == {"2"}
     assert {el.attrib["font-family"] for el in root.iter(f"{namespace}g")} == {"monospace"}
+    # A standalone SVG has no host <html lang> to inherit (WCAG 3.1.1).
+    assert root.attrib.get("{http://www.w3.org/XML/1998/namespace}lang") == "en"
+    assert root.attrib.get("lang") == "en"
+    assert "xml:lang" in render_map({"game": [(0x401000, "EXACT")]}, "2026-10-18")

@@ -1038,6 +1038,9 @@ class TestHandle:
         # every status in the tables renders in the default ink.
         assert "class=st" not in js
         assert "forced-colors" in body
+        # Disabled controls keep a labelled, readable state (WCAG 1.4.3 exception
+        # noted, but the label text must not vanish into the pressed ground).
+        assert "button:disabled" in html and "#544940" in html
         assert "prefers-reduced-motion" in body
         # The empty state's clear-search link is an inline button: unpadded its
         # box was the inherited 16px line box, under the 24px target minimum.
@@ -2745,7 +2748,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11915), ("gzip", None)],
+        [("zstd", 11944), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

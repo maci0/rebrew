@@ -164,7 +164,7 @@ function syncError() {
   if (message && message !== box.textContent) {
     box.textContent = message;
     box.hidden = false;
-    box.scrollIntoView?.({ block: "nearest" });
+    box.scrollIntoView?.({ block: "nearest", behavior: "auto" });
   } else if (message) {
     box.hidden = false;
   } else {
@@ -1263,7 +1263,8 @@ __STATUS_CSS__
     color: inherit; font: inherit; cursor: pointer; }
   .btn:hover:not(:disabled) { border-color: var(--rb-line-hi); background: var(--rb-hover); }
   .btn:active:not(:disabled) { background: var(--rb-pressed); }
-  button:disabled { background: var(--rb-pressed); cursor: not-allowed; }
+  button:disabled { background: var(--rb-pressed); color: var(--rb-faint); cursor: not-allowed; }
+  select:disabled, input:disabled { color: var(--rb-faint); background: var(--rb-pressed); }
   .views { display: flex; flex-wrap: wrap; gap: .35rem; margin: .75rem 0 .25rem; }
   .views .btn { padding: .3rem .85rem; }
   .link-button { background: none; border: none; padding: .3rem 0; min-height: 2.75rem;

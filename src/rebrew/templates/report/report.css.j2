@@ -96,3 +96,9 @@ pre.mermaid { background: var(--rb-surface); border: 1px solid var(--rb-line);
 }
 /* Skip layout/paint for off-screen rows on large result pages. */
 tbody tr { content-visibility: auto; contain-intrinsic-size: auto 2.2rem; }
+@media print {
+  .skip-link { display: none; }
+  header nav, footer { display: none; }
+  tbody tr { content-visibility: visible; }
+  .table-scroll, .mermaid-scroll { overflow: visible; }
+}
