@@ -1155,6 +1155,49 @@ class TestCiPins:
         # The Makefile contributor path wraps the same helper.
         assert "tools/ci_install_biome.sh" in MAKEFILE.read_text(encoding="utf-8")
 
+    def test_install_helpers_refuse_non_install_dest(self, tmp_path: Path) -> None:
+        """``rm -rf`` must not run against a path that is not the tool's install dir.
+
+        The biome/vnu helpers take dest from an argv placeholder or a
+        REBREW_*_DIR env var and ``rm -rf`` it on a stale cache. A typo
+        there (or $HOME itself) would delete the caller's tree, the same
+        hazard the clone helper guards. A wrong-basename dest is refused
+        before any download.
+        """
+        for helper, env_name, tool in (
+            ("tools/ci_install_vnu.sh", "REBREW_VNU_DIR", "vnu"),
+            ("tools/ci_install_biome.sh", "REBREW_BIOME_DIR", "biome"),
+        ):
+            victim = tmp_path / "other"
+            victim.mkdir(exist_ok=True)
+            keep_file = victim / "keep.txt"
+            keep_file.write_text("keep", encoding="utf-8")
+            result = subprocess.run(
+                ["bash", str(ROOT / helper)],
+                env={**os.environ, env_name: str(victim)},
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+                check=False,
+            )
+            assert result.returncode == 1, (helper, result.stderr)
+            assert f"refusing dest that is not a {tool} install dir" in result.stderr
+            assert keep_file.read_text(encoding="utf-8") == "keep"
+
+    def test_downloads_abort_on_stalled_mirror(self) -> None:
+        """A hung mirror fails the attempt, not the whole job timeout.
+
+        curl without --speed-limit streams a stalled connection forever,
+        so MAX_ATTEMPTS of backoff never happens and the 20-30 min job
+        timeout is the only failure signal.
+        """
+        for helper in ("tools/ci_install_vnu.sh", "tools/ci_install_biome.sh"):
+            text = (ROOT / helper).read_text(encoding="utf-8")
+            assert "--speed-time 30" in text, helper
+            assert "--speed-limit 10240" in text, helper
+
     def test_clone_refuses_non_resembl_dest(self, tmp_path: Path) -> None:
         """``rm -rf`` must not run against a path that is not a resembl checkout."""
         victim = tmp_path / "other"

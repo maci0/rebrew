@@ -20,6 +20,17 @@ RETRY_BASE_DELAY_SECONDS=5
 dest="${1:-${REBREW_VNU_DIR:-${HOME}/.cache/rebrew/vnu}}"
 bin_dir="${dest}/vnu-runtime-image/bin"
 
+# Refuse a dest that could turn the rm -rf below into deleting the caller:
+# empty, root, $HOME itself, or any path whose basename is not this tool.
+# The explicit arg and REBREW_VNU_DIR are operator-chosen, but a typo
+# ("REBREW_VNU_DIR=$HOME") must not widen into wiping a home tree.
+if [[ -z "${dest}" || "${dest}" == "/" || "${dest}" == "${HOME}" ]] \
+  || [[ "$(basename -- "${dest}")" != "vnu" ]]; then
+  echo "refusing dest that is not a vnu install dir: '${dest}'" >&2
+  echo "pass a path ending in /vnu (default: \$HOME/.cache/rebrew/vnu)" >&2
+  exit 1
+fi
+
 # checksum tool reads as an empty digest and the caller exits on the mismatch
 # below instead of installing unchecked (command substitution disables
 # errexit for the callee; SC2311).
@@ -85,7 +96,12 @@ trap cleanup EXIT
 attempt=0
 while [[ ${attempt} -lt ${MAX_ATTEMPTS} ]]; do
   attempt=$((attempt + 1))
-  if curl --proto '=https' --proto-redir '=https' --tlsv1.2 -sSfL --retry 2 -o "${archive}" "${VNU_URL}"; then
+  # --speed-time/--speed-limit: a stalled mirror must fail the attempt
+  # (then retry) instead of hanging until the job timeout. The ~66 MB
+  # tarball over a healthy link is far above 10 KiB/s; 30 s of near-stall
+  # is a dead fetch.
+  if curl --proto '=https' --proto-redir '=https' --tlsv1.2 -sSfL --retry 2 \
+    --speed-time 30 --speed-limit 10240 -o "${archive}" "${VNU_URL}"; then
     got="$(sha256_of "${archive}")"
     if [[ "${got}" != "${VNU_SHA256}" ]]; then
       # A truncated or corrupted download reads exactly like a changed

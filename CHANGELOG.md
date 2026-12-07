@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+- **Fixed:** the Biome and vnu CI download helpers (`tools/ci_install_biome.sh`,
+  `tools/ci_install_vnu.sh`) now refuse a dest whose basename is not the tool's
+  install directory (or $HOME itself) before any `rm -rf`, matching the
+  resembl clone helper's guard: a `REBREW_BIOME_DIR`/`REBREW_VNU_DIR` typo no
+  longer widens a stale-cache eviction into deleting the caller's tree. Their
+  curl downloads also pass `--speed-time 30 --speed-limit 10240`, so a
+  stalled mirror fails the attempt and retries instead of hanging until the
+  job timeout.
+
 ### Added
 - **Fixed:** `rebrew metadata backup` now carries `--collect-pairs` corpora kept under `.rebrew/*.jsonl` (its fsynced training pairs were the one durable log no bundle included, so losing the tree lost them); the append-lock sidecar never rides, a crash-torn tail rides opaque like the reader tolerates, and the restored corpus stays mode 0644 so the next run can keep appending. A corpus path outside `.rebrew/` is still uncarried and undiscoverable — `--collect-pairs` help and the backup docs now say to keep it there. The manual-copy procedure no longer tells operators to exclude `output/` wholesale (it holds the carried GA checkpoints) or to copy `.rebrew/` extras the bundle already lists.
 
