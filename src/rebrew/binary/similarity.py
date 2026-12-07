@@ -234,6 +234,8 @@ def aggregate_similarity(
         (60.0, 85.0, "60 - 85 (related)"),
         (0.0, 60.0, "< 60 (diverged)"),
     )
+    from rebrew.utils import floor_pct
+
     buckets: list[dict[str, Any]] = []
     for lo, hi, label in bucket_defs:
         mask = (best_scores >= lo) & (best_scores < hi)
@@ -262,7 +264,8 @@ def aggregate_similarity(
                 "size": size,
                 "name": name,
                 # Floored like overall/mean/median below: rounding a 94.98
-                # to 95.0 puts it across the ">= 95" bucket edge it is not in.
+                # to 95.0 puts it across the ">= 95" bucket edge it is not
+                # in (85-95 bucket, near-identical).
                 "score": floor_pct(float(best_scores[i]), 100.0, 1)
                 if math.isfinite(float(best_scores[i]))
                 else 0.0,

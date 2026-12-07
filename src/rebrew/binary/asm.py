@@ -68,6 +68,7 @@ lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.status_style import DISPLAY_STATUSES
 lazy from rebrew.utils import (
     atomic_write_text,
+    floor_pct,
     parse_int_literal,
     run_process_group,
     untrusted_ident,
@@ -1396,7 +1397,9 @@ def disassemble_to_nasm(
         "total_instructions": total_insns,
         "nasm_ok": nasm_ok,
         "db_fallbacks": db_fallbacks,
-        "pct_nasm": (nasm_ok / total_insns * 100) if total_insns else 0.0,
+        # Floored like every other percent: round-to-nearest reads
+        # 1999/2000 (one db fallback) as 100.0% while db_fallbacks=1.
+        "pct_nasm": floor_pct(nasm_ok, total_insns, 1),
         "total_bytes": len(code),
         "base_va": base_va,
     }
@@ -2221,7 +2224,7 @@ def disassemble(
             "total_bytes": run_stats["total_bytes"],
             "total_instructions": run_stats["total_instructions"],
             "nasm_ok": run_stats["nasm_ok"],
-            "pct_nasm": round(run_stats["pct_nasm"], 1),
+            "pct_nasm": run_stats["pct_nasm"],
             "db_fallbacks": run_stats["db_fallbacks"],
             "output": str(output) if output else None,
             "written": output is not None,

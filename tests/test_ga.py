@@ -667,6 +667,33 @@ class TestGADeadline:
         ga.run(deadline=None, clock=lambda: next(ticks))
         assert ga.elapsed_sec == 0.5
 
+    @pytest.mark.parametrize("end", [90.0, float("inf"), float("nan")])
+    def test_elapsed_sec_never_negative_or_nonfinite(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end: float
+    ) -> None:
+        from rebrew.matcher import BuildResult
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        ga = BinaryMatchingGA(
+            seed_source="int f(void) { return 0; }",
+            target_bytes=b"\xc3",
+            cl_cmd="cl",
+            inc_dir="",
+            cflags="/O2",
+            symbol="_f",
+            out_dir=tmp_path,
+            num_generations=1,
+            pop_size=1,
+            num_jobs=1,
+            stagnation_limit=1,
+            verbose=0,
+        )
+        monkeypatch.setattr(ga, "_compile_source", lambda src: BuildResult(ok=False))
+        monkeypatch.setattr(ga, "_compute_fitness", lambda *args: 10.0)
+        ticks = iter([100.0, end])
+        ga.run(clock=lambda: next(ticks))
+        assert ga.elapsed_sec == 0.0
+
 
 _SIBLING_G = (
     "int g(int a, int b)\n{\n    int t;\n    t = a + b;\n"

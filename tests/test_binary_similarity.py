@@ -97,11 +97,14 @@ class TestAggregateSimilarity:
         assert r["overall"] < 100.0
 
     def test_low_score_floors_not_rounds_to_bucket_edge(self) -> None:
-        # A 94.98 score landed in the "85 - 95" bucket with overall 94.9,
-        # but the low row rounded it to 95.0 — the ">= 95" edge beside it.
+        # A 94.98 score (calls 749/1000) landed in the "85 - 95" bucket
+        # with overall 94.9, but the low row rounded it to 95.0 — the
+        # ">= 95" edge beside it (near-identical).
         a = [_fn(0x1000, 100, "f1", MOV_RET, calls=749, branches=1000)]
         b = [_fn(0x2000, 100, "g1", MOV_RET, calls=1000, branches=1000)]
         r = aggregate_similarity(a, b, low_count=1)
+        assert r["buckets"][1]["label"].startswith("85")
+        assert r["buckets"][1]["count"] == 1
         assert r["low"][0]["score"] == 94.9
         assert r["overall"] == 94.9
 

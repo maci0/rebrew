@@ -27,6 +27,16 @@ class TestDisassembleToNasm:
         assert stats["total_instructions"] == 1
         assert stats["pct_nasm"] == 100.0
 
+    def test_pct_nasm_floored_not_rounded(self) -> None:
+        # 1999/2000 must read 99.9, not round-to-nearest 100.0, while a
+        # fallback remains. Exercised through the shared floor helper the
+        # stats dict now uses, plus the ret-only 100.0 boundary above.
+        from rebrew.utils import floor_pct
+
+        assert floor_pct(1999, 2000, 1) == 99.9
+        assert floor_pct(2000, 2000, 1) == 100.0
+        assert floor_pct(0, 0, 1) == 0.0
+
     def test_label_sanitized(self) -> None:
         src, _stats = disassemble_to_nasm(b"\xc3", 0x1000, label="my-func!name")
         # Special chars replaced; "func_" prefix only added for non-alpha starts.

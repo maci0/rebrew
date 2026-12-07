@@ -372,7 +372,7 @@ def run_single_ga(
             "pop_size": pop_size,
             "best_score": round(best_score, 2) if math.isfinite(best_score) else None,
             "exact": best_score < EXACT_SCORE_THRESHOLD,
-            "elapsed_sec": round(ga.elapsed_sec, 2),
+            "elapsed_sec": round(ga.elapsed_sec, 2) if math.isfinite(ga.elapsed_sec) else None,
             "stagnant_gens": ga.stagnant_gens,
             "restarts": ga.restarts,
             "seed": ga.rng_seed,

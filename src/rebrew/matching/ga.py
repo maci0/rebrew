@@ -1008,6 +1008,20 @@ class BinaryMatchingGA:
         """
         last_generation = self._start_generation
         now = clock if clock is not None else time.monotonic
+
+        def _charge_generation(gen_start: float) -> None:
+            # An injected virtual clock need not be monotonic (tests replay
+            # tick lists); a backwards step must not make elapsed_sec
+            # negative. Charge only a finite positive delta, saturating
+            # like the JSON writer at the reporting site.
+            import math
+
+            delta = now() - gen_start
+            if math.isfinite(delta) and delta > 0:
+                self.elapsed_sec += delta
+                if not math.isfinite(self.elapsed_sec):
+                    self.elapsed_sec = 0.0
+
         # One executor for the whole run, not one pool per generation.
         with interruptible_pool(self.num_jobs) as executor:
             for gen in range(self._start_generation, self.num_generations):
@@ -1055,7 +1069,7 @@ class BinaryMatchingGA:
                     # scheduling and dispatch; charging it keeps elapsed_sec
                     # a true total instead of under-reporting exactly the
                     # generation that produced nothing.
-                    self.elapsed_sec += now() - gen_start
+                    _charge_generation(gen_start)
                     continue
                 best_score, best_src = scored_pop[0]
                 diversity = compute_population_diversity(self.population)
@@ -1082,7 +1096,7 @@ class BinaryMatchingGA:
                     best_score < EXACT_SCORE_THRESHOLD
                     or self.stagnant_gens >= self.stagnation_limit
                 ):
-                    self.elapsed_sec += now() - gen_start
+                    _charge_generation(gen_start)
                     break
 
                 # Distinct sources only: an unchanged child is a clone of its
@@ -1146,7 +1160,7 @@ class BinaryMatchingGA:
                 # Accumulate the FULL generation time (scoring + mutation +
                 # crossover) — stopping at the break above under-reported GA
                 # time by ~99% on cache-warm runs (mutation dominates).
-                self.elapsed_sec += now() - gen_start
+                _charge_generation(gen_start)
 
                 # Persist a checkpoint every _CHECKPOINT_INTERVAL generations so
                 # an interrupted batch resumes from here instead of restarting
