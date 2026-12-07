@@ -43,6 +43,11 @@ lazy from typing import Any
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _FIXTURE = _REPO_ROOT / "tests" / "fixtures" / "mini_pe.exe"
 
+#: Interpreter build mode beside every timing figure: ``-O`` strips asserts
+#: and ``__debug__`` branches, so its numbers must never stand in for the
+#: shipped (standard) interpreter without saying so.
+BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
+
 
 def measure(fn: Callable[[], Any], repeat: int = 7) -> dict[str, Any]:
     """Warm once and retain CPU/wall samples; descheduling is excluded from CPU time."""
@@ -668,6 +673,11 @@ def main() -> int:
             or before.get("benchmark_sha256") != fingerprint
         ):
             parser.error("comparison requires the same benchmark workloads and measurement schema")
+        if before.get("environment", {}).get("build_mode") not in (None, BUILD_MODE):
+            parser.error(
+                "comparison requires the same build mode "
+                f"({before['environment']['build_mode']} != {BUILD_MODE})"
+            )
     revision = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=_REPO_ROOT, capture_output=True, text=True, check=True
     ).stdout.strip()
@@ -691,13 +701,16 @@ def main() -> int:
         results[name] = row
         if not args.json:
             suffix = f"  {row['speedup']:.2f}x" if row.get("speedup") else ""
-            print(f"{name:24} CPU {cpu:.6f}s  wall {row['wall_seconds']:.6f}s{suffix}")
+            print(
+                f"{name:24} CPU {cpu:.6f}s  wall {row['wall_seconds']:.6f}s{suffix}  [{BUILD_MODE}]"
+            )
     report = {
         "schema": 1,
         "clock": "process_time_ns",
         "benchmark_sha256": fingerprint,
         "environment": {
             "python": sys.version,
+            "build_mode": BUILD_MODE,
             "platform": platform.platform(),
             "revision": revision,
             "diff_sha256": hashlib.sha256(diff).hexdigest(),

@@ -40,6 +40,7 @@ for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
 
 SEED = 20261029
 SAMPLES = 9
+BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 WARMUP_RUNS = 1
 
 # binary_similarity_aggregate dimensions
@@ -330,14 +331,19 @@ def main(argv: list[str] | None = None) -> int:
     for build in WORKLOADS:
         wl = build()
         results[wl["name"]] = _measure(wl)
-    doc = {"python": sys.version.split()[0], "clock": "process_time_ns", "workloads": results}
+    doc = {
+        "python": sys.version.split()[0],
+        "build_mode": BUILD_MODE,
+        "clock": "process_time_ns",
+        "workloads": results,
+    }
     if args.json:
         print(json.dumps(doc, indent=2))
     else:
         for name, r in results.items():
             print(
                 f"{name}: cpu median {r['cpu_ns']['median'] / 1e6:.1f} ms, "
-                f"wall median {r['wall_ns']['median'] / 1e6:.1f} ms"
+                f"wall median {r['wall_ns']['median'] / 1e6:.1f} ms  [{BUILD_MODE}]"
             )
     return 0
 

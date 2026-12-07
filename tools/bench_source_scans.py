@@ -11,6 +11,7 @@ lazy import argparse
 lazy import cProfile
 lazy import hashlib
 lazy import json
+lazy import sys
 lazy import tempfile
 lazy from collections.abc import Callable
 lazy from dataclasses import asdict, is_dataclass
@@ -163,6 +164,7 @@ def main() -> None:
             json.dumps(
                 {
                     "case": args.case,
+                    "build_mode": "optimized" if sys.flags.optimize else "standard",
                     "output_sha256": hashlib.sha256(output).hexdigest(),
                     "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                     **timing,

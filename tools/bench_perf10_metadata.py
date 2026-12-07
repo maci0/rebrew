@@ -39,6 +39,7 @@ lazy from typing import Any
 
 SEED = 20260610
 SAMPLES = 9
+BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 MODULES = ("SERVER", "CLIENT", "TOOLS")
 STATUSES = ("EXACT", "RELOC", "NEAR_MATCHING", "STUB", "MATCHING")
 CFLAGS = ("/O2 /Gd", "/O1 /Gr", "/Ox /Gz /MT")
@@ -342,6 +343,7 @@ def main() -> int:
         "seed": SEED,
         "samples": SAMPLES,
         "python": platform.python_version(),
+        "build_mode": BUILD_MODE,
         "workloads": {name: bench() for name, bench in _BENCHES.items()},
     }
     if args.json:
@@ -351,7 +353,7 @@ def main() -> int:
         for name, row in report["workloads"].items():
             print(
                 f"{name:34s} cpu {row['cpu_seconds_median'] * 1000:9.2f} ms"
-                f"  wall {row['wall_seconds_median'] * 1000:9.2f} ms"
+                f"  wall {row['wall_seconds_median'] * 1000:9.2f} ms  [{BUILD_MODE}]"
             )
     return 0
 

@@ -30,6 +30,7 @@ lazy from typing import Any
 
 SEED = 20260630
 REPEAT = 9
+BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 
 TODO_FUNCTIONS = 24000
 TODO_FILES = 1500
@@ -436,6 +437,7 @@ def main(argv: list[str] | None = None) -> int:
         "seed": SEED,
         "repeat": REPEAT,
         "python": sys.version.split()[0],
+        "build_mode": BUILD_MODE,
         "workloads": results,
     }
     if args.json:
@@ -444,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
         for name, r in results.items():
             print(
                 f"{name:16} cpu {r['cpu_median_seconds'] * 1000:9.2f} ms   "
-                f"wall {r['wall_median_seconds'] * 1000:9.2f} ms   [{r['cache_state']}]"
+                f"wall {r['wall_median_seconds'] * 1000:9.2f} ms   [{BUILD_MODE}] [{r['cache_state']}]"
             )
     return 0
 

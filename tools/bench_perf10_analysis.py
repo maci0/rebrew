@@ -27,6 +27,7 @@ lazy from typing import Any
 
 SEED = 20260629
 REPEAT = 9
+BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 
 DEP_FILES = 120
 DEP_FUNCS_PER_FILE = 4
@@ -226,14 +227,20 @@ def main() -> None:
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
     args = parser.parse_args()
     results = {name: fn() for name, fn in WORKLOADS.items()}
-    doc = {"seed": SEED, "repeat": REPEAT, "python": sys.version.split()[0], "workloads": results}
+    doc = {
+        "seed": SEED,
+        "repeat": REPEAT,
+        "python": sys.version.split()[0],
+        "build_mode": BUILD_MODE,
+        "workloads": results,
+    }
     if args.json:
         print(json.dumps(doc, indent=2))
         return
     for name, r in results.items():
         print(
             f"{name:26} cpu {r['cpu_median_seconds'] * 1000:9.2f} ms  "
-            f"wall {r['wall_median_seconds'] * 1000:9.2f} ms  {r['dimensions']}"
+            f"wall {r['wall_median_seconds'] * 1000:9.2f} ms  [{BUILD_MODE}] {r['dimensions']}"
         )
 
 

@@ -35,6 +35,7 @@ lazy from typing import Any
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _SEED = 20261029
 _SAMPLES = 9
+BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 _CACHE_STATE = (
     "warm: file in OS page cache, capstone imported and primed, no in-process result cache"
 )
@@ -297,6 +298,7 @@ def main() -> int:
     report = {
         "benchmark": "bench_perf10_formats",
         "python": sys.version.split()[0],
+        "build_mode": BUILD_MODE,
         "rebrew_source": str(Path(rebrew.__file__).parent),
         "platform": platform.platform(),
         "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall)",
@@ -308,7 +310,7 @@ def main() -> int:
         for name, w in results.items():
             print(
                 f"{name:18s} cpu {w['cpu_median_seconds'] * 1e3:9.2f} ms/sample"
-                f"  wall {w['wall_median_seconds'] * 1e3:9.2f} ms/sample"
+                f"  wall {w['wall_median_seconds'] * 1e3:9.2f} ms/sample  [{BUILD_MODE}]"
             )
     return 0
 
