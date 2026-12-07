@@ -920,6 +920,12 @@ class _SessionWorker:
                     )
             except BaseException:
                 self._channel.close()
+                proc = getattr(self, "_process", None)
+                if proc is not None and proc.poll() is None:
+                    with contextlib.suppress(OSError):
+                        proc.kill()
+                    with contextlib.suppress(Exception):
+                        proc.wait(timeout=5)
                 raise
         except BaseException:
             _remove_bundle(self._bundle)

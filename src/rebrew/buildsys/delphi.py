@@ -73,13 +73,17 @@ def main(
             map_file=map_output is not None,
             execution_backend=backend or None,
         )
-        output.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(result.exe_path, output)
-        if map_output is not None and result.map_path is not None:
-            map_output.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(result.map_path, map_output)
-        log_path = output.with_suffix(".dcc.log")
-        log_path.write_text(result.log, encoding="utf-8", newline="")
+        try:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(result.exe_path, output)
+            if map_output is not None and result.map_path is not None:
+                map_output.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(result.map_path, map_output)
+            log_path = output.with_suffix(".dcc.log")
+            log_path.write_text(result.log, encoding="utf-8", newline="")
+        finally:
+            if workdir is None and result.exe_path.parent.name.startswith("build-"):
+                shutil.rmtree(result.exe_path.parent, ignore_errors=True)
     except (OSError, ValueError, Delphi16Error) as exc:
         error_exit(str(exc), json_mode=json_output)
     if json_output:
