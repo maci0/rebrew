@@ -55,7 +55,7 @@ which records SIZE in metadata. Record the observed blocker with
 | Mnemonic differences | 200.0 | Via capstone disassembly |
 | Prologue bonus | -100.0 | Fixed bonus when all 20 prologue bytes match |
 
-Weights live in matcher/core.py + matcher/scoring.py; re-check there before tuning against them.
+Weights live in `src/rebrew/matcher/core.py` (`WEIGHT_*`) + `src/rebrew/matcher/scoring.py` (prologue weight/bonus); re-check there before tuning against them.
 
 ## Declaration-only changes in historical MSVC
 

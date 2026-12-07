@@ -10,8 +10,7 @@ description: >-
   "rebrew binary asm show", "what next", "rebrew todo", "rebrew status",
   "status accounting", "split or merge this file", "rename this function",
   "round-trip splice", "recover structs", "rebrew types recover",
-  "reorganize sources", "call graph", "rebrew help", "rebrew doctor",
-  "rebrew dev refactor".
+  "reorganize sources", "call graph", "rebrew help", "rebrew doctor".
   Use rebrew-init for new-project scaffolding, rebrew-intake for first-time
   binary onboarding, rebrew-matching for stalled byte matches,
   rebrew-data-analysis for globals, rebrew-ghidra-sync for sync.
@@ -47,7 +46,9 @@ commands, public APIs, scoped scratch experiments, and upstream migration.
 
 Use `rebrew-intake` for new binaries, `rebrew-init` for setup, `rebrew-matching`
 for stalled matches, `rebrew-data-analysis` for globals, and `rebrew-ghidra-sync`
-for Ghidra/BinSync integration.
+for Ghidra/BinSync integration. Contributor tooling on the Python tree itself
+(`rebrew dev refactor`) is not this skill's reversing loop; run it by name
+when asked, not as a default step.
 
 ## 1. Pick a Function
 

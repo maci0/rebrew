@@ -90,6 +90,7 @@ rebrew data list --link-map build/server.map --json # explicit MSVC map for libr
 rebrew data list --json # full inventory: globals, data_annotations, type_conflicts, summary, sections
 rebrew data list --summary --json # per-section progress: summary.sections + summary.conflicts
 rebrew data list --conflicts --json # only globals with type conflicts (same name, different types across files)
+rebrew data resolve 0x10025000 --width 4 --json # named allocation containing an operand address
 rebrew data dispatch --json # detect dispatch tables / vtables in .data/.rdata
 rebrew data dispatch --min-table-len 5 --json # require >= 5 entries per table
 rebrew data dispatch --max-pointer-stride 8 # allow 8-byte stride between slots (sparse tables)
