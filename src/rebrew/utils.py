@@ -2511,9 +2511,10 @@ def safe_shlex_split(command: str) -> list[str]:
 
 def kill_process_group(proc: subprocess.Popen[Any]) -> None:
     """Terminate the process group (POSIX) or process (Windows) safely."""
-    if hasattr(os, "killpg") and hasattr(signal, "SIGKILL"):
+    pid = getattr(proc, "pid", None)
+    if pid is not None and hasattr(os, "killpg") and hasattr(signal, "SIGKILL"):
         with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGKILL)
+            os.killpg(pid, signal.SIGKILL)
     else:
         with contextlib.suppress(ProcessLookupError, OSError):
             proc.kill()

@@ -628,7 +628,11 @@ def reading() -> Generator[None]:
     finally:
         _CONNECTIONS.readers = None
         for connection, _identity, _documents in readers.values():
-            connection.close()
+            # One failed close must not strand the remaining connections:
+            # in a long-lived worker each stranded reader pins its fd and
+            # shm/wal pair for the process lifetime.
+            with contextlib.suppress(OSError):
+                connection.close()
 
 
 class SqliteStore:

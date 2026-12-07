@@ -1299,6 +1299,69 @@ class TestSessionPoolReleaseRace:
         assert not any(thread.is_alive() for thread in threads)
         assert counts == {"close": 1, "wait": 1}
 
+    def test_stop_removes_bundle_when_process_never_exits(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import threading
+
+        worker = unshare._SessionWorker.__new__(unshare._SessionWorker)
+        worker._stopped = False
+        worker._stop_lock = threading.Lock()
+        waits = [0]
+        removed: list[Path] = []
+
+        class _Channel:
+            def shutdown(self, *args: Any) -> None:
+                return
+
+            def close(self) -> None:
+                return
+
+        class _Process:
+            def wait(self, timeout: float | None = None) -> int:
+                waits[0] += 1
+                raise subprocess.TimeoutExpired("helper", timeout or 0)
+
+            def kill(self) -> None:
+                return
+
+        worker._channel = _Channel()  # type: ignore[assignment]
+        worker._process = _Process()  # type: ignore[assignment]
+        worker._bundle = tmp_path / "bundle"
+        monkeypatch.setattr(unshare, "_remove_bundle", removed.append)
+        with pytest.raises(subprocess.TimeoutExpired):
+            worker.stop()
+        assert waits[0] == 2
+        assert removed == [worker._bundle]
+
+    def test_acquire_interrupt_during_eviction_still_stops_evicted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import time
+
+        pool = unshare._SessionPool(1)
+        stopped: list[str] = []
+        evicted = unshare._SessionWorker.__new__(unshare._SessionWorker)
+        evicted.key = object()  # type: ignore[assignment]
+
+        def _stop() -> None:
+            stopped.append("stop")
+            raise KeyboardInterrupt
+
+        evicted.stop = _stop  # type: ignore[method-assign]
+        with pool._changed:
+            pool._idle.append(evicted)
+        monkeypatch.setattr(
+            unshare, "_SessionWorker", lambda _key: (_ for _ in ()).throw(KeyboardInterrupt)
+        )
+        with pytest.raises(KeyboardInterrupt):
+            pool.acquire(object(), time.monotonic() + 5)  # type: ignore[arg-type]
+        # The interrupted first stop is retried by the BaseException path.
+        assert stopped == ["stop", "stop"]
+        with pool._changed:
+            assert evicted not in pool._idle
+            assert evicted not in pool._busy
+
 
 class TestWarmSessions:
     @staticmethod

@@ -1427,3 +1427,27 @@ class TestMigrateReadsOnce:
         update_field(tmp_path, 0x1000, "NOTE", "changed", "GAME")
         with pytest.raises(ValueError, match="changed since preview"):
             migrate_metadata(cfg, "sqlite", expected_digest=pinned)
+
+
+class TestReadingClosesAllReaders:
+    def test_one_failed_close_does_not_strand_the_rest(self, tmp_path: Path) -> None:
+        from rebrew.metadata import sqlite as sqlite_module
+
+        closed: list[str] = []
+
+        class _Conn:
+            def __init__(self, name: str, fail: bool = False) -> None:
+                self.name = name
+                self.fail = fail
+
+            def close(self) -> None:
+                closed.append(self.name)
+                if self.fail:
+                    raise OSError("close failed")
+
+        with reading():
+            readers = sqlite_module._CONNECTIONS.readers
+            assert readers is not None
+            readers[tmp_path / "a.db"] = (_Conn("a", fail=True), (0, 0), {})  # type: ignore[assignment]
+            readers[tmp_path / "b.db"] = (_Conn("b"), (0, 0), {})  # type: ignore[assignment]
+        assert closed == ["a", "b"]

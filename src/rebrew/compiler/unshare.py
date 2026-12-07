@@ -35,7 +35,13 @@ lazy import msgspec
 
 from rebrew.errors import RebrewError
 lazy from rebrew.compiler.temp_dirs import remove_temp_dir, writable_temp_dir, xdg_cache_home
-lazy from rebrew.utils import atomic_write_text, container_runtime, file_lock, run_process_group
+lazy from rebrew.utils import (
+    atomic_write_text,
+    container_runtime,
+    file_lock,
+    kill_process_group,
+    run_process_group,
+)
 
 __all__ = [
     "SESSIONS_ENV",
@@ -1006,19 +1012,19 @@ class _SessionWorker:
         self.interrupt()
         self._channel.close()
         try:
-            self._process.wait(timeout=_SESSION_STOP_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            self._process.kill()
-            # Bounded re-wait: an unkillable helper must not hang stop()
-            # (and pool close) forever after the first timeout already fired.
-            self._process.wait(timeout=_SESSION_STOP_TIMEOUT_S)
-        try:
-            _remove_bundle(self._bundle)
-        except OSError as exc:
-            # The stale-sandbox sweep reclaims it; the session itself is gone.
-            logging.getLogger(__name__).warning(
-                "warm session cleanup failed for %s: %s", self._bundle, exc
-            )
+            try:
+                self._process.wait(timeout=_SESSION_STOP_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                # Bounded re-wait: an unkillable helper must not hang stop()
+                # (and pool close) forever after the first timeout already fired.
+                self._process.wait(timeout=_SESSION_STOP_TIMEOUT_S)
+        finally:
+            # A second interrupt (or a still-unkillable helper) must not skip
+            # the bundle removal: the stopped claim above makes a retry a
+            # no-op, so this finally is the only release left for the tree.
+            with contextlib.suppress(OSError):
+                _remove_bundle(self._bundle)
 
 
 class _SessionPool:
@@ -1063,6 +1069,15 @@ class _SessionPool:
             started = _SessionWorker(key)
         except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as exc:
             raise UnshareError(f"warm session preparation failed: {exc}") from exc
+        except BaseException:
+            # An interrupt between popping *evicted* from ``_idle`` and its
+            # stop completing would strand it in no registry: retry the stop
+            # (idempotent via its claim) so its helper and bundle are released,
+            # then let the interrupt propagate.
+            if evicted is not None:
+                with contextlib.suppress(BaseException):
+                    evicted.stop()
+            raise
         finally:
             with self._changed:
                 self._starting -= 1
@@ -1219,7 +1234,12 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
             # ran inside the ops worker.
             child_env = {k: v for k, v in os.environ.items() if not k.startswith("REBREW_OPS_")}
             child_env[SESSIONS_ENV] = address
-            child = subprocess.Popen(command, env=child_env)
+            # Own session so the timeout paths below can kill the child's
+            # whole group, not only its leader: a bare ``child.kill()``
+            # orphaned the wrapped command's grandchildren.
+            child = subprocess.Popen(
+                command, env=child_env, start_new_session=os.name == "posix"
+            )
         except BaseException:
             # No child to reap: stop accepting before the finally closes the
             # pool, so an in-flight connection cannot start a sandbox under
@@ -1237,7 +1257,7 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
             try:
                 child.wait(timeout=_SESSION_STOP_TIMEOUT_S)
             except subprocess.TimeoutExpired:
-                child.kill()
+                kill_process_group(child)
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     child.wait(timeout=_SESSION_STOP_TIMEOUT_S)
             raise
@@ -1247,7 +1267,7 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
             try:
                 child.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                child.kill()
+                kill_process_group(child)
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     child.wait(timeout=5)
             raise
