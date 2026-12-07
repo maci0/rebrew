@@ -1952,9 +1952,9 @@ def set_binding_field(
         return update_source_status(
             directory, new_value, module, va, clear_blockers=new_value in MATCHED_STATUSES
         )
-    before = get_entry(directory, va, module=module).get(key.lower())
-    update_field(directory, va, key.lower(), new_value, module=module)
-    return get_entry(directory, va, module=module).get(key.lower()) != before
+    before = get_entry(directory, va, module=module).get(key.casefold())
+    update_field(directory, va, key.casefold(), new_value, module=module)
+    return get_entry(directory, va, module=module).get(key.casefold()) != before
 
 
 def remove_binding_field(
@@ -1966,7 +1966,9 @@ def remove_binding_field(
     if not is_metadata_key(key):
         raise ValueError(f"{key!r} is not a function metadata field")
     directory = metadata_dir if metadata_dir is not None else filepath.parent
-    return remove_field(directory, va, key.lower(), module=module_for_va(filepath, va, directory))
+    return remove_field(
+        directory, va, key.casefold(), module=module_for_va(filepath, va, directory)
+    )
 
 
 def library_bindings_for_file(

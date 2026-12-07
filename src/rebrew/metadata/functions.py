@@ -766,7 +766,7 @@ def set_fields(
 
         changed = False
         for key, value in fields.items():
-            key = key.lower()
+            key = key.casefold()
             _reject_reserved_field(key, _SET_STATUS_ERROR)
             safe = toml_safe(validate_metadata_field(key, value))
             if entry.get(key) != safe:
@@ -833,7 +833,7 @@ def set_fields_batch(
             _, entry = _ensure_entry_table(doc, module, va_int, key_index)
             changed = False
             for key, value in fields.items():
-                key = key.lower()
+                key = key.casefold()
                 _reject_reserved_field(key, _BATCH_STATUS_ERROR)
                 safe = toml_safe(validate_metadata_field(key, value))
                 if entry.get(key) != safe:
@@ -1058,7 +1058,7 @@ def record_function_rows(
             _, entry = _ensure_entry_table(doc, module, va_int, key_index)
             updates: dict[str, Any] = {}
             for key, value in (row.get("fields") or {}).items():
-                key = key.lower()
+                key = key.casefold()
                 _reject_reserved_field(key, _BATCH_STATUS_ERROR)
                 updates[key] = toml_safe(validate_metadata_field(key, value))
             updates.update(
@@ -1223,7 +1223,7 @@ def remove_fields_batch(metadata_dir: Path | str | Any, updates: list[dict[str, 
             entry = typing.cast("dict[str, Any]", doc[toml_key])
             changed = False
             for key in keys:
-                key = key.lower() if isinstance(key, str) else key
+                key = key.casefold() if isinstance(key, str) else key
                 _reject_reserved_field(key, _DELETE_STATUS_ERROR)
                 if not isinstance(key, str) or key.upper() not in METADATA_FIELDS:
                     raise ValueError(
@@ -1383,7 +1383,7 @@ def update_field(
         ValueError: If *key* is unknown or *value* has the wrong type.
 
     """
-    key = key.lower()
+    key = key.casefold()
     _reject_reserved_field(key, _SET_STATUS_ERROR)
     _set_field(
         directory,
@@ -1414,7 +1414,7 @@ def remove_field(directory: Path | str | Any, va: int, key: str, module: str) ->
         ValueError: If *key* is ``"status"`` — cannot delete STATUS directly.
 
     """
-    key = key.lower()
+    key = key.casefold()
     _reject_reserved_field(key, _DELETE_STATUS_ERROR)
     if key not in _LOWER_METADATA_FIELDS:
         raise ValueError(
@@ -1678,7 +1678,7 @@ def update_statuses_batch(
                     entry.pop("blocker", None)
                     entry.pop("blocker_delta", None)
             for key, value in (u.get("fields") or {}).items():
-                key = key.lower()
+                key = key.casefold()
                 _reject_reserved_field(key, "Use new_status for STATUS changes")
                 safe = toml_safe(validate_metadata_field(key, value))
                 if entry.get(key) != safe:

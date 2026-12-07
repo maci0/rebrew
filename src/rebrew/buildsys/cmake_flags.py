@@ -219,7 +219,7 @@ def main(
         error_exit("--cmake-target must be a CMake build target name", json_mode=json_output)
     requested: dict[str, Path] = {}
     if sources_file is not None:
-        for line in sources_file.read_text(encoding="utf-8").splitlines():
+        for line in sources_file.read_text(encoding="utf-8-sig").splitlines():
             rel = config_path(line.strip()).as_posix()
             if rel and (cfg.root / rel).is_file():
                 requested[rel] = (cfg.root / rel).resolve()

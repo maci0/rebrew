@@ -139,6 +139,38 @@ class TestVendor:
         with pytest.raises(VendorError):
             vendor_trees(tmp_path, [manifest], write=True)
 
+    def test_nfd_pristine_name_matches_nfc_checksums(self, tmp_path: Path) -> None:
+        """A decomposed (NFD) on-disk name matches its composed checksum line.
+
+        macOS volumes hand back NFD names while a checksums file authored
+        elsewhere is NFC; Path equality is code-point equality, so without
+        NFC comparison the same file reads as two different files and the
+        pristine tree is refused.
+        """
+        import unicodedata
+
+        from rebrew.library.vendor import Manifest, verify_pristine
+
+        pristine = tmp_path / "lib-1"
+        pristine.mkdir()
+        nfd = unicodedata.normalize("NFD", "café.c")
+        nfc = unicodedata.normalize("NFC", "café.c")
+        (pristine / nfd).write_text(PRISTINE)
+        digest = hashlib.sha256(PRISTINE.encode()).hexdigest()
+        checksums = tmp_path / "lib.sha256"
+        checksums.write_bytes(b"\xef\xbb\xbf" + f"{digest}  lib-1/{nfc}\n".encode())
+        manifest = Manifest(
+            path=tmp_path / "lib.toml",
+            root=tmp_path,
+            name="lib",
+            pristine=pristine,
+            checksums=checksums,
+            output=tmp_path / "lib",
+            files=(nfc,),
+            patches=(),
+        )
+        verify_pristine(tmp_path, manifest)
+
     def test_duplicate_checksum(self, tmp_path: Path) -> None:
         manifest = _tree(tmp_path)
         checksum = tmp_path / "lib.sha256"

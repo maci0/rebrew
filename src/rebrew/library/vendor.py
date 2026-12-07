@@ -7,6 +7,7 @@ from pathlib import Path
 lazy import shutil
 lazy import subprocess
 lazy import tomllib
+lazy import unicodedata
 lazy from tempfile import TemporaryDirectory
 lazy from typing import Any
 
@@ -81,6 +82,13 @@ def load_manifest(root: Path, path: Path) -> Manifest:
 
 
 def _relative(value: str) -> Path:
+    # NFC at ingestion: a checksums/manifest file written on one OS
+    # (NFC) must match the same name walked off disk on another (NFD,
+    # macOS).  Path equality is code-point equality, so without this
+    # ``café.c`` in decomposed form never matches its NFC checksum line.
+    # Surrogateescape bytes (undecodable names) pass through normalize
+    # unchanged, so they still compare byte-exact.
+    value = unicodedata.normalize("NFC", value)
     path = Path(value)
     if not value or path.is_absolute() or ".." in path.parts or path == Path("."):
         raise VendorError(f"expected a nonempty relative path, got {value!r}")
@@ -102,7 +110,7 @@ def _inside(root: Path, path: Path) -> Path:
 def verify_pristine(root: Path, manifest: Manifest) -> None:
     """Every listed file matches its hash and the pristine tree holds no other file."""
     listed: dict[Path, str] = {}
-    for line in manifest.checksums.read_text(encoding="utf-8").splitlines():
+    for line in manifest.checksums.read_text(encoding="utf-8-sig").splitlines():
         digest, _, name = line.partition("  ")
         if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest) or not name:
             raise VendorError(f"{manifest.checksums}: malformed line {line!r}")
@@ -116,21 +124,30 @@ def verify_pristine(root: Path, manifest: Manifest) -> None:
     for path in manifest.pristine.rglob("*"):
         _inside(root, path)
         walked.append(path)
+    # NFC comparison key -> actual on-disk path: a name walked off a
+    # normalization-insensitive volume arrives NFD while the checksum
+    # line is NFC; opening the NFC spelling is not required to find it
+    # (Linux), so compare normalized and open the walked path.
+    on_disk = {Path(unicodedata.normalize("NFC", str(p))): p for p in walked}
     errors = [
         f"{path.relative_to(root)}: sha256 differs from {manifest.checksums.relative_to(root)}"
         for path, digest in listed.items()
         if path.is_relative_to(manifest.pristine)
-        and (not path.is_file() or sha256_file(path) != digest)
+        and (
+            (actual := on_disk.get(path)) is None
+            or not actual.is_file()
+            or sha256_file(actual) != digest
+        )
     ]
     errors += [
         f"{path.relative_to(root)}: not in {manifest.checksums.relative_to(root)}"
         for path in sorted(walked)
-        if path.is_file() and path not in listed
+        if path.is_file() and Path(unicodedata.normalize("NFC", str(path))) not in listed
     ]
     errors += [
         f"{manifest.name}: {name} is not a pinned pristine file"
         for name in manifest.files
-        if manifest.pristine / name not in listed
+        if manifest.pristine / _relative(name) not in listed
     ]
     if errors:
         raise VendorError("\n".join(errors))

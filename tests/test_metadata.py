@@ -1490,11 +1490,19 @@ class TestProvenance:
                 "verification", {**evidence, "measured_at": "2026-01-01T00:00:00"}
             )
 
-    def test_status_canonicalized_and_vocabulary_enforced(self) -> None:
+    def test_status_canonicalized_and_vocabulary_enforced(self, tmp_path: Path) -> None:
         from rebrew.metadata.functions import validate_metadata_field
 
         # casefold, not lower: U+017F (ſ) folds to "s" only under casefold.
         assert validate_metadata_field("ſtatus", "exact") == "EXACT"
+        # Writers store the casefolded key: lower() leaves ſ intact, so
+        # "ſize" must land as the canonical "size" readers look up.
+        from rebrew.metadata.functions import set_fields_batch
+
+        assert set_fields_batch(
+            tmp_path, [{"module": "GAME", "va": 0x401000, "fields": {"ſize": 42}}]
+        )
+        assert load_metadata(tmp_path) == {("GAME", 0x401000): {"size": 42}}
         assert validate_metadata_field("status", "exact") == "EXACT"
         assert validate_metadata_field("status", " NEAR_MATCH ") == "NEAR_MATCHING"
         assert validate_metadata_field("status", "") == ""

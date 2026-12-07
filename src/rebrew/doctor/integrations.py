@@ -383,7 +383,7 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
     binary = getattr(cfg, "target_binary", None)
     if hash_file.exists() and binary is not None and Path(binary).exists():
         try:
-            stored = hash_file.read_text(encoding="utf-8").strip()
+            stored = hash_file.read_text(encoding="utf-8-sig").strip()
         except OSError as exc:
             # Present but unreadable is not the same as absent: reading it as
             # "" would short-circuit the comparison below and fall through to
