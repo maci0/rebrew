@@ -399,6 +399,23 @@ class TestCheckSourceFiles:
         result = check_source_files(cfg)
         assert result.status == WARN
 
+    def test_missing_dir_windows_fix_names_no_posix_verbs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """On Windows the remediation must not paste ``mkdir -p``/``touch``.
+
+        Neither verb exists in cmd/PowerShell (a claimed end-user host);
+        the fix names ``mkdir`` with a double-quoted spaced path instead.
+        """
+        import rebrew.doctor.checks as checks
+
+        monkeypatch.setattr(checks.os, "name", "nt")
+        cfg = _make_cfg(tmp_path)
+        result = check_source_files(cfg)
+        assert result.status == WARN
+        assert "mkdir -p" not in result.fix
+        assert result.fix.startswith("Create the directory: mkdir ")
+
 
 class TestCheckBinDir:
     def test_exists(self, tmp_path: Path) -> None:

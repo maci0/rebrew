@@ -371,19 +371,25 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
             fix="Set [compiler] profile to an image-backed toolchain, or command for a native compiler.",
         )
 
-    try:
-        parts = shlex.split(cmd_str)
-    except ValueError:
-        parts = cmd_str.split()
+    # safe_shlex_split, not POSIX shlex.split: a Windows compiler path
+    # (``wine C:\tools\CL.EXE``) loses every backslash under POSIX rules
+    # (``C:toolsCL.EXE``), so the CL.EXE existence check below would fail
+    # on a configured, present compiler. Unbalanced quotes fall back to
+    # ``str.split()`` inside safe_shlex_split, same as here before.
+    from rebrew.utils import safe_shlex_split
+    from rebrew.workspace.config import config_path
+
+    parts = safe_shlex_split(cmd_str)
 
     exe = parts[0] if parts else ""
     exe_path = shutil.which(exe)
     is_wibo_runner = Path(exe).name == "wibo"
     # A relative command (e.g. toolchain/msvc/1.52-win16/BIN/CL.EXE) resolves against the
     # project root — do not require it on PATH (msvc-1.52's direct DOSBox
-    # command, or a plugin toolchain's vendored path).
+    # command, or a plugin toolchain's vendored path). ``config_path``
+    # normalizes ``\\`` separators, mirroring ``resolve_cl_command``.
     if exe_path is None and exe != "wine" and not is_wibo_runner:
-        local_exe = Path(exe) if Path(exe).is_absolute() else cfg.root / Path(exe)
+        local_exe = config_path(exe) if config_path(exe).is_absolute() else cfg.root / config_path(exe)
         if local_exe.exists():
             exe_path = str(local_exe)
         else:
@@ -408,7 +414,7 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
     if is_wibo_runner and exe_path is None:
         # `init --install-wibo` writes a relative runner like tools/wibo —
         # resolve it against the project root, not PATH.
-        local = Path(exe) if Path(exe).is_absolute() else cfg.root / Path(exe)
+        local = config_path(exe) if config_path(exe).is_absolute() else cfg.root / config_path(exe)
         if local.exists():
             exe_path = str(local)
         else:
@@ -439,7 +445,7 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
 
     if exe == "wine" or is_wibo_runner:
         if len(parts) > 1:
-            cl_path = Path(parts[1])
+            cl_path = config_path(parts[1])
             if not cl_path.is_absolute():
                 cl_path = cfg.root / cl_path
             if not cl_path.exists():
@@ -944,6 +950,33 @@ def check_function_list(cfg: ProjectConfig) -> CheckResult:
         )
 
 
+def _windows_quote(path: Path) -> str:
+    """Path spelled for cmd/PowerShell: double-quoted when it holds a space."""
+    text = str(path)
+    return f'"{text}"' if " " in text else text
+
+
+def _mkdir_fix(directory: Path, *, prefix: str = "Create the directory: ") -> str:
+    """Paste-able create-directory instruction for this host's shell.
+
+    ``mkdir -p``/``touch`` do not exist in cmd/PowerShell, where doctor is
+    a claimed end-user host; ``mkdir`` creates parents in PowerShell's
+    ``New-Item`` alias and errors only on an existing leaf in cmd, which
+    is the missing-dir case this fix names.
+    """
+    if os.name == "nt":
+        return f"{prefix}mkdir {_windows_quote(directory)}"
+    return f"{prefix}mkdir -p {shlex.quote(str(directory))}"
+
+
+def _touch_fix(paths: list[Path]) -> str:
+    """Paste-able create-empty-file instruction for this host's shell."""
+    if os.name == "nt":
+        joined = " ".join(_windows_quote(path) for path in paths)
+        return f"Create with: New-Item -ItemType File {joined}"
+    return "Create with: touch " + " ".join(shlex.quote(str(path)) for path in paths)
+
+
 def check_source_files(cfg: ProjectConfig) -> CheckResult:
     """Check that at least one source file exists in reversed_dir."""
     reversed_dir: Path = cfg.reversed_dir
@@ -952,7 +985,7 @@ def check_source_files(cfg: ProjectConfig) -> CheckResult:
             name="Source files",
             status=WARN,
             message=f"Directory not found: {reversed_dir}",
-            fix=f"Create the directory: mkdir -p {shlex.quote(str(reversed_dir))}",
+            fix=_mkdir_fix(reversed_dir),
         )
 
     from rebrew.source.discovery import iter_sources
@@ -1030,8 +1063,7 @@ def check_metadata_files(cfg: ProjectConfig) -> CheckResult:
             name="Metadata TOML",
             status=WARN,
             message=f"Missing in {metadata_dir}: {', '.join(missing)}",
-            fix="Create with: touch "
-            + " ".join(shlex.quote(str(metadata_dir / f)) for f in missing),
+            fix=_touch_fix([metadata_dir / f for f in missing]),
         )
     return CheckResult(
         name="Metadata TOML",
@@ -1089,7 +1121,7 @@ def check_shared_sources(cfg: ProjectConfig) -> CheckResult:
             name="Shared sources",
             status=WARN,
             message=f"{len(targets)} targets sharing one codebase but {shared} is missing",
-            fix=f"Create with: mkdir -p {shlex.quote(str(shared))} — then `rebrew source import-related "
+            fix=_mkdir_fix(Path(shared), prefix="Create with: ") + " — then `rebrew source import-related "
             "--from <src> --shared` stacks one address anchor per target on one file.",
         )
     return CheckResult(

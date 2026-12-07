@@ -23,7 +23,6 @@ from pathlib import Path
 lazy import contextlib
 lazy import os
 lazy import re
-lazy import shlex
 lazy import subprocess
 lazy import tempfile
 
@@ -229,14 +228,16 @@ def main(
     try:
         iters: list[dict[str, int]] = []
         for it in range(max_iters):
-            # Quote the scratch path before shlex.split so a space-bearing
-            # temp dir cannot re-split the argv; shell=True is refused so
-            # metacharacters in CMake's link.txt cannot execute.
-            cmd = cmd_tpl.format(out=shlex.quote(str(scratch)), options="")
+            # MSVC-quote the scratch path and parse with safe_shlex_split
+            # (the compile/cflags splits below already do): POSIX
+            # shlex.quote/split ate backslashes in a Windows link.txt
+            # template. shell=True stays refused, so metacharacters in
+            # CMake's link.txt cannot execute.
+            cmd = cmd_tpl.format(out=subprocess.list2cmdline([str(scratch)]), options="")
             try:
                 # Group kill: a wrapper's linker must not outlive a timeout.
                 run_process_group(
-                    shlex.split(cmd), cwd=link_cwd, capture_output=True, timeout=600
+                    safe_shlex_split(cmd), cwd=link_cwd, capture_output=True, timeout=600
                 ).check_returncode()
             except subprocess.TimeoutExpired:
                 error_exit(

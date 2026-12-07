@@ -42,6 +42,29 @@ def _batch(root: Path, monkeypatch: pytest.MonkeyPatch, plan: str, *args: str) -
     return CliRunner().invoke(_umbrella(), ["source", "rename-batch", str(plan_file), *args])
 
 
+def test_plan_line_windows_path_keeps_backslashes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plan line carrying ``--file=sub\\dir\\new.c`` keeps its separators.
+
+    POSIX ``shlex.split`` read the value as ``subdirname.c`` and the rename
+    wrote the wrong file; comments and unbalanced-quote refusal must keep
+    their existing semantics alongside the backslash preservation.
+    """
+    root = _project(tmp_path)
+    plan = "srv_Tick srv_Step --file=sub\\new.c # put it beside the original\nGOLDTL.0x00402100 tl_Apply --shared-definition 'unclosed\n"
+    result = _batch(root, monkeypatch, plan, "--dry-run", "--json")
+    report = cli_payload(result)
+    assert result.exit_code == 1, result.output
+    assert report["items"][0]["arguments"] == [
+        "srv_Tick",
+        "srv_Step",
+        "--file=sub\\new.c",
+    ]
+    assert "error" not in report["items"][0]
+    assert "unparsable line" in report["items"][1]["error"]
+
+
 def test_rename_batch_is_mounted() -> None:
     from click.testing import CliRunner
 

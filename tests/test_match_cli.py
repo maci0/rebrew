@@ -303,6 +303,31 @@ class TestResolveBuildParamsSymbol:
         assert params.va_int == 0x401000
         assert params.target_size == 64
 
+    def test_cl_override_backslash_path_survives(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A ``--compiler`` override with a Windows path keeps its backslashes.
+
+        POSIX ``shlex.split`` ate every ``\\`` (``C:toolscl.exe``) and the
+        bare-space rejoin split a spaced path in two; downstream
+        re-splits with ``safe_shlex_split``, so the stored override must
+        round-trip through it as one argv element.
+        """
+        from rebrew.matching.cli import resolve_build_params
+        from rebrew.utils import safe_shlex_split
+
+        cfg, f = self._prepare(tmp_path, monkeypatch)
+        cl_dir = tmp_path / "tools"
+        cl_dir.mkdir(exist_ok=True)
+        (cl_dir / "CL.EXE").touch()
+        params = resolve_build_params(
+            cfg, str(f), r"wine tools\CL.EXE", None, None, "_first_fn", None, None, False, True
+        )
+        parts = safe_shlex_split(params.cl)
+        assert parts[0] == "wine"
+        assert Path(parts[1]).name == "CL.EXE"
+        assert chr(92) not in parts[1] or str(tmp_path) in parts[1]
+
     def test_va_selects_matching_annotation(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -10,7 +10,6 @@ source path of each row file, where separate commands each read the whole tree a
 
 lazy import contextlib
 lazy import io
-lazy import shlex
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -32,7 +31,7 @@ lazy from rebrew.metadata.bindings import (
     strict_bindings,
 )
 lazy from rebrew.source.rename_ops import reuse_bound_sources
-lazy from rebrew.utils import rel_display_path
+lazy from rebrew.utils import rel_display_path, safe_shlex_split
 
 #: Options a plan line may not carry: the batch sets the first two for every line.
 _LINE_REFUSED_OPTIONS = ("--dry-run", "--json", "--help", "-h")
@@ -129,7 +128,11 @@ def main(
     with reuse_source_bindings(), reuse_bound_sources():
         for number, line in enumerate(text.splitlines(), start=1):
             try:
-                arguments = shlex.split(line, comments=True)
+                # safe_shlex_split, not POSIX shlex.split: a plan line
+                # carrying a Windows path (--file=sub\dir\new.c) lost
+                # every backslash under POSIX rules. raise_on_error keeps
+                # an unbalanced quote a refused line, not a silent split.
+                arguments = safe_shlex_split(line, comments=True, raise_on_error=True)
             except ValueError as exc:
                 items.append({"line": number, "arguments": [], "error": f"unparsable line: {exc}"})
                 continue

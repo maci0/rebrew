@@ -28,7 +28,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 lazy import re
-lazy import shlex
 lazy import shutil
 lazy import subprocess
 lazy import tempfile
@@ -40,7 +39,13 @@ import typer
 
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.formats.pe_image import derive_link_options, parse_pe
-lazy from rebrew.utils import TerminalTable, run_process_group, truncate_text, untrusted_ident
+lazy from rebrew.utils import (
+    TerminalTable,
+    run_process_group,
+    safe_shlex_split,
+    truncate_text,
+    untrusted_ident,
+)
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -220,12 +225,18 @@ def main(
     try:
         for cand in candidates:
             out = scratch_dir / f"{cand.name}.dll"
-            # Quote *out* so shlex.split keeps a path with spaces as one argument.
-            cmd = cmd_tpl.format(options=" ".join(cand.options), out=shlex.quote(str(out)))
+            # MSVC-quote *out* (list2cmdline) and parse with safe_shlex_split:
+            # POSIX shlex.quote/split would eat backslashes in a Windows
+            # link.txt template, and a POSIX-quoted scratch path re-splits
+            # wrong under the MSVC split that template selects.
+            cmd = cmd_tpl.format(
+                options=" ".join(cand.options),
+                out=subprocess.list2cmdline([str(out)]),
+            )
             try:
                 # Group kill: a wrapper's linker must not outlive a timeout.
                 proc = run_process_group(
-                    shlex.split(cmd),
+                    safe_shlex_split(cmd),
                     cwd=workdir,
                     capture_output=True,
                     text=True,

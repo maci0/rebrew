@@ -235,6 +235,30 @@ class TestCompilerAvailability:
         assert result.status == FAIL
         assert "Failed to invoke Wine" in result.message
 
+    def test_wine_backslash_cl_path_not_mangled(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A Windows-path CL (``wine tools\\CL.EXE``) keeps its backslashes.
+
+        POSIX ``shlex.split`` would read the second token as
+        ``toolsCL.EXE`` and report the absent *mangled* path, hiding the
+        configured one; ``safe_shlex_split`` is the shared compiler-command
+        splitter every compile path already uses.
+        """
+        cl = tmp_path / "tools" / "CL.EXE"
+        cl.parent.mkdir(parents=True)
+        cl.touch()
+        monkeypatch.setattr(
+            "rebrew.doctor.shutil.which", lambda exe: "/usr/bin/wine" if exe == "wine" else None
+        )
+        monkeypatch.setattr(
+            "rebrew.utils.run_process_group",
+            lambda *a, **k: SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
+        )
+        result = check_compiler(_cfg(compiler_command=r"wine tools\CL.EXE", root=tmp_path))
+        assert result.status == OK
+        assert "CL.EXE not found" not in result.message
+
     def test_wine_without_cl_path_warns(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
             "rebrew.doctor.shutil.which", lambda exe: "/usr/bin/wine" if exe == "wine" else None

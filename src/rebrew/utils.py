@@ -2522,7 +2522,7 @@ def _has_windows_path(command: str) -> bool:
     return False
 
 
-def _windows_command_split(command: str) -> list[str] | None:
+def _windows_command_split(command: str, *, comments: bool = False) -> list[str] | None:
     """Split a Windows/MSVC command line, keeping backslashes literal.
 
     POSIX :func:`shlex.split` (``posix=True``) treats ``\\`` as an escape, so
@@ -2561,6 +2561,8 @@ def _windows_command_split(command: str) -> list[str] | None:
                 out.append("".join(current))
                 current = []
                 started = False
+        elif comments and ch == "#":
+            break
         elif ch == '"' or (ch == "'" and not started):
             quote = ch
             started = True
@@ -2575,7 +2577,7 @@ def _windows_command_split(command: str) -> list[str] | None:
     return out
 
 
-def _shlex_split_keeping_backslashes(command: str) -> list[str]:
+def _shlex_split_keeping_backslashes(command: str, *, comments: bool = False) -> list[str]:
     """``shlex.split`` with a backslash preserved unless it escapes ``"``, ``\\``, space, or tab.
 
     POSIX ``shlex`` eats every backslash outside quotes (``C:\\a\\b`` →
@@ -2604,6 +2606,8 @@ def _shlex_split_keeping_backslashes(command: str) -> list[str]:
                 current.append(command[index])
             else:
                 current.append(char)
+        elif comments and char == "#":
+            break
         elif char in ("'", '"'):
             quote = char
             started = True
@@ -2630,7 +2634,7 @@ def _shlex_split_keeping_backslashes(command: str) -> list[str]:
     return tokens
 
 
-def safe_shlex_split(command: str) -> list[str]:
+def safe_shlex_split(command: str, *, comments: bool = False, raise_on_error: bool = False) -> list[str]:
     """Split a compiler command string, falling back to str.split() on parse errors.
 
     Handles unbalanced quotes in compiler commands gracefully.  Windows
@@ -2641,15 +2645,25 @@ def safe_shlex_split(command: str) -> list[str]:
     kept (flags carry Windows paths on claimed-Windows hosts too, and POSIX
     ``shlex`` would eat every separator in one), while ``\\\\``, ``\\ `` and
     ``\\<tab>`` still collapse as escapes.
+
+    With *comments*, an unquoted ``#`` ends the line (``shlex.split``
+    ``comments=True`` semantics), for line-oriented plan files.  With
+    *raise_on_error*, unbalanced quotes raise ``ValueError`` instead of
+    the legacy ``str.split()`` fallback, so a caller can refuse the line
+    rather than silently splitting on whitespace.
     """
     if os.name == "nt" or _has_windows_path(command):
-        windows = _windows_command_split(command)
+        windows = _windows_command_split(command, comments=comments)
         if windows is not None:
             return windows
+        if raise_on_error:
+            raise ValueError("No closing quotation")
         return command.split()
     try:
-        return _shlex_split_keeping_backslashes(command)
+        return _shlex_split_keeping_backslashes(command, comments=comments)
     except ValueError:
+        if raise_on_error:
+            raise
         return command.split()
 
 

@@ -36,7 +36,7 @@ from rebrew.metadata.bindings import (
     read_function_fields,
     read_source_bindings,
 )
-from rebrew.utils import read_compile_source
+from rebrew.utils import read_compile_source, safe_shlex_split
 lazy from rebrew.matching.batch import (
     StubInfo,
 )
@@ -281,16 +281,17 @@ def resolve_build_params(
         compile_cfg = copy.copy(compile_cfg)
         compile_cfg.compiler_profile = toolchain_name
     if cl is not None:
-        # Caller override: resolve paths relative to root
-        try:
-            cl_parts = shlex.split(cl)
-        except ValueError:
-            cl_parts = cl.split()
+        # Caller override: resolve paths relative to root.
+        # safe_shlex_split, not POSIX shlex.split: a Windows compiler path
+        # (``C:\tools\cl.exe``) loses every backslash under POSIX rules.
+        # shlex.join on the way back out: downstream re-splits with
+        # safe_shlex_split, and a spaced path rejoined with a bare space
+        # would split into two argv elements again.
         cl_parts_res = []
-        for part in cl_parts:
+        for part in safe_shlex_split(cl):
             p = cfg.root / config_path(part)
             cl_parts_res.append(str(p) if p.exists() else part)
-        cl_resolved = " ".join(cl_parts_res)
+        cl_resolved = shlex.join(cl_parts_res)
     if inc is not None:
         inc_path = cfg.root / config_path(inc)
         inc_resolved = str(inc_path) if inc_path.exists() else inc
