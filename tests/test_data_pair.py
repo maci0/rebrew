@@ -311,6 +311,19 @@ class TestNameUnnamed:
         plan = plan_pairs(pairs, {}, occupied, _section, _section, name_unnamed=True)
         assert plan[0]["action"] == "conflict"
 
+    def test_non_integral_stored_size_does_not_extend_containment(self) -> None:
+        # int(4.9) would read a corrupt float size as a valid 4-byte extent
+        # and resolve an interior operand into the row; it must fall back
+        # to the 1-byte minimum instead.
+        plan = plan_pairs(
+            [OperandPair(0, 0x675178, 0x5F1100)],
+            {},
+            {0x5F10F8: {"name": "g_table", "size": 4.9}},
+            _section,
+            _section,
+        )
+        assert plan[0]["action"] != "create-a"
+
     def test_command_writes_both_stores_and_dry_run_writes_none(self, targets) -> None:
         cfg_a, va_a, address_a = targets["A"]
         cfg_b, va_b, address_b = targets["B"]

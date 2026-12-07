@@ -3107,6 +3107,21 @@ def parse_int_literal(text: str, *, base: int = 10) -> int:
     return sign * _parse_ascii_int(s, base)
 
 
+def parse_decimal_int(text: str) -> int:
+    """Parse *text* as a decimal integer; raise ``ValueError`` when malformed.
+
+    Like :func:`parse_int_literal` with ``base=10``, but a ``0x`` prefix
+    is rejected rather than read as hex: env knobs and counts are
+    decimal-only, and ``"0x10"`` naming sixteen there is a typo, not an
+    address.  Underscores and non-ASCII digits are rejected as in
+    :func:`parse_int_literal`.  A leading ``+``/``-`` sign is accepted.
+    """
+    stripped = text.strip()
+    sign = -1 if stripped.startswith("-") else 1
+    digits = stripped[1:] if stripped.startswith(("+", "-")) else stripped
+    return sign * _parse_ascii_int(digits, 10)
+
+
 def try_parse_int(value: Any, *, base: int = 10) -> int | None:
     """Parse *value* as an int, or ``None`` when it is not a valid integer.
 

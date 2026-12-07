@@ -289,6 +289,19 @@ class TestTimestampIso:
         # render the PE calendar date (year 2106), not omit the field.
         assert _timestamp_iso(-1) == "2106-02-07T06:28:15Z"
 
+    def test_non_integral_float_stamp_is_omitted(self) -> None:
+        # int(4102444800.9) would truncate to a plausible-looking 2100 date
+        # the file never carried; the field must read as absent instead.
+        pe = _fake_pe(header=SimpleNamespace(time_date_stamps=4102444800.9, characteristics=0))
+        payload = _pe_payload(pe, MINI_PE, 1000, "x86")
+        assert "timestamp" not in payload
+        assert "timestamp_iso" not in payload
+
+    def test_infinite_stamp_does_not_crash(self) -> None:
+        pe = _fake_pe(header=SimpleNamespace(time_date_stamps=float("inf"), characteristics=0))
+        payload = _pe_payload(pe, MINI_PE, 1000, "x86")
+        assert "timestamp" not in payload
+
 
 class TestResourceCount:
     def test_absent_resources_is_zero(self) -> None:

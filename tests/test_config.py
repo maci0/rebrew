@@ -3234,6 +3234,30 @@ class TestBooleanVocabulary:
         )
 
 
+class TestEnvIntSpellings:
+    """Bare int() accepts underscores and non-ASCII digits; env knobs must not."""
+
+    @pytest.mark.parametrize("spelling", ["1_0", "١٢", "0x10"])
+    def test_positive_int_rejects_lax_spellings(self, spelling: str) -> None:
+        from rebrew.config import ConfigError, check_env_positive_int
+
+        with pytest.raises(ConfigError, match="is not an int"):
+            check_env_positive_int(spelling, name="REBREW_X")
+
+    def test_positive_int_accepts_plain_and_padded(self) -> None:
+        from rebrew.config import check_env_positive_int
+
+        check_env_positive_int("5", name="REBREW_X")
+        check_env_positive_int(" 5 ", name="REBREW_X")
+        check_env_positive_int("0042", name="REBREW_X")
+
+    def test_llm_ceiling_rejects_lax_spellings(self) -> None:
+        from rebrew.config import ConfigError, llm_max_requests
+
+        with pytest.raises(ConfigError, match="is not an int"):
+            llm_max_requests("1_0")
+
+
 class TestSourceDateEpoch:
     def test_unset_and_boundaries(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.config import source_date_epoch

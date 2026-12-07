@@ -2572,6 +2572,10 @@ class TestEncodingNegotiation:
             ("zstd;q=0.8, gzip;q=0.9", "gzip"),
             ("gzip;q=invalid", None),
             ("gzip;q=nan", None),
+            ("gzip;q=inf", None),
+            # float() reads "0.9_9" as 0.99; an HTTP q-value never does.
+            ("gzip;q=0.9_9", None),
+            ("gzip;q=0.9_9, zstd;q=0.5", "zstd"),
             ("gzip;q=2", None),
             ("gzip;q=-1", None),
             ("zstd;q=invalid", None),

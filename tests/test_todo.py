@@ -1777,6 +1777,25 @@ class TestProverCandidatesWithAngr:
         items = _collect_prover_candidates(existing, {}, verify_entries)
         assert items == []
 
+    def test_prover_candidates_float_size_is_not_truncated(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # int(40.9) would invent a 40-byte function the metadata never
+        # carried (and int(inf) raised OverflowError past the fallback);
+        # a non-integral size must read as absent instead.
+        import sys
+        from types import SimpleNamespace as SN
+
+        monkeypatch.setitem(sys.modules, "angr", SN())
+        for bad_size in (40.9, float("inf")):
+            existing = {
+                0x1000: {"status": "NEAR_MATCHING", "symbol": "a", "size": bad_size},
+            }
+            verify_entries = {
+                "0x00001000": SN(status="NEAR_MATCHING", match_percent=97.0, delta=8),
+            }
+            assert _collect_prover_candidates(existing, {}, verify_entries) == []
+
 
 class TestLoadVerifyEntriesValid:
     def test_valid_cache_returns_entries(self, tmp_path: Path) -> None:

@@ -598,11 +598,14 @@ def accepts_progress(accept: str) -> bool:
         for parameter in parameters:
             name, _, value = parameter.partition("=")
             if name.strip().lower() == "q":
+                text = value.strip()
                 try:
-                    weight = float(value.strip())
+                    # float() accepts underscores ("0.9_9" -> 0.99); an HTTP
+                    # q-value never does.
+                    weight = 0.0 if "_" in text else float(text)
                 except ValueError:
                     weight = 0.0
-                if not 0 <= weight <= 1:
+                if not math.isfinite(weight) or not 0 <= weight <= 1:
                     weight = 0.0
                 break
         if media == PROGRESS_MEDIA_TYPE:
@@ -1100,10 +1103,13 @@ class OpsHandler(BaseHTTPRequestHandler):
         cancellation = Cancellation()
         if (seconds := self.headers.get(TIMEOUT_HEADER)) is not None:
             try:
-                budget = float(seconds)
+                # float() accepts underscores ("5_0" -> 50.0); a timeout
+                # header spelling never does. Non-finite already fails the
+                # range check below (NaN fails every comparison).
+                budget = 0.0 if "_" in seconds else float(seconds)
             except ValueError:
                 budget = 0.0
-            if not 0 < budget < float("inf"):
+            if not math.isfinite(budget) or not budget > 0:
                 self._refuse(INVALID_REQUEST, f"{TIMEOUT_HEADER} must be positive seconds", 400)
                 return
             cancellation.limit(

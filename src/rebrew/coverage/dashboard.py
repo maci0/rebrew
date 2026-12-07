@@ -1356,12 +1356,17 @@ def _parse_accept_encoding(
         for parameter in parameters:
             name, _, value = parameter.partition("=")
             if name.strip() == "q":
+                text = value.strip()
                 try:
-                    weight = float(value.strip())
+                    # float() accepts underscores ("0.9_9" -> 0.99); an HTTP
+                    # q-value never does. NaN/inf are rejected by the finite
+                    # check below (inf already failed the range check, NaN
+                    # failed the chained comparison).
+                    weight = 0.0 if "_" in text else float(text)
                 except ValueError:
                     weight = 0.0
                 break
-        if not (0 <= weight <= 1):
+        if not math.isfinite(weight) or not (0 <= weight <= 1):
             weight = 0.0
         accepted[coding] = weight
     return accepted

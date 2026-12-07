@@ -26,7 +26,7 @@ lazy from rebrew.naming import (
     parse_byte_delta,
 )
 lazy from rebrew.status.collect import find_built_image, span_is_copied
-lazy from rebrew.utils import console, truncate_text
+lazy from rebrew.utils import console, truncate_text, try_parse_int
 lazy from rebrew.workspace.status import (
     EARNED_STATUSES,
     FUZZY_STATUSES,
@@ -192,10 +192,9 @@ def collect_active_functions(
 
         # The annotated SIZE is what verify compares; the inventory extent
         # can carry alignment padding or run into a missed neighbour.
-        try:
-            size = int(info.get("size") or 0) or size_by_va.get(va) or 0
-        except TypeError, ValueError:
-            size = size_by_va.get(va) or 0
+        # try_parse_int rejects non-integral/non-finite floats instead of
+        # truncating them (int(12.9)) or raising OverflowError (int(inf)).
+        size = try_parse_int(info.get("size")) or size_by_va.get(va) or 0
         name = info.get("symbol") or name_by_va.get(va) or f"FUN_{va:08x}"
         filename = info.get("filename", "")
 
@@ -469,10 +468,9 @@ def collect_prover_candidates(
         if cached and cached.delta == 0:
             continue  # Retest the contradictory verdict before offering proof.
         # Prefer measured metadata sizes for the prover cap; discovery can undercount.
-        try:
-            size = int(info.get("size") or 0) or size_by_va.get(va) or 0
-        except TypeError, ValueError:
-            size = size_by_va.get(va) or 0
+        # try_parse_int rejects non-integral/non-finite floats instead of
+        # truncating them (int(12.9)) or raising OverflowError (int(inf)).
+        size = try_parse_int(info.get("size")) or size_by_va.get(va) or 0
         # A negative SIZE is truthy, so it survives the `or` chain above and
         # then fails `size == 0` below, which also makes est_diff negative and
         # disarms the too-far-apart gate.  Clamp to 0 so a nonsense extent is
@@ -1087,10 +1085,9 @@ def collect_postlink_rewritten(
     rewritten = postlink_rewritten_checker(cfg, find_built_image_fn=find_built_image_fn)
     items: list[TodoItem] = []
     for va, info in existing.items():
-        try:
-            size = int(info.get("size") or 0) or size_by_va.get(va) or 0
-        except TypeError, ValueError:
-            size = size_by_va.get(va) or 0
+        # try_parse_int rejects non-integral/non-finite floats instead of
+        # truncating them (int(12.9)) or raising OverflowError (int(inf)).
+        size = try_parse_int(info.get("size")) or size_by_va.get(va) or 0
         if not rewritten(va, size):
             continue
         items.append(
@@ -1153,7 +1150,7 @@ def collect_missing_bindings(
                 roi_score=150.0,
                 va=va,
                 name=str(row.get("symbol") or row.get("name") or f"FUN_{va:08x}"),
-                size=int(row.get("size") or 0),
+                size=try_parse_int(row.get("size")) or 0,
                 filename=rel_display_path(path, cfg.reversed_dir),
                 description=f"Managed source {'definition' if path.is_file() else 'file'} missing: {stored}",
                 command=f"rebrew test 0x{va:08x}",

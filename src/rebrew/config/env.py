@@ -423,6 +423,21 @@ def check_env_jobs_addr(raw: str) -> None:
         raise ConfigError(f"REBREW_JOBS_ADDR={value!r} must be a loopback host:port")
 
 
+def _parse_env_int(value: str) -> int:
+    """Parse a decimal env integer, rejecting ``int()``'s lax spellings.
+
+    Bare ``int()`` also accepts embedded underscores and non-ASCII
+    decimal digits (``"1_0"``, ``"١٢"``), spellings no writer of these
+    knobs meant and the Go-mediated consumers refuse.  These knobs are
+    decimal seconds/counts, so a ``0x`` prefix is rejected too (unlike
+    :func:`rebrew.utils.parse_int_literal`, which reads addresses).
+    Raises ``ValueError`` on malformed input, like ``int()``.
+    """
+    from rebrew.utils import parse_decimal_int
+
+    return parse_decimal_int(value)
+
+
 def check_env_managed_compile_limit(raw: str) -> None:
     """Raise when ``REBREW_MANAGED_COMPILE_LIMIT`` is outside 1..1000.
 
@@ -436,7 +451,7 @@ def check_env_managed_compile_limit(raw: str) -> None:
     if not value:
         return
     try:
-        parsed = int(value)
+        parsed = _parse_env_int(value)
     except ValueError as exc:
         raise ConfigError(f"REBREW_MANAGED_COMPILE_LIMIT={value!r} is not an int") from exc
     if not 1 <= parsed <= 1000:
@@ -534,7 +549,7 @@ def check_env_positive_int(raw: str, *, name: str) -> None:
     if not value:
         return
     try:
-        parsed = int(value)
+        parsed = _parse_env_int(value)
     except ValueError as exc:
         raise ConfigError(f"{name}={value!r} is not an int") from exc
     if parsed < 1:
@@ -566,7 +581,7 @@ def check_env_progress_fd(raw: str, *, name: str = "REBREW_PROGRESS_FD") -> None
     if not value:
         return
     try:
-        fd = int(value)
+        fd = _parse_env_int(value)
         os.fstat(fd)
     except ValueError, OverflowError, OSError:
         raise ConfigError(f"{name} must name an open file descriptor, got {value!r}") from None
@@ -1045,7 +1060,7 @@ def _parse_llm_ceiling(
     if not value:
         return default
     try:
-        parsed = int(value)
+        parsed = _parse_env_int(value)
     except ValueError as exc:
         raise ConfigError(f"{env_name}={value!r} is not an int") from exc
     if parsed < minimum:

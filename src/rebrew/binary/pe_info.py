@@ -244,14 +244,25 @@ _ENTRY_BYTES_LENGTH = 16
 
 
 def _to_int(value: Any) -> int | None:
-    """*value* as an int, or ``None`` when it is not integer-like."""
-    if value is None or isinstance(value, bool):
-        return int(value) if isinstance(value, bool) else None
+    """*value* as an int, or ``None`` when it is not integer-like.
+
+    Finite integral floats are accepted; non-integral floats and
+    non-finite values are rejected so ``int(12.9)`` cannot invent a
+    truncated RVA/size and ``int(inf)`` cannot crash on
+    ``OverflowError``.  ``bool`` follows the module's existing rule
+    (read as 0/1).
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return int(value)
     if isinstance(value, int):
         return value
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) and value.is_integer() else None
     try:
         return int(value)
-    except TypeError, ValueError:
+    except TypeError, ValueError, OverflowError:
         inner = getattr(value, "value", None)
     if inner is not None:
         return _to_int(inner)

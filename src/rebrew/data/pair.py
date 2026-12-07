@@ -19,6 +19,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from rebrew.utils import try_parse_int
+
 
 @dataclass(frozen=True)
 class OperandPair:
@@ -138,7 +140,7 @@ def _containing(
         return None
     start = starts[i]
     row = rows[start]
-    return (start, row) if va < start + max(int(row.get("size") or 1), 1) else None
+    return (start, row) if va < start + max(try_parse_int(row.get("size")) or 1, 1) else None
 
 
 def _create(
@@ -149,11 +151,11 @@ def _create(
     section_for: Any,
 ) -> dict[str, Any]:
     """Copy an identity only when the complete new extent fits unoccupied data."""
-    size = max(int(row.get("size") or 1), 1)
+    size = max(try_parse_int(row.get("size")) or 1, 1)
     section = section_for(start)
     conflict = start < 0 or section is None or section_for(start + size - 1) != section
     conflict |= any(
-        start < old + max(int(existing.get("size") or 1), 1) and old < start + size
+        start < old + max(try_parse_int(existing.get("size")) or 1, 1) and old < start + size
         for old, existing in rows.items()
     )
     return {

@@ -5274,6 +5274,8 @@ class TestProgress:
         assert accepts_progress("*/*")
         assert not accepts_progress("*/*;q=0")
         assert not accepts_progress(f"{PROGRESS_MEDIA_TYPE};q=invalid")
+        # float() reads "0.9_9" as 0.99; an HTTP q-value never does.
+        assert not accepts_progress(f"{PROGRESS_MEDIA_TYPE};q=0.9_9")
         assert not accepts_progress("application/json")
 
     def test_serve_streams_counts_then_the_reply_to_a_caller_that_accepts_them(
