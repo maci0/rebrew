@@ -954,7 +954,10 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
                 delta = p["delta"]
             elif total > 0:
                 try:
-                    delta = total - p["match_count"]
+                    # match_count can exceed total on a truncated compare;
+                    # the byte delta is a magnitude, so clamp at 0 like the
+                    # percent above instead of storing "-5B diff".
+                    delta = max(0, total - p["match_count"])
                 except TypeError, ValueError, OverflowError:
                     delta = entry.get("delta")
                 # A huge-int count overflows TOML's int range at write time;

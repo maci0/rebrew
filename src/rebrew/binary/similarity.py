@@ -73,6 +73,23 @@ _COUNT_TABLE_MIN_REUSE = 8
 _SCORE_BLOCK_CELLS = 128 * 1024
 
 
+def _clean_count(value: Any) -> float:
+    """One signature count as a finite float >= 0, or 0.0 when it is not.
+
+    Mirrors ``_clean`` in :func:`rebrew.compare.similar._ratio`: bools,
+    non-finite floats and negative counts read as zero, and a huge int
+    past float range saturates to 0.0 instead of raising ``OverflowError``
+    on the ``dtype=float`` conversion ``score_matrix`` used to do inline.
+    """
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        cleaned = float(value)
+    except OverflowError, TypeError, ValueError:
+        return 0.0
+    return cleaned if math.isfinite(cleaned) and cleaned > 0 else 0.0
+
+
 def _pair_ratio(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """Element-wise min/max ratio matching :func:`rebrew.compare.similar._ratio`.
 
@@ -119,10 +136,17 @@ def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> 
         rows = np.zeros((len(sigs), len(vocab)), dtype=float)
         for i, s in enumerate(sigs):
             for m, c in s["histogram"].items():
-                rows[i, vmap[m]] = c
+                rows[i, vmap[m]] = _clean_count(c)
         return rows
 
     ha, hb = _hist_rows(sigs_a), _hist_rows(sigs_b)
+    # Scale each row by its max before the norm/matmul: a 1e308 count made
+    # both overflow to inf and the cosine read as inf/inf = NaN (identical
+    # histograms scoring NaN). Scaling cancels in the cosine.
+    for hist in (ha, hb):
+        if hist.size:
+            scale = hist.max(axis=1, keepdims=True)
+            np.divide(hist, scale, out=hist, where=scale > 0)
     na = np.linalg.norm(ha, axis=1)
     nb = np.linalg.norm(hb, axis=1)
     # In place from here: each N×M temporary is megabytes at ~2000 functions.
@@ -131,8 +155,8 @@ def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> 
     cos: np.ndarray = ha @ hb.T
     counts = [
         (
-            np.array([s[key] for s in sigs_a], dtype=float),
-            np.array([s[key] for s in sigs_b], dtype=float),
+            np.array([_clean_count(s[key]) for s in sigs_a], dtype=float),
+            np.array([_clean_count(s[key]) for s in sigs_b], dtype=float),
         )
         for key in ("calls", "branches")
     ]
@@ -189,21 +213,25 @@ def aggregate_similarity(
 
     from rebrew.utils import floor_pct
 
+    def _positive_size(record: dict[str, Any]) -> int:
+        # int() truncates a float size and raises on a non-numeric one; a
+        # bool is not a byte count. Mirror _clean_count's reading.
+        size = record.get("size")
+        return int(size) if isinstance(size, int) and not isinstance(size, bool) else 0
+
     sig_a: list[dict[str, Any]] = []
     meta_a: list[tuple[int, int, str]] = []  # (va, size, name)
     for f in funcs_a:
-        if f.get("signature") is not None and int(f.get("size") or 0) > 0:
+        if f.get("signature") is not None and _positive_size(f) > 0:
             sig_a.append(f["signature"])
-            meta_a.append((f["va"], int(f["size"]), f["name"]))
+            meta_a.append((f["va"], _positive_size(f), f["name"]))
     sig_b = [
-        f["signature"]
-        for f in funcs_b
-        if f.get("signature") is not None and int(f.get("size") or 0) > 0
+        f["signature"] for f in funcs_b if f.get("signature") is not None and _positive_size(f) > 0
     ]
     meta_b: list[tuple[int, int, str]] = [
-        (f["va"], int(f["size"]), f["name"])
+        (f["va"], _positive_size(f), f["name"])
         for f in funcs_b
-        if f.get("signature") is not None and int(f.get("size") or 0) > 0
+        if f.get("signature") is not None and _positive_size(f) > 0
     ]
 
     n_a, n_b = len(sig_a), len(sig_b)
@@ -219,10 +247,19 @@ def aggregate_similarity(
         }
 
     scores = score_matrix(sig_a, sig_b)
+    # A corrupt signature can still leave a non-finite cell (cosine overflow
+    # on a 1e308 count); argmax would pick it as the best match and poison
+    # overall/mean. Read non-finite cells as 0.0 like the scalar lanes.
+    scores = np.where(np.isfinite(scores), scores, 0.0)
     best_idx = np.argmax(scores, axis=1)
     best_scores = scores[np.arange(n_a), best_idx]
 
-    weights = np.array([s for _, s, _ in meta_a], dtype=float)
+    # Scale weights by the largest size: float(huge-int) raises, and two
+    # huge sizes summed in float overflow to inf/inf = NaN overall.
+    max_size = max(s for _, s, _ in meta_a)
+    weights = (
+        np.array([s / max_size for _, s, _ in meta_a], dtype=float) if max_size else np.zeros(n_a)
+    )
     wsum = weights.sum()
     overall = float((best_scores * weights).sum() / wsum) if wsum > 0 else 0.0
     mean = float(best_scores.mean())
@@ -246,7 +283,8 @@ def aggregate_similarity(
             {
                 "label": label,
                 "count": int(mask.sum()),
-                "bytes": int(bsum),
+                # weights are scaled by max_size; sum the exact int sizes.
+                "bytes": sum(s for i, (_, s, _) in enumerate(meta_a) if mask[i]),
                 "percent": floor_pct(bsum, float(wsum), 1) if wsum > 0 else 0.0,
             }
         )

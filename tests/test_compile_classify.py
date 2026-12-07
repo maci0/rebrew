@@ -248,6 +248,21 @@ class TestClassifyCompareResult:
         assert r.status == "SIZE_MISMATCH"
         assert r.delta == 6
 
+    def test_truncated_length_diff_not_double_counted(self) -> None:
+        # Callers pass truncated bytes plus the full length diff in
+        # size_delta; summing both terms charged the missing tail twice
+        # when the truncated sides also differed in length.
+        r = classify_compare_result(
+            False,
+            "SIZE_MISMATCH",
+            b"\x55\x89\xe5\x90\x90",
+            b"\x55\x89\xe5",
+            None,
+            size_mismatch=True,
+            size_delta=5,
+        )
+        assert r.delta == 5
+
     def test_size_mismatch_without_size_delta_unchanged(self) -> None:
         # Direct classify on untruncated bytes still counts the size diff via
         # abs(len diff) — size_delta defaults to 0.

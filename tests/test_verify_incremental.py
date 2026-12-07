@@ -891,6 +891,7 @@ class TestPatchVerifyCacheEntries:
             "0x00001000"
         ]
         assert entry["match_percent"] == 100.0
+        assert entry["delta"] == 0
 
         self._patch(cfg, [{"va": 0x1000, "status": "RELOC", "match_count": 10**400, "total": 8}])
         entry = tomllib.loads((tmp_path / ".rebrew" / "verify_cache.toml").read_text())["entries"][

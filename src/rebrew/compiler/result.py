@@ -495,7 +495,11 @@ def classify_compare_result(
         mismatches = int(np.count_nonzero(diff_mask))
         matching_bytes = cmp_len - mismatches
         match_percent = (matching_bytes / target_len) * 100 if target_len else 0.0
-        delta = abs(len(target_bytes) - len(obj_bytes)) + mismatches + size_delta
+        # size_delta is the pre-truncation length diff callers pass for a
+        # SIZE_MISMATCH; the abs() term covers untruncated calls. Count the
+        # length diff once: max, not sum, or a truncated 10B-vs-5B compare
+        # charged the 5 missing bytes twice (delta 11 for 1 diff + 5 missing).
+        delta = max(abs(len(target_bytes) - len(obj_bytes)), size_delta) + mismatches
 
     if size_mismatch or "SIZE_MISMATCH" in msg:
         orig_cand = full_obj_size if full_obj_size is not None else len(obj_bytes or b"")

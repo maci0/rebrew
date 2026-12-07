@@ -179,6 +179,40 @@ class TestAggregateSimilarity:
         m = score_matrix([sig] * 600, [sig] * 300)
         assert m[599, 299] == 100.0
 
+    def test_non_finite_and_huge_histogram_counts_read_as_zero(self) -> None:
+        # The cosine lane cleaned nothing: a NaN/inf mnemonic count made the
+        # norm NaN and the score NaN (invalid JSON), and a huge-int count raised
+        # OverflowError on the float conversion. The scalar _cosine reads those
+        # histograms as empty (40.0 = the two 0/0 count terms only).
+        import numpy as np
+
+        for count in (float("nan"), float("inf"), 10**400):
+            m = score_matrix(
+                [_sig({"mov": count}, calls=0, branches=0)],
+                [_sig({"mov": 1}, calls=0, branches=0)],
+            )
+            assert np.isfinite(m[0, 0])
+            assert m[0, 0] == 40.0
+
+    def test_huge_histogram_counts_do_not_overflow_the_cosine(self) -> None:
+        # A 1e308 count overflowed both norms and the matmul to inf, so an
+        # identical histogram scored inf/inf = NaN instead of 100.
+        import numpy as np
+
+        m = score_matrix(
+            [_sig({"mov": 1e308}, calls=0, branches=0)],
+            [_sig({"mov": 1e308}, calls=0, branches=0)],
+        )
+        assert np.isfinite(m[0, 0])
+        assert m[0, 0] == 100.0
+
+    def test_huge_call_count_reads_as_zero_like_scalar_ratio(self) -> None:
+        m = score_matrix(
+            [_sig(MOV_RET, calls=10**400, branches=1)],
+            [_sig(MOV_RET, calls=1, branches=1)],
+        )
+        assert m[0, 0] == 80.0
+
     def test_count_agreement_table_path_matches_direct_on_every_lane(self) -> None:
         """The distinct-pair table gather must equal the direct ratio lanes.
 

@@ -183,7 +183,9 @@ def calculate_roi(size: int, match_pct: float | None, delta: int | None) -> floa
     modifier = 0.0
 
     # 1. Delta Boosts (Small explicit byte differences are quick wins)
-    if delta is not None:
+    # A negative delta is corrupt input (byte deltas are magnitudes), not a
+    # 0-byte quick win: guard it like the size clamps above.
+    if delta is not None and delta >= 0:
         if delta <= 4:
             modifier += 25.0
         elif delta <= 20:
@@ -202,7 +204,7 @@ def calculate_roi(size: int, match_pct: float | None, delta: int | None) -> floa
         modifier -= 5.0
 
     # 3. Stubborn Diff Penalty (High match >= 90%, no explicit small delta)
-    if match_pct >= 90.0 and (delta is None or delta > 20):
+    if match_pct >= 90.0 and (delta is None or delta < 0 or delta > 20):
         modifier -= 15.0
 
     final_score = base_score + modifier

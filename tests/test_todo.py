@@ -184,6 +184,11 @@ class TestScoring:
         assert calculate_roi(200, 150.0, None) == calculate_roi(200, 100.0, None)
         assert calculate_roi(200, -20.0, None) == calculate_roi(200, 0.0, None)
 
+    def test_negative_delta_reads_as_unmeasured(self) -> None:
+        # A corrupt cache row can carry total - match_count < 0 (match_count
+        # past total on a truncated compare); -9999 is not a 0-byte quick win.
+        assert calculate_roi(200, 80.0, -9999) == calculate_roi(200, 80.0, None)
+
 
 # ---------------------------------------------------------------------------
 # Collector tests
