@@ -303,11 +303,29 @@ def main(
     try:
         result = vendor_trees(base, manifests, write=apply)
     except VendorError as exc:
-        # Missing or unrunnable patch tool and timeout are infrastructure
-        # errors. A patch that cannot apply is a mismatch.
-        if "not found" in str(exc) or "timed out" in str(exc) or "could not be run" in str(exc):
-            error_exit(str(exc), json_mode=json_output)
-        error_exit(str(exc), json_mode=json_output, code=EXIT_MISMATCH)
+        # Infrastructure errors (missing/unrunnable patch tool, timeout) and
+        # input errors (bad manifest, escaping/symlinked path, missing
+        # pristine tree, overlaps) exit EXIT_ERROR as stderr errors. Only a
+        # check-mode outcome -- the output tree differs, or a patch cannot
+        # apply while staging a check -- is EXIT_MISMATCH. With --apply a
+        # failed patch produced no comparison, so it stays an error.
+        message = str(exc)
+        if (
+            "not found" in message
+            or "timed out" in message
+            or "could not be run" in message
+            or "path escapes root" in message
+            or "symlinks are not supported" in message
+            or "must be a" in message
+            or "pristine directory is missing" in message
+            or "output overlaps" in message
+            or "output must be a directory" in message
+            or "malformed line" in message
+        ):
+            error_exit(message, json_mode=json_output)
+        if apply:
+            error_exit(message, json_mode=json_output, kind="failure")
+        error_exit(message, json_mode=json_output, code=EXIT_MISMATCH)
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
     if json_output:

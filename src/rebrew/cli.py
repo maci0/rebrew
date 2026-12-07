@@ -895,6 +895,7 @@ VERSION_HELP = "Show version and exit."
 VERBOSE_HELP = "Increase log verbosity (-v: info, -vv: debug)."
 QUIET_HELP = "Cancel --verbose; leave logs at warning."
 NO_INPUT_HELP = "Disable interactive prompts and terminal-only modes."
+NO_COLOR_HELP = "Disable color output (same as NO_COLOR=1)."
 
 #: Inputs accepted by source-resolving commands, rather than identity-only selectors.
 SOURCE_HELP = "Source file, symbol name, or VA (hex)"
@@ -1003,6 +1004,28 @@ def _apply_quiet(ctx: TyperContext, param: TyperParameter, value: bool) -> None:
         configure_logging(quiet=True)
 
 
+def disable_color() -> None:
+    """Turn color off for this process: Typer help/errors and Rich consoles.
+
+    Typer caches ``FORCE_TERMINAL`` from ``FORCE_COLOR`` at import, so the
+    flag must clear it as well as the shared consoles' cached verdicts.
+    """
+    rich_utils.FORCE_TERMINAL = False
+    rich_utils.COLOR_SYSTEM = None
+    console.no_color = True
+    console._color_system = None
+    import rich
+
+    rich.get_console().no_color = True
+    rich.get_console()._color_system = None
+
+
+def _apply_no_color(ctx: TyperContext, param: TyperParameter, value: bool) -> None:
+    """Eager ``--no-color`` callback: strip ANSI from help and text output."""
+    if value and not ctx.resilient_parsing:
+        disable_color()
+
+
 def _declares(cmd: TyperBaseCommand, *names: str) -> bool:
     """True when *cmd* already declares any of *names* (long or short form)."""
     return any(name in param.opts for param in cmd.params for name in names)
@@ -1022,10 +1045,10 @@ def _option(name: str, annotation: type, declaration: Any) -> TyperOption:
 
 @functools.cache
 def _global_option(name: str) -> TyperOption:
-    """One shared build of an injected ``--version``/``--verbose``/``--quiet`` option.
+    """One shared build of an injected ``--version``/``--verbose``/``--quiet``/``--no-color`` option.
 
     Building an option through Typer costs far more than a shallow copy, and
-    every command receives these three. :func:`add_global_options` appends a
+    every command receives these. :func:`add_global_options` appends a
     copy, so per-command attribute edits (``metavar``, help panel) stay local.
     """
     if name == "version":
@@ -1071,6 +1094,19 @@ def _global_option(name: str) -> TyperOption:
                 expose_value=False,
                 callback=_apply_quiet,
                 help=QUIET_HELP,
+            ),
+        )
+    if name == "no_color":
+        return _option(
+            "no_color",
+            bool,
+            typer.Option(
+                False,
+                "--no-color",
+                is_eager=True,
+                expose_value=False,
+                callback=_apply_no_color,
+                help=NO_COLOR_HELP,
             ),
         )
     raise ValueError(f"no injected global option {name!r}")
@@ -1198,6 +1234,8 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
         cmd.params.append(copy.copy(_global_option("verbose")))
     if not _declares(cmd, "--quiet", "-q"):
         cmd.params.append(copy.copy(_global_option("quiet")))
+    if not _declares(cmd, "--no-color"):
+        cmd.params.append(copy.copy(_global_option("no_color")))
     # Typer 0.29 labels a flag <bool> and a repeatable option <list[str]> in help. A flag takes no value
     # and each use of a repeatable option takes one, and the wider labels narrow the flag column until
     # long names are cut at 60 columns, so the help labels what one use takes. --help is built per
@@ -1228,11 +1266,15 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
             param.rich_help_panel = "Project options"
         elif flags & {"--json", "--output", "--dry-run", "--apply"}:
             param.rich_help_panel = "Output options"
-        elif flags & {"--version", "--verbose", "--quiet"} and param.help in {
-            VERSION_HELP,
-            VERBOSE_HELP,
-            QUIET_HELP,
-        }:
+        elif (
+            flags & {"--version", "--verbose", "--quiet"}
+            and param.help
+            in {
+                VERSION_HELP,
+                VERBOSE_HELP,
+                QUIET_HELP,
+            }
+        ) or (flags & {"--no-color"} and param.help == NO_COLOR_HELP):
             param.rich_help_panel = "Global options"
     panel_order = {"Output options": 1, "Project options": 2, "Global options": 3}
     cmd.params.sort(
@@ -1366,6 +1408,27 @@ def honor_force_color_off() -> None:
     console._color_system = console._detect_color_system()
 
 
+def honor_no_color_env() -> None:
+    """Honor ``NO_COLOR`` (any value, per no-color.org) as --no-color once per process."""
+    if "NO_COLOR" in os.environ:
+        disable_color()
+
+
+def _argv_no_color(argv: list[str]) -> bool:
+    """True when *argv* carries a bare ``--no-color`` before ``--``.
+
+    Help rendering happens before eager option callbacks run, so the flag
+    must take effect from argv in :func:`run_cli` to strip help/error color.
+    Tokens after ``--`` are operands (compiler flags), not rebrew options.
+    """
+    for arg in argv:
+        if arg == "--":
+            return False
+        if arg == "--no-color":
+            return True
+    return False
+
+
 def run_cli(app: Callable[[], Any]) -> None:
     """Run a Typer *app* as a process entry point with rebrew's exit contract.
 
@@ -1386,6 +1449,9 @@ def run_cli(app: Callable[[], Any]) -> None:
     """
     global _error_written, _invocation_json_mode, _invocation_value_options
     honor_force_color_off()
+    honor_no_color_env()
+    if _argv_no_color(sys.argv[1:]):
+        disable_color()
     warnings.simplefilter("ignore", ConfigWarning)
     reset_verbosity()
     with _invocation_lock:
@@ -1868,6 +1934,7 @@ __all__ = [
     "MIN_TABLE_LEN_HELP",
     "MODULE_HELP",
     "NO_CACHE_HELP",
+    "NO_COLOR_HELP",
     "NO_INPUT_HELP",
     "QUIET_HELP",
     "SIZE_HELP",
@@ -1893,6 +1960,7 @@ __all__ = [
     "configured_target_names",
     "confirm_abort",
     "console",
+    "disable_color",
     "effective_log_level",
     "ensure_watch_terminal",
     "error_exit",

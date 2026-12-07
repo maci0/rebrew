@@ -25,7 +25,7 @@ def main(
 ) -> None:
     """Print the clispec 0.3 JSON document for this CLI."""
     from rebrew.app.main import app as root
-    from rebrew.cli import error_exit, json_print
+    from rebrew.cli import error_exit, json_mode_active, json_print
     from rebrew.clispec import build_schema
 
     path = " ".join(command or [])
@@ -33,7 +33,7 @@ def main(
     if path and not document["commands"]:
         error_exit(
             f"no command matches {path!r}",
-            json_mode=True,
+            json_mode=json_mode_active(),
             kind="usage",
             hint="Run rebrew schema with no path to list every command.",
         )

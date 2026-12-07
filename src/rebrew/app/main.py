@@ -29,6 +29,7 @@ lazy from typer._click.core import Context as TyperContext
 lazy from typer._click.exceptions import UsageError
 
 from rebrew.cli import (
+    NO_COLOR_HELP,
     NO_INPUT_HELP,
     QUIET_HELP,
     VERBOSE_HELP,
@@ -36,6 +37,7 @@ from rebrew.cli import (
     VersionedGroup,
     configure_logging,
     console,
+    disable_color,
     honor_force_color_off,
     run_cli,
 )
@@ -204,10 +206,18 @@ def _global_options(
         help=NO_INPUT_HELP,
         rich_help_panel="Global options",
     ),
+    no_color: bool = typer.Option(
+        False,
+        "--no-color",
+        help=NO_COLOR_HELP,
+        rich_help_panel="Global options",
+    ),
 ) -> None:
     """Compiler-in-the-loop decompilation workbench."""
     del output_format  # read from the click context by cli._apply_output_choice
     del no_input  # read from the click context by cli.no_input_requested
+    if no_color:
+        disable_color()
     configure_logging(verbose, quiet=quiet)
 
 
@@ -279,7 +289,9 @@ def __getattr__(name: str) -> object:
 
 
 #: Root options that take no value, and those that take the next argument.
-_ROOT_FLAGS = frozenset({"--version", "-V", "--verbose", "--quiet", "-q", "--no-input"})
+_ROOT_FLAGS = frozenset(
+    {"--version", "-V", "--verbose", "--quiet", "-q", "--no-input", "--no-color"}
+)
 _ROOT_VALUE_OPTIONS = frozenset({"--output", "-o"})
 _ATTACHED_OUTPUT_OPTIONS = frozenset(f"-o{choice}" for choice in _OUTPUT_FORMATS)
 
