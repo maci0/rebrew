@@ -1161,6 +1161,7 @@ def dispatch(
     min_table_len: int = typer.Option(
         3,
         "--min-table-len",
+        min=1,
         help=MIN_TABLE_LEN_HELP,
     ),
     max_pointer_stride: int = typer.Option(

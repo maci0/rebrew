@@ -356,7 +356,7 @@ app = typer.Typer(
 @app.callback(invoke_without_command=True)
 def main(
     va: str | None = typer.Argument(None, help="Function VA in hex (omit with --all)"),
-    window: int = typer.Option(512, "--window", help="Disassembly window size"),
+    window: int = typer.Option(512, "--window", min=1, help="Disassembly window size"),
     all_functions: bool = all_items_option("function-list entry"),
     use_angr: bool = typer.Option(
         False,

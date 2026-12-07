@@ -262,6 +262,7 @@ def main(
     calls_from: int = typer.Option(
         0,
         "--calls-from",
+        min=0,
         help="List decoded calls in this many bytes starting at VA, including resolved register-cached imports",
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),

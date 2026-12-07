@@ -126,6 +126,21 @@ class TestFindSwitches:
         pe = tmp_path / "absent.exe"  # does not exist
         assert find_switches(_cfg(pe), TEXT_VA) == []
 
+    @pytest.mark.parametrize("window", ["0", "-1"])
+    def test_cli_rejects_non_positive_window(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, window: str
+    ) -> None:
+        """--window 0/-1 can scan no bytes; exit 2, not "no dispatch" exit 0."""
+        from typer.testing import CliRunner
+
+        import rebrew.binary.switch as switch
+
+        pe = tmp_path / "switch.exe"
+        pe.write_bytes(_switch_pe([TEXT_VA + 0x20], 0))
+        monkeypatch.setattr(switch, "require_config", lambda **kwargs: _cfg(pe))
+        result = CliRunner().invoke(switch.app, ["--window", window, "--json", hex(TEXT_VA)])
+        assert result.exit_code == 2, result.output
+
 
 class TestDispatchHeaderWidth:
     """The human header must show the operand the tool actually decoded, not a

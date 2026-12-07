@@ -25,6 +25,15 @@ from rebrew.binary.xrefs import app, build_xrefs_payload
 
 
 class TestXrefsCli:
+    def test_cli_rejects_negative_calls_from(self, tmp_path: Path) -> None:
+        """--calls-from -1 is truthy, so it entered the calls branch and
+        reported zero calls in a negative window under exit 0."""
+        path, _ = make_xref_probe(tmp_path)
+        result = CliRunner().invoke(
+            app, ["--json", "--calls-from", "-1", hex(PROBE_TEXT_VA), str(path)]
+        )
+        assert result.exit_code == 2, result.output
+
     def test_indexed_table_base_is_separate_from_exact_access(self, tmp_path: Path) -> None:
         table = PROBE_TEXT_VA + 0x80
         code = b"\x89\x0c\x85" + table.to_bytes(4, "little") + b"\xc3" + b"\x90" * 256

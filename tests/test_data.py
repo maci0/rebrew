@@ -1285,6 +1285,17 @@ class TestFindDispatchTablesSparse:
         assert [t.num_entries for t in tables] == [3, 3]
 
 
+def test_data_dispatch_rejects_negative_min_table_len() -> None:
+    """--min-table-len -1 qualifies every run (len >= -1): exit 2, not a scan."""
+    from typer.testing import CliRunner
+
+    from rebrew.data.cli import app
+
+    result = CliRunner().invoke(app, ["dispatch", "--min-table-len", "-1", "--json"])
+    assert result.exit_code == 2, result.output
+    assert "--min-table-len" in result.output
+
+
 def test_data_combines_metadata_mutations(monkeypatch, tmp_path: Path) -> None:
     from types import SimpleNamespace
 
