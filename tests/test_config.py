@@ -3067,8 +3067,14 @@ class TestEnvKnobValidators:
         assert not env_knob_errors({"REBREW_MANAGED_COMPILE_LIMIT": "1000"})
         assert env_knob_errors({"REBREW_MANAGED_RECOMPILE_URL": "http://example.com"})
         assert env_knob_errors({"REBREW_MANAGED_RECOMPILE_URL": "https://example.com/path"})
-        assert not env_knob_errors({"REBREW_MANAGED_RECOMPILE_URL": "https://example.com"})
-        assert not env_knob_errors({"REBREW_MANAGED_RECOMPILE_URL": "http://127.0.0.1:9000"})
+        # URL shape alone is valid; the dependent-knob rule below is what
+        # rejects a bare URL, so assert on the URL key, not the whole dict.
+        assert "REBREW_MANAGED_RECOMPILE_URL" not in env_knob_errors(
+            {"REBREW_MANAGED_RECOMPILE_URL": "https://example.com"}
+        )
+        assert "REBREW_MANAGED_RECOMPILE_URL" not in env_knob_errors(
+            {"REBREW_MANAGED_RECOMPILE_URL": "http://127.0.0.1:9000"}
+        )
         assert env_knob_errors({"REBREW_BINARY": "relative/bin"})
         assert not env_knob_errors({"REBREW_BINARY": "/abs/bin"})
         assert env_knob_errors({"REBREW_DOCKER_BINARY": "relative/bin"})
@@ -3078,6 +3084,21 @@ class TestEnvKnobValidators:
         assert not env_knob_errors({"REBREW_WORKSPACE": str(tmp_path)})
         assert env_knob_errors({"REBREW_JOB_DIR": "relative/path"})
         assert not env_knob_errors({"REBREW_JOB_DIR": str(tmp_path)})
+        # Dependent knobs: the managed owner requires limit + compilers with
+        # the URL, so a valid URL alone must still name the missing pair.
+        managed = {"REBREW_MANAGED_RECOMPILE_URL": "https://example.com"}
+        assert "REBREW_MANAGED_COMPILE_LIMIT" in env_knob_errors(managed)
+        assert "REBREW_MANAGED_COMPILERS" in env_knob_errors(managed)
+        assert "REBREW_MANAGED_COMPILE_LIMIT" in env_knob_errors(
+            {**managed, "REBREW_MANAGED_COMPILERS": "msvc-6.0"}
+        )
+        assert not env_knob_errors(
+            {
+                **managed,
+                "REBREW_MANAGED_COMPILE_LIMIT": "10",
+                "REBREW_MANAGED_COMPILERS": "msvc-6.0",
+            }
+        )
 
     def test_github_and_executable_and_dispatch_knobs_are_reported(self, tmp_path: Path) -> None:
         """Knobs read outside ``load_config`` still reach ``cfg effective``.

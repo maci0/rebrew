@@ -911,6 +911,15 @@ def env_knob_errors(environ: Mapping[str, str] | None = None) -> dict[str, str]:
             parser(env[name])
         except ValueError as exc:  # ConfigError is a ValueError
             errors[name] = str(exc)
+    # Dependent-knob rule the per-knob parsers cannot see: the Go managed
+    # compile owner requires REBREW_MANAGED_COMPILE_LIMIT and a non-blank
+    # REBREW_MANAGED_COMPILERS when REBREW_MANAGED_RECOMPILE_URL is set, and
+    # refuses to start without them. Without this cross-check a valid URL
+    # alone reported no error while the owner died at startup.
+    if env.get("REBREW_MANAGED_RECOMPILE_URL", "").strip():
+        for dependent in ("REBREW_MANAGED_COMPILE_LIMIT", "REBREW_MANAGED_COMPILERS"):
+            if not env.get(dependent, "").strip():
+                errors[dependent] = f"{dependent} is required with REBREW_MANAGED_RECOMPILE_URL"
     return errors
 
 
