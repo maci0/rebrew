@@ -534,6 +534,11 @@ def main(argv: list[str] | None = None) -> int:
     else:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(payload, encoding="utf-8")
+        # Pin the mode like tools/normalize_sdist.py pins its artifacts:
+        # write_text honours the caller's umask for a new file and keeps a
+        # pre-existing file's mode, so `make sbom`'s umask 022 alone still
+        # shipped 0600/0664 when dist/rebrew.cdx.json already existed.
+        args.output.chmod(0o644)
         print(f"wrote {args.output} ({len(bom['components'])} components)", file=sys.stderr)
     return 0
 
