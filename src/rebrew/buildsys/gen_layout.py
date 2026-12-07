@@ -235,7 +235,7 @@ def _import_lib_symbols_from_image(dll_stem: str) -> set[str]:
                 container_runtime(),
                 "run",
                 "--rm",
-                *docker_hardening_args(pull=False),
+                *docker_hardening_args(),
                 "--name",
                 name,
                 "--entrypoint",

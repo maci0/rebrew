@@ -1428,16 +1428,15 @@ def bind_mount(host: str | Path, container: str | Path, *, readonly: bool = Fals
 
 def docker_hardening_args(
     *,
-    pull: bool = True,
     kvm: bool = False,
     kvm_available: bool | None = None,
     backend: str | None = None,
 ) -> list[str]:
     """Shared ``docker run`` isolation flags for every compile-only container.
 
-    One place so a new ``docker run`` call cannot ship without the cap drop
-    and resource bounds the Go jobs service already enforces.  ``--read-only``
-    is deliberately absent: toolchain images write a wineprefix under
+    One place so a new ``docker run`` call cannot ship without the cap drop,
+    the ``--pull=never`` ban, and resource bounds the Go jobs service already
+    enforces.  ``--read-only`` is deliberately absent: toolchain images write a wineprefix under
     ``/opt/wineprefix`` and ``$HOME`` on every compile, and a read-only rootfs
     would need a per-image tmpfs exception for each. The container root and work
     directory are writable. Additional include mounts are read-only. The
@@ -1464,8 +1463,10 @@ def docker_hardening_args(
         if available:
             args += ["--device", "/dev/kvm"]
     shim = CONTAINERD_SHIMS.get(container_backend(backend))
-    if pull or shim:
-        args.append("--pull=never")
+    # Compile-only runs never pull: Docker/nerdctl default to pull-on-missing,
+    # which would fetch an unadmitted tag instead of failing locally. Build
+    # and pull stay explicit (`rebrew toolchain build` / `pull`).
+    args.append("--pull=never")
     if shim:
         runtime, snapshotter = shim
         args.append(f"--runtime={runtime}")
