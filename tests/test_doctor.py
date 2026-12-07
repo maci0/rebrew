@@ -1082,6 +1082,36 @@ class TestBackupReadiness:
         assert result.status == OK, result.message
         assert "BinSync" in result.message
 
+    def test_absolute_binary_warns_bundle_skips_it(self, tmp_path: Path) -> None:
+        # An absolute-path target binary is skipped by the bundle
+        # (_config_relpaths); doctor must not claim it rides along.
+        outside = tmp_path.parent / f"{tmp_path.name}-elsewhere.exe"
+        outside.write_bytes(b"MZ")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        cfg = self._cfg(tmp_path)
+        cfg.target_binary = outside
+        result = check_backup_readiness(cfg)
+        assert result.status == WARN, result.message
+        assert "skips it" in result.message
+        assert "separately" in result.fix
+
+    def test_absolute_binsync_warns_bundle_skips_it(self, tmp_path: Path) -> None:
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        binsync = tmp_path.parent / f"{tmp_path.name}-abs-binsync"
+        binsync.mkdir()
+        cfg = self._cfg(tmp_path)
+        cfg.binsync_state_dir = str(binsync)
+        result = check_backup_readiness(cfg)
+        assert result.status == WARN, result.message
+        assert "skips it" in result.message
+
+    def test_in_tree_binary_still_rides_along(self, tmp_path: Path) -> None:
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        (tmp_path / "game.exe").write_bytes(b"MZ")
+        result = check_backup_readiness(self._cfg(tmp_path))
+        assert result.status == OK, result.message
+        assert "rides in" in result.message
+
 
 class TestCheckBinsyncState:
     """The BinSync field-sync relay health check."""

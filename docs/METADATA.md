@@ -361,11 +361,14 @@ validates every line and preserves the displaced log as
 GA records are fsynced before `rebrew match run` reports a win.
 `*.before-restore` sidecars plus their
 numbered siblings (what each restore displaced, rotated aside rather than
-overwritten) and `*.before-transfer` snapshots plus theirs
-(`.before-transfer.1`, …, what each backend migrate replaced) stay out of
+overwritten) stay out of
 the bundle. They persist until explicitly removed; keep prior bundles as
-off-tree copies. PostgreSQL destination snapshots under
-`.rebrew/pgsql-before-transfer/`, including numbered siblings, are included.
+off-tree copies. Transfer snapshots are included, like the PostgreSQL
+destination snapshots under
+`.rebrew/pgsql-before-transfer/` (including numbered siblings): the SQLite
+`.rebrew/rebrew-metadata.sqlite3.before-transfer` snapshots and their
+`.before-transfer.1`, … siblings, and the PostgreSQL TOML snapshots, are the
+only copy of what each backend migrate replaced.
 
 The configured BinSync state dir (`targets.<name>.binsync_state_dir`,
 or `--state-dir` on sync commands) is durable project state as well:
@@ -397,7 +400,9 @@ changes, and after any incident in which the live tree was lost.
 Backup procedure: with no `rebrew` process running (the TOML writers
 hold `.lock` sidecars and the SQLite writer holds its own transaction),
 copy the project tree excluding `.rebrew/compile_cache/`, `output/`,
-`bin/`, `__pycache__/`, and any `-journal`/`-wal` sidecar. For the
+`bin/`, `__pycache__/`, and any `-journal`/`-wal` sidecar. `rebrew metadata
+backup --dir` refuses a destination inside the project tree: an in-tree
+bundle shares the tree's failure domain. For the
 SQLite backend, prefer `rebrew metadata backup` for an online copy. A manual single-file
 copy is safe only after all connections have closed cleanly and no recovery
 journal or WAL remains. A database copied during a transaction may contain

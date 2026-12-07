@@ -280,7 +280,7 @@ class TestMetadataReplication:
         cfg = _project(tmp_path)
         update_field(tmp_path, 0x1000, "NOTE", "backup", "GAME")
         before = (tmp_path / JOURNAL_PATH).read_bytes()
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "backup")
+        bundle = backup_metadata_toml(tmp_path, tmp_path.parent / f"{tmp_path.name}-backup")
         (tmp_path / JOURNAL_PATH).chmod(0o644)
         (tmp_path / JOURNAL_PATH).write_text("corrupted")
         restore_metadata_toml(bundle, tmp_path)

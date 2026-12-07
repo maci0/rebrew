@@ -148,6 +148,11 @@ def _project(root: Path, backend: str = "sqlite") -> SimpleNamespace:
     return load_config(root)
 
 
+def _off_tree(tmp_path: Path, name: str = "off-tree") -> Path:
+    """Genuine off-tree backup destination: beside, never inside, the project root."""
+    return tmp_path.parent / f"{tmp_path.name}-{name}"
+
+
 def _kill_writer_mid_transaction(database: Path) -> Path:
     """Leave *database* as a writer killed before COMMIT does: a hot rollback journal."""
     journal = database.with_name(database.name + "-journal")
@@ -196,7 +201,7 @@ class TestSqliteBackup:
             path.write_bytes(payload)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 3, "GAME.0x1000": {"size": 4}}, "test")
-        backup = backup_metadata_database(tmp_path, tmp_path / "off-tree")
+        backup = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
         restored = tmp_path / "restored"
         restore_metadata_database(backup, restored)
         assert (restored / "game.exe").read_bytes() == binary.read_bytes()
@@ -215,7 +220,7 @@ class TestSqliteBackup:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 3}, "test")
-        backup = backup_metadata_database(tmp_path, tmp_path / "off-tree")
+        backup = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
         config = backup.parent / "rebrew-project.toml"
         config.chmod(0o644)
         config.write_text("[broken", encoding="utf-8")
@@ -247,7 +252,7 @@ class TestSqliteBackup:
         original_config = config.read_bytes() + b"# destination config\n"
         config.write_bytes(original_config)
         config.chmod(0o600)
-        backup = backup_metadata_database(source, tmp_path / "backup")
+        backup = backup_metadata_database(source, _off_tree(tmp_path, "backup"))
         real_replace = sqlite_store.os.replace
         real_fsync = sqlite_store.os.fsync
         real_write = utils.atomic_write_bytes
@@ -299,7 +304,7 @@ class TestSqliteBackup:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 3}, "test")
-        backup = backup_metadata_database(tmp_path, tmp_path / "backup")
+        backup = backup_metadata_database(tmp_path, _off_tree(tmp_path, "backup"))
         acquired: list[str] = []
         real_transaction = locking.file_transaction
 
@@ -317,7 +322,7 @@ class TestSqliteBackup:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 2, "GAME.0x1000": {"size": 4}}, "test")
-        dest = backup_metadata_database(tmp_path, tmp_path / "off-tree")
+        dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
         assert dest.stat().st_mode & 0o777 == 0o444
         store.write({"format": 2, "GAME.0x1000": {"size": 8}}, "test")
         restore_metadata_database(dest, tmp_path)
@@ -328,7 +333,7 @@ class TestSqliteBackup:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 2, "GAME.0x1000": {"size": 4}}, "test")
-        dest = backup_metadata_database(tmp_path, tmp_path / "off-tree")
+        dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
         store.write({"format": 2, "GAME.0x1000": {"size": 4}, "GAME.0x2000": {"size": 8}}, "test")
         journal = _kill_writer_mid_transaction(store.location)
 
@@ -345,7 +350,7 @@ class TestSqliteBackup:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 2, "GAME.0x1000": {"size": 4}}, "test")
-        dest = backup_metadata_database(tmp_path, tmp_path / "off-tree")
+        dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
         store.location.chmod(0o644)
         store.location.write_bytes(b"not a database, but the only copy")
 
@@ -372,7 +377,7 @@ class TestSqliteBackup:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 2, "GAME.0x1000": {"size": 4}}, "test")
-        dest = backup_metadata_database(tmp_path, tmp_path / "off-tree")
+        dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
         store.write({"format": 2, "GAME.0x1000": {"size": 8}}, "test")
         shm = tmp_path / (DATABASE_FILENAME + "-shm")
         shm.write_bytes(b"old-shm")
@@ -396,7 +401,7 @@ class TestSqliteBackup:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 2, "GAME.0x1000": {"size": 4}}, "test")
-        dest = backup_metadata_database(tmp_path, tmp_path / "off-tree")
+        dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
         store.write({"format": 2, "GAME.0x1000": {"size": 8}}, "test")
         restore_metadata_database(dest, tmp_path)
         store.write({"format": 2, "GAME.0x1000": {"size": 9}}, "test")
@@ -420,7 +425,7 @@ class TestSqliteBackup:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 2, "GAME.0x1000": {"size": 4}}, "test")
-        dest = backup_metadata_database(tmp_path, tmp_path / "off-tree")
+        dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
         store.write({"format": 2, "GAME.0x1000": {"size": 8}}, "test")
         restore_metadata_database(dest, tmp_path)
         restore_metadata_database(dest, tmp_path)
@@ -443,9 +448,9 @@ class TestSqliteBackup:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 2, "GAME.0x1000": {"size": 4}}, "test")
-        first = backup_metadata_database(tmp_path, tmp_path / "first")
+        first = backup_metadata_database(tmp_path, _off_tree(tmp_path, "first"))
         store.write({"format": 2, "GAME.0x1000": {"size": 8}}, "test")
-        second = backup_metadata_database(tmp_path, tmp_path / "second")
+        second = backup_metadata_database(tmp_path, _off_tree(tmp_path, "second"))
         store.write({"format": 2, "GAME.0x1000": {"size": 9}}, "test")
         restore_metadata_database(first, tmp_path)
         restore_metadata_database(second, tmp_path)
@@ -472,8 +477,8 @@ class TestSqliteBackup:
         _store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         _store.write({"format": 2}, "test")
         _ledger = _write_uploads_ledger(tmp_path)
-        _dest = backup_metadata_database(tmp_path, tmp_path / "off-tree")
-        _backed = tmp_path / "off-tree" / ".rebrew" / "decompme-uploads.json"
+        _dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
+        _backed = _off_tree(tmp_path) / ".rebrew" / "decompme-uploads.json"
         assert _backed.read_bytes() == _ledger.read_bytes()
         assert _backed.stat().st_mode & 0o777 == 0o600
         _ledger.unlink()
@@ -502,7 +507,7 @@ class TestSqliteBackup:
         _ghidra.write_text('{"a": "b"}\n', encoding="utf-8")
         for p in (_cache, _baseline, _tgt_cache, _tgt_baseline, _ghidra):
             p.chmod(0o444)
-        _dest = backup_metadata_database(tmp_path, tmp_path / "off-tree")
+        _dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
         for p in (_cache, _baseline, _tgt_cache, _tgt_baseline, _ghidra):
             p.unlink()
         restore_metadata_database(_dest, tmp_path)
@@ -527,7 +532,7 @@ class TestSqliteBackup:
         _rotated = _snapshot.with_name(_snapshot.name + ".1")
         _rotated.write_text("format = 1\n", encoding="utf-8")
         _rotated.chmod(0o444)
-        _dest = backup_metadata_database(tmp_path, tmp_path / "off-tree")
+        _dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
         _snapshot.unlink()
         _rotated.unlink()
         restore_metadata_database(_dest, tmp_path)
@@ -545,7 +550,7 @@ class TestSqliteBackup:
         _cache = tmp_path / ".rebrew" / "verify_cache.toml"
         _cache.parent.mkdir(parents=True, exist_ok=True)
         _cache.write_text("entries = {}\n", encoding="utf-8")
-        _dest = backup_metadata_database(tmp_path, tmp_path / "off-tree")
+        _dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
         _journal = tmp_path / (DATABASE_FILENAME + "-journal")
         _journal.write_bytes(b"stale")
         _sidecar = tmp_path / ".rebrew" / "verify_cache.json"
@@ -565,7 +570,7 @@ class TestSqliteBackup:
         (directory / "verify_cache.toml").write_text("entries = {}\n", encoding="utf-8")
         cache = directory / "verify_cache.json"
         cache.write_text('{"schema": 1}\n', encoding="utf-8")
-        backup = backup_metadata_database(tmp_path, tmp_path / "off-tree")
+        backup = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
         assert ".rebrew/verify_cache.json" in verify_backup_manifest(backup.parent)
 
         restored = tmp_path / "restored"
@@ -575,7 +580,7 @@ class TestSqliteBackup:
     def test_missing_database_raises(self, tmp_path: Path) -> None:
         _project(tmp_path)
         with pytest.raises(FileNotFoundError):
-            backup_metadata_database(tmp_path, tmp_path / "off-tree")
+            backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
 
     def test_corrupt_backup_rejected(self, tmp_path: Path) -> None:
         _project(tmp_path)
@@ -793,7 +798,7 @@ def test_reused_backup_directory_preserves_earlier_generation(
     config = source
     monkeypatch.setattr("rebrew.metadata_cli.require_config", lambda **kwargs: config)
     runner = CliRunner()
-    args = ["metadata", "backup", "--dir", str(tmp_path / "off-tree"), "--json"]
+    args = ["metadata", "backup", "--dir", str(_off_tree(tmp_path)), "--json"]
     first = runner.invoke(app, args)
     assert first.exit_code == 0, first.output
     first_backup = Path(json.loads(first.output)["file"])
@@ -875,7 +880,7 @@ class TestBackupManifest:
     def test_toml_backup_writes_manifest_covering_every_file(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         _write_extra_durable(tmp_path)
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         checked = verify_backup_manifest(bundle)
         assert "rebrew-functions.toml" in checked
         assert ".rebrew/ga_runs.jsonl" in checked
@@ -884,7 +889,7 @@ class TestBackupManifest:
 
     def test_restore_refuses_bundle_with_corrupted_payload(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         bad = bundle / "rebrew-functions.toml"
         bad.chmod(0o644)
         bad.write_text("format=3\nchanged=1\n", encoding="utf-8")
@@ -895,14 +900,14 @@ class TestBackupManifest:
     def test_restore_refuses_bundle_with_missing_file(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         _write_extra_durable(tmp_path)
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         (bundle / ".rebrew" / "ga_runs.jsonl").unlink()
         with pytest.raises(MetadataStorageError, match="missing file"):
             restore_metadata_toml(bundle, tmp_path)
 
     def test_restore_refuses_bundle_without_manifest(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         (bundle / "rebrew-backup.manifest.json").unlink()
         with pytest.raises(MetadataStorageError, match="no manifest"):
             restore_metadata_toml(bundle, tmp_path)
@@ -911,12 +916,12 @@ class TestBackupManifest:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 2}, "test")
-        dest = backup_metadata_database(tmp_path, tmp_path / "off-tree")
-        checked = verify_backup_manifest(tmp_path / "off-tree")
+        dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
+        checked = verify_backup_manifest(_off_tree(tmp_path))
         assert "rebrew-metadata.backup.sqlite3" in checked
         # A corrupted database copy (same size, flipped byte) is refused
         # by the manifest before sqlite ever opens it.
-        bad = tmp_path / "off-tree" / "rebrew-metadata.backup.sqlite3"
+        bad = _off_tree(tmp_path) / "rebrew-metadata.backup.sqlite3"
         bad.chmod(0o644)
         payload = bytearray(bad.read_bytes())
         payload[-1] ^= 0xFF
@@ -933,7 +938,7 @@ class TestBackupManifest:
         roles.write_text(
             '{"version": 1, "stamp": [], "identity": "", "files": {}}\n', encoding="utf-8"
         )
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         checked = verify_backup_manifest(bundle)
         assert ".rebrew/name-map-cover.json" in checked
         assert ".rebrew/data-scan-roles.json" in checked
@@ -979,7 +984,7 @@ class TestBackupManifest:
         cache_dir.mkdir(parents=True, exist_ok=True)
         cached = cache_dir / "rebrew-functions.toml.json"
         cached.write_text('{"version": 1, "fingerprint": []}\n', encoding="utf-8")
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         backed = bundle / ".rebrew" / "metadata-doc" / "rebrew-functions.toml.json"
         assert backed.read_text(encoding="utf-8") == '{"version": 1, "fingerprint": []}\n'
         assert ".rebrew/metadata-doc/rebrew-functions.toml.json" in verify_backup_manifest(bundle)
@@ -998,7 +1003,7 @@ class TestBackupManifest:
         kept.write_bytes(b"int f(void) { return 1; }\n")
         displaced = backups / "f1.c.shared-import.1.abc.orig.before-restore"
         displaced.write_bytes(b"not a source pre-image\n")
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         rel = ".rebrew/source-backups/f1.c.shared-import.1.abc.orig"
         assert rel in verify_backup_manifest(bundle)
         assert (bundle / rel).read_bytes() == b"int f(void) { return 1; }\n"
@@ -1023,7 +1028,7 @@ class TestBackupManifest:
         binary = tmp_path / "original" / "game.exe"
         binary.parent.mkdir(parents=True, exist_ok=True)
         binary.write_bytes(b"MZ\x00\x01\x02")
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         assert "original/game.exe" in verify_backup_manifest(bundle)
         backed = bundle / "original" / "game.exe"
         assert backed.read_bytes() == b"MZ\x00\x01\x02"
@@ -1041,7 +1046,7 @@ class TestTomlBackup:
         dropins.mkdir()
         (dropins / "game.toml").write_text("format=3\n", encoding="utf-8")
         (tmp_path / "rebrew-data.toml").write_text("format=2\n", encoding="utf-8")
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         assert (bundle / "rebrew-functions.toml").is_file()
         assert (bundle / "rebrew-functions.d" / "game.toml").is_file()
         dest = tmp_path / "rebrew-functions.toml"
@@ -1082,7 +1087,7 @@ class TestTomlBackup:
             real_write(dest, payload, **kwargs)
 
         monkeypatch.setattr(utils, "atomic_write_bytes", _write)
-        backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
 
         assert held["rebrew-functions.toml"] == [True, True]
         assert held["crt.toml"] == [True, True]
@@ -1090,7 +1095,7 @@ class TestTomlBackup:
 
     def test_restore_twice_keeps_first_preserved_copy(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\norig=1\n", encoding="utf-8")
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         dest = tmp_path / "rebrew-functions.toml"
         dest.chmod(0o644)
         dest.write_text("format=3\norig=2\n", encoding="utf-8")
@@ -1107,7 +1112,7 @@ class TestTomlBackup:
         store = metadata_store(root / "rebrew-functions.toml", backend="toml", root=root)
         row = {"name": "original"}
         store.write({"format": 3, "GAME.0x1000": row}, "functions")
-        backup = backup_metadata_toml(root, tmp_path / "backups")
+        backup = backup_metadata_toml(root, _off_tree(tmp_path, "backups"))
         store.write({"format": 3}, "functions")
         dropin = root / "rebrew-functions.d" / "new.toml"
         metadata_store(dropin, backend="toml", root=root).write(
@@ -1126,10 +1131,10 @@ class TestTomlBackup:
         # of overwriting the only copy of what the first restore displaced.
         dest = tmp_path / "rebrew-functions.toml"
         dest.write_text("format=3\norig=1\n", encoding="utf-8")
-        first = backup_metadata_toml(tmp_path, tmp_path / "first")
+        first = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "first"))
         dest.chmod(0o644)
         dest.write_text("format=3\norig=2\n", encoding="utf-8")
-        second = backup_metadata_toml(tmp_path, tmp_path / "second")
+        second = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "second"))
         dest.chmod(0o644)
         dest.write_text("format=3\norig=3\n", encoding="utf-8")
         restore_metadata_toml(first, tmp_path)
@@ -1144,7 +1149,40 @@ class TestTomlBackup:
 
     def test_missing_stores_raise_not_empty_bundle(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
-            backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+            backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+
+    def test_in_tree_destination_refused(self, tmp_path: Path) -> None:
+        # An in-tree bundle shares the tree's failure domain; refuse it
+        # for both backends instead of silently succeeding.
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="inside the project tree"):
+            backup_metadata_toml(tmp_path, tmp_path / "backups")
+        _project(tmp_path, "sqlite")
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        store.write({"format": 2}, "test")
+        with pytest.raises(ValueError, match="inside the project tree"):
+            backup_metadata_database(tmp_path, tmp_path / "backups")
+
+    def test_sqlite_before_transfer_snapshots_ride_along(self, tmp_path: Path) -> None:
+        # The inactive destination a transfer displaced is held only by
+        # the .before-transfer snapshot; it must ride in bundles (and a
+        # corrupt one must refuse restore) like the pgsql snapshots.
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        rebrew_dir = tmp_path / ".rebrew"
+        rebrew_dir.mkdir(exist_ok=True)
+        snapshot = rebrew_dir / (DATABASE_FILENAME + ".before-transfer")
+        _project(tmp_path, "sqlite")
+        metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path).write(
+            {"format": 2}, "test"
+        )
+        from rebrew.metadata.sqlite import snapshot_metadata_database
+
+        snapshot_metadata_database(tmp_path, snapshot)
+        snapshot.chmod(0o444)
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path))
+        assert f".rebrew/{DATABASE_FILENAME}.before-transfer" in verify_backup_manifest(bundle)
+        restore_metadata_toml(bundle, tmp_path)
+        assert (tmp_path / ".rebrew" / (DATABASE_FILENAME + ".before-transfer")).is_file()
 
     def test_extern_and_name_map_caches_ride_along(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
@@ -1159,7 +1197,7 @@ class TestTomlBackup:
         name_map.write_text(
             '{"version": 3, "key": "abc", "map": {"_helper": 1234}}\n', encoding="utf-8"
         )
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         checked = verify_backup_manifest(bundle)
         assert ".rebrew/extern-names.json" in checked
         assert ".rebrew/name_to_va_cache.json" in checked
@@ -1178,7 +1216,7 @@ class TestTomlBackup:
         (tmp_path / ".rebrew").mkdir(exist_ok=True)
         extern = tmp_path / ".rebrew" / "extern-names.json"
         extern.write_text('{"version": 1, "files": {}}\n', encoding="utf-8")
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         bad = bundle / ".rebrew" / "extern-names.json"
         bad.chmod(0o644)
         bad.write_text("not json\n", encoding="utf-8")
@@ -1189,7 +1227,7 @@ class TestTomlBackup:
     def test_backup_carries_ga_log_and_sync_baselines(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         _write_extra_durable(tmp_path)
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         assert (bundle / ".rebrew" / "ga_runs.jsonl").read_text() == ('{"ts":"r","matched":true}\n')
         assert (bundle / ".rebrew" / "sync" / "baseline.toml").is_file()
         uploads = bundle / ".rebrew" / "decompme-uploads.json"
@@ -1199,7 +1237,7 @@ class TestTomlBackup:
     def test_restore_roundtrips_ga_log_and_baselines(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         _write_extra_durable(tmp_path)
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         (tmp_path / ".rebrew" / "ga_runs.jsonl").unlink()
         (tmp_path / ".rebrew" / "sync" / "baseline.toml").unlink()
         (tmp_path / ".rebrew" / "decompme-uploads.json").unlink()
@@ -1218,7 +1256,7 @@ class TestTomlBackup:
     def test_restore_roundtrips_uploads_ledger_owner_only(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         ledger = _write_uploads_ledger(tmp_path)
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         backed = bundle / ".rebrew" / "decompme-uploads.json"
         assert backed.read_bytes() == ledger.read_bytes()
         assert backed.stat().st_mode & 0o777 == 0o600
@@ -1234,7 +1272,7 @@ class TestTomlBackup:
     ) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         _write_uploads_ledger(tmp_path)
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         bad = bundle / ".rebrew" / "decompme-uploads.json"
         bad.chmod(0o644)
         bad.write_text('{"abc": {"slug": "xyz"}\n', encoding="utf-8")
@@ -1246,7 +1284,7 @@ class TestTomlBackup:
     def test_restore_rejects_corrupt_ga_log_and_leaves_stores_alone(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         _write_extra_durable(tmp_path)
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         ga = bundle / ".rebrew" / "ga_runs.jsonl"
         ga.chmod(0o644)
         ga.write_text("not json\n", encoding="utf-8")
@@ -1260,7 +1298,7 @@ class TestTomlBackup:
     def test_restore_rejects_corrupt_uploads_and_leaves_stores_alone(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         _write_extra_durable(tmp_path)
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         uploads = bundle / ".rebrew" / "decompme-uploads.json"
         uploads.chmod(0o644)
         uploads.write_text('{"a": 5}', encoding="utf-8")
@@ -1279,7 +1317,7 @@ class TestTomlBackup:
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 2}, "test")
         _write_extra_durable(tmp_path)
-        dest = backup_metadata_database(tmp_path, tmp_path / "off-tree")
+        dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
         uploads = tmp_path / ".rebrew" / "decompme-uploads.json"
         uploads.unlink()
         restore_metadata_database(dest, tmp_path)
@@ -1302,15 +1340,15 @@ class TestTomlBackup:
         binary.write_bytes(b"MZ\x00\x01\x02")
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
         store.write({"format": 2}, "test")
-        dest = backup_metadata_database(tmp_path, tmp_path / "off-tree")
-        assert "original/game.exe" in verify_backup_manifest(tmp_path / "off-tree")
+        dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
+        assert "original/game.exe" in verify_backup_manifest(_off_tree(tmp_path))
         binary.unlink()
         restore_metadata_database(dest, tmp_path)
         assert binary.read_bytes() == b"MZ\x00\x01\x02"
 
     def test_corrupt_bundle_leaves_stores_alone(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         bad = bundle / "rebrew-functions.toml"
         bad.chmod(0o644)
         bad.write_text("not toml [[[\n", encoding="utf-8")
@@ -1331,7 +1369,7 @@ class TestRestoreDrill:
         snap.write_text("version=1\ntarget='game'\n", encoding="utf-8")
         (tmp_path / ".rebrew").mkdir(exist_ok=True)
         (tmp_path / ".rebrew" / "ga_runs.jsonl").write_text('{"a":1}\n', encoding="utf-8")
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         from rebrew.metadata.sqlite import verify_backup_manifest
 
         assert "snapshots/coverage-game.toml" in verify_backup_manifest(bundle)
@@ -1347,7 +1385,7 @@ class TestRestoreDrill:
         (tmp_path / ".rebrew").mkdir(exist_ok=True)
         (tmp_path / ".rebrew" / "ga_runs.jsonl").write_text('{"a":1}\n', encoding="utf-8")
         with pytest.raises(FileNotFoundError, match="no metadata stores"):
-            backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+            backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
 
     def test_backup_carries_binsync_state_dir(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
@@ -1359,7 +1397,7 @@ class TestRestoreDrill:
         git_dir = tmp_path / "sync" / "binsync" / ".git"
         git_dir.mkdir(parents=True, exist_ok=True)
         (git_dir / "HEAD").write_text("ref: refs/heads/binsync/rebrew\n", encoding="utf-8")
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         manifest = verify_backup_manifest(bundle)
         assert "sync/binsync/functions/0x1000.toml" in manifest
         assert "sync/binsync/.git/HEAD" in manifest

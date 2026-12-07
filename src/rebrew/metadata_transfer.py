@@ -254,7 +254,7 @@ def _snapshot_destination(
     caller aborts before any destination write.
     """
     if backend == "sqlite":
-        from rebrew.metadata.sqlite import DATABASE_FILENAME, backup_metadata_database
+        from rebrew.metadata.sqlite import DATABASE_FILENAME, snapshot_metadata_database
 
         location = root / DATABASE_FILENAME
         if not location.is_file():
@@ -284,7 +284,10 @@ def _snapshot_destination(
         with tempfile.TemporaryDirectory(
             prefix="rebrew-snapshot-", dir=sqlite_snapshot.parent
         ) as staging:
-            dest = backup_metadata_database(root, Path(staging))
+            # A snapshot, not a backup bundle: staging sits inside the tree
+            # by design (D-engines10-1003), so use the single-file snapshot
+            # rather than the off-tree bundle guard.
+            dest = snapshot_metadata_database(root, Path(staging) / DATABASE_FILENAME)
             payload = dest.read_bytes()
             recorded = _rows(sqlite_snapshot) if sqlite_snapshot.is_file() else None
             copied = _rows(dest)

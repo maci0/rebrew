@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+### Fixed
+
+- Metadata backups now carry the SQLite `.before-transfer` destination
+  snapshots (`extra_durable_sources`, validated on restore like a database
+  backup), refuse a backup destination inside the project tree
+  (`_require_off_tree` in `backup_metadata_toml`/`backup_metadata_database`;
+  the transfer snapshot path uses `snapshot_metadata_database` directly),
+  and `rebrew doctor` no longer claims an outside-tree target binary or
+  BinSync state dir rides in the bundle — it warns to back them up
+  separately, matching `_config_relpaths`.
+
 ### Changed
 
 - **Breaking:** `rebrew data list --json` and `rebrew.data_list` answer a target

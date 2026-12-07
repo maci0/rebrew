@@ -819,6 +819,12 @@ _DATA_SCAN_ROLES_REL = Path(".rebrew") / "data-scan-roles.json"
 _EXTERN_NAMES_REL = Path(".rebrew") / "extern-names.json"
 _NAME_TO_VA_CACHE_REL = Path(".rebrew") / "name_to_va_cache.json"
 _PGSQL_SNAPSHOT_DIR_REL = Path(".rebrew") / "pgsql-before-transfer"
+#: ``sqlite3`` backup-API snapshots of the inactive destination a backend
+#: transfer displaced (``metadata_transfer._snapshot_destination``): the
+#: snapshot beside the live database and its rotated ``.1``, ``.2`` siblings.
+#: Like the PostgreSQL snapshots they ride in every bundle, or a lost tree
+#: loses the only copy of what the transfer replaced.
+_BEFORE_TRANSFER_GLOB = DATABASE_FILENAME + ".before-transfer*"
 _SNAPSHOTS_DIR_REL = Path("snapshots")
 _SOURCE_BACKUP_DIR_REL = Path(".rebrew") / "source-backups"
 
@@ -882,13 +888,27 @@ def _validate_extra(source: Path) -> None:
                 raise MetadataStorageError(f"{source}: corrupt backup line {lineno}") from exc
             if not isinstance(parsed, dict):
                 raise MetadataStorageError(f"{source}: corrupt backup line {lineno}")
-    elif source.suffix == ".orig":
+    elif source.suffix == ".orig" or source.name.startswith(DATABASE_FILENAME + ".before-transfer"):
         # A kept source pre-image is opaque bytes (any encoding the source
-        # used).  Nothing to parse; an unreadable copy is still corrupt.
+        # used).  A transfer snapshot is a SQLite database; check its schema
+        # and integrity like a database backup so a corrupt snapshot cannot
+        # be installed as the preserved destination copy.  Nothing else to
+        # parse; an unreadable copy is still corrupt.
         try:
-            source.read_bytes()
+            raw = source.read_bytes()
         except OSError as exc:
             raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
+        if source.suffix == ".orig":
+            return
+        check = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)
+        try:
+            _check_database_schema(check, source)
+            if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise MetadataStorageError(f"{source}: corrupt backup: integrity check failed")
+        except sqlite3.Error as exc:
+            raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
+        finally:
+            check.close()
         return
     elif source.suffix == ".json":
         # Both files must parse as JSON objects. The uploads ledger reader
@@ -1077,6 +1097,9 @@ def extra_durable_sources(root: Path) -> list[Path]:
       expensive rescans. Readers recheck the relevant fingerprints.
     - PostgreSQL transfer snapshots preserve displaced TOML documents,
       including numbered older copies and nested metadata paths.
+    - SQLite transfer snapshots (``.rebrew/rebrew-metadata.sqlite3
+      .before-transfer`` and its rotated siblings) preserve the inactive
+      database a transfer displaced; the only copy of those bytes.
     - Retained coverage snapshots can supply original status transitions to
       ``rebrew coverage import-history``.
     - Kept source backups preserve pre-edit bytes missing from the live tree.
@@ -1125,6 +1148,11 @@ def extra_durable_sources(root: Path) -> list[Path]:
         # later transfer rotated aside so they were not overwritten.
         sources.extend(
             sorted(p for p in pgsql_snapshots.rglob("*") if _kept(p) and ".toml" in p.suffixes)
+        )
+    rebrew_dir = root / ".rebrew"
+    if rebrew_dir.is_dir():
+        sources.extend(
+            sorted(p for p in rebrew_dir.glob(_BEFORE_TRANSFER_GLOB) if p.is_file() and _kept(p))
         )
     source_backups = root / _SOURCE_BACKUP_DIR_REL
     if source_backups.is_dir():
@@ -1291,6 +1319,24 @@ def target_binary_relpaths(root: Path) -> list[Path]:
     return _config_relpaths(root, "binary", want_dir=False)
 
 
+def _require_off_tree(root: Path, backup_dir: Path) -> Path:
+    """Resolved backup directory, refusing one inside the project tree.
+
+    A bundle inside the tree shares the tree's failure domain (one
+    deletion of the checkout takes both) and a re-run can absorb the
+    previous bundle into the next one.  The CLI's own contract is
+    ``--dir <off-tree>``; enforce it here so every caller gets it.
+    """
+    resolved_root = root.resolve()
+    resolved = backup_dir.resolve()
+    if resolved == resolved_root or resolved.is_relative_to(resolved_root):
+        raise ValueError(
+            f"backup destination {resolved} is inside the project tree {resolved_root}; "
+            "choose an off-tree --dir"
+        )
+    return resolved
+
+
 @contextlib.contextmanager
 def _staged_backup(destination: Path, *, nested: bool = False) -> Generator[tuple[Path, Path]]:
     """Publish a verified bundle beside existing generations."""
@@ -1332,10 +1378,12 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
     Include the project config when present, along with the bundle's selected
     durable inputs and integrity manifest. Verify copied bytes before
     publishing the bundle directory. Raise ``FileNotFoundError`` when the
-    project has no TOML stores.
+    project has no TOML stores. Raise ``ValueError`` when *backup_dir* is
+    inside *root*: an in-tree bundle shares the tree's failure domain.
     """
     from rebrew.utils import atomic_write_bytes
 
+    backup_dir = _require_off_tree(root, backup_dir)
     trees = toml_store_trees(root)
     config = _project_config(root)
     extras = extra_durable_sources(root)
@@ -1587,9 +1635,15 @@ def read_metadata_database_documents(database: Path) -> dict[str, dict[str, Any]
 
 
 def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
-    """Copy the SQLite database, project config and durable project files to *backup_dir*."""
+    """Copy the SQLite database, project config and durable project files to *backup_dir*.
+
+    Raise ``ValueError`` when *backup_dir* is inside *root*: an in-tree
+    bundle shares the tree's failure domain.  Internal snapshot callers
+    staging inside the tree use :func:`snapshot_metadata_database`.
+    """
     from rebrew.utils import atomic_write_bytes
 
+    backup_dir = _require_off_tree(root, backup_dir)
     with _staged_backup(backup_dir, nested=True) as (bundle, published):
         dest = snapshot_metadata_database(root, bundle / METADATA_BACKUP_FILENAME)
         written: list[tuple[str, bytes]] = [(METADATA_BACKUP_FILENAME, dest.read_bytes())]
