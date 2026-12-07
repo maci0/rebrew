@@ -1057,6 +1057,8 @@ async function init() {
   }
   if (seq !== initSeq) return;
   $("boot-status").hidden = true;
+  $("boot-status").textContent = "";
+  $("boot-status").innerHTML = "";
   VIEWS.forEach((name) => (viewLoaded[name] = false));
   $("reload").hidden = false;
   targets = boot.targets || [];
@@ -1073,7 +1075,17 @@ async function init() {
     $("controls").hidden = true;
     $("views").hidden = true;
     $("summary").hidden = true;
+    // Every view is hidden, but their hints and empty states sit outside the
+    // panels: a Reload that lands here must not leave the old target's
+    // "Showing N functions" (or an empty state) speaking beside "No readable
+    // targets".  filter-actions is hidden with the controls it drives.
     VIEWS.forEach((name) => ($("view-" + name).hidden = true));
+    ["results-hint", "globals-hint", "history-hint", "sections-hint",
+     "empty-state", "sections-empty", "globals-empty", "history-empty",
+     "filter-actions"].forEach((id) => { $(id).hidden = true; });
+    ["show-more-wrap", "globals-show-more-wrap", "history-show-more-wrap"]
+      .forEach((id) => { $(id).hidden = true; });
+    $("cards").innerHTML = "";
     $("target").innerHTML = "";
     $("target").disabled = true;
     loadErrors.summary = loadErrors.functions = loadErrors.view = "";
@@ -1095,12 +1107,16 @@ async function init() {
   // open the first target as if it were the one asked for: say so, and that
   // its filters were dropped, where the boot failures and no-targets note
   // already speak. Reuse boot-status (role=status) so the notice is announced
-  // once, and clear it when a later boot restores cleanly.
+  // once. When the boot also failed to read sibling targets, both notices
+  // belong on screen: keep the failure line (with its Reload) and append the
+  // stale-link sentence after it instead of replacing it.
   if (savedTarget && !targetRestored) {
-    $("boot-status").textContent = "Target " + savedTarget + " is no longer in the coverage documents; showing " + targets[0] + " instead, without the saved filters. Pick another target above.";
+    const stale = "Target " + savedTarget + " is no longer in the coverage documents; showing " + targets[0] + " instead, without the saved filters. Pick another target above.";
+    // boot.failures already filled the line with its own Reload button, so the
+    // stale-link sentence appends after it rather than replacing it.
+    if (boot.failures) $("boot-status").innerHTML += " " + esc(stale);
+    else $("boot-status").textContent = stale;
     $("boot-status").hidden = false;
-  } else {
-    $("boot-status").textContent = "";
   }
   // The hash is the whole navigation state, so a hash without a view names the
   // first one: Back to an entry written before the reader switched views
