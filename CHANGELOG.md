@@ -2,6 +2,10 @@
 
 ### Fixed
 
+- Push the metadata `documents()` parent filter into SQL in both the
+  SQLite and PostgreSQL stores instead of fetching every row and
+  filtering in Python, so a scoped scan no longer reads the whole
+  project table. Only rows returned by the filter are path-validated.
 - Pin the wibo download: `download_wibo` fetched the floating `latest`
   release and trusted the metadata digest it carried, so two installs on
   different days could land different runners and a republished asset

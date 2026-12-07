@@ -340,10 +340,30 @@ class PgsqlStore:
         with self._connection() as connection:
             if not self._present(connection):
                 return ()
-            rows = connection.execute(
-                "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s ORDER BY path",
-                (self.project,),
-            ).fetchall()
+            prefix = self.path.parent.relative_to(self.root).as_posix()
+            escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            if prefix == ".":
+                query = (
+                    "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s "
+                    "ORDER BY path"
+                    if recursive
+                    else "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s "
+                    "AND position('/' in path) = 0 ORDER BY path"
+                )
+                rows = connection.execute(query, (self.project,)).fetchall()
+            elif recursive:
+                rows = connection.execute(
+                    "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s "
+                    "AND (path = %s OR path LIKE %s ESCAPE '\\') ORDER BY path",
+                    (self.project, prefix, escaped + "/%"),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s "
+                    "AND path LIKE %s ESCAPE '\\' "
+                    "AND position('/' in substr(path, length(%s) + 1)) = 0 ORDER BY path",
+                    (self.project, escaped + "/%", prefix),
+                ).fetchall()
         result = []
         for (raw_key,) in rows:
             key = str(raw_key)
@@ -356,8 +376,5 @@ class PgsqlStore:
                 or not path.resolve().is_relative_to(self.root)
             ):
                 raise MetadataStorageError("invalid PostgreSQL metadata path")
-            if path.is_relative_to(self.path.parent) and (
-                recursive or path.parent == self.path.parent
-            ):
-                result.append(path)
+            result.append(path)
         return tuple(result)

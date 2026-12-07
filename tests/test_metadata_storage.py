@@ -266,11 +266,48 @@ class TestBackendContract:
                     ("src/x/weird_name.toml", "a"),
                     ("src/x/weirdXname.toml", "decoy"),
                     ("src/x/WEIRD_NAME.TOML", "decoy"),
+                    ("src/x/xweird_name.toml", "decoy"),
+                    ("weird_name.toml", "root"),
                 ],
             )
         documents = store.provisioned_documents_named("weird_name.toml")
         assert documents is not None
-        assert [doc_path for doc_path, _digest in documents] == ["src/x/weird_name.toml"]
+        assert [doc_path for doc_path, _digest in documents] == [
+            "src/x/weird_name.toml",
+            "weird_name.toml",
+        ]
+
+    def test_documents_filters_in_sql_and_validates_returned_paths(self, tmp_path: Path) -> None:
+        # ``documents`` filters by parent in SQL; paths outside the parent
+        # are not returned (and not validated), paths inside it are.
+        _project(tmp_path, "sqlite")
+        root_store = metadata_store(
+            tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path
+        )
+        root_store.write({"format": 3}, "test")
+        nested = metadata_store(
+            tmp_path / "src/sub/rebrew-data.toml", backend="sqlite", root=tmp_path
+        )
+        nested.write({"format": 2}, "test")
+        src_store = metadata_store(
+            tmp_path / "src/rebrew-functions.toml", backend="sqlite", root=tmp_path
+        )
+        src_store.write({"format": 3}, "test")
+        assert src_store.documents() == (src_store.path,)
+        assert src_store.documents(recursive=True) == (src_store.path, nested.path)
+        assert root_store.documents() == (root_store.path,)
+        path = tmp_path / DATABASE_FILENAME
+        path.chmod(0o644)
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                "INSERT INTO metadata_documents(path, revision, content) "
+                "VALUES ('../evil.toml', 1, 'x')"
+            )
+        # Outside every parent filter the invalid row is invisible here;
+        # a recursive root scan returns it and must reject it.
+        assert src_store.documents() == (src_store.path,)
+        with pytest.raises(MetadataStorageError, match="invalid metadata path"):
+            root_store.documents(recursive=True)
 
     def test_sqlite_prefixed_decoy_object_fails_schema_check(self, tmp_path: Path) -> None:
         # ``NOT LIKE 'sqlite_%'`` treats ``_`` as a wildcard, so a decoy

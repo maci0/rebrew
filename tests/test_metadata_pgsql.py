@@ -248,6 +248,42 @@ class TestPgsqlConfig:
             # NOT VALID checks: the convalidated-filtered query returns none.
             store._present_uncached(_Connection(pk_rows=["project", "path"], check_rows=[]))  # type: ignore[arg-type]
 
+    def test_documents_filters_in_sql(self, tmp_path: Path) -> None:
+        # ``documents`` must push the parent filter into SQL (PK prefix
+        # project=) instead of fetching every project row; the fake
+        # connection records the query and returns the filtered rows.
+        import contextlib
+
+        (tmp_path / "my_dir").mkdir()
+        store = PgsqlStore.__new__(PgsqlStore)
+        store.path = tmp_path / "my_dir" / "rebrew-functions.toml"
+        store.root = tmp_path
+        store.project = "proj"
+        store.dsn = "x"
+        store.identity = ("x", "proj")
+        seen: list[tuple[str, Any]] = []
+
+        class _Cursor:
+            def fetchall(self) -> Any:
+                return [("my_dir/rebrew-functions.toml",)]
+
+        class _Connection:
+            def execute(self, sql: str, params: Any = None) -> Any:
+                seen.append((sql, params))
+                return _Cursor()
+
+        @contextlib.contextmanager
+        def _fake_connection() -> Any:
+            yield _Connection()
+
+        store._connection = _fake_connection  # type: ignore[method-assign]
+        store._present = lambda _connection: True  # type: ignore[method-assign]
+        assert store.documents() == (store.path,)
+        assert store.documents(recursive=True) == (store.path,)
+        assert "project = %s" in seen[0][0] and "LIKE" in seen[0][0]
+        assert seen[0][1] == ("proj", r"my\_dir/%", "my_dir")
+        assert seen[1][1] == ("proj", "my_dir", r"my\_dir/%")
+
     @pytest.mark.parametrize("command", ["backup", "restore"])
     def test_file_backup_commands_reject_postgresql(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str

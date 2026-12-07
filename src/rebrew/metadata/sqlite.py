@@ -535,8 +535,8 @@ class SqliteStore:
             # no SQL text is built from the name.
             rows = connection.execute(
                 "SELECT path, content FROM metadata_documents "
-                "WHERE path = ? OR substr(path, -length(?)) = ? ORDER BY path",
-                (name, "/" + name, "/" + name),
+                "WHERE path = ? OR substr(path, -(length(?)+1)) = ? ORDER BY path",
+                (name, name, "/" + name),
             ).fetchall()
         return tuple(
             (str(path), hashlib.sha256(str(content).encode("utf-8")).hexdigest())
@@ -723,8 +723,32 @@ class SqliteStore:
         with self._reader() as (connection, _, _):
             if connection is None:
                 return ()
+            prefix = self.path.parent.relative_to(self.root).as_posix()
+            escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
+            query: str
+            params: tuple[str, ...]
+            if prefix == ".":
+                query = (
+                    "SELECT path FROM metadata_documents ORDER BY path"
+                    if recursive
+                    else "SELECT path FROM metadata_documents WHERE instr(path, '/') = 0 "
+                    "ORDER BY path"
+                )
+                params = ()
+            elif recursive:
+                query = (
+                    "SELECT path FROM metadata_documents WHERE path = ? "
+                    "OR path LIKE ? ESCAPE '\\' ORDER BY path"
+                )
+                params = (prefix, escaped)
+            else:
+                query = (
+                    "SELECT path FROM metadata_documents WHERE path LIKE ? ESCAPE '\\' "
+                    "AND instr(substr(path, ?), '/') = 0 ORDER BY path"
+                )
+                params = (escaped, str(len(prefix) + 2))
             result = []
-            for (key,) in connection.execute("SELECT path FROM metadata_documents ORDER BY path"):
+            for (key,) in connection.execute(query, params):
                 if key == ".rebrew/metadata-replication.toml":
                     continue
                 path = self.root / key
@@ -734,10 +758,7 @@ class SqliteStore:
                     or not path.resolve().is_relative_to(self.root)
                 ):
                     raise MetadataStorageError(f"{self.location}: invalid metadata path {key!r}")
-                if path.is_relative_to(self.path.parent) and (
-                    recursive or path.parent == self.path.parent
-                ):
-                    result.append(path)
+                result.append(path)
             return tuple(result)
 
 
