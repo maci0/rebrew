@@ -1211,6 +1211,7 @@ INDEX_HTML = """<!doctype html>
   h1 { font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display);
     margin: -1.5rem -1.5rem 1rem; padding: .75rem 1.5rem;
     background: var(--rb-ink); color: var(--rb-surface); }
+  h1 .mark { font-family: var(--rb-mono); color: var(--rb-mark); }
   h2 { font-size: var(--rb-size-heading); letter-spacing: var(--rb-track-display); margin: 1.5rem 0 .5rem; }
   .cards { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1rem 0;
     min-height: 4.3rem; }
@@ -1300,7 +1301,7 @@ __STATUS_FORCED__
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <main id="main" tabindex="-1">
-<h1>0x Rebrew coverage</h1>
+<h1><span class="mark" aria-hidden="true">0x</span> Rebrew coverage</h1>
 <p id="boot-status" role="status">Loading coverage…</p>
 <noscript><p id="no-script">The dashboard needs JavaScript to load coverage data.
   Enable it for this page, then reload.</p></noscript>

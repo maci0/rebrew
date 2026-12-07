@@ -11,6 +11,7 @@ lazy from pathlib import Path
 import typer
 
 from rebrew.cli import error_exit, stdin_is_tty
+from rebrew.status_colors import LIGHT
 from rebrew.status_style import STATUS_HEX
 from rebrew.theme import TOKENS
 lazy from rebrew.utils import atomic_write_text
@@ -26,7 +27,7 @@ lazy from rebrew.utils import atomic_write_text
 MAP_COLORS = {
     "EXACT": (STATUS_HEX["EXACT"], "Exact C"),
     "RELOC": (STATUS_HEX["RELOC"], "Reloc C"),
-    "ASSEMBLY": ("#5b3fa8", "Assembly"),
+    "ASSEMBLY": (LIGHT["thunk"], "Assembly"),
     "LIBRARY": (STATUS_HEX["LIBRARY"], "Library"),
     "PROVEN": (STATUS_HEX["PROVEN"], "Proven only"),
     "NEAR_MATCHING": (STATUS_HEX["NEAR_MATCHING"], "Near match"),
