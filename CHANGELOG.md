@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.115.0] - 2026-12-07
+
 ### Added
 
 - Select Wine, Wibo, or Zine with `REBREW_RUNNER` for PE compiles and CMake
