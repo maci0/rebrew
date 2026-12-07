@@ -153,16 +153,18 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
-      # The six steps below are gated to the pinned 3.15.2 leg. On any other
+      # The seven steps below are gated to the pinned 3.15.2 leg (six plain
+      # gates plus the timings upload's `always() &&` gate). On any other
       # leg they are skipped by the runner before a job starts, which prints
       # nothing: name the skip and its reason here so a widened matrix cannot
       # read as having run the coverage gate.
       - name: Report coverage steps skipped on this matrix leg
         if: matrix.python-version != '3.15.2'
         run: |
-          echo "SKIPPED-CI-COVERAGE-GATE: six steps gated to python 3.15.2"
+          echo "SKIPPED-CI-COVERAGE-GATE: seven steps gated to python 3.15.2"
           echo "(vnu cache and install, per-test timings restore, make coverage,"
-          echo "fixture freshness, idempotency sweep) do not run on python"
+          echo "per-test timings upload, fixture freshness, idempotency sweep)"
+          echo "do not run on python"
           echo "${{ matrix.python-version }}; the 3.15.2 leg runs them"
       - name: Cache vnu
         # The archive is ~66 MB and the helper is idempotent, so a warm cache
@@ -232,8 +234,12 @@ jobs:
         # cancelled and timed-out runs' records too -- a cancelled run is
         # exactly where a growing test hides. Same pinned action as the
         # package job's upload; warn (not error) only if a run died before
-        # any shard wrote one.
-        if: ${{ always() }}
+        # any shard wrote one. Gated to the 3.15.2 leg like the coverage
+        # step that produces these records: `always()` alone would upload
+        # under the same fixed name from any widened matrix leg, and the
+        # restore step's cross-run search would then balance the next
+        # 3.15.2 run by another interpreter's times.
+        if: ${{ always() && matrix.python-version == '3.15.2' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # Fixed name: the restore step downloads by this name, and a
@@ -241,6 +247,11 @@ jobs:
           name: coverage-timings
           path: build/coverage/junit-*.xml
           if-no-files-found: warn
+          # Re-running failed jobs re-executes this upload in the same
+          # run; upload-artifact v7 rejects a second artifact under one
+          # name, so overwrite (delete + replace) keeps the re-run green
+          # and the restore above then reads the newest records.
+          overwrite: true
           retention-days: 14
       - name: Fixture freshness (checked-in fixtures match the generator)
         if: matrix.python-version == '3.15.2'
@@ -474,6 +485,11 @@ jobs:
             dist/rebrew.buildinfo
             dist/rebrew.cdx.json
           if-no-files-found: error
+          # Same fixed-name collision as the coverage-timings upload:
+          # re-running this failed job rebuilds dist/ and re-uploads
+          # under rebrew-dist-<sha> in the same run, which v7 rejects
+          # without overwrite; the attest steps below never re-run.
+          overwrite: true
           retention-days: 14
       # Record SLSA build provenance and Sigstore transparency-log evidence
       # for the wheel and sdist.

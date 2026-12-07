@@ -437,12 +437,24 @@ class TestCiPins:
 
     def test_package_job_uploads_dist_artifacts(self) -> None:
         """Verified wheel/sdist/SBOM/buildinfo must be retained after smoke."""
+        import yaml
+
         text = CI_YML.read_text(encoding="utf-8")
         package_job = text.split("\n  package:\n", 1)[1].split("\n  cli-contract:\n", 1)[0]
         assert "actions/upload-artifact@" in package_job
         assert "dist/rebrew.cdx.json" in package_job
         assert "retention-days: 14" in package_job
         assert "if-no-files-found: error" in package_job
+        # Fixed name rebrew-dist-<sha>: re-running the failed package job
+        # re-uploads in the same run, which upload-artifact rejects
+        # without overwrite, stranding the attest steps after it.
+        package = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["package"]
+        upload = next(
+            step
+            for step in package["steps"]
+            if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+        )
+        assert upload["with"]["overwrite"] is True
 
     def test_package_job_attests_build_provenance(self) -> None:
         """The package job signs dist/ wheel+sdist under SLSA build provenance.
@@ -648,10 +660,14 @@ class TestCiPins:
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
         steps = job["steps"]
         upload = next(step for step in steps if step["name"] == "Upload per-test timings")
-        assert upload["if"] == "${{ always() }}"
+        assert upload["if"] == "${{ always() && matrix.python-version == '3.15.2' }}"
         assert upload["uses"].startswith("actions/upload-artifact@")
         assert upload["with"]["path"] == "build/coverage/junit-*.xml"
         assert upload["with"]["if-no-files-found"] == "warn"
+        # Fixed name coverage-timings: a failed-job re-run uploads again
+        # in the same run; without overwrite v7 rejects the duplicate
+        # and the newest timings never replace the stale ones.
+        assert upload["with"]["overwrite"] is True
         coverage = next(i for i, step in enumerate(steps) if step.get("run") == "make coverage")
         assert steps.index(upload) > coverage
 
@@ -717,7 +733,8 @@ class TestCiPins:
     def test_other_matrix_legs_name_the_coverage_gate_they_skip(self) -> None:
         """A leg other than the pinned 3.15.2 must say what it skipped.
 
-        Six test-job steps carry ``if: matrix.python-version == '3.15.2'``;
+        Seven test-job steps carry a ``3.15.2`` leg gate (six plain, plus
+        the timings upload combined with ``always()``);
         the runner applies that filter before the job starts and prints
         nothing for it, so widening the matrix would let a leg read green
         having never run the coverage gate. The notice step is the
@@ -734,8 +751,13 @@ class TestCiPins:
         )
         assert notice["if"] == "matrix.python-version != '3.15.2'"
         assert "SKIPPED-CI-COVERAGE-GATE:" in notice["run"]
-        gated = [step for step in steps if step.get("if") == "matrix.python-version == '3.15.2'"]
-        assert len(gated) == 6, [step["name"] for step in gated]
+        gated = [
+            step for step in steps if "matrix.python-version == '3.15.2'" in str(step.get("if", ""))
+        ]
+        # Six plain gates plus the timings upload (`always() &&`): the
+        # upload writes the same fixed-name artifact the gated coverage
+        # step produces, so it carries the leg gate too.
+        assert len(gated) == 7, [step["name"] for step in gated]
         assert steps.index(notice) < steps.index(gated[0])
 
     def test_html_surfaces_are_validated_in_ci(self) -> None:
