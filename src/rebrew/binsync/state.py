@@ -48,6 +48,35 @@ def _sync_identity(key: str) -> tuple[str, str, int] | None:
     return kind, unicodedata.normalize("NFC", module), int(address, 16)
 
 
+def _sync_metadata_entry(
+    kind: str,
+    metadata_key: tuple[str, int],
+    metadata_dir: Path,
+    caches: dict[str, dict[tuple[str, int], dict[str, Any]] | None],
+) -> dict[str, Any]:
+    """Metadata row for one sync identity, lazily loading its store once.
+
+    *caches* carries ``"function"``/``"data"`` snapshots across calls (both
+    ``None`` until first needed) so a loop over many identities reads each
+    document once. One implementation for every reconciliation loop: the
+    copies had drifted on which store a kind reads.
+    """
+    if kind == "function":
+        if caches["function"] is None:
+            from rebrew.metadata.functions import load_metadata
+
+            caches["function"] = load_metadata(metadata_dir, deepcopy=False)
+        entries = caches["function"]
+    else:
+        if caches["data"] is None:
+            from rebrew.metadata.data import load_data_metadata
+
+            caches["data"] = load_data_metadata(metadata_dir, deepcopy=False)
+        entries = caches["data"]
+    assert entries is not None
+    return entries.get(metadata_key, {})
+
+
 def containing_va(candidates: list[tuple[int, int]], addr: int) -> int | None:
     """VA of the first ``(va, size)`` candidate whose range contains *addr*."""
     for va, size in candidates:
@@ -1031,28 +1060,21 @@ def sync_health(
     }
     stale_verification: list[str] = []
     stale_origins: list[dict[str, str]] = []
-    from rebrew.metadata.data import data_definition_hash, load_data_metadata
-    from rebrew.metadata.functions import load_metadata
+    from rebrew.metadata.data import data_definition_hash
     from rebrew.source.discovery import contained_path, source_roots
     from rebrew.verify.hash import compiler_config_hash, entry_fingerprint, source_hash
 
-    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None
-    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None
+    caches: dict[str, dict[tuple[str, int], dict[str, Any]] | None] = {
+        "function": None,
+        "data": None,
+    }
     indexed: dict[int, object] | None = None
     for key, values in local.items():
         parsed = _sync_identity(key)
         if parsed is None:
             continue
         kind, module, va = parsed
-        metadata_key = (module, va)
-        if kind == "function":
-            if function_entries is None:
-                function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
-            entry = function_entries.get(metadata_key, {})
-        else:
-            if data_entries is None:
-                data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
-            entry = data_entries.get(metadata_key, {})
+        entry = _sync_metadata_entry(kind, (module, va), cfg.metadata_dir, caches)
         for field, origin in (entry.get("origins") or {}).items():
             if (
                 isinstance(origin, dict)
@@ -1215,14 +1237,16 @@ def record_sync_origins(
     remote: dict[str, dict[str, Any]],
 ) -> None:
     """Stamp only externally changed fields that actually landed in canonical metadata."""
-    from rebrew.metadata.data import load_data_metadata, set_data_fields_batch
-    from rebrew.metadata.functions import load_metadata, set_fields_batch
+    from rebrew.metadata.data import set_data_fields_batch
+    from rebrew.metadata.functions import set_fields_batch
 
     origin = sync_origin(state_dir)
     function_updates: list[dict[str, Any]] = []
     data_updates: list[dict[str, Any]] = []
-    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None
-    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None
+    caches: dict[str, dict[tuple[str, int], dict[str, Any]] | None] = {
+        "function": None,
+        "data": None,
+    }
     for key in after.keys() & remote.keys():
         parsed = _sync_identity(key)
         if parsed is None:
@@ -1242,15 +1266,7 @@ def record_sync_origins(
         # One read-only snapshot per store for the whole reconciliation. A
         # granular getter here resolved and fingerprinted the same document and
         # copied the selected row for every changed identity.
-        metadata_key = (module, va)
-        if kind == "function":
-            if function_entries is None:
-                function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
-            entry = function_entries.get(metadata_key, {})
-        else:
-            if data_entries is None:
-                data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
-            entry = data_entries.get(metadata_key, {})
+        entry = _sync_metadata_entry(kind, (module, va), cfg.metadata_dir, caches)
         origins = dict(entry.get("origins") or {})
         if all(origins.get(field) == value for field, value in accepted.items()):
             continue

@@ -106,6 +106,32 @@ _ESP_PUSH_RE = re.compile(r"^dword ptr \[esp")
 # for some encodings of the same stack-slot push.
 _BARE_ESP_PUSH_RE = re.compile(r"^\[esp")
 
+#: Backward window (instructions) scanned for an IAT call's stack-slot
+#: pushes. One bound for both callers so the per-instruction hint and the
+#: function-level pattern tag cannot drift: an 8-arg ``mov``+``push`` pair
+#: sequence needs 16 slots, so a narrower window silently drops the
+#: outermost arguments and can turn a forwarder into a plain call.
+_IAT_FORWARDER_LOOKBACK = 16
+
+
+def _forwarded_pushes_before(insns: list[Any], call_index: int) -> int:
+    """Count stack-slot pushes immediately before ``insns[call_index]``."""
+    run: list[tuple[str, str]] = []
+    j = call_index - 1
+    while (
+        j >= 0
+        and j >= call_index - _IAT_FORWARDER_LOOKBACK
+        and insns[j].mnemonic
+        in (
+            "mov",
+            "push",
+        )
+    ):
+        run.append((insns[j].mnemonic, insns[j].op_str))
+        j -= 1
+    run.reverse()  # forward order
+    return _count_forwarded_pushes(run)
+
 
 def _count_forwarded_pushes(run: list[tuple[str, str]]) -> int:
     """Count stack-slot argument pushes in an IAT-call prologue *run*.
@@ -325,13 +351,7 @@ def _hint_for(insns: list[Any], i: int) -> str | None:
         # (`mov reg,[esp+X]; push reg` or `push [esp+X]` — including final
         # bare pushes of registers loaded earlier).  A plain `push imm` /
         # `push reg` argument call is not a forwarder and must not be labeled.
-        run: list[tuple[str, str]] = []
-        j = i - 1
-        while j >= 0 and j >= i - 16 and insns[j].mnemonic in ("mov", "push"):
-            run.append((insns[j].mnemonic, insns[j].op_str))
-            j -= 1
-        run.reverse()  # forward order
-        push_count = _count_forwarded_pushes(run)
+        push_count = _forwarded_pushes_before(insns, i)
         if push_count >= 1:
             return (
                 f"{push_count}-arg IAT forwarder — declare a __stdcall function "
@@ -417,13 +437,7 @@ def detect_function_pattern(cfg: ProjectConfig, va: int) -> str | None:
         # free — ``list.index`` after ``next`` rescanned the same window.
         ci = next((i for i in range(len(insns) - 1, -1, -1) if insns[i].mnemonic == "call"), None)
         if ci is not None and _IAT_ABS_RE.search(insns[ci].op_str):
-            run: list[tuple[str, str]] = []
-            j = ci - 1
-            while j >= 0 and j >= ci - 12 and insns[j].mnemonic in ("mov", "push"):
-                run.append((insns[j].mnemonic, insns[j].op_str))
-                j -= 1
-            run.reverse()  # forward order
-            pushes = _count_forwarded_pushes(run)
+            pushes = _forwarded_pushes_before(insns, ci)
             if pushes >= 1:
                 return f"IAT forwarder ({pushes}-arg) — stdcall callee; the forwarder is cdecl"
     except Exception:  # best-effort pattern tag

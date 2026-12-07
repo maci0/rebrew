@@ -562,6 +562,15 @@ class _ComponentContext(Context):
     def _binding_context(self, key: str) -> Context | None:
         return self._host._binding_context(key)
 
+    def _declaring_ancestor(self, key: str) -> _ComponentContext | None:
+        """Nearest ancestor component context declaring *key* in ``needs``."""
+        ancestor = self._parent
+        while ancestor is not None:
+            if isinstance(ancestor, _ComponentContext) and key in ancestor._entry.needs:
+                return ancestor
+            ancestor = ancestor._parent
+        return None
+
     @override
     def resolve(self, key: str) -> Any:
         if self.disposed:
@@ -570,11 +579,8 @@ class _ComponentContext(Context):
             return self._committed[key]
         if key in self._entry.provides:
             return self._host.resolve(key)
-        ancestor = self._parent
-        while ancestor is not None:
-            if isinstance(ancestor, _ComponentContext) and key in ancestor._entry.needs:
-                return ancestor.resolve(key)
-            ancestor = ancestor._parent
+        if (ancestor := self._declaring_ancestor(key)) is not None:
+            return ancestor.resolve(key)
         raise ComponentError(f"service {key!r} is undeclared by this component")
 
     @override
@@ -585,11 +591,8 @@ class _ComponentContext(Context):
             return True
         if key in self._entry.provides:
             return self._host.has(key)
-        ancestor = self._parent
-        while ancestor is not None:
-            if isinstance(ancestor, _ComponentContext) and key in ancestor._entry.needs:
-                return ancestor.has(key)
-            ancestor = ancestor._parent
+        if (ancestor := self._declaring_ancestor(key)) is not None:
+            return ancestor.has(key)
         raise ComponentError(f"service {key!r} is undeclared by this component")
 
     @override

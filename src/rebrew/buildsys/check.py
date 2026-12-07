@@ -108,6 +108,22 @@ def _recorded_in_order(flags_text: str) -> dict[str, dict[str, None]]:
     return recorded
 
 
+def _missing_sources_result(
+    absent: list[str], *, recorded_in: str, build_dir: Path
+) -> dict[str, Any]:
+    """Drift result for recorded sources that no longer exist on disk."""
+    first = ", ".join(absent[:4])
+    return {
+        "status": "drift",
+        "checked": 0,
+        "drift": [{"obj": s, "flag": "MISSING SOURCE"} for s in absent],
+        "message": (
+            f"{len(absent)} source(s) in {recorded_in} no longer exist (first: {first}) -- "
+            f"{build_dir} is stale; re-run the configure step"
+        ),
+    }
+
+
 def _real_compile_lines(build_text: str) -> Iterator[str]:
     """Yield the build lines that invoke the compiler to produce an object.
 
@@ -588,16 +604,7 @@ def _check_file_api(
 
     absent = [s for s in order if not _source_exists(s, root)]
     if absent:
-        first = ", ".join(absent[:4])
-        return {
-            "status": "drift",
-            "checked": 0,
-            "drift": [{"obj": s, "flag": "MISSING SOURCE"} for s in absent],
-            "message": (
-                f"{len(absent)} source(s) in CMake File API no longer exist (first: {first}) -- "
-                f"{build_dir} is stale; re-run the configure step"
-            ),
-        }
+        return _missing_sources_result(absent, recorded_in="CMake File API", build_dir=build_dir)
 
     drift: list[dict[str, str]] = []
     checked = 0
@@ -670,16 +677,9 @@ def _check_compile_commands(
 
     absent = [e["file"] for e in entries if not _resolves(e)]
     if absent:
-        first = ", ".join(absent[:4])
-        return {
-            "status": "drift",
-            "checked": 0,
-            "drift": [{"obj": s, "flag": "MISSING SOURCE"} for s in absent],
-            "message": (
-                f"{len(absent)} source(s) in compile_commands.json no longer exist "
-                f"(first: {first}) -- {build_dir} is stale; re-run the configure step"
-            ),
-        }
+        return _missing_sources_result(
+            absent, recorded_in="compile_commands.json", build_dir=build_dir
+        )
 
     drift: list[dict[str, str]] = []
     build_ninja = build_dir / "build.ninja"
@@ -900,16 +900,7 @@ def check(
         # so the flag check would silently skip them.
         absent = [s for s in parse_sources(build_text) if not _source_exists(s, root)]
         if absent:
-            first = ", ".join(absent[:4])
-            return {
-                "status": "drift",
-                "checked": 0,
-                "drift": [{"obj": s, "flag": "MISSING SOURCE"} for s in absent],
-                "message": (
-                    f"{len(absent)} source(s) in build.make no longer exist (first: {first}) -- "
-                    f"{build_dir} is stale; re-run the configure step"
-                ),
-            }
+            return _missing_sources_result(absent, recorded_in="build.make", build_dir=build_dir)
 
         recorded = parse_recorded(flags_make.read_text(encoding="utf-8", errors="replace"))
         compile_lines = parse_compile_lines(build_text)

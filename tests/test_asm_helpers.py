@@ -390,6 +390,17 @@ class TestDetectFunctionPattern:
         p = detect_function_pattern(self._cfg(tmp_path), 0x1000)
         assert p is not None and "forwarder" in p
 
+    def test_iat_forwarder_eight_args_beyond_twelve(self, tmp_path: Path, monkeypatch) -> None:
+        # Eight mov+push pairs need 16 lookback slots; the 12-slot window
+        # dropped the outermost arguments and reported 6-arg.
+        from rebrew.binary.asm import detect_function_pattern
+
+        (tmp_path / "x.exe").write_bytes(b"MZ")
+        code = bytes.fromhex("8b 44 24 10 50 " * 8 + "ff 15 5c 12 00 01 c3")
+        monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", lambda p, va, n: code)
+        p = detect_function_pattern(self._cfg(tmp_path), 0x1000)
+        assert p == "IAT forwarder (8-arg) — stdcall callee; the forwarder is cdecl"
+
     def test_plain_code_none(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.binary.asm import detect_function_pattern
 
