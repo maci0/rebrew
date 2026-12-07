@@ -1305,6 +1305,36 @@ def _encoding_q(accepted: dict[str, float], coding: str) -> float:
     return accepted.get("*", 0.0)
 
 
+def _identity_refused(accept_encoding: str) -> bool:
+    """Whether the client refused the identity coding (``identity;q=0``, no fallback).
+
+    Per RFC 9110 an explicit ``identity;q=0`` (or ``*;q=0`` with no other
+    coding accepted) refuses the uncompressed form too; serving it anyway
+    hands the client bytes it said it cannot accept.
+    """
+    accepted: dict[str, float] = {}
+    for part in accept_encoding.lower().split(","):
+        coding, *parameters = part.split(";")
+        coding = coding.strip()
+        if coding not in ("identity", "*"):
+            continue
+        weight = 1.0
+        for parameter in parameters:
+            name, _, value = parameter.partition("=")
+            if name.strip() == "q":
+                try:
+                    weight = float(value.strip())
+                except ValueError:
+                    weight = 0.0
+                break
+        if not (0 <= weight <= 1):
+            weight = 0.0
+        accepted[coding] = weight
+    if "identity" in accepted:
+        return accepted["identity"] <= 0
+    return accepted.get("*", 1.0) <= 0
+
+
 def _negotiate_encoding(accept_encoding: str) -> _WireEncoding | None:
     """Pick ``zstd`` or ``gzip`` by q-value; zstd wins ties."""
     accepted = _parse_accept_encoding(accept_encoding)
@@ -1737,6 +1767,35 @@ class _Handler(BaseHTTPRequestHandler):
             body_bytes = body.encode("utf-8")
             self._response_size = len(body_bytes)
             self.send_response(403)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body_bytes)))
+            self.send_header("Vary", "Accept-Encoding")
+            self._write_security_headers(cache_control="no-store")
+            self.end_headers()
+            if method != "HEAD":
+                self.wfile.write(body_bytes)
+            return
+
+        # A client that refused every coding this server can send
+        # (identity refused, neither gzip nor zstd accepted) has no
+        # representation here: 406 in the error envelope, like any other
+        # routed refusal, rather than bytes it said it cannot read.  The
+        # check runs after routing decides the path/method, so an unknown
+        # path still answers 404 and a wrong method 405.
+        if (
+            method in ("GET", "HEAD")
+            and urlparse(self.path).path in _ROUTES
+            and _identity_refused(self.headers.get("Accept-Encoding", ""))
+            and _negotiate_encoding(self.headers.get("Accept-Encoding", "")) is None
+        ):
+            status, content_type, body = self.dashboard._error(
+                406,
+                "not_acceptable",
+                "no acceptable encoding (identity refused; gzip and zstd not accepted)",
+            )
+            body_bytes = body.encode("utf-8")
+            self._response_size = len(body_bytes)
+            self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body_bytes)))
             self.send_header("Vary", "Accept-Encoding")

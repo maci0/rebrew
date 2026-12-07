@@ -5207,6 +5207,19 @@ class TestProgress:
     def _frames(lines: list[bytes]) -> list[Any]:
         return [json.loads(line) for line in lines]
 
+    def test_accepts_progress_honours_refusals(self) -> None:
+        """An explicit q=0 refusal wins over a wildcard accept."""
+        from rebrew.ops.http import PROGRESS_MEDIA_TYPE, accepts_progress
+
+        assert accepts_progress(PROGRESS_MEDIA_TYPE)
+        assert accepts_progress(f"application/json, {PROGRESS_MEDIA_TYPE};q=0.5")
+        assert not accepts_progress(f"{PROGRESS_MEDIA_TYPE};q=0")
+        assert not accepts_progress(f"{PROGRESS_MEDIA_TYPE};q=0, " + "*/*" + ";q=1")
+        assert accepts_progress("*/*")
+        assert not accepts_progress("*/*;q=0")
+        assert not accepts_progress(f"{PROGRESS_MEDIA_TYPE};q=invalid")
+        assert not accepts_progress("application/json")
+
     def test_serve_streams_counts_then_the_reply_to_a_caller_that_accepts_them(
         self, world: tuple[WorkerConfig, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -735,10 +735,12 @@ METHOD_NOT_ALLOWED = "method-not-allowed"
 #: answered with.  The dispatch schema publishes it as ``errors``
 #: (``tools/gen_dispatch_schema.py``); a test holds every refusal the code raises to it.
 #: ``invalid-request`` takes the statuses the HTTP server answers a malformed
-#: request with (``BaseHTTPRequestHandler.send_error``) besides 400.
+#: request with (``BaseHTTPRequestHandler.send_error``) besides 400.  501 is
+#: absent: ``send_error`` routes an unimplemented method to the 405/404
+#: answer before a body is written, so no refusal carries it.
 PROBLEMS: dict[str, tuple[int, ...]] = {
     DECOMPME_CONTEXT_CHANGED: (409,),
-    INVALID_REQUEST: (400, 411, 413, 414, 415, 431, 501, 505),
+    INVALID_REQUEST: (400, 411, 413, 414, 415, 431, 505),
     UNKNOWN_OP: (404,),
     METHOD_NOT_ALLOWED: (405,),
     UNAUTHORIZED: (401,),

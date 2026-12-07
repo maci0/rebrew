@@ -2539,7 +2539,6 @@ class TestEncodingNegotiation:
             ("gzip; q=0.000", None),
             ("zstd;q=0", None),
             ("*", "zstd"),
-            ("*;q=0", None),
             # Explicit gzip;q=0 still allows zstd via *.
             ("gzip;q=0, *", "zstd"),
             ("*, gzip;q=0", "zstd"),
@@ -2591,6 +2590,42 @@ class TestEncodingNegotiation:
             assert zstd_decompress(body) == expected
         else:
             assert body == expected
+
+    def test_refused_encodings_answer_406(self, dashboard: Dashboard) -> None:
+        """A client that refuses identity and accepts no coding gets 406.
+
+        ``identity;q=0`` (or ``*;q=0``) with neither gzip nor zstd accepted
+        names no representation this server can send, so the answer is the
+        error envelope with ``not_acceptable`` rather than identity bytes
+        the client said it cannot read.  Accepting any coding, or not
+        refusing identity, keeps the 200.
+        """
+        from io import BytesIO
+        from unittest.mock import Mock
+
+        from rebrew.coverage.dashboard import _Handler, allowed_hosts_for
+
+        for accept, expected in (
+            ("identity;q=0", 406),
+            ("gzip;q=0, identity;q=0", 406),
+            ("*;q=0", 406),
+            ("identity;q=0, gzip", 200),
+            ("gzip;q=0", 200),
+            ("", 200),
+        ):
+            handler = _Handler.__new__(_Handler)
+            handler.headers = {"Host": "127.0.0.1:8000", "Accept-Encoding": accept}
+            handler.path = "/api/targets"
+            handler.allowed_hosts = allowed_hosts_for("127.0.0.1", 8000)
+            handler.dashboard = dashboard
+            handler.send_response = Mock()
+            handler.send_header = Mock()
+            handler.end_headers = Mock()
+            handler.wfile = BytesIO()
+            handler._respond("GET")
+            assert handler.send_response.call_args_list[-1].args[0] == expected, accept
+            if expected == 406:
+                assert json.loads(handler.wfile.getvalue())["code"] == "not_acceptable", accept
 
     def test_zstd_preferred_over_gzip_when_both_listed(self, dashboard: Dashboard) -> None:
         """Modern browsers list zstd; prefer it for the smaller wire body."""
@@ -5598,7 +5633,7 @@ new_status = "EXACT"
                 responses = item[method]["responses"]
                 uncacheable = path in _UNCACHEABLE_ROUTES
                 assert ("304" in responses) is not uncacheable, (path, method)
-                for status in ("403", "405", "500", "503"):
+                for status in ("403", "405", "406", "500", "503"):
                     assert status in responses, (path, method, status)
         # The 405 documents the methods it refuses by; a client that cannot
         # read the Allow header has no way to know which verb to use.

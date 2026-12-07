@@ -434,10 +434,34 @@ class OpsServer(ThreadingHTTPServer):
 
 
 def accepts_progress(accept: str) -> bool:
-    """Whether an ``Accept`` header names :data:`PROGRESS_MEDIA_TYPE`."""
-    return any(
-        part.split(";", 1)[0].strip().lower() == PROGRESS_MEDIA_TYPE for part in accept.split(",")
-    )
+    """Whether an ``Accept`` header names :data:`PROGRESS_MEDIA_TYPE` at q>0.
+
+    An explicit ``;q=0`` refusal wins over a wildcard accept, like the
+    dashboard's encoding negotiation: a client that refused the progress
+    stream gets the plain JSON answer instead of an NDJSON one it cannot
+    parse.  An unparsable or out-of-range weight reads as a refusal.
+    """
+    wildcard = 0.0
+    for part in accept.split(","):
+        media, *parameters = part.split(";")
+        media = media.strip().lower()
+        if media not in (PROGRESS_MEDIA_TYPE, "*/*"):
+            continue
+        weight = 1.0
+        for parameter in parameters:
+            name, _, value = parameter.partition("=")
+            if name.strip().lower() == "q":
+                try:
+                    weight = float(value.strip())
+                except ValueError:
+                    weight = 0.0
+                if not 0 <= weight <= 1:
+                    weight = 0.0
+                break
+        if media == PROGRESS_MEDIA_TYPE:
+            return weight > 0
+        wildcard = weight
+    return wildcard > 0
 
 
 class ProgressStream:
