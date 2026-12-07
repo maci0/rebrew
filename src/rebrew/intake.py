@@ -424,18 +424,18 @@ _AUTO_STUB_BODY_RE = re.compile(
 _AUTO_STUB_FILE_RE = re.compile(r"fcn_([0-9a-fA-F]{8})\.c")
 
 
-def _snapshot_functions_store(meta_base: Path) -> None:
+def _snapshot_functions_store(meta_base: Path, project: Path | None = None) -> None:
     """Preserve pre-prune functions-store bytes beside the live store.
 
     Same shapes as ``rebrew.orphans.snapshot_prune_targets`` without a
     loaded config: SQLite rides as ``<db>.before-prune`` (rotated on a
-    differing re-run), TOML/PGSQL logical documents ride in the
-    ``<file>.before-restore`` sidecar via ``preserve_displaced``.  Raises
+    differing re-run), TOML/PGSQL logical documents ride in
+    ``.rebrew/prune-snapshots/`` via ``preserve_prune_snapshot``.  Raises
     on failure so the caller can abort the prune before deleting.
     """
     from rebrew.metadata.sqlite import (
         DATABASE_FILENAME,
-        preserve_displaced,
+        preserve_prune_snapshot,
         rotate_preserved_copy,
         snapshot_metadata_database,
     )
@@ -458,9 +458,20 @@ def _snapshot_functions_store(meta_base: Path) -> None:
     data = store.snapshot()
     if data is None:
         return
-    physical = Path(location) if isinstance(location, Path) else meta_base / "rebrew-functions.toml"
-    mode = physical.stat().st_mode & 0o777 if physical.exists() else 0o444
-    preserve_displaced(physical, data, mode=mode)
+    from rebrew.metadata.functions import resolve_metadata_dir
+
+    store_path = resolve_metadata_dir(meta_base) / "rebrew-functions.toml"
+    root = project if project is not None else store_path.parent
+    if not (Path(root) / "rebrew-project.toml").exists():
+        # The metadata dir may nest below the project root; walk up from the
+        # resolved store path to the ancestor holding the project config.
+        resolved = store_path.resolve()
+        for candidate in resolved.parents:
+            if (candidate / "rebrew-project.toml").exists():
+                root = candidate
+                break
+        store_path = resolved
+    preserve_prune_snapshot(Path(root), store_path, data)
 
 
 def prune_stale_stubs(
@@ -577,7 +588,7 @@ def prune_stale_stubs(
     # aborts the prune instead of deleting unrecoverably.
     if stale:
         try:
-            _snapshot_functions_store(meta_base)
+            _snapshot_functions_store(meta_base, project)
         except Exception as exc:  # abort prune, do not delete
             logger.warning("skipping stale-stub prune: pre-prune snapshot failed: %s", exc)
             return 0

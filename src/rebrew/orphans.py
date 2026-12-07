@@ -56,7 +56,7 @@ def snapshot_prune_targets(cfg: Any, store_names: Sequence[str]) -> list[Path]:
     Prune is mass deletion: on the TOML backend git can recover it, but on
     SQLite/PGSQL the deleted rows exist nowhere else. Snapshot first,
     mirroring ``metadata_transfer``: non-SQLite documents ride in
-    ``<file>.before-restore`` sidecars via :func:`preserve_displaced`;
+    ``.rebrew/prune-snapshots/`` via :func:`preserve_prune_snapshot`;
     SQLite rides as ``<db>.before-prune`` beside the live database
     (rotated on a differing re-run), so a mistaken prune is recoverable
     and the copies ride in backup bundles. A snapshot failure raises
@@ -66,7 +66,7 @@ def snapshot_prune_targets(cfg: Any, store_names: Sequence[str]) -> list[Path]:
         return []
     from rebrew.metadata.sqlite import (
         DATABASE_FILENAME,
-        preserve_displaced,
+        preserve_prune_snapshot,
         rotate_preserved_copy,
         snapshot_metadata_database,
     )
@@ -95,10 +95,7 @@ def snapshot_prune_targets(cfg: Any, store_names: Sequence[str]) -> list[Path]:
         data = store.snapshot()
         if data is None:
             continue
-        physical = Path(location) if isinstance(location, Path) else metadata_dir / name
-        mode = physical.stat().st_mode & 0o777 if physical.exists() else 0o444
-        preserve_displaced(physical, data, mode=mode)
-        taken.append(physical.with_name(physical.name + ".before-restore"))
+        taken.append(preserve_prune_snapshot(root, metadata_dir / name, data))
     return taken
 
 

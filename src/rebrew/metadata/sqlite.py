@@ -38,6 +38,7 @@ __all__ = [
     "metadata_database_documents",
     "metadata_paths",
     "preserve_displaced",
+    "preserve_prune_snapshot",
     "read_metadata_database_documents",
     "reading",
     "restore_metadata_database",
@@ -1326,6 +1327,15 @@ _BEFORE_TRANSFER_GLOB = DATABASE_FILENAME + ".before-transfer*"
 #: Pre-prune SQLite snapshots (``orphans prune`` / ``verify --prune-orphans``):
 #: beside the live database like the transfer snapshots, rotated on re-run.
 _BEFORE_PRUNE_GLOB = DATABASE_FILENAME + ".before-prune*"
+#: Non-SQLite pre-prune snapshots (``orphans.snapshot_prune_targets`` /
+#: ``intake._snapshot_functions_store``): a logical-store document has no
+#: database file to snapshot beside, so its pre-delete bytes ride under
+#: ``.rebrew/prune-snapshots/<store path>.before-prune``, rotated on a
+#: differing re-run.  They ride in every bundle like the transfer/prune
+#: SQLite snapshots, or a lost tree loses the only copy of the rows a
+#: prune deleted on the backends with no git history to fall back on.
+_PRUNE_SNAPSHOT_DIR_REL = Path(".rebrew") / "prune-snapshots"
+_PRUNE_SNAPSHOT_SUFFIX = ".before-prune"
 _SNAPSHOTS_DIR_REL = Path("snapshots")
 #: GA search resume state: per-run ``<output>/ga_runs/<symbol>/checkpoints/*.json``
 #: plus the champion sources beside them (``best.c``, ``<symbol>.best.c``).
@@ -1430,6 +1440,7 @@ def _validate_extra(source: Path) -> None:
         or ".corrupt" in source.name
         or source.name.startswith(DATABASE_FILENAME + ".before-transfer")
         or source.name.startswith(DATABASE_FILENAME + ".before-prune")
+        or _PRUNE_SNAPSHOT_SUFFIX in source.name
     ):
         # A kept source pre-image, a FLIRT signature, a GA champion source
         # and a ``.corrupt`` salvage copy are opaque bytes (any encoding the source used; a
@@ -1448,6 +1459,7 @@ def _validate_extra(source: Path) -> None:
             or source.name == "best.c"
             or source.name.endswith(".best.c")
             or ".corrupt" in source.name
+            or _PRUNE_SNAPSHOT_SUFFIX in source.name
         ):
             return
         check = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)
@@ -1558,6 +1570,40 @@ def preserve_displaced(dest: Path, current: bytes, mode: int) -> None:
         from rebrew.utils import atomic_write_bytes
 
         atomic_write_bytes(preserved, current, mode=mode)
+
+
+def preserve_prune_snapshot(root: Path, logical: Path, current: bytes) -> Path:
+    """Record *current*, a logical store's pre-delete bytes, for recovery.
+
+    The copy rides under ``.rebrew/prune-snapshots/<store path>
+    .before-prune`` (rotated on a differing re-run, like every other
+    preserved copy), so it survives the tree in every backup bundle.
+    A ``<store>.before-restore`` sidecar beside the store would not ride:
+    ``_kept`` excludes restore-displaced copies, and on a backend whose
+    ``location`` is not the store file itself the sidecar would also
+    overwrite the live file's own restore copy.  Returns the snapshot
+    path.  Raises on a failed copy so the caller aborts before deleting.
+    """
+    from rebrew.utils import atomic_write_bytes
+
+    try:
+        rel = logical.relative_to(root)
+    except ValueError:
+        rel = logical.resolve().relative_to(Path(root).resolve())
+    target = (root / _PRUNE_SNAPSHOT_DIR_REL / rel.as_posix()).with_name(
+        logical.name + _PRUNE_SNAPSHOT_SUFFIX
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with file_transaction(target.parent, target.name):
+        if target.is_file():
+            held = target.read_bytes()
+            if held == current:
+                return target
+            rotate_preserved_copy(target, held)
+        atomic_write_bytes(target, current, mode=0o444)
+        if target.read_bytes() != current:
+            raise MetadataStorageError(f"{target}: prune snapshot verification failed")
+    return target
 
 
 def rotate_preserved_copy(target: Path, held: bytes) -> None:
@@ -1767,8 +1813,19 @@ def _kept(path: Path) -> bool:
     ``<name>.before-restore`` and the numbered copies a later restore
     rotated aside record what a restore displaced.  They are not project
     state, and backing them up would reinstall them on the next restore.
+    The one exception is a pre-prune snapshot under
+    ``.rebrew/prune-snapshots/``: the ``.before-prune`` suffix there is the
+    only copy of rows a prune deleted, so excluding it would drop exactly
+    the bytes the snapshot exists to preserve off-tree.
     """
-    return path.is_file() and ".before-restore" not in path.name
+    if not path.is_file():
+        return False
+    if ".before-restore" not in path.name:
+        return True
+    return _PRUNE_SNAPSHOT_SUFFIX in path.name and any(
+        parent.name == _PRUNE_SNAPSHOT_DIR_REL.name and parent.parent.name == ".rebrew"
+        for parent in path.parents
+    )
 
 
 def extra_durable_sources(root: Path) -> list[Path]:
@@ -1798,6 +1855,9 @@ def extra_durable_sources(root: Path) -> list[Path]:
     - SQLite prune snapshots (``.rebrew/rebrew-metadata.sqlite3
       .before-prune`` and its rotated siblings) preserve rows an
       ``orphans prune``/``drop`` deleted; the only copy of those bytes.
+    - Non-SQLite prune snapshots (``.rebrew/prune-snapshots/``) preserve
+      the pre-delete logical documents for the same deletions; the only
+      copy of those rows on backends with no git history to fall back on.
     - Retained coverage snapshots can supply original status transitions to
       ``rebrew coverage import-history``.
     - ``.corrupt`` salvage copies beside a managed store (``preserve_corrupt``
@@ -1904,6 +1964,18 @@ def extra_durable_sources(root: Path) -> list[Path]:
         # later transfer rotated aside so they were not overwritten.
         sources.extend(
             sorted(p for p in pgsql_snapshots.rglob("*") if _kept(p) and ".toml" in p.suffixes)
+        )
+    prune_snapshots = root / _PRUNE_SNAPSHOT_DIR_REL
+    if prune_snapshots.is_dir():
+        # ``*.before-prune`` is the latest snapshot; ``*.before-prune.<n>``
+        # are the copies a later prune rotated aside. ``_kept`` admits them
+        # (see its docstring): they are the only copy of deleted rows.
+        sources.extend(
+            sorted(
+                p
+                for p in prune_snapshots.rglob("*")
+                if p.is_file() and _kept(p) and _PRUNE_SNAPSHOT_SUFFIX in p.name
+            )
         )
     rebrew_dir = root / ".rebrew"
     if rebrew_dir.is_dir():

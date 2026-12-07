@@ -770,7 +770,9 @@ class TestPruneStaleStubs:
             == 1
         )
         assert not (src_dir / "fcn_00401010.c").exists()
-        sidecar = meta_dir / "rebrew-functions.toml.before-restore"
+        sidecar = (
+            tmp_path / ".rebrew" / "prune-snapshots" / "src" / "rebrew-functions.toml.before-prune"
+        )
         assert sidecar.is_file()
         assert "0x00401010" in sidecar.read_text(encoding="utf-8")
 

@@ -159,11 +159,12 @@ class TestOrphansPrune:
         assert get_entry(tmp_path, 0x2000, "SERVER") == {}
         assert get_entry(tmp_path, 0x1000, "SERVER").get("status") == "STUB"
 
-    def test_prune_leaves_before_restore_sidecar(
+    def test_prune_leaves_prune_snapshot(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Mass deletion must be recoverable: prune snapshots the store
-        # before deleting (TOML sidecar here; SQLite gets .before-prune).
+        # before deleting (``.rebrew/prune-snapshots/`` here, so the copy
+        # rides in backup bundles; SQLite gets ``<db>.before-prune``).
         from rebrew.metadata.functions import get_entry
         from rebrew.orphans import app
 
@@ -172,7 +173,7 @@ class TestOrphansPrune:
         res = CliRunner().invoke(app, ["prune"])
         assert res.exit_code == 0, res.output
         assert get_entry(tmp_path, 0x2000, "SERVER") == {}
-        sidecar = tmp_path / "rebrew-functions.toml.before-restore"
+        sidecar = tmp_path / ".rebrew" / "prune-snapshots" / "rebrew-functions.toml.before-prune"
         assert sidecar.is_file()
         assert "0x2000" in sidecar.read_text(encoding="utf-8")
 
@@ -410,7 +411,7 @@ class TestOrphansDrop:
         assert get_entry(tmp_path, 0x2000, "SERVER") == {}
         assert get_entry(tmp_path, 0x1000, "SERVER").get("status") == "STUB"
 
-    def test_drop_leaves_before_restore_sidecar(
+    def test_drop_leaves_prune_snapshot(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # A mistaken drop must be recoverable: drop snapshots the store
@@ -423,7 +424,7 @@ class TestOrphansDrop:
         res = CliRunner().invoke(app, ["drop", "0x2000"])
         assert res.exit_code == 0, res.output
         assert get_entry(tmp_path, 0x2000, "SERVER") == {}
-        sidecar = tmp_path / "rebrew-functions.toml.before-restore"
+        sidecar = tmp_path / ".rebrew" / "prune-snapshots" / "rebrew-functions.toml.before-prune"
         assert sidecar.is_file()
         assert "0x2000" in sidecar.read_text(encoding="utf-8")
 

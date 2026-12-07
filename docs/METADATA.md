@@ -311,6 +311,9 @@ save managed state and `rebrew-project.toml` in a verified bundle. Preserve:
 - SQLite `.before-transfer` and `.before-prune` snapshots beside the live
   database (and their numbered siblings): the only copies of the rows a
   transfer displaced or an `orphans prune`/`drop` deleted.
+- Non-SQLite prune snapshots under `.rebrew/prune-snapshots/` (and their
+  numbered siblings): the only copies of the rows an `orphans prune`/
+  `drop` or a stale-stub prune deleted on the TOML/PGSQL backends.
 - `.corrupt` salvage copies beside a managed store (and the database
   under `.rebrew/`): `preserve_corrupt` moved an unparseable store aside
   before a write rebuilt it, so the copy is the only record of the bytes
@@ -410,7 +413,10 @@ destination snapshots under
 `.rebrew/pgsql-before-transfer/` (including numbered siblings): the SQLite
 `.rebrew/rebrew-metadata.sqlite3.before-transfer` snapshots and their
 `.before-transfer.1`, … siblings, and the PostgreSQL TOML snapshots, are the
-only copy of what each backend migrate replaced.
+only copy of what each backend migrate replaced. Prune snapshots ride the
+same way: `.rebrew/rebrew-metadata.sqlite3.before-prune` on SQLite and
+`.rebrew/prune-snapshots/` on the other backends are the only copy of what
+each prune deleted.
 
 The configured BinSync state dir (`targets.<name>.binsync_state_dir`,
 or `--state-dir` on sync commands) is durable project state as well:

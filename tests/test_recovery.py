@@ -1799,6 +1799,35 @@ class TestRestoreDrill:
         restore_metadata_database(backup, restored)
         assert (restored / ".rebrew" / (DATABASE_FILENAME + ".before-prune")).is_file()
 
+    def test_prune_snapshot_rides_along(self, tmp_path: Path) -> None:
+        # A non-SQLite prune snapshots the logical document under
+        # ``.rebrew/prune-snapshots/``; that copy is the only record of the
+        # deleted rows, so it must ride in every bundle and survive restore.
+        _project(tmp_path, backend="toml")
+        from rebrew.metadata.sqlite import preserve_prune_snapshot
+
+        logical = tmp_path / "rebrew-functions.toml"
+        logical.write_text("format = 3\n", encoding="utf-8")
+        snap = preserve_prune_snapshot(
+            tmp_path, logical, b'format = 3\n\n["GAME.0x1000"]\nsize = 4\n'
+        )
+        assert snap == (
+            tmp_path / ".rebrew" / "prune-snapshots" / "rebrew-functions.toml.before-prune"
+        )
+        # A differing re-prune rotates the earlier bytes aside, not over.
+        preserve_prune_snapshot(tmp_path, logical, b"format = 3\n\n# second prune\n")
+        assert snap.with_name(snap.name + ".1").is_file()
+        assert b"0x1000" in snap.with_name(snap.name + ".1").read_bytes()
+        backup = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        manifest = verify_backup_manifest(backup)
+        rel = ".rebrew/prune-snapshots/rebrew-functions.toml.before-prune"
+        assert rel in manifest
+        assert rel + ".1" in manifest
+        restored = tmp_path / "restored"
+        restore_metadata_toml(backup, restored)
+        assert (restored / rel).is_file()
+        assert b"second prune" in (restored / rel).read_bytes()
+
     def test_backup_carries_binsync_state_dir(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         cfg = '[targets.game]\nbinary = "game.exe"\nbinsync_state_dir = "sync/binsync"\n'
