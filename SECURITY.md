@@ -276,7 +276,11 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   raise `ValueError` for unreadable or unparseable state. A missing file
   returns `None` or `[]`.
 - `container_backend` in `src/rebrew/utils.py` validates
-  `REBREW_CONTAINER_RUNTIME` with `_CONTAINER_RUNTIME_RE`
+  `REBREW_CONTAINER_RUNTIME` with `_CONTAINER_RUNTIME_RE`, and project
+  load calls it (commit 2debf249c, `container_backend` from `load_config`
+  in `src/rebrew/config/project.py`), so a bad runtime fails at config
+  load / `rebrew cfg effective` with `ConfigError` instead of escaping
+  as a traceback mid-build
   (`^[a-zA-Z0-9_\-\./\\:]+$`). Accepted bare names are `docker`, `podman`,
   `nerdctl`, `edera` and `sbx`. `container_runtime` maps the last two
   to `nerdctl`. Executable paths must be absolute, using POSIX or Windows
@@ -292,7 +296,11 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   is set, and its `[llm] endpoint` overrides `REBREW_LLM_ENDPOINT`, so a
   cloned project chooses where the function **source** is sent
   (`recompile_url` in `src/rebrew/compiler/compile.py`, `llm_config` in
-  `src/rebrew/matching/llm_seed.py`). The one thing the project cannot take is the
+  `src/rebrew/matching/llm_seed.py`), with one operator override: a
+  present-but-blank `REBREW_LLM_ENDPOINT` disables LLM seeding for the
+  run even when the TOML names an endpoint (commit 2debf249c,
+  `src/rebrew/config/project.py`), and the `cfg effective` knob validator
+  accepts the blank value (`_llm_endpoint` in `src/rebrew/config/env.py`). The one thing the project cannot take is the
   operator's **environment** key: `llm_config` refuses to send
   `REBREW_LLM_API_KEY` to a non-loopback `[llm].endpoint` unless
   `REBREW_LLM_ALLOW_PROJECT_ENDPOINT=1` is set
@@ -333,6 +341,11 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   `src/rebrew/compiler/cache.py`) is replaced by `[cache] size_limit_mib` from
   `rebrew-project.toml` with no upper clamp (`cache_size_limit` in
   `src/rebrew/config/project.py`).
+- `rebrew export decompme` uploads only with explicit consent: `--publish`
+  is the non-interactive confirmation, otherwise `confirm_abort` requires
+  a terminal (or refuses) before any byte leaves for the public service
+  (`--publish` / `confirm_abort` in `src/rebrew/decompme.py`). A `--dry-run`
+  uploads nothing and makes no network call.
 - No claim that a decomp.me upload is revocable, or that it leaves the host
   over TLS. `POST /api/scratch` has no
   idempotency key and mints a public scratch, whose slug and `claim_token`
@@ -376,7 +389,7 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   downloads and commit lookups use `read_capped_body` to check the declared
   length and enforce the limit while streaming. `download_pinned_url`
   counts bytes while writing toolchain media to disk under the 2 GiB
-  `MAX_PINNED_DOWNLOAD_BYTES` limit.
+  `MAX_PINNED_DOWNLOAD_BYTES` limit. MCP (Ghidra) tool replies are likewise capped at 1 MiB (`MAX_MCP_RESPONSE_BYTES` in `src/rebrew/ghidra/client.py`): the tool-call path reads streaming (`_post_mcp_tool_streamed` / `_read_body_capped`, declared length refused before any read, commit e9ea99b38) and a server-supplied `Mcp-Session-Id` is echoed only when it is printable ASCII (`_valid_session_id`, same commit), so an oversized body or a CR/LF-bearing session id from a compromised endpoint cannot pin memory or inject headers. The shared `run_process_group` helper refuses `shell=True` / `executable=` popen kwargs (same commit, `src/rebrew/utils.py`), keeping tool subprocesses argv-only.
 - The ops worker's `download_file` requires HTTPS and a host and rejects
   nonempty userinfo. By default, `check_download_host` checks every
   resolved address is public unicast (`_is_public_unicast`: `is_global`
