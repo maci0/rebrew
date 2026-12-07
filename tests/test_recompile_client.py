@@ -1528,6 +1528,9 @@ class TestCallDeadline:
             os.environ[CALL_REMAINING_ENV] = "inf"
             with pytest.raises(Exception, match="REBREW_CALL_REMAINING"):
                 call_deadline()
+            os.environ[CALL_REMAINING_ENV] = "2_70"
+            with pytest.raises(Exception, match="REBREW_CALL_REMAINING"):
+                call_deadline()
         finally:
             for name, value in saved.items():
                 if value is None:

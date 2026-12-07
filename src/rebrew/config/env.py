@@ -562,7 +562,9 @@ def check_env_unix_time(raw: str, *, name: str) -> None:
     if not value:
         return
     try:
-        parsed = float(value)
+        # Underscores are ``float()`` literal spelling, not a time a writer
+        # emits; the int knobs beside this one refuse them the same way.
+        parsed = float(value) if "_" not in value else float("nan")
     except ValueError as exc:
         raise ConfigError(f"{name}={value!r} must be a finite Unix time") from exc
     if parsed != parsed or abs(parsed) == float("inf"):  # noqa: PLR0124 - NaN check

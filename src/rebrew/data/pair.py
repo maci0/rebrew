@@ -161,7 +161,7 @@ def _create(
     return {
         "action": "conflict" if conflict else action,
         "name": row["name"],
-        "size": row.get("size"),
+        "size": size,
         "type": row.get("type"),
         "kind": row.get("kind") or "GLOBAL",
         "section": section,
@@ -272,10 +272,10 @@ def _check_proposals(plan: list[dict[str, Any]]) -> None:
         conflicts: set[int] = set()
         for i, p in enumerate(proposed):
             start = int(p[side + "_row"], 16)
-            end = start + max(int(p.get("size") or 1), 1)
+            end = start + max(try_parse_int(p.get("size")) or 1, 1)
             for q in proposed[i + 1 :]:
                 other = int(q[side + "_row"], 16)
-                other_end = other + max(int(q.get("size") or 1), 1)
+                other_end = other + max(try_parse_int(q.get("size")) or 1, 1)
                 if start >= other_end or other >= end:
                     continue
                 same = start == other and all(

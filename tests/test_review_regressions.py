@@ -63,7 +63,7 @@ class TestDataPlan:
     ) -> None:
         import json
 
-        from rebrew.data import pair as data_pair
+        from rebrew.data import pair_cli as data_pair
         from rebrew.metadata.data import load_data_metadata, record_data_rows
         from rebrew.metadata.functions import record_function_identity
 

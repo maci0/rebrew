@@ -971,7 +971,8 @@ def call_deadline() -> float | None:
     remaining = os.environ.get(CALL_REMAINING_ENV)
     if remaining is not None:
         try:
-            seconds = float(remaining)
+            # ``float()`` accepts ``1_0`` literal spelling; no writer emits it.
+            seconds = float(remaining) if "_" not in remaining else float("nan")
         except ValueError:
             raise ConfigError(
                 f"{CALL_REMAINING_ENV} must be seconds remaining, got {remaining[:40]!r}"
@@ -983,7 +984,7 @@ def call_deadline() -> float | None:
     if raw is None:
         return None
     try:
-        at = float(raw)
+        at = float(raw) if "_" not in raw else float("nan")
     except ValueError:
         raise ConfigError(f"{CALL_DEADLINE_ENV} must be a Unix time, got {raw[:40]!r}") from None
     if not math.isfinite(at):

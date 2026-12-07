@@ -954,7 +954,9 @@ class _SessionWorker:
                         stdout=log,
                         stderr=log,
                         pass_fds=(theirs.fileno(),),
-                        start_new_session=True,
+                        # POSIX setsid only; Windows raises ValueError (see
+                        # utils.run_process_group). stop() kills the process.
+                        start_new_session=os.name == "posix",
                     )
             except BaseException:
                 self._channel.close()
