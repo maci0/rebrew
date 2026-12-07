@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Fixed
+
+- `test_binding_storage_macro_definition` preprocesses with the host `cc`
+  under a GCC profile. Its refusal cases needed the `msvc-6.0` toolchain
+  image, which CI runners do not build, so the test job failed with
+  "docker image rebrew/msvc:6.0-win32 not built" (run 47753778610).
+
 ## [6.116.0] - 2026-12-07
 
 ### Fixed

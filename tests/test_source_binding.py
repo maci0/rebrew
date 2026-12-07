@@ -50,6 +50,35 @@ def _project(tmp_path: Path) -> ProjectConfig:
     return cfg
 
 
+def _host_cc_compile(
+    selected: ProjectConfig, path: Path, flags: list[str], workdir: Path, **kwargs: Any
+) -> tuple[str, str]:
+    """Stand in for ``compile_to_obj`` with the host ``cc`` under a GCC profile."""
+    import shutil
+    import subprocess
+
+    from rebrew.compiler.compile import effective_compile_flags
+    from rebrew.compiler.toolchain import TOOLCHAINS
+
+    cc = shutil.which("cc")
+    assert cc is not None
+    spec = TOOLCHAINS[kwargs["toolchain"] or selected.compiler_profile]
+    output = workdir / kwargs["obj_name"]
+    subprocess.run(
+        [
+            cc,
+            *effective_compile_flags(selected, spec, flags, path.parent),
+            path.name,
+            "-o",
+            str(output),
+        ],
+        cwd=path.parent,
+        check=True,
+        capture_output=True,
+    )
+    return str(output), ""
+
+
 class TestSourceBindingHistory:
     def test_batch_rebind_checks_review_then_uses_normal_writers(self, tmp_path: Path) -> None:
         from rebrew.source.binding import app
@@ -688,15 +717,11 @@ class TestConditionalRebind:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import shutil
-        import subprocess
 
-        from rebrew.compiler.compile import effective_compile_flags
-        from rebrew.compiler.toolchain import TOOLCHAINS
         from rebrew.metadata.anchors import parse_address_anchors
         from rebrew.source.binding import app
 
-        cc = shutil.which("cc")
-        if cc is None:
+        if shutil.which("cc") is None:
             pytest.skip("requires a C preprocessor")
         cfg = _project(tmp_path)
         source = cfg.reversed_dir / "shared.c"
@@ -754,27 +779,7 @@ module = "GAME"
         for module in ("GAME", "CLIENT"):
             change_source_binding(tmp_path, module, 0x401000, reason="wrong claim")
         monkeypatch.chdir(tmp_path)
-
-        def compile_view(
-            selected: ProjectConfig, path: Path, flags: list[str], workdir: Path, **kwargs: Any
-        ) -> tuple[str, str]:
-            spec = TOOLCHAINS[kwargs["toolchain"] or selected.compiler_profile]
-            output = workdir / kwargs["obj_name"]
-            subprocess.run(
-                [
-                    cc,
-                    *effective_compile_flags(selected, spec, flags, path.parent),
-                    path.name,
-                    "-o",
-                    str(output),
-                ],
-                cwd=path.parent,
-                check=True,
-                capture_output=True,
-            )
-            return str(output), ""
-
-        monkeypatch.setattr("rebrew.compiler.compile.compile_to_obj", compile_view)
+        monkeypatch.setattr("rebrew.compiler.compile.compile_to_obj", _host_cc_compile)
         runner = CliRunner()
         args = [
             "rebind",
@@ -1255,10 +1260,19 @@ class TestBatchBindingChanges:
         ("#define local static +\nlocal int f(a) int a; { return a; }\n", False),
     ],
 )
-def test_binding_storage_macro_definition(tmp_path: Path, source_text: str, accepted: bool) -> None:
+def test_binding_storage_macro_definition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source_text: str, accepted: bool
+) -> None:
+    import shutil
+
     from rebrew.source.binding import app
 
+    if shutil.which("cc") is None:
+        pytest.skip("requires a C preprocessor")
     cfg = _project(tmp_path)
+    # The host preprocessor, not a toolchain image the host may not have built.
+    cfg.compiler_profile = "gcc-14.2.0"
+    monkeypatch.setattr("rebrew.compiler.compile.compile_to_obj", _host_cc_compile)
     source = cfg.reversed_dir / "replacement.c"
     source.write_text(source_text)
     with patch("rebrew.source.binding.require_config", return_value=cfg):
