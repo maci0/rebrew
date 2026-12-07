@@ -6,7 +6,7 @@ Aggregates reversing progress across annotations, function structure, data metad
 
 | Module | Role |
 |--------|------|
-| `__init__.py` | `app`, `main`, `main_entry`, public re-exports, and local `_`-aliases |
+| `__init__.py` | `app`, `main`, `main_entry`, and public re-exports |
 | `collect.py` | `VerifyInfo`, `StatusReport`, `collect_status`, text/data accounting, verify-cache readers, and file-similarity helpers |
 | `render.py` | `render_terminal` and Rich terminal dashboard formatting helpers |
 
@@ -15,10 +15,7 @@ Externals (the only allowed imports from other Rebrew packages): `binary.section
 ## Invariants
 
 - **Library/command separation**: `collect.py` and `render.py` stay non-CLI (no `typer.Typer`, no `main_entry`) and never import `rebrew.status.__init__`.
-- **Monkeypatch compatibility.** `collect.py` and `render.py` use
-  `sys.modules.get("rebrew.status")` to honor patches on the package without an
-  import edge back to `__init__.py`.
-  - Presentation and inputs: `console`, `iter_sources`, `target_binary`.
-  - Accounting: `postlink_copied_ranges`, `initialized_data_ranges`,
-    `attach_file_similarity`, `compute_text_size`.
-  - Cache: `load_verify_info`, `load_cache_raw`, `load_verify_details`.
+- **Direct calls.** `collect.py` and `render.py` call their own imports, never an
+  attribute looked up on `rebrew.status`: `collect_status` runs in process for
+  concurrent ops reports. Tests patch the module that makes the call
+  (`rebrew.status.collect.<name>`, `rebrew.status.render.console`).

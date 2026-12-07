@@ -5,7 +5,6 @@ and the verify cache into a :class:`StatusReport`.  No compilation is performed.
 """
 
 import logging
-import sys
 from dataclasses import dataclass, field
 from typing import Any
 lazy import bisect
@@ -68,18 +67,6 @@ __all__ = [
     "target_binary",
     "unclaimed",
 ]
-
-
-def _status_binding(name: str, default: Any, *, alias: str | None = None) -> Any:
-    """Resolve *name* (or *alias*) from ``rebrew.status`` when loaded so monkeypatches take effect."""
-    status_mod = sys.modules.get("rebrew.status")
-    if status_mod is None:
-        return default
-    if alias is not None:
-        aliased = getattr(status_mod, alias, default)
-        if aliased is not default:
-            return aliased
-    return getattr(status_mod, name, default)
 
 
 #: What the code-account percentage counts. Status, todo, and catalog print this.
@@ -537,7 +524,7 @@ def attach_file_similarity(report: StatusReport, cfg: ProjectConfig) -> None:
             report.file_content_bytes = covered
             report.file_reference_bytes = ref_bytes
             report.file_content_window = window
-    loaded = _status_binding("target_binary", target_binary, alias="_target_binary")(cfg)
+    loaded = target_binary(cfg)
     if loaded is not None:
         cursor = 0
         for sec in sorted(loaded[1].sections.values(), key=lambda s: s.file_offset):
@@ -605,7 +592,7 @@ def load_verify_info(
 
     cache_path = cache_path_for(cfg, for_read=True)
     if raw is None:
-        raw = _status_binding("load_cache_raw", load_cache_raw, alias="_load_cache_raw")(cfg)
+        raw = load_cache_raw(cfg)
     if raw is None:
         return None
 
@@ -652,8 +639,7 @@ def load_verify_info(
     # unknown, which reports stale rather than current.
     stale = cache_mtime_ns is None
     if cache_mtime_ns:
-        scan_sources = _status_binding("iter_sources", iter_sources)
-        paths = scan_sources(cfg.reversed_dir, cfg) if sources is None else sources
+        paths = iter_sources(cfg.reversed_dir, cfg) if sources is None else sources
         for src in [*paths, metadata_path(cfg)]:
             try:
                 if last_change_ns(src.stat()) > cache_mtime_ns:
@@ -679,7 +665,7 @@ def load_verify_statuses(cfg: ProjectConfig) -> dict[int, str]:
     Returns a dict mapping VA -> verify status (e.g. "EXACT", "NEAR_MATCHING",
     "COMPILE_ERROR").  Used to override optimistic source statuses.
     """
-    details = _status_binding("load_verify_details", load_verify_details)(cfg)
+    details = load_verify_details(cfg)
     return {va: status for va, (status, _effective) in details.items()}
 
 
@@ -695,7 +681,7 @@ def load_verify_details(
     from rebrew.metadata.document import canonical_va_key
 
     if raw is None:
-        raw = _status_binding("load_cache_raw", load_cache_raw, alias="_load_cache_raw")(cfg)
+        raw = load_cache_raw(cfg)
     if raw is None:
         return {}
 
@@ -1112,7 +1098,7 @@ def initialized_data_ranges(cfg: ProjectConfig) -> list[tuple[int, int]]:
     in that overlap. ``postlink`` copies both from the reference, so a raw
     link that differs there has not lost game data.
     """
-    loaded = _status_binding("target_binary", target_binary, alias="_target_binary")(cfg)
+    loaded = target_binary(cfg)
     if loaded is None:
         return []
     _path, info = loaded
@@ -1146,7 +1132,7 @@ def postlink_copied_ranges(cfg: ProjectConfig) -> list[tuple[int, int]]:
     ``postlink`` copies both from the reference. A raw-link difference there
     is not a data row the status table should call drift.
     """
-    loaded = _status_binding("target_binary", target_binary, alias="_target_binary")(cfg)
+    loaded = target_binary(cfg)
     if loaded is None:
         return []
     _path, info = loaded
@@ -1215,10 +1201,6 @@ def collect_status(
     if tree is None:
         tree = scan_files(cfg.reversed_dir)
 
-    attach_file_sim = _status_binding(
-        "attach_file_similarity", attach_file_similarity, alias="_attach_file_similarity"
-    )
-
     try:
         ghidra_funcs, existing, _covered_vas = (
             data if data is not None else load_data(cfg, tree=tree)
@@ -1274,7 +1256,7 @@ def collect_status(
             exc,
         )
         report.load_error = f"{type(exc).__name__}: {exc}"
-        attach_file_sim(report, cfg)
+        attach_file_similarity(report, cfg)
         return report
 
     ghidra_vas = {f.va for f in ghidra_funcs}
@@ -1290,8 +1272,7 @@ def collect_status(
     report.covered_functions = len(function_vas)
 
     src_dir = Path(cfg.reversed_dir)
-    scan_sources = _status_binding("iter_sources", iter_sources)
-    sources = scan_sources(src_dir, cfg, scanned=tree)
+    sources = iter_sources(src_dir, cfg, scanned=tree)
     report.source_files = len(sources)
 
     # Load the verify cache for the effective-status overlay.
@@ -1301,23 +1282,15 @@ def collect_status(
     # STUB/SIZE_MISMATCH/MISSING_SIZE placeholders (effective_status).
     # One validated read serves both the per-VA details below and the
     # summary: each load deep-copies the whole document.
-    cache_raw = (
-        _status_binding("load_cache_raw", load_cache_raw, alias="_load_cache_raw")(cfg)
-        if trusted is None
-        else None
-    )
-    verify_details = (
-        _status_binding("load_verify_details", load_verify_details)(cfg, cache_raw)
-        if trusted is None
-        else {}
-    )
+    cache_raw = load_cache_raw(cfg) if trusted is None else None
+    verify_details = load_verify_details(cfg, cache_raw) if trusted is None else {}
     verify_statuses = {va: status for va, (status, _eff) in verify_details.items()}
 
     similarity_values: dict[str, list[float]] = {}
     # Single pass: status breakdown + byte-level coverage.
     status_counts: dict[str, int] = {}
     size_by_va: dict[int, int] = {f.va: f.size for f in ghidra_funcs}
-    loaded = _status_binding("target_binary", target_binary, alias="_target_binary")(cfg)
+    loaded = target_binary(cfg)
     text_section = loaded[1].sections.get(".text") if loaded is not None else None
     # Pseudo-functions (switch arms inside an annotated function) are not
     # starts: cutting at one gave the arm the rest of its matched parent.
@@ -1457,10 +1430,9 @@ def collect_status(
     report.matched_bytes = matched_bytes
     report.naked_matched = naked_matched
     report.naked_bytes = naked_bytes
-    get_text_size = _status_binding(
-        "compute_text_size", compute_text_size, alias="_compute_text_size"
+    report.total_text_bytes = (
+        text_section.size if text_section is not None else compute_text_size(cfg)
     )
-    report.total_text_bytes = text_section.size if text_section is not None else get_text_size(cfg)
     # Functions nobody has started (not pseudo-functions, not library code).
     for va in ghidra_vas - existing.keys() - library_vas - pseudo_vas:
         span_va, size = _span(va, {})
@@ -1536,7 +1508,7 @@ def collect_status(
     )
 
     data_spans: dict[str, list[tuple[int, int]]] = {"verified": [], "drift": [], "unchecked": []}
-    copied = _status_binding("postlink_copied_ranges", postlink_copied_ranges)(cfg)
+    copied = postlink_copied_ranges(cfg)
     embedded: list[tuple[int, int]] = []
     for (module, va), fields in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
         if not module_visible_to_target(module, cfg):
@@ -1596,9 +1568,7 @@ def collect_status(
             - report.embedded_data_bytes
             - (report.library_bytes - report.library_verified_bytes)
         )
-    ranges = _status_binding(
-        "initialized_data_ranges", initialized_data_ranges, alias="_initialized_data_ranges"
-    )(cfg)
+    ranges = initialized_data_ranges(cfg)
     # Count each byte once. DRIFT beats UNCHECKED beats VERIFIED when
     # overlapping symbols disagree, so uncertainty cannot inflate progress.
     cumulative: list[tuple[int, int]] = []
@@ -1615,10 +1585,7 @@ def collect_status(
 
     # Verify info
     if trusted is None:
-        get_verify_info = _status_binding(
-            "load_verify_info", load_verify_info, alias="_load_verify_info"
-        )
-        report.verify_info = get_verify_info(cfg, library_vas, cache_raw, sources=sources)
-        attach_file_sim(report, cfg)
+        report.verify_info = load_verify_info(cfg, library_vas, cache_raw, sources=sources)
+        attach_file_similarity(report, cfg)
 
     return report

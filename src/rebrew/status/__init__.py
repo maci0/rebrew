@@ -36,12 +36,7 @@ from rebrew.status.collect import (
     VerifyInfo as VerifyInfo,
 )
 from rebrew.status.collect import (
-    attach_file_similarity,
-    compute_text_size,
-    initialized_data_ranges,
-    load_cache_raw,
-    load_verify_info,
-    target_binary,
+    attach_file_similarity as attach_file_similarity,
 )
 from rebrew.status.collect import (
     classify_text_gaps as classify_text_gaps,
@@ -62,6 +57,9 @@ from rebrew.status.collect import (
     compare_file_bytes as compare_file_bytes,
 )
 from rebrew.status.collect import (
+    compute_text_size as compute_text_size,
+)
+from rebrew.status.collect import (
     data_byte_coverage as data_byte_coverage,
 )
 from rebrew.status.collect import (
@@ -71,10 +69,19 @@ from rebrew.status.collect import (
     find_built_image as find_built_image,
 )
 from rebrew.status.collect import (
+    initialized_data_ranges as initialized_data_ranges,
+)
+from rebrew.status.collect import (
     linker_produced_match as linker_produced_match,
 )
 from rebrew.status.collect import (
+    load_cache_raw as load_cache_raw,
+)
+from rebrew.status.collect import (
     load_verify_details as load_verify_details,
+)
+from rebrew.status.collect import (
+    load_verify_info as load_verify_info,
 )
 from rebrew.status.collect import (
     load_verify_statuses as load_verify_statuses,
@@ -88,21 +95,15 @@ from rebrew.status.collect import (
 from rebrew.status.collect import (
     span_is_copied as span_is_copied,
 )
+from rebrew.status.collect import (
+    target_binary as target_binary,
+)
 from rebrew.status.render import (
     render_terminal as render_terminal,
 )
 lazy from rebrew.config import ProjectConfig as ProjectConfig
 lazy from rebrew.formats.binary_model import BinaryInfo as BinaryInfo
 lazy from rebrew.source.discovery import iter_sources as iter_sources
-
-# Local private aliases preserved for existing test imports and monkeypatches.
-_attach_file_similarity = attach_file_similarity
-_load_cache_raw = load_cache_raw
-_load_verify_info = load_verify_info
-_compute_text_size = compute_text_size
-_target_binary = target_binary
-_initialized_data_ranges = initialized_data_ranges
-_render_terminal = render_terminal
 
 # ---------------------------------------------------------------------------
 # CLI
@@ -151,7 +152,7 @@ def main(
         json_print(report.to_dict())
         return
 
-    _render_terminal(report)
+    render_terminal(report)
 
 
 def main_entry() -> None:

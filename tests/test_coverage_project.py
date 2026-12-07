@@ -115,8 +115,8 @@ class TestLiveProjectCoverage:
         def forbidden(*_args: Any, **_kwargs: Any) -> None:
             raise AssertionError("trusted report read an unbound cache or build artifact")
 
-        monkeypatch.setattr("rebrew.status._load_verify_info", forbidden)
-        monkeypatch.setattr("rebrew.status._attach_file_similarity", forbidden)
+        monkeypatch.setattr("rebrew.status.collect.load_verify_info", forbidden)
+        monkeypatch.setattr("rebrew.status.collect.attach_file_similarity", forbidden)
         assert collect_status(cfg, trusted=empty).data_verified == 0
         assert collect_status(cfg, trusted=empty).matched_functions == 0
         assert trusted_project_coverage(cfg, verdict).functions[0].status == "EXACT"

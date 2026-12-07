@@ -178,7 +178,7 @@ def test_matching_legacy_baseline_is_read_then_isolated_without_deleting_legacy(
 
 
 def test_promotion_patches_are_target_local_and_migrate_matching_legacy(tmp_path: Path) -> None:
-    from rebrew.status import _load_cache_raw
+    from rebrew.status.collect import load_cache_raw
     from rebrew.todo import load_verify_entries
     from rebrew.verify.cache import patch_verify_cache_entries
     from rebrew.verify.hash import DEFAULT_TOOLCHAIN, comparison_inputs
@@ -213,7 +213,7 @@ def test_promotion_patches_are_target_local_and_migrate_matching_legacy(tmp_path
     save_verify_cache(cache_path_for(tl), tl, rows, entries)
     patch_verify_cache_entries(tl, [{"va": 0x1000, "status": "STUB", "inputs": tl_inputs}])
     for cfg, expected in ((gold, "RELOC"), (tl, "STUB")):
-        raw = _load_cache_raw(cfg)
+        raw = load_cache_raw(cfg)
         assert raw is not None and raw["entries"]["0x00001000"]["status"] == expected
         assert load_verify_entries(cfg)["0x00001000"].status == expected
     unchanged = load_verify_cache(legacy_path, legacy)

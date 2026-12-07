@@ -1,6 +1,5 @@
 """render.py – Rich terminal dashboard rendering for rebrew status."""
 
-lazy import sys
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -37,12 +36,6 @@ STATUS_ORDER = list(DISPLAY_STATUSES)
 
 # Row ticks. Shorter than the headline bar so the table stays one line.
 TICK_WIDTH = 16
-
-
-def _status_console() -> Any:
-    """Resolve ``rebrew.status.console`` when loaded so test monkeypatches take effect."""
-    status_mod = sys.modules.get("rebrew.status")
-    return getattr(status_mod, "console", console) if status_mod is not None else console
 
 
 def ticks(part: float, whole: float) -> str:
@@ -532,4 +525,4 @@ def render_terminal(report: StatusReport) -> None:
         border_style="blue",
         expand=False,
     )
-    _status_console().print(panel)
+    console.print(panel)

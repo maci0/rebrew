@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NoReturn
 
 import pytest
 from cache_util import cache_text
@@ -229,6 +229,44 @@ class TestCollectStatus:
         assert report.status_counts.get("EXACT") == 1
         assert report.status_counts.get("NEAR_MATCHING") == 1
         assert report.source_files == 2
+
+    def test_attributes_assigned_on_the_package_do_not_change_collection(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """collect_status runs in process for concurrent ops reports, so it calls its own
+        module's functions, not whatever a caller assigned on ``rebrew.status``
+        (D-engines10-1008)."""
+        import rebrew.status
+
+        cfg = _make_cfg(tmp_path)
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "function_structure.json").write_text(
+            json.dumps([{"va": 0x1000, "size": 100, "ghidra_name": "func_a"}]), encoding="utf-8"
+        )
+        write_source(
+            tmp_path / "src" / "func_a.c",
+            "/* ADDRESS: TEST 0x1000 */\nvoid func_a(void) {}\n",
+            encoding="utf-8",
+            metadata_fields={"TEST.0x1000": {"kind": "FUNCTION"}},
+        )
+        expected = collect_status(cfg)  # type: ignore[arg-type]
+
+        def forbidden(*_args: object, **_kwargs: object) -> NoReturn:
+            raise AssertionError("collect_status called an attribute assigned on rebrew.status")
+
+        for name in (
+            "attach_file_similarity",
+            "compute_text_size",
+            "initialized_data_ranges",
+            "iter_sources",
+            "load_cache_raw",
+            "load_verify_details",
+            "load_verify_info",
+            "postlink_copied_ranges",
+            "target_binary",
+        ):
+            monkeypatch.setattr(rebrew.status, name, forbidden)
+        assert collect_status(cfg) == expected  # type: ignore[arg-type]
 
     def test_reuses_provided_scan_and_source_data(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1131,14 +1169,14 @@ class TestVerifyCacheHelpers:
         import os
 
         from rebrew.metadata.functions import update_field
-        from rebrew.status import _load_verify_info
+        from rebrew.status.collect import load_verify_info
 
         self._write_cache(
             tmp_path,
             {"version": 2, "target": "T", "entries": {"0x1": {"status": "EXACT", "passed": True}}},
         )
         cfg = self._cfg(tmp_path)
-        info = _load_verify_info(cfg, sources=[])
+        info = load_verify_info(cfg, sources=[])
         assert info is not None and not info.stale
         update_field(tmp_path, 0x1, "cflags", "/Od", "T")
         cache_mtime = (tmp_path / ".rebrew" / "verify_cache.toml").stat().st_mtime_ns
@@ -1147,15 +1185,15 @@ class TestVerifyCacheHelpers:
         def no_rescan(*args: Any, **kwargs: Any) -> list[Path]:
             raise AssertionError("status already supplied its source scan")
 
-        monkeypatch.setattr("rebrew.status.iter_sources", no_rescan)
-        info = _load_verify_info(cfg, sources=[])
+        monkeypatch.setattr("rebrew.status.collect.iter_sources", no_rescan)
+        info = load_verify_info(cfg, sources=[])
         assert info is not None and info.stale
 
     def test_source_rewrite_with_restored_mtime_marks_summary_stale(self, tmp_path: Path) -> None:
         """Change time, not only mtime, decides whether the summary is current."""
         import os
 
-        from rebrew.status import _load_verify_info
+        from rebrew.status.collect import load_verify_info
 
         src = tmp_path / "func.c"
         src.write_text("int f(void) { return 0; }\n", encoding="utf-8")
@@ -1174,7 +1212,7 @@ class TestVerifyCacheHelpers:
         after = src.stat()
         assert after.st_mtime_ns == before.st_mtime_ns
         assert after.st_ctime_ns > cache_mtime
-        info = _load_verify_info(self._cfg(tmp_path), sources=[src])
+        info = load_verify_info(self._cfg(tmp_path), sources=[src])
         assert info is not None and info.stale
 
     def _cfg(self, tmp_path: Path) -> object:
@@ -1202,30 +1240,30 @@ class TestVerifyCacheHelpers:
         (d / "verify_cache.toml").write_text(text, encoding="utf-8")
 
     def test_verify_info_missing_file(self, tmp_path: Path) -> None:
-        from rebrew.status import _load_verify_info
+        from rebrew.status.collect import load_verify_info
 
-        assert _load_verify_info(self._cfg(tmp_path)) is None
+        assert load_verify_info(self._cfg(tmp_path)) is None
 
     def test_verify_info_corrupt_json(self, tmp_path: Path) -> None:
-        from rebrew.status import _load_verify_info
+        from rebrew.status.collect import load_verify_info
 
         self._write_cache(tmp_path, "{not json")
-        assert _load_verify_info(self._cfg(tmp_path)) is None
+        assert load_verify_info(self._cfg(tmp_path)) is None
 
     def test_verify_info_wrong_version(self, tmp_path: Path) -> None:
-        from rebrew.status import _load_verify_info
+        from rebrew.status.collect import load_verify_info
 
         self._write_cache(tmp_path, {"version": 99, "entries": {"0x1": {}}})
-        assert _load_verify_info(self._cfg(tmp_path)) is None
+        assert load_verify_info(self._cfg(tmp_path)) is None
 
     def test_verify_info_empty_entries(self, tmp_path: Path) -> None:
-        from rebrew.status import _load_verify_info
+        from rebrew.status.collect import load_verify_info
 
         self._write_cache(tmp_path, {"version": 2, "entries": {}})
-        assert _load_verify_info(self._cfg(tmp_path)) is None
+        assert load_verify_info(self._cfg(tmp_path)) is None
 
     def test_verify_info_counts(self, tmp_path: Path) -> None:
-        from rebrew.status import _load_verify_info
+        from rebrew.status.collect import load_verify_info
 
         self._write_cache(
             tmp_path,
@@ -1239,7 +1277,7 @@ class TestVerifyCacheHelpers:
                 },
             },
         )
-        info = _load_verify_info(self._cfg(tmp_path))
+        info = load_verify_info(self._cfg(tmp_path))
         assert info is not None
         assert info.passed == 1
         assert info.failed == 1
@@ -1253,7 +1291,7 @@ class TestVerifyCacheHelpers:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A cache that parsed but cannot be stat-ed reads as stale, not current."""
-        from rebrew.status import _load_verify_info
+        from rebrew.status.collect import load_verify_info
 
         self._write_cache(
             tmp_path,
@@ -1276,7 +1314,7 @@ class TestVerifyCacheHelpers:
             return real_stat(self, *args, **kwargs)
 
         monkeypatch.setattr(Path, "stat", _stat)
-        info = _load_verify_info(self._cfg(tmp_path))
+        info = load_verify_info(self._cfg(tmp_path))
         assert info is not None
         assert info.passed == 1
         assert info.timestamp == ""
@@ -1326,32 +1364,32 @@ class TestVerifyCacheHelpers:
     def test_verify_readers_follow_cache_version(self, tmp_path: Path, monkeypatch) -> None:
         """Both readers validate against CACHE_VERSION, not a baked-in literal."""
         import rebrew.verify.cache as vc
-        from rebrew.status import _load_verify_info, load_verify_details
+        from rebrew.status.collect import load_verify_details, load_verify_info
 
         monkeypatch.setattr(vc, "CACHE_VERSION", 99)
         self._write_cache(
             tmp_path,
             {"version": 99, "target": "T", "entries": {"0x1": {"status": "EXACT", "passed": True}}},
         )
-        assert _load_verify_info(self._cfg(tmp_path)) is not None
+        assert load_verify_info(self._cfg(tmp_path)) is not None
         assert load_verify_details(self._cfg(tmp_path)) == {0x1: ("EXACT", False)}
 
     def test_verify_readers_share_one_validated_read(self, tmp_path: Path) -> None:
         """A caller-supplied document feeds both readers without re-reading."""
-        from rebrew.status import _load_cache_raw, _load_verify_info, load_verify_details
+        from rebrew.status.collect import load_cache_raw, load_verify_details, load_verify_info
 
         self._write_cache(
             tmp_path,
             {"version": 2, "target": "T", "entries": {"0x1": {"status": "EXACT", "passed": True}}},
         )
-        raw = _load_cache_raw(self._cfg(tmp_path))
+        raw = load_cache_raw(self._cfg(tmp_path))
         assert raw is not None
         assert load_verify_details(self._cfg(tmp_path), raw) == {0x1: ("EXACT", False)}
-        assert _load_verify_info(self._cfg(tmp_path), frozenset(), raw) is not None
+        assert load_verify_info(self._cfg(tmp_path), frozenset(), raw) is not None
 
     def test_verify_info_wrong_target_ignored(self, tmp_path: Path) -> None:
         """A cache written for another target must not be presented as ours."""
-        from rebrew.status import _load_verify_info
+        from rebrew.status.collect import load_verify_info
 
         self._write_cache(
             tmp_path,
@@ -1365,7 +1403,7 @@ class TestVerifyCacheHelpers:
                 },
             },
         )
-        assert _load_verify_info(self._cfg(tmp_path)) is None
+        assert load_verify_info(self._cfg(tmp_path)) is None
 
     def test_verify_statuses_wrong_target_ignored(self, tmp_path: Path) -> None:
         from rebrew.status import load_verify_statuses
@@ -1385,7 +1423,7 @@ class TestVerifyCacheHelpers:
         assert load_verify_statuses(self._cfg(tmp_path)) == {}
 
     def test_verify_info_stale_binary_id_ignored(self, tmp_path: Path) -> None:
-        from rebrew.status import _load_verify_info
+        from rebrew.status.collect import load_verify_info
 
         bin_file = tmp_path / "x.dll"
         bin_file.write_bytes(b"MZ1")
@@ -1400,7 +1438,7 @@ class TestVerifyCacheHelpers:
         )
         cfg = self._cfg(tmp_path)
         cfg.target_binary = bin_file
-        assert _load_verify_info(cfg) is None
+        assert load_verify_info(cfg) is None
 
     def test_verify_statuses_stale_binary_id_ignored(self, tmp_path: Path) -> None:
         from rebrew.status import load_verify_statuses
@@ -1422,7 +1460,7 @@ class TestVerifyCacheHelpers:
 
     def test_verify_info_null_result_skipped_not_failed(self, tmp_path: Path) -> None:
         """Rows without a verdict status are skipped, never counted as failures."""
-        from rebrew.status import _load_verify_info
+        from rebrew.status.collect import load_verify_info
 
         self._write_cache(
             tmp_path,
@@ -1436,7 +1474,7 @@ class TestVerifyCacheHelpers:
                 },
             },
         )
-        info = _load_verify_info(self._cfg(tmp_path))
+        info = load_verify_info(self._cfg(tmp_path))
         assert info is not None
         assert info.passed == 0
         assert info.failed == 1
@@ -1444,10 +1482,10 @@ class TestVerifyCacheHelpers:
 
     def test_verify_info_entries_list_no_crash(self, tmp_path: Path) -> None:
         """A malformed cache whose entries is a list is treated as absent."""
-        from rebrew.status import _load_verify_info
+        from rebrew.status.collect import load_verify_info
 
         self._write_cache(tmp_path, {"version": 2, "target": "T", "entries": ["0x1", "0x2"]})
-        assert _load_verify_info(self._cfg(tmp_path)) is None
+        assert load_verify_info(self._cfg(tmp_path)) is None
 
     def test_verify_statuses_entries_list_no_crash(self, tmp_path: Path) -> None:
         from rebrew.status import load_verify_statuses
@@ -1461,18 +1499,18 @@ class TestVerifyCacheHelpers:
         assert load_verify_statuses(self._cfg(tmp_path)) == {}
 
     def test_compute_text_size_missing_binary(self, tmp_path: Path) -> None:
-        from rebrew.status import _compute_text_size
+        from rebrew.status.collect import compute_text_size
 
-        assert _compute_text_size(self._cfg(tmp_path)) == 0
+        assert compute_text_size(self._cfg(tmp_path)) == 0
 
     def test_compute_text_size_available(self, tmp_path: Path, monkeypatch: object) -> None:
-        from rebrew.status import _compute_text_size
+        from rebrew.status.collect import compute_text_size
 
         (tmp_path / "x.dll").write_bytes(b"MZ")
         monkeypatch.setattr(
             "rebrew.binary.sections.get_text_section_size", lambda _p, **_kw: 0x1234
         )
-        assert _compute_text_size(self._cfg(tmp_path)) == 0x1234
+        assert compute_text_size(self._cfg(tmp_path)) == 0x1234
 
 
 class TestStatusBranches:
@@ -1522,7 +1560,7 @@ class TestStatusBranches:
         assert statuses == {0x2000: "EXACT"}
 
     def test_compute_text_size_import_error(self, tmp_path: Path, monkeypatch: object) -> None:
-        from rebrew.status import _compute_text_size
+        from rebrew.status.collect import compute_text_size
 
         cfg = SimpleNamespace(target_binary=tmp_path / "fake.dll")
         (tmp_path / "fake.dll").write_bytes(b"\x00" * 4)
@@ -1531,7 +1569,7 @@ class TestStatusBranches:
             raise ValueError("bad binary")
 
         monkeypatch.setattr("rebrew.binary.sections.get_text_section_size", _boom)
-        assert _compute_text_size(cfg) == 0  # type: ignore[arg-type]
+        assert compute_text_size(cfg) == 0  # type: ignore[arg-type]
 
     def test_collect_status_load_data_error_returns_zeroed(
         self, tmp_path: Path, monkeypatch: object
@@ -1613,7 +1651,7 @@ class TestRenderTerminal:
 
         from rich.console import Console
 
-        import rebrew.status as status_mod
+        import rebrew.status.render as status_mod
 
         buf = StringIO()
         monkeypatch.setattr(
@@ -1624,10 +1662,10 @@ class TestRenderTerminal:
         return buf
 
     def test_full_report(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from rebrew.status import _render_terminal
+        from rebrew.status import render_terminal
 
         buf = self._capture(monkeypatch)
-        _render_terminal(self._report())
+        render_terminal(self._report())
         out = buf.getvalue()
         assert "SERVER" in out
         assert "server.dll" in out
@@ -1638,10 +1676,10 @@ class TestRenderTerminal:
     def test_headline_is_byte_matched(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """One progress percentage: the .text share, pictured by the bar.
         Function progress is a count. PROVEN has its own line."""
-        from rebrew.status import _render_terminal
+        from rebrew.status import render_terminal
 
         buf = self._capture(monkeypatch)
-        _render_terminal(self._report())
+        render_terminal(self._report())
         out = buf.getvalue()
         assert "50.0% of virtual .text" in out
         assert "512B / 1,024B" in out
@@ -1657,11 +1695,11 @@ class TestRenderTerminal:
 
     def test_naked_line_is_a_function_count(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Naked reconstructions are a function count under the code account."""
-        from rebrew.status import _render_terminal
+        from rebrew.status import render_terminal
 
         buf = self._capture(monkeypatch)
         report = self._report(naked_matched=2, naked_bytes=40)
-        _render_terminal(report)
+        render_terminal(report)
         out = buf.getvalue()
         assert "3/10 functions decompiled" in out
         assert "2 naked reconstructions" in out
@@ -1674,10 +1712,10 @@ class TestRenderTerminal:
     ) -> None:
         """A project whose function share and byte share differ prints the
         byte share only. The function ratio stays a count."""
-        from rebrew.status import _render_terminal
+        from rebrew.status import render_terminal
 
         buf = self._capture(monkeypatch)
-        _render_terminal(
+        render_terminal(
             self._report(
                 total_functions=341,
                 covered_functions=262,
@@ -1733,7 +1771,7 @@ class TestRenderTerminal:
     def test_data_block_sits_with_functions(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Data is a block of its own: verified count, verdicts, sections.
         It does not add a second progress percentage."""
-        from rebrew.status import _render_terminal
+        from rebrew.status import render_terminal
 
         buf = self._capture(monkeypatch)
         report = self._report()
@@ -1745,7 +1783,7 @@ class TestRenderTerminal:
             ".rdata": {"verified": 0, "drift": 0, "unchecked": 1},
             ".data": {"verified": 2, "drift": 0, "unchecked": 1},
         }
-        _render_terminal(report)
+        render_terminal(report)
         out = buf.getvalue()
         assert "50.0% of .data+.rdata verified (stored verdicts)" in out
         assert "100B / 200B" in out
@@ -1772,7 +1810,7 @@ class TestRenderTerminal:
     def test_data_overlap_warning_identifies_byte_verdicts(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from rebrew.status import _render_terminal
+        from rebrew.status import render_terminal
 
         buf = self._capture(monkeypatch)
         report = self._report()
@@ -1780,16 +1818,16 @@ class TestRenderTerminal:
         report.data_verified_bytes = 100
         report.data_total_bytes = 200
         report.data_conflicting_verified_bytes = 12
-        _render_terminal(report)
+        render_terminal(report)
         assert "12B in VERIFIED records overlap DRIFT/UNCHECKED records" in buf.getvalue()
 
     def test_status_rows_add_up_to_the_total(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Functions with no source get their own row, so the table sums to the
         headline total (259 + 4 + 20 = 283, not 263 of 283 unexplained)."""
-        from rebrew.status import _render_terminal
+        from rebrew.status import render_terminal
 
         buf = self._capture(monkeypatch)
-        _render_terminal(
+        render_terminal(
             self._report(
                 total_functions=10,
                 covered_functions=6,
@@ -1802,47 +1840,47 @@ class TestRenderTerminal:
         assert " 4 " in row
 
     def test_no_proven_line_without_proven(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from rebrew.status import _render_terminal
+        from rebrew.status import render_terminal
 
         buf = self._capture(monkeypatch)
-        _render_terminal(self._report(status_counts={"EXACT": 4, "STUB": 6}))
+        render_terminal(self._report(status_counts={"EXACT": 4, "STUB": 6}))
         out = buf.getvalue()
         assert "semantically equivalent" not in out
         assert "blocked" not in out
 
     def test_empty_report(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from rebrew.status import _render_terminal
+        from rebrew.status import render_terminal
 
         buf = self._capture(monkeypatch)
-        _render_terminal(StatusReport(target="X"))  # zeroed → no divide-by-zero
+        render_terminal(StatusReport(target="X"))  # zeroed → no divide-by-zero
         out = buf.getvalue()
         assert "X" in out
         assert "0/0 functions  (0.0%)" in out
 
     def test_other_statuses(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from rebrew.status import _render_terminal
+        from rebrew.status import render_terminal
 
         buf = self._capture(monkeypatch)
         report = self._report(status_counts={"EXACT": 2, "COMPILE_ERROR": 3, "SIZE_MISMATCH": 1})
-        _render_terminal(report)
+        render_terminal(report)
         out = buf.getvalue()
         assert "COMPILE_ERROR" in out
         assert "SIZE_MISMATCH" in out
 
     def test_no_verify_info(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from rebrew.status import _render_terminal
+        from rebrew.status import render_terminal
 
         buf = self._capture(monkeypatch)
-        _render_terminal(self._report(verify_info=None))
+        render_terminal(self._report(verify_info=None))
         out = buf.getvalue()
         assert "Verify cache" not in out
         assert "SERVER" in out
 
     def test_no_inline_warning(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from rebrew.status import _render_terminal
+        from rebrew.status import render_terminal
 
         buf = self._capture(monkeypatch)
-        _render_terminal(self._report())
+        render_terminal(self._report())
         out = buf.getvalue()
         assert "SERVER" in out
         # Warning only emitted when inline_metadata_warning > 0.
@@ -1852,10 +1890,10 @@ class TestRenderTerminal:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The file percentage and the code account name different denominators."""
-        from rebrew.status import _render_terminal
+        from rebrew.status import render_terminal
 
         buf = self._capture(monkeypatch)
-        _render_terminal(
+        render_terminal(
             self._report(
                 file_matched_bytes=267_806,
                 file_total_bytes=286_720,
@@ -1893,10 +1931,10 @@ class TestRenderTerminal:
     def test_ne_content_overlap_has_its_own_denominator(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from rebrew.status import _render_terminal
+        from rebrew.status import render_terminal
 
         buf = self._capture(monkeypatch)
-        _render_terminal(
+        render_terminal(
             self._report(
                 file_matched_bytes=19_154,
                 file_total_bytes=830_208,
@@ -1969,7 +2007,7 @@ class TestDataByteCoverage:
         """A static link has no import directory, so nothing may be cut from 0."""
         from bin_util import append_pe_section, make_pe
 
-        from rebrew.status import _initialized_data_ranges
+        from rebrew.status.collect import initialized_data_ranges
 
         pe = append_pe_section(
             append_pe_section(make_pe(b"\xc3"), ".data", b"\x01" * 16), ".rdata", b"\x02" * 16
@@ -1977,7 +2015,7 @@ class TestDataByteCoverage:
         target = tmp_path / "static.exe"
         target.write_bytes(pe)
 
-        ranges = _initialized_data_ranges(_make_cfg(tmp_path, target_binary=target))  # type: ignore[arg-type]
+        ranges = initialized_data_ranges(_make_cfg(tmp_path, target_binary=target))  # type: ignore[arg-type]
 
         assert len(ranges) == 2
         assert all(hi > lo for lo, hi in ranges)
@@ -2065,7 +2103,9 @@ class TestDataVerdicts:
         set_data_field(tmp_path, 0x2000, "section", ".idata", "TEST")
         set_data_field(tmp_path, 0x2000, "size", "4", "TEST")
         set_data_field(tmp_path, 0x2000, "status", "DRIFT", "TEST")
-        monkeypatch.setattr("rebrew.status.postlink_copied_ranges", lambda _cfg: [(0x2000, 0x2010)])
+        monkeypatch.setattr(
+            "rebrew.status.collect.postlink_copied_ranges", lambda _cfg: [(0x2000, 0x2010)]
+        )
         report = collect_status(cfg)
         assert report.data_verified == 1
         assert report.data_drift == 0
@@ -2115,7 +2155,7 @@ class TestRenderTerminalBarClamping:
         ``"█" * n`` does not raise for n > 40, so a render that merely
         returns is not evidence the overflow was clamped.
         """
-        from rebrew.status import StatusReport, _render_terminal
+        from rebrew.status import StatusReport, render_terminal
 
         buf = TestRenderTerminal()._capture(monkeypatch)
         report = StatusReport(
@@ -2127,7 +2167,7 @@ class TestRenderTerminalBarClamping:
             status_counts={"EXACT": 150},
             module_status={},
         )
-        _render_terminal(report)
+        render_terminal(report)
         out = buf.getvalue()
         assert "150/100 functions  (150.0%)" in out
         bar = next(
@@ -2144,10 +2184,10 @@ class TestRenderTerminalBarClamping:
         2 EXACT of 10 functions is 20%: 8 filled cells and 32 empty. A bar
         of the 10 covered functions would be solid.
         """
-        from rebrew.status import StatusReport, _render_terminal
+        from rebrew.status import StatusReport, render_terminal
 
         buf = TestRenderTerminal()._capture(monkeypatch)
-        _render_terminal(
+        render_terminal(
             StatusReport(
                 target="test",
                 binary="test.exe",
@@ -2389,8 +2429,12 @@ class TestAccounting:
         ):
             for key, value in {"name": f"g_{va}", "size": size, "status": status}.items():
                 set_data_field(tmp_path, va, key, value, "TEST")
-        monkeypatch.setattr("rebrew.status._initialized_data_ranges", lambda _cfg: [(100, 132)])
-        monkeypatch.setattr("rebrew.status.postlink_copied_ranges", lambda _cfg: [(130, 134)])
+        monkeypatch.setattr(
+            "rebrew.status.collect.initialized_data_ranges", lambda _cfg: [(100, 132)]
+        )
+        monkeypatch.setattr(
+            "rebrew.status.collect.postlink_copied_ranges", lambda _cfg: [(130, 134)]
+        )
         report = collect_status(cfg)
         assert report.data_total == 5  # copied import row excluded, BSS counted
         assert report.data_verified == 3
@@ -2418,8 +2462,8 @@ class TestAccounting:
             encoding="utf-8",
         )
         (tmp_path / "src").mkdir()
-        monkeypatch.setattr("rebrew.status._initialized_data_ranges", lambda _cfg: [])
-        monkeypatch.setattr("rebrew.status.postlink_copied_ranges", lambda _cfg: [])
+        monkeypatch.setattr("rebrew.status.collect.initialized_data_ranges", lambda _cfg: [])
+        monkeypatch.setattr("rebrew.status.collect.postlink_copied_ranges", lambda _cfg: [])
         monkeypatch.setattr("rebrew.naming.load_data", lambda *_a, **_kw: ([], {}, {}))
         report = collect_status(_make_cfg(tmp_path))
         assert report.load_error == ""
@@ -2476,11 +2520,11 @@ class TestAccounting:
 
         from rich.console import Console
 
-        from rebrew.status import _render_terminal
+        from rebrew.status import render_terminal
 
         buf = StringIO()
         monkeypatch.setattr(
-            "rebrew.status.console", Console(file=buf, width=width, highlight=False)
+            "rebrew.status.render.console", Console(file=buf, width=width, highlight=False)
         )
         report = StatusReport(
             total_text_bytes=100,
@@ -2493,7 +2537,7 @@ class TestAccounting:
             data_drift=184,
             data_sections={".data": {"verified": 212, "drift": 184, "unchecked": 0}},
         )
-        _render_terminal(report)
+        render_terminal(report)
         out = buf.getvalue()
         assert "…" not in out
         assert "Matched functions, identified libraries, and alignment padding." in out

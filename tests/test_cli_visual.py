@@ -128,11 +128,12 @@ def test_count_column_is_fixed_width_right_aligned() -> None:
 
 
 def test_status_explains_unverified_data(monkeypatch: pytest.MonkeyPatch) -> None:
-    import rebrew.status as status_mod
+    import rebrew.status.render as status_render
+    from rebrew.status import StatusReport, render_terminal
 
-    buf = _console(monkeypatch, status_mod)
-    status_mod._render_terminal(
-        status_mod.StatusReport(
+    buf = _console(monkeypatch, status_render)
+    render_terminal(
+        StatusReport(
             target="client.exe",
             data_unchecked=2,
             data_total_bytes=100,
@@ -152,11 +153,11 @@ def test_partial_bar_is_mixed() -> None:
 
 
 def test_status_bars_are_labeled(monkeypatch: pytest.MonkeyPatch) -> None:
-    import rebrew.status as status_mod
-    from rebrew.status import StatusReport, _render_terminal
+    import rebrew.status.render as status_render
+    from rebrew.status import StatusReport, render_terminal
 
-    buf = _console(monkeypatch, status_mod)
-    _render_terminal(
+    buf = _console(monkeypatch, status_render)
+    render_terminal(
         StatusReport(
             target="server.dll",
             binary="/home/maci/server.dll",
@@ -182,11 +183,11 @@ def test_status_bars_are_labeled(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_status_full_text_bar_is_solid(monkeypatch: pytest.MonkeyPatch) -> None:
-    import rebrew.status as status_mod
-    from rebrew.status import StatusReport, _render_terminal
+    import rebrew.status.render as status_render
+    from rebrew.status import StatusReport, render_terminal
 
-    buf = _console(monkeypatch, status_mod)
-    _render_terminal(
+    buf = _console(monkeypatch, status_render)
+    render_terminal(
         StatusReport(
             target="server.dll",
             binary="server.dll",

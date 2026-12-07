@@ -595,37 +595,37 @@ class TestCacheIdentityAgreesAcrossReaders:
         )
 
     def test_own_cache_accepted_by_every_reader(self, tmp_path: Path) -> None:
-        from rebrew.status import _load_cache_raw
+        from rebrew.status.collect import load_cache_raw
         from rebrew.todo import load_verify_entries
 
         cfg = _make_cfg(tmp_path)
         self._write(cfg)
 
-        assert _load_cache_raw(cfg) is not None
+        assert load_cache_raw(cfg) is not None
         assert len(load_verify_entries(cfg)) == 1
         assert load_verify_cache(cfg.root / ".rebrew" / "verify_cache.toml", cfg) is not None
 
     def test_foreign_compiler_hash_rejected_by_every_reader(self, tmp_path: Path) -> None:
         from rebrew.buildsys.residue import _nonmatching_from_cache
-        from rebrew.status import _load_cache_raw
+        from rebrew.status.collect import load_cache_raw
         from rebrew.todo import load_verify_entries
 
         cfg = _make_cfg(tmp_path)
         self._write(cfg, compiler_hash="deadbeef")
 
-        assert _load_cache_raw(cfg) is None
+        assert load_cache_raw(cfg) is None
         assert load_verify_entries(cfg) == {}
         assert _nonmatching_from_cache(cfg, 0x400000, 0x1000) == []
         assert load_verify_cache(cfg.root / ".rebrew" / "verify_cache.toml", cfg) is None
 
     def test_rebuilt_binary_rejected_by_every_reader(self, tmp_path: Path) -> None:
-        from rebrew.status import _load_cache_raw
+        from rebrew.status.collect import load_cache_raw
         from rebrew.todo import load_verify_entries
 
         cfg = _make_cfg(tmp_path)
         _write_cache(cfg, binary_id="stale-binary-id")
 
-        assert _load_cache_raw(cfg) is None
+        assert load_cache_raw(cfg) is None
         assert load_verify_entries(cfg) == {}
         assert load_verify_cache(cfg.root / ".rebrew" / "verify_cache.toml", cfg) is None
 
@@ -1416,7 +1416,9 @@ class TestIncrementalVerify:
 
         from rich.console import Console
 
-        import rebrew.status as status
+        import rebrew.status.render as status_render
+        from rebrew.status import StatusReport, render_terminal
+        from rebrew.status.collect import load_verify_info
 
         cfg = _make_cfg(tmp_path)
         (cfg.reversed_dir / "func_a.c").write_text("int func_a(void) { return 1; }\n")
@@ -1427,12 +1429,12 @@ class TestIncrementalVerify:
         save_verify_cache(cache_path, cfg, results_a + results_b, entries_a + entries_b)
         save_verify_cache(cache_path, cfg, results_a, entries_a, preserve_keys={"0x00002000"})
 
-        info = status._load_verify_info(cfg)
+        info = load_verify_info(cfg)
         assert info is not None
         assert (info.passed, info.failed, info.total) == (1, 1, 2)
         buf = StringIO()
-        monkeypatch.setattr(status, "console", Console(file=buf, width=120))
-        status._render_terminal(status.StatusReport(total_functions=2, verify_info=info))
+        monkeypatch.setattr(status_render, "console", Console(file=buf, width=120))
+        render_terminal(StatusReport(total_functions=2, verify_info=info))
         out = buf.getvalue()
         assert "Verify cache  1/2 byte-matched, 1 failed" in out
         assert "this run" not in out
@@ -1491,7 +1493,7 @@ class TestIncrementalVerify:
         self, tmp_path: Path, preserve_keys: set[str] | None
     ) -> None:
         """A completed full verify must clear stale time even with identical rows."""
-        from rebrew.status import _load_verify_info
+        from rebrew.status.collect import load_verify_info
 
         cfg = _make_cfg(tmp_path)
         entries, results = _func_b_row(cfg)
@@ -1502,12 +1504,12 @@ class TestIncrementalVerify:
         support.write_text("int g_support;\n", encoding="utf-8")
         older = support.stat().st_mtime_ns - 1_000_000_000
         os.utime(cache_path, ns=(older, older))
-        info = _load_verify_info(cfg, sources=[support])
+        info = load_verify_info(cfg, sources=[support])
         assert info is not None and info.stale
 
         save_verify_cache(cache_path, cfg, results, entries, preserve_keys=preserve_keys)
         assert cache_path.read_bytes() == original
-        info = _load_verify_info(cfg, sources=[support])
+        info = load_verify_info(cfg, sources=[support])
         assert info is not None and info.stale == bool(preserve_keys)
 
     def test_only_changed_files_are_recompiled(
