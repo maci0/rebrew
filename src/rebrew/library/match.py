@@ -48,7 +48,6 @@ from __future__ import annotations
 from itertools import compress, count
 from operator import ne
 from pathlib import Path
-lazy import hashlib
 lazy import json
 lazy import logging
 lazy import re
@@ -80,6 +79,7 @@ lazy from rebrew.utils import (
     container_runtime,
     read_json_text,
     run_process_group,
+    sha256_file,
 )
 lazy from rebrew.workspace.config import config_path
 
@@ -605,7 +605,7 @@ def _stock_dest_current(dest: Path, *, profile: str, name: str) -> bool | None:
     if recorded is None:
         return False
     try:
-        local = hashlib.sha256(dest.read_bytes()).hexdigest()
+        local = sha256_file(dest)
     except OSError:
         return False
     return local == recorded
@@ -714,7 +714,7 @@ def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
     image_id = _stock_image_id(runtime, image)
     if image_id:
         try:
-            digest = hashlib.sha256(dest.read_bytes()).hexdigest()
+            digest = sha256_file(dest)
         except OSError:
             digest = ""
         if digest:
@@ -755,7 +755,7 @@ def assert_library_is_stock(
     cache_key = f"{image_id}|{lib_dir}|{name}"
     cached = _stock_digests(cache_path).get(cache_key) if image_id else None
     if cached is not None:
-        local = hashlib.sha256(path.read_bytes()).hexdigest()
+        local = sha256_file(path)
         if local != cached:
             _stock_mismatch(path, name, image, json_mode)
         return

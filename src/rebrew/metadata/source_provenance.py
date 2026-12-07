@@ -136,6 +136,7 @@ def _read(
         known_fields=_FUNCTION_FIELDS,
         source=str(store.path),
         version=FUNCTION_FORMAT_VERSION,
+        deepcopy=False,
     )
     source = document.get("source", {"definitions": {}, "files": {}})
     result = validate_source_document(source)
@@ -629,6 +630,7 @@ def consolidate_source_metadata(
                 known_fields=_FUNCTION_FIELDS,
                 source=str(function_path),
                 version=version,
+                deepcopy=False,
             )
         imported: dict[str, Any] = {"definitions": {}, "files": {}}
         if source_raw is not None:
@@ -658,12 +660,19 @@ def consolidate_source_metadata(
             function_raw is None or version != FUNCTION_FORMAT_VERSION or source_raw is not None
         )
         store["format"] = FUNCTION_FORMAT_VERSION
-        parse_metadata_doc(store, source=str(function_path), version=FUNCTION_FORMAT_VERSION)
+        parse_metadata_doc(
+            store,
+            source=str(function_path),
+            version=FUNCTION_FORMAT_VERSION,
+            deepcopy=False,
+        )
         report = {
             "dry_run": dry_run,
             "input_digest": input_digest,
             "changed": changed,
-            "functions": len(parse_metadata_doc(store, version=FUNCTION_FORMAT_VERSION)),
+            "functions": len(
+                parse_metadata_doc(store, version=FUNCTION_FORMAT_VERSION, deepcopy=False)
+            ),
             "definitions": len(records),
             "files": len(files),
             "retired_source_store": source_raw is not None,

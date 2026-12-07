@@ -1939,12 +1939,26 @@ def header_dependency_hash(
         return dir_fingerprint_hash(source_dir, include_dirs)
     if not paths:
         return _NO_DEPS_HASH
-    ident = _header_digest_ident(paths, source_dir, tuple(include_dirs))
+    stats = _header_stats(paths)
+    ident = (
+        paths,
+        source_dir,
+        tuple(include_dirs),
+        None if source_dir is None else _path_stat_id(source_dir),
+        tuple(_path_stat_id(directory) for directory in include_dirs),
+        stats,
+    )
     cached = _HEADER_DIGESTS.get(ident)
     if cached is not None:
         return cached
+    # Reuse the digests just read for the identity: re-reading each header in
+    # _header_key_entries hashed the same bytes twice on every cache miss.
+    # The trailing-stat guard below still confirms nothing moved.
+    digests = {p: stat[-1] for p, stat in zip(paths, stats, strict=True)}
     h = hashlib.sha256()
-    for anchor_idx, rel, content_digest in _header_key_entries(paths, source_dir, include_dirs):
+    for anchor_idx, rel, content_digest in _header_key_entries(
+        paths, source_dir, include_dirs, digests=digests
+    ):
         h.update(
             f"{anchor_idx}\0{rel}\0{content_digest}\0".encode("utf-8", errors="surrogateescape")
         )

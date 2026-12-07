@@ -1217,10 +1217,13 @@ class TestHeaderDependencyHash:
         real = compile_cache._header_key_entries
 
         def _counting(
-            paths: tuple[str, ...], source_dir: str | None, include_dirs: list[str]
+            paths: tuple[str, ...],
+            source_dir: str | None,
+            include_dirs: list[str],
+            **kwargs: object,
         ) -> list[tuple[int, str, str]]:
             calls["n"] += 1
-            return real(paths, source_dir, include_dirs)
+            return real(paths, source_dir, include_dirs, **kwargs)  # type: ignore[arg-type]
 
         monkeypatch.setattr(compile_cache, "_header_key_entries", _counting)
         dirs = [str(inc)]

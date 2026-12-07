@@ -47,7 +47,7 @@ from rebrew.formats.binary_model import (
     section_at_va,
 )
 from rebrew.utils import detect_source_encoding, is_racy_stat
-lazy from rebrew.utils import atomic_write_bytes, xdg_cache_home
+lazy from rebrew.utils import atomic_write_bytes, sha256_file, xdg_cache_home
 
 if TYPE_CHECKING:
     import lief
@@ -694,7 +694,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     content_sha256 = ""
     if racy:
         try:
-            content_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+            content_sha256 = sha256_file(path)
         except OSError:
             content_sha256 = ""
     cached = None

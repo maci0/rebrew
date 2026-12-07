@@ -51,9 +51,10 @@ def validate_store_document(path: Path, doc: dict[str, Any]) -> None:
                 doc,
                 known_fields=METADATA_FIELDS | {key.upper() for key in FUNCTION_IDENTITY_FIELDS},
                 version=FUNCTION_FORMAT_VERSION,
+                deepcopy=False,
             )
         case "rebrew-data.toml":
-            parse_metadata_doc(doc, known_fields=DATA_METADATA_FIELDS)
+            parse_metadata_doc(doc, known_fields=DATA_METADATA_FIELDS, deepcopy=False)
         case "rebrew-types.toml":
             validate_type_document(doc)
         case "rebrew-libraries.toml":
