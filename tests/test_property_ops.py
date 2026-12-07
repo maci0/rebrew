@@ -30,6 +30,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from rebrew.ops import (
+    OPS,
     DisassembleBytesRequest,
     DisassembleRequest,
     OperandLocationsRequest,
@@ -61,6 +62,12 @@ _JSON_VALUE = st.recursive(
 #: Request classes for decoder tests. ``DisassembleBytesRequest.code``
 #: exercises the base64 arm of ``_decode``.
 _SIMPLE_REQUESTS = (DisassembleRequest, DisassembleBytesRequest)
+
+#: Every wire op's request class: the Atheris harness in
+#: tests/fuzz_ops.py covers the same set coverage-guided; Hypothesis
+#: drives it in CI. ``_SIMPLE_REQUESTS`` above stays the scalar-only
+#: subset whose accepted fields can be checked for exact type equality.
+_ALL_REQUESTS = sorted({op.request for op in OPS.values()}, key=lambda cls: cls.__name__)
 
 _OPS = (
     "rebrew.disassemble",
@@ -262,6 +269,54 @@ class TestNestedRequest:
         # Every function entry decodes to an int pair.
         for fn in value.functions:
             assert isinstance(fn.va, int) and isinstance(fn.size, int)
+
+
+class TestAllRequestClasses:
+    """Every op's decoder, not just the simple/nested exemplars.
+
+    Reports and the retained-source mutation carry nested coverage
+    envelopes, ``Attribution`` unions and a ``Literal`` context mode
+    that msgspec strict mode must refuse cleanly; a type-only check
+    would pass if an accepted value silently substituted a default.
+    Pair assertion: scalar fields of an accepted value equal the wire
+    values exactly (base64 decoded for ``bytes``), and int fields stay
+    inside the signed 64-bit wire range ``_check_json_value`` enforces.
+    """
+
+    @given(st.sampled_from(_ALL_REQUESTS), _JSON_VALUE)
+    @settings(max_examples=_MAX_EXAMPLES)
+    def test_arbitrary_json_only_raises_ops_error(self, cls: type[Any], raw: Any) -> None:
+        try:
+            value = parse_request(cls, raw)
+        except OpsError:
+            return
+        assert isinstance(value, cls)
+        if type(raw) is not dict:
+            return
+        for spec in fields(cls):
+            if spec.name not in raw:
+                continue
+            got = getattr(value, spec.name)
+            incoming = raw[spec.name]
+            if spec.type is bytes or spec.name == "code":
+                assert isinstance(incoming, str)
+                assert got == base64.b64decode(incoming, validate=True)
+            elif isinstance(incoming, bool):
+                assert got is incoming
+            elif isinstance(incoming, (str, int)):
+                assert type(got) is type(incoming)
+                assert got == incoming
+                if isinstance(got, int):
+                    assert -(1 << 63) <= got < (1 << 63)
+
+    @given(st.sampled_from(_ALL_REQUESTS))
+    @settings(max_examples=_MAX_EXAMPLES)
+    def test_empty_object_never_crashes(self, cls: type[Any]) -> None:
+        try:
+            value = parse_request(cls, {})
+        except OpsError:
+            return
+        assert isinstance(value, cls)
 
 
 @settings(max_examples=500, deadline=None)
