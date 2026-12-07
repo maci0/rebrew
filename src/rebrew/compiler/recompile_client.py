@@ -592,7 +592,7 @@ class RecompileError(RebrewError, RuntimeError):
     #: What :func:`compile_source` does next, from the answer's table row.
     _then: _NextStep | None = None
 
-    STRUCTURED_FIELDS = (*RebrewError.STRUCTURED_FIELDS, "error_code", "retry_after")
+    STRUCTURED_FIELDS = (*RebrewError.STRUCTURED_FIELDS, "error_code", "retry_after", "cost")
 
     def __init__(
         self,

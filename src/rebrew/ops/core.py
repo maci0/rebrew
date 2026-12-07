@@ -491,7 +491,13 @@ class OpsError(RebrewError):
     #: ``unsettled`` and ``wait_ms``.
     remote_compile: dict[str, int] | None = None
 
-    STRUCTURED_FIELDS = (*RebrewError.STRUCTURED_FIELDS, "code", "status", "retry_after")
+    STRUCTURED_FIELDS = (
+        *RebrewError.STRUCTURED_FIELDS,
+        "code",
+        "status",
+        "retry_after",
+        "remote_compile",
+    )
 
     def __init__(
         self,
