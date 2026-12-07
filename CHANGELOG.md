@@ -46,6 +46,10 @@
 
 ### Fixed
 
+- The `rebrew.ghidra.client.MAX_MCP_RESPONSE_BYTES` comment no longer
+  claims the ceiling bounds the process: `client.post` reads the whole body
+  before the check, so it bounds what is parsed and embedded, not what a
+  reply holds while it is read. Behavior is unchanged. (D-engines10-1409)
 - `rebrew test <file> --json` on a multi-function file reports a source the
   toolchain ran and rejected with kind `toolchain_rejected`, as the
   single-function path and `rebrew schema` do; a compile that failed with a

@@ -174,12 +174,14 @@ MAX_MCP_PAGES = 100_000
 #: ``MAX_MCP_PAGES * batch_size`` entries before it trips.
 MAX_MCP_ITEMS = 500_000
 
-#: Hard ceiling on one MCP tool response body, in bytes.  A tool result is
-#: untrusted text that rebrew parses, writes into generated C, and later feeds
-#: to the LLM seeder, so a server (or a stalled proxy in front of it) that
-#: answers with an unbounded body must not be able to grow the process or a
-#: source file without limit.  Generous next to real decompilation and
-#: cross-reference payloads, which land far below it.
+#: Hard ceiling on one MCP tool response body rebrew parses, in bytes.  A tool
+#: result is untrusted text that rebrew parses, writes into generated C, and
+#: later feeds to the LLM seeder; a body over the ceiling is refused unparsed,
+#: so it cannot grow the parsed result or a source file without limit.  The
+#: client reads the whole body before the check (``client.post`` does not
+#: stream), so the ceiling does not bound the memory a reply holds while it is
+#: read.  Generous next to real decompilation and cross-reference payloads,
+#: which land far below it.
 MAX_MCP_RESPONSE_BYTES = 1_000_000
 
 
@@ -208,10 +210,10 @@ def _parse_sse_response(text: str) -> JsonRpcResponse | None:
 def _response_within_limit(resp: McpResponse, tool_name: str, request_id: int | str) -> bool:
     """True when the body is small enough to parse and embed.
 
-    The declared ``Content-Length`` is checked first so an oversized body is
-    refused before ``json.loads`` allocates for it; the encoded text is
-    measured too, because a server that declares nothing (or a chunked reply)
-    still gets a real ceiling.  The ceiling is bytes, so the body is counted
+    The body has already been read.  The declared ``Content-Length`` is
+    checked first, which refuses an oversized body without encoding it; the
+    encoded text is measured too, because a server that declares nothing (or
+    a chunked reply) still gets a real ceiling.  The ceiling is bytes, so the body is counted
     as UTF-8: a code-point count would let a body of two- and three-byte
     characters through at twice to three times the stated limit.
     """
