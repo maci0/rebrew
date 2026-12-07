@@ -222,8 +222,10 @@ class ProjectConfig:
     """
 
     # --- [llm] section: optional LLM-assisted GA seeding ---
-    # ``[llm] endpoint``/``model`` in rebrew-project.toml win over env;
-    # ``REBREW_LLM_API_KEY`` wins when present (including empty) over TOML.
+    # A nonempty ``[llm] endpoint``/``model`` in rebrew-project.toml wins over
+    # a nonempty env value, but a present-but-empty env endpoint disables the
+    # TOML endpoint for this run; ``REBREW_LLM_API_KEY`` wins when present
+    # (including empty) over TOML.
     llm_endpoint: str = ""
     llm_endpoint_from_project: bool = False
     """Whether :attr:`llm_endpoint` came from ``[llm].endpoint`` in the project

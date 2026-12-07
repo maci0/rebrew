@@ -24,7 +24,7 @@ default_target = "target_name"           # Default target when --target is not p
 [targets.target_name]
 binary = "original/target.dll"          # Target binary (relative to project root)
 format = "pe"                            # Binary format: pe, elf, macho, ne, mz
-arch = "x86_32"                          # Architecture: x86_16, x86_32, x86_64, arm32, arm64, mips32, mips64, ppc32, ppc64, sh2, xtensa
+arch = "x86_32"                          # Architecture: x86_16, x86_32, x86_64, arm32, arm64, mips32, mips64, ppc32, ppc64, sh2, xtensa, alpha, alpha64, ia64 (PE-only layout presets)
 # module = "TARGET_NAME"                 # Defaults to target key uppercased, non-[A-Za-z0-9_] stripped
 reversed_dir = "src/target_name"         # Where reversed .c files live
 # inventory_file = "db/inventory-target.json"  # Function-inventory override
@@ -134,6 +134,14 @@ broken profiles or partial configurations.
 | `ppc32` | `CS_ARCH_PPC, CS_MODE_32 \| CS_MODE_BIG_ENDIAN` | 4 | `0x60, 0x00, 0x00, 0x00` (`nop`) |
 | `ppc64` | `CS_ARCH_PPC, CS_MODE_64 \| CS_MODE_BIG_ENDIAN` | 8 | `0x60, 0x00, 0x00, 0x00` (`nop`) |
 | `sh2` | `CS_ARCH_SH, CS_MODE_SH2 \| CS_MODE_BIG_ENDIAN` | 4 | `0x00` |
+| `alpha` | `CS_ARCH_ALPHA, CS_MODE_LITTLE_ENDIAN` (layout only)* | 8 | `0x00` |
+| `alpha64` | `CS_ARCH_ALPHA64, CS_MODE_LITTLE_ENDIAN` (layout only)* | 8 | `0x00` |
+| `ia64` | `CS_ARCH_IA64, CS_MODE_LITTLE_ENDIAN` (layout only)* | 8 | `0x00` |
+
+\* PE-only arches Capstone cannot disassemble: the preset carries pointer
+size and padding only, so a detected Alpha/IA64 image is sized like its
+siblings instead of falling back to x86 defaults. `capstone_arch` raises
+`NotImplementedError` for them; disassembly needs another backend.
 
 `x86_16` targets are 16-bit binaries: Windows 3.x NE executables (Borland Delphi 1.0 /
 MSVC 16-bit) or plain DOS MZ; `rebrew intake` sets `format = "ne"` (or `"mz"`) +
@@ -515,17 +523,20 @@ namespaced `REBREW_*` and act as per-run overrides or secret carriers:
 they do **not** all share one global precedence over the TOML.
 
 Only the process environment is read: rebrew never loads a `.env` file.
-`.env.example` lists every variable rebrew itself reads, with its valid values
-(generated CMake toolchains also read `REBREW_EXECUTABLE`; see
-[TOOLCHAIN.md](TOOLCHAIN.md#rebrew-executable-selection-in-generated-cmake-toolchains)); export them from
-the shell (or let direnv load a private, gitignored `.env`).
+`.env.example` lists every user-set variable rebrew itself reads, with its
+valid values (generated CMake toolchains also read `REBREW_EXECUTABLE`; see
+[TOOLCHAIN.md](TOOLCHAIN.md#rebrew-executable-selection-in-generated-cmake-toolchains));
+export them from the shell (or let direnv load a private, gitignored
+`.env`). Variables rebrew sets itself for its own children — internal
+deadline, progress and worker hand-off knobs — are not listed there; they
+are documented where they apply below and must not be set by hand.
 
 **Per-setting precedence (when both TOML and env apply):**
 
 | Setting | Winner |
 |---------|--------|
 | `[compiler] recompile_url` / `REBREW_RECOMPILE_URL` | Environment when present. An empty value selects the configured local execution backend. Otherwise use TOML. |
-| `[llm] endpoint` / `REBREW_LLM_ENDPOINT` | TOML, then environment. |
+| `[llm] endpoint` / `REBREW_LLM_ENDPOINT` | Environment when present and empty (disables seeding for this run). Otherwise a nonempty TOML endpoint, then a nonempty environment value, then `""`. |
 | `[llm] api_key` / `REBREW_LLM_API_KEY` | Environment when present, including an empty value to clear the key. Otherwise use TOML. |
 | `[llm] model` / `REBREW_LLM_MODEL` | TOML, then environment, then the built-in default. |
 | `[llm] max_requests` / `REBREW_LLM_MAX_REQUESTS` | Environment when present. Empty selects the built-in default. Otherwise use TOML, then the default. |

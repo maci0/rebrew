@@ -443,8 +443,8 @@ def execute_data(
                 console.print(f"  {untrusted_ident(sec)}: {count}")
         return
 
-    # data layout audit / fill / own / fix-ownership / converge:
-    # .data placement machinery
+    # Data layout audit / fill / own / fix-ownership / converge:
+    # the .data placement machinery lives here.
     if layout_audit or fill_data or own or fix_ownership or converge:
         from rebrew.data.layout import audit_layout, own_data_globals
         from rebrew.data.layout import converge_layout as converge_data_layout
