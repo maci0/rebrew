@@ -114,7 +114,7 @@ def reloc_offsets(draw: st.DrawFn, max_len: int) -> list[int]:
     if max_len < 4:
         return []
     count = draw(st.integers(min_value=0, max_value=min(16, max_len // 4)))
-    offsets = draw(
+    return draw(
         st.lists(
             st.integers(min_value=0, max_value=max_len - 4),
             min_size=count,
@@ -122,7 +122,6 @@ def reloc_offsets(draw: st.DrawFn, max_len: int) -> list[int]:
             unique=True,
         )
     )
-    return offsets
 
 
 class TestIdenticalBytes:

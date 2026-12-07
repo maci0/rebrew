@@ -292,7 +292,7 @@ def _save(
     store: MetadataStore, records: dict[str, _Record], node: str = "", body: str | None = None
 ) -> None:
     text = _render_state(records, node, body)
-    store.write_text(text, "metadata replication state")
+    store.write_text(text)
     # A store that already reads back this text parses to these records, so the
     # next load of the version skips parsing it. A SQL state still inside its
     # transaction reads the committed text and is parsed when it is next loaded.
@@ -546,7 +546,7 @@ class _Session:
                         if record.deleted:
                             store.remove()
                         else:
-                            store.write_text(record.content, "metadata replication")
+                            store.write_text(record.content)
                 _save(self.route.state(name), self.records, body=body)
                 self.contexts.pop(name).close()
             except (OSError, MetadataStorageError) as exc:
@@ -842,13 +842,13 @@ class RoutedStore:
             _ACTIVE.sessions[self.root].adopt(source)
 
     def write(self, doc: dict[str, Any], description: str) -> None:
-        self.write_text(render(doc) or "\n", description)
+        self.write_text(render(doc) or "\n")
 
     def text(self) -> str | None:
         record = self._view()
         return record.content if record is not None and not record.deleted else None
 
-    def write_text(self, content: str, description: str) -> None:
+    def write_text(self, content: str) -> None:
         with self.transaction():
             _ACTIVE.sessions[self.root].stage(self.key, content)
 

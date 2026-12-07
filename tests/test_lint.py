@@ -1469,8 +1469,7 @@ class TestW021W022:
                 f"/* ADDRESS: SERVER 0x{va:08x} */\nextern int {symbol};\n",
                 {f"SERVER.0x{va:08x}": {"kind": "DATA"}},
             )
-            f = _write_c(tmp_path, name, content)
-            return f
+            return _write_c(tmp_path, name, content)
 
         f1 = _write("one.c", "g_counter", 0x10001000)
         seen: dict[str, tuple[str, int, bool]] = {}

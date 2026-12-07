@@ -30,14 +30,13 @@ class TestExtractBytes:
         )
         tmp = tmp_path / "test_bin.tmp"
         tmp.write_bytes(data)
-        bi = BinaryInfo(
+        return BinaryInfo(
             path=tmp,
             format="pe",
             image_base=0x10000000,
             sections={".text": section},
             _data=data,
         )
-        return bi
 
     def test_basic_extraction(self, tmp_path: Path) -> None:
         data = b"\x55\x8b\xec\x83\xec\x08\xc3"

@@ -398,7 +398,6 @@ class TestReplicationHotPaths:
         # Another writer's text under the same path is parsed, not taken from the save.
         store.write_text(
             replication._render_state({"rebrew-data.toml": records["rebrew-data.toml"]}, ""),
-            "another writer",
         )
         assert list(_load(store)[0]) == ["rebrew-data.toml"]
 
@@ -473,7 +472,7 @@ class TestReplicationHotPaths:
         replica_record = replication._Record({"node:y": 2}, 8, content, False)
         replication._save(journal, {key: record}, "journal")
         rendered = replication._render_state({key: replica_record}, "")
-        replica.write_text(rendered, "test replica")
+        replica.write_text(rendered)
         seen: list[str] = []
         raw_hash = replication._content_sha256
 
@@ -488,20 +487,20 @@ class TestReplicationHotPaths:
         assert loaded[key].content is known[key].content
         assert seen == [content]
 
-        replica.write_text(rendered.replace('content_sha256 = "', 'content_sha256 = "0'), "test")
+        replica.write_text(rendered.replace('content_sha256 = "', 'content_sha256 = "0'))
         with pytest.raises(MetadataStorageError, match="content hash mismatch"):
             replication._load(replica, known)
         assert seen == [content]
 
         # An equivalent escape still decodes, and a change with the old hash fails.
-        replica.write_text(rendered.replace("same", r"s\u0061me"), "test")
+        replica.write_text(rendered.replace("same", r"s\u0061me"))
         assert replication._load(replica, known)[0] == {key: replica_record}
 
-        replica.write_text(rendered.replace("same", "fake"), "test")
+        replica.write_text(rendered.replace("same", "fake"))
         with pytest.raises(MetadataStorageError, match="content hash mismatch"):
             replication._load(replica, known)
 
-        replica.write_text(rendered.replace("same", r"s\qme"), "test")
+        replica.write_text(rendered.replace("same", r"s\qme"))
         with pytest.raises(tomllib.TOMLDecodeError, match="Unescaped"):
             replication._load(replica, known)
 
@@ -512,7 +511,7 @@ class TestReplicationHotPaths:
             store = _raw(tmp_path, backend, "rebrew-data.toml")
             assert store.text() is None
             with store.transaction():
-                store.write_text(content, "test")
+                store.write_text(content)
             assert store.text() == content
             assert store.read("test") == tomlkit.parse(content).unwrap()
 
@@ -528,7 +527,7 @@ class TestReplicationHotPaths:
         merged = store.text()
         assert merged is not None
         assert tomlkit.parse(merged).unwrap()["GAME.0x2000"] == {"name": "b"}
-        store.write_text(merged.replace('name = "b"', 'name = "c"'), "test")
+        store.write_text(merged.replace('name = "b"', 'name = "c"'))
         assert 'name = "c"' in fragment.read_text()
         assert "0x2000" not in main.read_text()
 

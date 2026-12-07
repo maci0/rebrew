@@ -1799,10 +1799,6 @@ class TestApplyStatusUpdates:
 class TestLoadBaseline:
     """The --compare baseline lives in .rebrew/ with identity guards."""
 
-    def _cfg(self, tmp_path: Path):
-        cfg = _cfg(tmp_path)
-        return cfg
-
     def test_missing_baseline_warning(self, tmp_path: Path) -> None:
         from rebrew.verify.cache import load_baseline
 

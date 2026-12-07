@@ -664,12 +664,18 @@ class TomlStore:
             return joined
         return tomlkit.dumps(self.read("metadata document", roundtrip=True))
 
-    def write_text(self, content: str, description: str) -> None:
-        """Publish rendered text; only a store with fragments routes records through them."""
+    def write_text(self, content: str, description: str | None = None) -> None:
+        """Publish rendered text; only a store with fragments routes records through them.
+
+        *description* names the document for the parsed-write path's errors;
+        direct text writes ignore it.
+        """
         with self.transaction():
             if any(member != self.path for member in metadata_paths(self.path)):
                 if not _write_changed_records(self.path, content):
-                    write_metadata_collection(self.path, lazydoc_loads(content), description)
+                    write_metadata_collection(
+                        self.path, lazydoc_loads(content), description or "metadata document"
+                    )
             else:
                 atomic_write_locked(self.path, content)
 

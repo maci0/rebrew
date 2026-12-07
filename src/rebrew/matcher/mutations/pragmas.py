@@ -65,14 +65,14 @@ def mut_add_optimize_pragma(s: str, rng: random.Random) -> str | None:
     return f'#pragma optimize("{letter}", {mode})\n{s}\n#pragma optimize("", on)\n'
 
 
-def mut_remove_optimize_pragma(s: str, rng: random.Random) -> str | None:
+def mut_remove_optimize_pragma(s: str, _rng: random.Random) -> str | None:
     """Strip an existing ``#pragma optimize(...)`` wrapper (opening + reset)."""
     if not _OPTIMIZE_PRAGMA_RE.search(s):
         return None
     return _OPTIMIZE_PRAGMA_RE.sub("", s) or None
 
 
-def mut_add_intrinsic_pragma(s: str, rng: random.Random) -> str | None:
+def mut_add_intrinsic_pragma(s: str, _rng: random.Random) -> str | None:
     """Insert ``#pragma intrinsic(<crt fns>)`` before the function.
 
     With /Oi (included in /O2, /Ox, /O1) the listed library calls become
@@ -86,7 +86,7 @@ def mut_add_intrinsic_pragma(s: str, rng: random.Random) -> str | None:
     return f"#pragma intrinsic({', '.join(_INTRINSIC_PRAGMA_SET)})\n{s}\n"
 
 
-def mut_remove_intrinsic_pragma(s: str, rng: random.Random) -> str | None:
+def mut_remove_intrinsic_pragma(s: str, _rng: random.Random) -> str | None:
     """Strip an existing ``#pragma intrinsic(...)`` line."""
     if not _INTRINSIC_PRAGMA_RE.search(s):
         return None
@@ -117,7 +117,7 @@ def _before_anchor(source: str, inserted: str) -> str:
     return source[: first.start()] + inserted + source[first.start() :]
 
 
-def mut_toggle_check_stack_pragma(s: str, rng: random.Random) -> str | None:
+def mut_toggle_check_stack_pragma(s: str, _rng: random.Random) -> str | None:
     """Toggle ``#pragma check_stack(off)`` — suppresses /Gs stack probes.
 
     A target function with a large stack frame compiled WITHOUT probes needs
@@ -134,7 +134,7 @@ _AUTO_INLINE_PRAGMA_RE = re.compile(
 )
 
 
-def mut_add_auto_inline_pragma(s: str, rng: random.Random) -> str | None:
+def mut_add_auto_inline_pragma(s: str, _rng: random.Random) -> str | None:
     """Wrap the function in ``#pragma auto_inline(off)`` … ``#pragma auto_inline(on)``.
 
     ``auto_inline(off)`` stops MSVC from automatically inlining functions
@@ -152,7 +152,7 @@ def mut_add_auto_inline_pragma(s: str, rng: random.Random) -> str | None:
     return _before_anchor(s, "#pragma auto_inline(off)\n") + "\n#pragma auto_inline(on)\n"
 
 
-def mut_remove_auto_inline_pragma(s: str, rng: random.Random) -> str | None:
+def mut_remove_auto_inline_pragma(s: str, _rng: random.Random) -> str | None:
     """Strip an existing ``#pragma auto_inline(...)`` wrapper (open + close)."""
     if not _AUTO_INLINE_PRAGMA_RE.search(s):
         return None

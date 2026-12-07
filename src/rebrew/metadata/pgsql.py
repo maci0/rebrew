@@ -355,7 +355,7 @@ class PgsqlStore:
 
     def write(self, doc: dict[str, Any], description: str) -> None:
         """Replace a document, preserving its revision when content is unchanged."""
-        self.write_text(render(doc) or "\n", description)
+        self.write_text(render(doc) or "\n")
 
     def provisioned(self) -> bool:
         """The database is the storage; an unreachable server raises on access instead."""
@@ -366,7 +366,7 @@ class PgsqlStore:
         row = self._row()
         return row[0] if row else None
 
-    def write_text(self, content: str, description: str) -> None:
+    def write_text(self, content: str) -> None:
         """Replace a document with rendered text, preserving its revision when unchanged."""
         with self.transaction(), self._connection() as connection:
             self._row()

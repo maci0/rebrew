@@ -511,21 +511,18 @@ class TestLoadVerifyCache:
 
         assert load_verify_cache(cache_path, cfg) is None
 
-    def test_reject_wrong_version(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"version": 99},
+            {"target": "OTHER"},
+            {"compiler_hash": "deadbeef"},
+        ],
+        ids=["version", "target", "compiler_hash"],
+    )
+    def test_reject_foreign_identity(self, tmp_path: Path, overrides: dict[str, Any]) -> None:
         cfg = _make_cfg(tmp_path)
-        cache_path = _write_cache(cfg, version=99)
-
-        assert load_verify_cache(cache_path, cfg) is None
-
-    def test_reject_wrong_target(self, tmp_path: Path) -> None:
-        cfg = _make_cfg(tmp_path)
-        cache_path = _write_cache(cfg, target="OTHER")
-
-        assert load_verify_cache(cache_path, cfg) is None
-
-    def test_reject_wrong_compiler_hash(self, tmp_path: Path) -> None:
-        cfg = _make_cfg(tmp_path)
-        cache_path = _write_cache(cfg, compiler_hash="deadbeef")
+        cache_path = _write_cache(cfg, **overrides)
 
         assert load_verify_cache(cache_path, cfg) is None
 
@@ -687,24 +684,19 @@ class TestLoadVerifyCacheIdentity:
         assert entry.filepath == "func_b.c"
         assert entry.match_percent == 100.0
 
-    def test_wrong_target_rejected(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"target": "OTHER"},
+            {"compiler_hash": "deadbeef"},
+            {"binary_id": "outdated_binary_digest"},
+            {"version": 99},
+        ],
+        ids=["target", "compiler_hash", "binary_id", "version"],
+    )
+    def test_wrong_identity_rejected(self, tmp_path: Path, overrides: dict[str, Any]) -> None:
         cfg = _make_cfg(tmp_path)
-        cache_path = _write_cache(cfg, target="OTHER")
-        assert load_verify_cache(cache_path, cfg) is None
-
-    def test_wrong_compiler_rejected(self, tmp_path: Path) -> None:
-        cfg = _make_cfg(tmp_path)
-        cache_path = _write_cache(cfg, compiler_hash="deadbeef")
-        assert load_verify_cache(cache_path, cfg) is None
-
-    def test_wrong_binary_id_rejected(self, tmp_path: Path) -> None:
-        cfg = _make_cfg(tmp_path)
-        cache_path = _write_cache(cfg, binary_id="outdated_binary_digest")
-        assert load_verify_cache(cache_path, cfg) is None
-
-    def test_wrong_version_rejected(self, tmp_path: Path) -> None:
-        cfg = _make_cfg(tmp_path)
-        cache_path = _write_cache(cfg, version=99)
+        cache_path = _write_cache(cfg, **overrides)
         assert load_verify_cache(cache_path, cfg) is None
 
     def test_missing_cache_rejected(self, tmp_path: Path) -> None:

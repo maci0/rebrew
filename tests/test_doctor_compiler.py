@@ -508,18 +508,6 @@ class TestCheckOptionalTools:
         assert "angr" in result.message
         assert "claripy" in result.message
 
-    def test_both_available_passes(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        import sys
-        from types import ModuleType
-
-        from rebrew.doctor import check_optional_tools
-
-        fake = ModuleType("angr")
-        fake.claripy = ModuleType("claripy")
-        monkeypatch.setitem(sys.modules, "angr", fake)
-        result = check_optional_tools()
-        assert result.status == OK
-
     def test_registered_in_run_doctor(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

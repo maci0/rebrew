@@ -786,7 +786,7 @@ class SqliteStore:
 
     def write(self, doc: dict[str, Any], description: str) -> None:
         """Replace a document atomically, advancing its revision only on change."""
-        self.write_text(render(doc) or "\n", description)
+        self.write_text(render(doc) or "\n")
 
     def provisioned(self) -> bool:
         """Whether the database holds any metadata document besides internal ``.rebrew/`` state.
@@ -880,7 +880,7 @@ class SqliteStore:
         row = self._row()
         return row[0] if row else None
 
-    def write_text(self, content: str, description: str) -> None:
+    def write_text(self, content: str) -> None:
         """Replace a document with rendered text, advancing its revision only on change."""
         with self.transaction():
             connection = _connections()[self.location]

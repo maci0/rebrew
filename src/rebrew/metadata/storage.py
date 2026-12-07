@@ -56,7 +56,7 @@ class MetadataStore(Protocol):
         """Exact TOML text of the logical document; None means absent."""
         ...
 
-    def write_text(self, content: str, description: str) -> None:
+    def write_text(self, content: str) -> None:
         """Write already-rendered TOML text atomically within the active transaction."""
         ...
 
