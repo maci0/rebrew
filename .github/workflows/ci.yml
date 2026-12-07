@@ -414,7 +414,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/coverage
-          PYTHONHASHSEED=0 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)"
+          export TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
+          export PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb
+          export _TYPER_FORCE_DISABLE_TERMINAL=1
             uv run --frozen python -m pytest tests/test_platforms.py -v -rP -rs \
             --tb=short --durations=20 \
             --junitxml=build/coverage/junit-platforms.xml -p no:xdist

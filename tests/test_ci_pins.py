@@ -1502,6 +1502,52 @@ class TestCiPins:
             ), target
             assert "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1" in recipe, target
 
+    def test_sdist_check_and_sbom_pin_build_path_prefix_map(self) -> None:
+        """Every `uv build` line maps the build dir; `sdist-check`/`sbom` did not.
+
+        `make build` sets BUILD_PATH_PREFIX_MAP=$(CURDIR)=. on both `uv build`
+        lines and the normalizer, so an absolute checkout path cannot leak
+        into member bytes.  The sdist-check wheel build (same `--wheel`
+        invocation against the just-made sdist) and the SBOM generator ran
+        without it: building from a different directory could then change
+        the comparison wheel or the BOM while the shipped artifacts stayed
+        mapped, and the gate reported a drift that names no source change.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for target in ("sdist-check:", "sbom:"):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            assert "BUILD_PATH_PREFIX_MAP=$(CURDIR)=." in recipe, target
+
+    def test_platforms_and_cli_contract_pin_locale_timezone_and_hash_seed(self) -> None:
+        """`make platforms`/`cli-contract` matched CI only on PYTHONHASHSEED ANSI.
+
+        Both gates compiled/help-checked bytes that embed __DATE__/__TIME__
+        or depend on locale/hash order, but left TZ/LC_ALL/SOURCE_DATE_EPOCH
+        (and the PYTHONPATH/GIT_* neutralization `make test` carries) to the
+        caller's shell: the same tree could cache different objects locally
+        than in CI, and the spelled-out CI platforms step pinned only
+        PYTHONHASHSEED, so local and CI disagreed in both directions.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        ambient = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR"
+        pinned = "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0"
+        recipe = text.split("\nplatforms:", 1)[1].split("\n\n", 1)[0]
+        assert ambient in recipe, "platforms:"
+        assert pinned in recipe, "platforms:"
+        assert "BUILD_PATH_PREFIX_MAP=$(CURDIR)=." in recipe, "platforms:"
+        recipe = text.split("\ncli-contract:", 1)[1].split("\n\n", 1)[0]
+        assert (
+            'export SOURCE_DATE_EPOCH="$(SOURCE_DATE_EPOCH)" TZ=UTC LC_ALL=C PYTHONHASHSEED=0'
+            in recipe
+        ), "cli-contract:"
+        assert "unset PYTHONPATH PYTHONHOME PYTHONSTARTUP GIT_DIR" in recipe, "cli-contract:"
+        import yaml
+
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["platforms"]
+        step = next(step for step in job["steps"] if step["name"] == "Run the platform tests")
+        for knob in ("TZ=UTC", "LC_ALL=C", "PYTHONHASHSEED=0", "SOURCE_DATE_EPOCH="):
+            assert knob in step["run"], knob
+
     def test_buildinfo_rule_rebuilds_on_a_source_edit(self) -> None:
         """A stale dist/ must not pass `sdist-check` / `smoke-wheel`.
 
@@ -2098,7 +2144,7 @@ class TestCiPins:
         sbom = text.split("\nsbom: warn-uv-version\n", 1)[1].split("\n\n", 1)[0]
         assert "\t@umask 022 && mkdir -p dist" in sbom
         assert (
-            "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json"
+            "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json"
             in sbom
         )
 
