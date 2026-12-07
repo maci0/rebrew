@@ -1011,6 +1011,17 @@ class TestUploadLedger:
         entry = decompme.read_uploads(tmp_path)[digest]
         assert entry["at"] == "1700000000.0"
 
+    def test_default_now_honors_source_date_epoch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One seed plus SOURCE_DATE_EPOCH replays the ledger: a default
+        record stamps the epoch and a default lookup judges freshness
+        against it, so two replays prune and reuse identically."""
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+        decompme.record_upload(tmp_path, "digest", "abc", "tok", "https://decomp.me")
+        assert decompme.read_uploads(tmp_path)["digest"]["at"] == "0.0"
+        assert decompme.recorded_upload(tmp_path, "digest", "https://decomp.me") is not None
+
     def test_expired_entry_is_not_reused_without_a_new_upload(self, tmp_path: Path) -> None:
         """The claim token owns a scratch decomp.me reclaims; age it out on read.
 
