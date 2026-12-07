@@ -58,7 +58,7 @@ from rebrew.config import (
     parse_env_log_level,
     target_module,
 )
-from rebrew.status_colors import RICH_STYLES
+from rebrew.theme import RICH_STYLES
 from rebrew.utils import (
     STDOUT_CONSOLES,
     console,

@@ -10,9 +10,8 @@ import re
 from typing import NamedTuple
 lazy from collections.abc import Mapping
 
-from rebrew.status_colors import LIGHT, TERMINAL
 from rebrew.status_style import STATUS_COLORS, STATUS_HEX
-from rebrew.theme import TOKENS
+from rebrew.theme import LIGHT, TERMINAL, TOKENS
 
 #: WCAG 2.2 contrast floors: 1.4.3 for text, 1.4.11 for a boundary or state
 #: indicator that carries meaning without words.

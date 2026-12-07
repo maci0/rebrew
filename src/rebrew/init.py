@@ -55,7 +55,7 @@ lazy from rebrew.init_profiles import (
     withdrawn_profile_reason,
 )
 lazy from rebrew.metadata.storage import metadata_store
-lazy from rebrew.status_colors import RICH_STYLES
+lazy from rebrew.theme import RICH_STYLES
 
 if TYPE_CHECKING:
     from rebrew.toolchain_detect import ToolchainInfo

@@ -11,9 +11,8 @@ from xml.etree import ElementTree as ET
 import pytest
 
 from rebrew.coverage.progress_svg import MAP_COLORS, main, render, render_map
-from rebrew.status_colors import LIGHT
 from rebrew.status_style import STATUS_HEX
-from rebrew.theme import TOKENS
+from rebrew.theme import LIGHT, TOKENS
 
 
 def test_progress_svg_stdin_is_utf8_not_locale_encoding(

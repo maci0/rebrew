@@ -623,8 +623,8 @@ class TestPrintSummary:
         )
         f = _write_c(tmp_path, "bit_reverse.c", content)
         result = lint_file(f)
-        assert result._status_counts["EXACT"] == 1
-        assert result._kind_counts["FUNCTION"] == 1
+        assert result.status_counts["EXACT"] == 1
+        assert result.kind_counts["FUNCTION"] == 1
 
     def test_summary_counters_multi_block(self, tmp_path: Path) -> None:
         """Multi-block file should accumulate counters across blocks."""
@@ -637,10 +637,10 @@ class TestPrintSummary:
         )
         f = _write_c(tmp_path, "multi.c", content)
         result = lint_file(f)
-        assert result._status_counts["EXACT"] == 1
-        assert result._status_counts["STUB"] == 1
-        assert result._kind_counts["FUNCTION"] == 1
-        assert result._kind_counts["STUB"] == 1
+        assert result.status_counts["EXACT"] == 1
+        assert result.status_counts["STUB"] == 1
+        assert result.kind_counts["FUNCTION"] == 1
+        assert result.kind_counts["STUB"] == 1
 
 
 class TestLintResult:
@@ -802,7 +802,7 @@ class TestLintFile:
         )
         result = lint_file(f)
         # Both function blocks should be detected (warnings expected for inline metadata)
-        assert result._kind_counts["FUNCTION"] == 2
+        assert result.kind_counts["FUNCTION"] == 2
 
     def test_empty_file(self, tmp_path: Path) -> None:
         f = _make_c_file(tmp_path, content="")
@@ -2741,7 +2741,7 @@ class TestSupportTu:
         )
         result = lint_file(f)
         assert result.errors == result.warnings == []
-        assert result._kind_counts["SUPPORT"] == 1
+        assert result.kind_counts["SUPPORT"] == 1
 
     def test_support_for_another_target_has_no_missing_identity(self, tmp_path: Path) -> None:
         from types import SimpleNamespace
@@ -4302,14 +4302,14 @@ def test_unbound_sources_check_only_nonempty_history(
     monkeypatch.setattr(binding_history, "historical_source_files", counted)
     inactive = lint_file(old, preloaded_metadata=rows, preloaded_data_metadata={})
     unbound = lint_file(other, preloaded_metadata=rows, preloaded_data_metadata={})
-    assert inactive._kind_counts["INACTIVE"] == 1
+    assert inactive.kind_counts["INACTIVE"] == 1
     assert any(code == "E001" for _, code, _ in unbound.errors)
     assert calls == [rows[("SERVER", 2)], rows[("SERVER", 2)]]
 
     old.unlink()
     old.symlink_to(other.name)
     assert (
-        lint_file(other, preloaded_metadata=rows, preloaded_data_metadata={})._kind_counts[
+        lint_file(other, preloaded_metadata=rows, preloaded_data_metadata={}).kind_counts[
             "INACTIVE"
         ]
         == 1
@@ -4374,7 +4374,7 @@ def test_batch_retired_paths_avoid_revalidating_each_source(
         preloaded_data_metadata={},
         preloaded_historical_sources={old.resolve()},
     )
-    assert result._kind_counts["INACTIVE"] == 1
+    assert result.kind_counts["INACTIVE"] == 1
 
 
 def test_file_lint_reuses_batch_metadata_directory(

@@ -1,4 +1,4 @@
-"""Tests for rebrew.lint_cflags — W029 redundant CFLAGS analysis and its --fix writer.
+"""Tests for rebrew.lint.cflags — W029 redundant CFLAGS analysis and its --fix writer.
 
 The `--fix` path edits the user's ``rebrew-project.toml``, so both halves are
 pinned: what counts as redundant, and exactly which keys the writer may remove.
@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from rebrew.lint_cflags import (
+from rebrew.lint.cflags import (
     RedundantPreset,
     cflags_key,
     check_redundant_cflags,
@@ -35,7 +35,7 @@ CLIENT = "/O1"
 
 
 def _cfg(root: Path, **overrides: Any) -> Any:
-    """A ProjectConfig stand-in: lint_cflags only ever getattr()s it."""
+    """A ProjectConfig stand-in: lint.cflags only ever getattr()s it."""
     defaults: dict[str, Any] = {
         "root": root,
         "target_name": "",

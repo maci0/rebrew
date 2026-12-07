@@ -58,7 +58,7 @@ class TestWizardPromptStyles:
     """
 
     def test_wizard_lines_use_the_balanced_palette(self) -> None:
-        from rebrew.status_colors import RICH_STYLES
+        from rebrew.theme import RICH_STYLES
 
         source = (
             Path(__file__).parent.parent.joinpath("src/rebrew/init.py").read_text(encoding="utf-8")

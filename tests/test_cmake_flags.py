@@ -23,7 +23,7 @@ from typer.testing import CliRunner
 from rebrew.buildsys.cmake_flags import HEADER, _defines, app, collect
 from rebrew.cli import EXIT_ERROR
 from rebrew.config import ProjectConfig, load_config
-from rebrew.lint_cflags import codegen_cflags_key
+from rebrew.lint.cflags import codegen_cflags_key
 
 TOML = """\
 [project]

@@ -309,7 +309,7 @@ the comparison checks the caller's bytes and relocations):
 
 Status words and terminal output follow the shared
 [Relumea brand palette](https://github.com/relumea/ai.relumea.brand/blob/36c575575f9186181664f73e320680af9c828246/docs/brand/BRAND.md#cli-standard)
-as copied into `rebrew.status_colors` (`LIGHT` for web/report marks,
+as copied into `rebrew.theme` (`LIGHT` for web/report marks,
 `TERMINAL` for terminal output).
 EXACT is emerald, RELOC cyan teal, PROVEN forest green, NEAR_MATCHING steel blue,
 STUB neutral gray and SIZE_MISMATCH failure brick. LIBRARY is mulberry origin

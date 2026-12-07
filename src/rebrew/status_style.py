@@ -13,8 +13,7 @@ toolkit or the analysis engine that produced the status.
 
 from __future__ import annotations
 
-from rebrew.status_colors import LIGHT, TERMINAL
-from rebrew.theme import TOKENS
+from rebrew.theme import LIGHT, TERMINAL, TOKENS
 from rebrew.workspace.status import MATCHED_STATUSES
 
 # Canonical Rich colour tags for status strings, used across CLI tools for
@@ -72,7 +71,7 @@ STATUS_HEX: dict[str, str] = {
 
 #: Brand purple for whole-function assembly thunks: no status mark, so the
 #: SVG surfaces read the thunk role here instead of reaching into
-#: ``status_colors`` directly.
+#: ``theme`` directly.
 THUNK_HEX = LIGHT["thunk"]
 
 # User-visible classification statuses, in canonical display order: the

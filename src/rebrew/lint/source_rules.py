@@ -915,7 +915,7 @@ def check_style_rules(result: LintResult, cfg: ProjectConfig | None) -> None:
     """Check code style rules from project config (W024-W027)."""
     if cfg is None:
         return
-    lines = result._lines
+    lines = result.lines
 
     # Naming convention (W024): function definitions should follow the rule.
     naming = getattr(cfg, "lint_naming_convention", "none")
@@ -1085,7 +1085,7 @@ def lint_file(
         return result
 
     lines = text.splitlines()
-    result._lines = lines
+    result.lines = lines
 
     from rebrew.config import address_comments_for_file
 
@@ -1103,7 +1103,7 @@ def lint_file(
     else:
         supported = any(record.file == relative for record in load_source_files(directory))
     if supported:
-        result._kind_counts["SUPPORT"] += 1
+        result.kind_counts["SUPPORT"] += 1
         check_body_rules(result, lines, True)
         return result
     is_retired_leftover = retired_leftover_fn or retired_leftover
@@ -1150,7 +1150,7 @@ def lint_file(
             directory = resolve_metadata_dir(directory)
             project_root = cfg.root if cfg else walk_up_to_root(directory) or directory
             if is_retired_leftover(filepath, entries, directory, project_root):
-                result._kind_counts["INACTIVE"] += 1
+                result.kind_counts["INACTIVE"] += 1
                 return result
         result.error(1, "E001", str(exc))
         return result
@@ -1193,12 +1193,12 @@ def lint_file(
             )
         ):
             # Explicitly retired TUs remain reviewable source, outside compilation.
-            result._kind_counts["INACTIVE"] += 1
+            result.kind_counts["INACTIVE"] += 1
             return result
         if is_retired_leftover(filepath, _metadata_entries, directory, project_root):
             # A file whose every anchor names a definition another file's claim
             # retired is the leftover of a move, not a new unbound TU.
-            result._kind_counts["INACTIVE"] += 1
+            result.kind_counts["INACTIVE"] += 1
             return result
     # A pure-C file whose row names this path is annotated. An anchor-free
     # file with no row is still E001.
@@ -1213,7 +1213,7 @@ def lint_file(
         )
         if not metadata_backed:
             all_headers = [({}, {"has_new": False})]
-    result._headers = all_headers
+    result.headers = all_headers
 
     # Module keys this project recognises, folded once per file: the NFC +
     # upper of every binding in cfg.target_modules is per-annotation work below
@@ -1366,9 +1366,9 @@ def lint_file(
 
             # Collect summary data during the lint pass (used by _print_summary).
             if kind:
-                result._kind_counts[kind] += 1
+                result.kind_counts[kind] += 1
             if status:
-                result._status_counts[status] += 1
+                result.status_counts[status] += 1
                 _file_statuses.add(status)
 
             check_E015_kind_consistency(result, kind, module, status, cfg)

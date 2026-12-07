@@ -1,4 +1,4 @@
-"""lint_cflags.py — redundant CFLAGS analysis (W029).
+"""Redundant CFLAGS analysis (W029).
 
 Finds preset/function CFLAGS that restate a default or an inherited value and
 can be dropped from the metadata.

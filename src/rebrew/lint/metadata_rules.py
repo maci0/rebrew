@@ -111,13 +111,13 @@ class LintResult:
     context_prefix: str = ""
     binding_line: int = 1
     # Counters collected during lint for --summary (avoids re-reading files).
-    _status_counts: Counter[str] = field(default_factory=Counter)
-    _kind_counts: Counter[str] = field(default_factory=Counter)
+    status_counts: Counter[str] = field(default_factory=Counter)
+    kind_counts: Counter[str] = field(default_factory=Counter)
     # Lines of the file for style checks
-    _lines: list[str] = field(default_factory=list)
-    # Address anchors parsed from _lines — reused by the batch W029 VA index
+    lines: list[str] = field(default_factory=list)
+    # Address anchors parsed from lines — reused by the batch W029 VA index
     # instead of re-parsing every file (was a second full header pass).
-    _headers: list[tuple[dict[str, str], dict[str, bool]]] | None = None
+    headers: list[tuple[dict[str, str], dict[str, bool]]] | None = None
 
     def error(self, line: int, code: str, msg: str) -> None:
         """Record an error diagnostic at *line*."""

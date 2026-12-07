@@ -63,12 +63,12 @@ from rebrew.lint.source_rules import (
 )
 from rebrew.metadata.bindings import SourceBinding as SourceBinding
 lazy from rebrew.config import ProjectConfig, load_config
-lazy from rebrew.lint_cflags import (
+lazy from rebrew.lint.cflags import (
     RedundantFunctionCflags,
     RedundantPreset,
     drop_redundant_presets,
 )
-lazy from rebrew.lint_cflags import (
+lazy from rebrew.lint.cflags import (
     check_redundant_cflags as check_redundant_cflags,
 )
 lazy from rebrew.metadata.data import load_data_metadata
@@ -145,14 +145,14 @@ def lint_file(
 def _print_summary(results: list[LintResult]) -> None:
     """Print a breakdown table by status and binding kind.
 
-    Uses counters collected during the lint pass (LintResult._status_counts
-    and _kind_counts) instead of re-reading every file.
+    Uses counters collected during the lint pass (LintResult.status_counts
+    and kind_counts) instead of re-reading every file.
     """
     status_counts: Counter[str] = Counter()
     kind_counts: Counter[str] = Counter()
     for r in results:
-        status_counts += r._status_counts
-        kind_counts += r._kind_counts
+        status_counts += r.status_counts
+        kind_counts += r.kind_counts
 
     console.print()
     table = TerminalTable(title="Summary", show_lines=False, pad_edge=False)
@@ -419,7 +419,7 @@ def main(
             # the header's own line travels with the index.
             va_to_result: dict[tuple[str, int], tuple[LintResult, int]] = {}
             for r in all_results:
-                headers = r._headers if r._headers is not None else _source_headers(r._lines)
+                headers = r.headers if r.headers is not None else _source_headers(r.lines)
                 for keys, _flags in headers:
                     m = keys.get("MODULE", "")
                     v = keys.get("VA", "")

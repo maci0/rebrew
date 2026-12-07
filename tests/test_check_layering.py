@@ -89,7 +89,7 @@ class TestCheckLayering:
         self._write(pkg, "verify.py", "from rebrew.cli import error_exit\n")
         self._write(pkg, "app/builtins.py", "BUILTIN_COMPONENTS = []\n")
         self._write(pkg, "app/main.py", "from rebrew.app.builtins import BUILTIN_COMPONENTS\n")
-        self._write(pkg, "init.py", "def register():\n    from rebrew.app.main import app\n")
+        self._write(pkg, "init.py", "def register():\n    from rebrew.cli import error_exit\n")
         assert cl.check_layering(str(pkg)) == []
 
     def test_leaf_module_import_is_reported(self, tmp_path: Path) -> None:

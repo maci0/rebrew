@@ -13,8 +13,8 @@ step above card values, and name cells carry body size, so no level reads
 as a framework default.
 
 The chrome keeps its warm neutrals. Status marks follow the approved
-Relumea palette in ``status_colors.LIGHT``; terminal roles use
-``status_colors.TERMINAL``. Related green shades retain explicit status labels,
+Relumea palette in ``LIGHT``; terminal roles use
+``TERMINAL``. Related green shades retain explicit status labels,
 and links stay underlined. ``tests/test_theme`` holds every text pair to 4.5:1
 and every border and focus pair to 3:1 against the resting, hover and pressed
 backgrounds. It also checks the shared palette and neutral ladder.
@@ -93,6 +93,51 @@ TOKENS: dict[str, str] = {
     "leading-body": "1.5",
     # shape
     "radius": "2px",
+}
+
+#: Status palette (relumea-brand): LIGHT mirrors web word tokens; TERMINAL balances black/white grounds. Keep verdicts, origin, activity, warnings semantically separate.
+LIGHT: dict[str, str] = {
+    "exact": "#0f7a42",
+    "reloc": "#00686e",
+    "proven": "#265937",
+    "library": "#943a77",
+    "thunk": "#5b3fa8",
+    "near": "#445b99",
+    "warn": "#8a5a00",
+    "stub": "#5f6673",
+    "live": "#0b5c8a",
+    "fail": "#a32318",
+}
+
+TERMINAL: dict[str, str] = {
+    "exact": "#1e864f",
+    "reloc": "#02828b",
+    "proven": "#547f67",
+    "library": "#a65d89",
+    "thunk": "#7c68be",
+    "near": "#6173ac",
+    "stub": "#717581",
+    "live": "#397ba8",
+    "fail": "#bf544c",
+    "warn": "#9a6d20",
+}
+
+RICH_STYLES: dict[str, str] = {
+    "green": TERMINAL["exact"],
+    "cyan": TERMINAL["live"],
+    "blue": TERMINAL["near"],
+    "magenta": TERMINAL["thunk"],
+    "yellow": TERMINAL["warn"],
+    "red": TERMINAL["fail"],
+    "bold green": f"bold {TERMINAL['exact']}",
+    "green bold": f"bold {TERMINAL['exact']}",
+    "bold cyan": f"bold {TERMINAL['live']}",
+    "bold blue": f"bold {TERMINAL['near']}",
+    "bold magenta": f"bold {TERMINAL['thunk']}",
+    "bold yellow": f"bold {TERMINAL['warn']}",
+    "yellow bold": f"bold {TERMINAL['warn']}",
+    "bold red": f"bold {TERMINAL['fail']}",
+    "red bold": f"bold {TERMINAL['fail']}",
 }
 
 #: The rebrew mark: the mascot's ``0x`` mug, in phosphor green on the harness

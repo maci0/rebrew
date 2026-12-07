@@ -182,7 +182,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "formats.pe_image",
             "library.identify",
             "limits",
-            "lint_cflags",
+            "lint.cflags",
             "metadata.anchors",
             "metadata.bindings",
             "metadata.coordinated",
@@ -347,7 +347,6 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "source.discovery",
             "source.rename_ops",
             "status",
-            "status_colors",
             "status_style",
             "telemetry",
             "theme",
@@ -512,11 +511,11 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "c_syntax.type_metadata",
             "catalog",
             "cli",
+            "compiler.overrides",
             "config",
             "data.layout",
             "formats.binary_loader",
             "init",
-            "lint_cflags",
             "metadata.anchors",
             "metadata.binding_history",
             "metadata.bindings",
@@ -1182,6 +1181,17 @@ def _is_command_module(tree: ast.Module) -> bool:
 #: Empty. Adding an edge here would mask a layering violation.
 DEFERRED_LIBRARY_COMMAND_EDGES: frozenset[tuple[str, str]] = frozenset()
 
+#: Composition-sink edges that must stay deferred imports inside functions:
+#: schema needs the composed umbrella to render its document, and
+#: recommend --apply dispatches through it; promoting either to module
+#: scope would cycle back through every command the umbrella mounts.
+COMPOSITION_DEFERRED_EDGES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("rebrew.recommend", "rebrew.app.main"),
+        ("rebrew.schema_cmd", "rebrew.app.main"),
+    }
+)
+
 
 #: Command-handler submodules split out of :mod:`rebrew.ops` (a command).
 #: Treating them as commands prevents non-command libraries from importing them
@@ -1244,9 +1254,20 @@ def check_layering(root: str) -> list[Violation]:
                     violations.append(
                         Violation(module, "composition-layer import", target, stmt.lineno)
                     )
+        for node in _all_runtime_imports(parsed):
+            for target in _rebrew_targets(module, is_package, node, known):
+                if (
+                    target in COMPOSITION_LAYER
+                    and module not in COMPOSITION_LAYER
+                    and (module, target) not in COMPOSITION_DEFERRED_EDGES
+                ):
+                    violations.append(
+                        Violation(module, "composition-layer import", target, node.lineno)
+                    )
         violations.extend(_package_externals(module, is_package, known, parsed))
     violations.extend(edge for edge in library_edges if edge.target in commands)
-    return sorted(violations, key=lambda v: (v.module, v.line, v.target))
+    unique = list(dict.fromkeys(violations))
+    return sorted(unique, key=lambda v: (v.module, v.line, v.target))
 
 
 def main() -> None:
