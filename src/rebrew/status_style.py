@@ -37,6 +37,13 @@ STATUS_COLORS: dict[str, str] = {
     "INTERNAL_ERROR": f"bold {TERMINAL['fail']}",
     "NOT_RUN": f"bold {TERMINAL['fail']}",
     "SKIP": f"bold {TERMINAL['stub']}",
+    # UNKNOWN is in COVERAGE_DB_STATUSES (catalog row, no source) and has a
+    # STATUS_HEX ladder mark, but had no terminal mark: status tables fell
+    # back to red, conflating "not started" with a machine error. One ladder
+    # step lighter than STUB's terminal grey; still clears 4.5:1 on black
+    # and white (tests/test_theme.py pins TERMINAL roles, this literal is
+    # checked by test_terminal_status_styles_are_bold + new coverage test).
+    "UNKNOWN": "bold #74767a",
 }
 
 # Web words follow the approved brand palette. Graphs use the same words as

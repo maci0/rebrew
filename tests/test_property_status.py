@@ -204,10 +204,14 @@ class TestVocabularyCoverage:
 
     def test_colors_cover_known_statuses(self) -> None:
         from rebrew.status_style import STATUS_COLORS
-        from rebrew.workspace.status import KNOWN_STATUSES
+        from rebrew.workspace.status import COVERAGE_DB_STATUSES, KNOWN_STATUSES
 
         missing = set(KNOWN_STATUSES) - set(STATUS_COLORS)
         assert not missing, f"statuses without display color: {missing}"
+        # UNKNOWN is stored (COVERAGE_DB_STATUSES) and painted in STATUS_HEX;
+        # terminal tables must not fall back to red for it.
+        assert set(COVERAGE_DB_STATUSES) <= set(STATUS_COLORS)
+        assert STATUS_COLORS["UNKNOWN"] != "red"
 
     def test_hex_marks_cover_known_statuses(self) -> None:
         from typing import get_args

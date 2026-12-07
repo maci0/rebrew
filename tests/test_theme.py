@@ -326,3 +326,14 @@ def test_terminal_status_styles_are_bold() -> None:
 
     for status, style in STATUS_COLORS.items():
         assert Style.parse(style).bold, (status, style)
+
+
+def test_terminal_status_styles_clear_both_grounds() -> None:
+    from rich.style import Style
+
+    for status, style in STATUS_COLORS.items():
+        color = Style.parse(style).color
+        assert color is not None, status
+        hex_color = color.get_truecolor().hex
+        for ground in (chr(35) + "000000", chr(35) + "ffffff"):
+            assert _contrast(hex_color, ground) >= TEXT_FLOOR, (status, hex_color, ground)
