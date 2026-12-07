@@ -9,6 +9,7 @@ Signatures are normalised for Ghidra's CParser: MSVC calling conventions
 qualifiers, and function-pointer parameters are stripped or simplified.
 """
 
+import logging
 import re
 lazy import unicodedata
 lazy from collections.abc import Generator, Iterator
@@ -17,6 +18,8 @@ lazy from typing import Any
 
 lazy from rebrew.c_syntax.parser import get_ts_parser, parse_c_source, walk_tree
 lazy from rebrew.utils import detect_source_encoding
+
+log = logging.getLogger(__name__)
 
 _PTR_NOSPACE_RE = re.compile(r"([a-zA-Z0-9_])\*")
 _MULTI_SPACE_RE = re.compile(r"  +")
@@ -160,7 +163,10 @@ def _parse_source(filepath: Path) -> tuple[bytes, str, Any] | None:
         return None
     try:
         code_bytes = filepath.read_bytes()
-    except OSError:
+    except OSError as exc:
+        # Callers treat None as "no signatures here", so a file that exists
+        # (or should exist) but cannot be read must not vanish silently.
+        log.warning("could not read %s for signature extraction: %s", filepath, exc)
         return None
     encoding = detect_source_encoding(code_bytes)
     masked_str = mask_msvc_syntax(code_bytes.decode("utf-8", errors="surrogateescape"))

@@ -653,10 +653,17 @@ class _CappedReply:
         return json.loads(self.body)
 
     def error_code(self) -> str | None:
-        """The ``code`` of an error body, or ``None`` when unreadable."""
+        """The ``code`` of an error body, or ``None`` when the body names none.
+
+        A body that cannot be read as JSON is logged once at DEBUG with the
+        parse failure: callers fall back to status-only classification, so
+        without the log a malformed error body is indistinguishable from a
+        well-formed one that simply carries no code.
+        """
         try:
             body = self.parsed_json()
-        except Exception:
+        except Exception as exc:
+            log.debug("recompile error body unreadable (status %s): %s", self.status_code, exc)
             return None
         code = body.get("code") if isinstance(body, dict) else None
         return code if isinstance(code, str) and _ERROR_CODE.fullmatch(code) else None
@@ -691,7 +698,23 @@ def _read_capped(
         with stream(method, url, **kwargs) as resp:
             return _CappedReply(resp.status_code, resp.headers, read_capped_body(resp, limit))
     if method == "POST":
-        resp = http.post(url, json=json_body, headers=headers, follow_redirects=False)
+        post_kwargs: dict[str, Any] = {
+            "json": json_body,
+            "headers": headers,
+            "follow_redirects": False,
+        }
+        if timeout is not None:
+            post_kwargs["timeout"] = timeout
+        try:
+            resp = http.post(url, **post_kwargs)
+        except TypeError:
+            # Same stand-in tolerance as the GET below: a double whose
+            # post() takes no timeout kwarg retries bare. A TypeError from
+            # inside the call itself would also retry once; httpx raises
+            # it only for signature mismatches.
+            if timeout is None:
+                raise
+            resp = http.post(url, json=json_body, headers=headers, follow_redirects=False)
     else:
         get_kwargs: dict[str, Any] = {"headers": headers, "follow_redirects": False}
         if timeout is not None:
@@ -913,6 +936,7 @@ def _download_artifact(
     body: dict[str, Any],
     artifact_url: str,
     auth_headers: dict[str, str] | None = None,
+    timeout: Any = None,
 ) -> RecompileResult:
     """Fetch the artifact for an ``status == "ok"`` reply and build the result."""
     resolved = _same_origin_artifact_url(base_url, artifact_url)
@@ -926,7 +950,9 @@ def _download_artifact(
         with telemetry.span("recompile.artifact", kind=telemetry.KIND_CLIENT) as sent:
             sent.set("http.request.method", "GET")
             sent.set("http.route", "/api/v1/artifacts")
-            art = _read_capped(http, "GET", resolved, _MAX_ARTIFACT_BYTES, headers=auth_headers)
+            art = _read_capped(
+                http, "GET", resolved, _MAX_ARTIFACT_BYTES, headers=auth_headers, timeout=timeout
+            )
             sent.set("http.response.status_code", art.status_code)
             if art.status_code >= 500:
                 sent.fail(f"status {art.status_code}")
@@ -1509,6 +1535,7 @@ def compile_source(
                             _MAX_COMPILE_REPLY_BYTES,
                             json_body=payload,
                             headers={**post_headers, "traceparent": sent.traceparent},
+                            timeout=timeout,
                         )
                         sent.set("http.response.status_code", resp.status_code)
                         if resp.status_code >= 500:
@@ -1633,7 +1660,9 @@ def compile_source(
                     # stays a no-op for the capped value it returns.
                     close_response(resp)
             body, artifact_url = pending
-            result = _download_artifact(http, url, body, artifact_url, auth_headers)
+            result = _download_artifact(
+                http, url, body, artifact_url, auth_headers, timeout=timeout
+            )
             if api_key:
                 result = RecompileResult(
                     ok=result.ok,

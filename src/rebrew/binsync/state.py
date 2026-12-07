@@ -1685,9 +1685,18 @@ def _enum_members(definition: str) -> dict[str, int]:
             return {}
         val_node = child.child_by_field_name("value")
         if val_node is not None:
+            raw_value = node_text(val_node, raw).strip()
             try:
-                value = parse_int_literal(node_text(val_node, raw).strip())
+                value = parse_int_literal(raw_value)
             except ValueError:
+                # The whole projection is invalidated (see docstring), but
+                # name the offending member/value so a sync that silently
+                # drops the enum is debuggable from the log alone.
+                log.warning(
+                    "enum member %s has unparseable value %r; enum projection dropped",
+                    ident,
+                    raw_value,
+                )
                 return {}
         else:
             value = next_value

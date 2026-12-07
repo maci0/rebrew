@@ -54,6 +54,29 @@ lazy from rebrew.utils import binary_fingerprint, console, run_process_group, un
 BACKENDS = ("r2ghidra", "r2dec", "kuna", "m2c")
 
 
+def _timeout_detail(exc: subprocess.TimeoutExpired, *, verb: str) -> str:
+    """Operator context for a decompiler tool timeout.
+
+    ``TimeoutExpired`` carries no stdout/stderr text, so name what was
+    killed (the command's first token) and the bound that fired, plus the
+    partially captured output when the runner supplied it — the bare
+    ``"<tool> timed out"`` warning otherwise leaves a hang, a slow binary,
+    and a misconfigured tool indistinguishable.
+    """
+    cmd = getattr(exc, "cmd", None)
+    tool = cmd[0] if isinstance(cmd, (list, tuple)) and cmd else str(cmd or "tool")
+    detail = f"{tool} timed out {verb} after {exc.timeout}s"
+    captured = ""
+    for attr in ("output", "stderr"):
+        value = getattr(exc, attr, None)
+        if value:
+            captured = value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value)
+            break
+    if captured.strip():
+        detail += f"; partial output: {captured.strip()[:200]}"
+    return detail
+
+
 def _clean_output(text: str) -> str | None:
     """Strip ANSI codes and trim blank leading/trailing lines."""
     text = Text.from_ansi(text).plain
@@ -224,8 +247,8 @@ def _re_init_project(binary: Path, tool: str, root: Path) -> str | None:
             cwd=root,
             timeout=_RE_ANALYSIS_TIMEOUT_S,
         )
-    except subprocess.TimeoutExpired:
-        warnings.warn(f"{tool} timed out analyzing {binary.name}", stacklevel=3)
+    except subprocess.TimeoutExpired as exc:
+        warnings.warn(f"{_timeout_detail(exc, verb='analyzing')} {binary.name}", stacklevel=3)
         _re_remove_project_dir(proj_dir)
         return None
     except (OSError, subprocess.SubprocessError) as e:
@@ -507,8 +530,8 @@ def _run_re(binary: Path, va: int, cmd: str, root: Path) -> str | None:
                 _re_drop_project(binary, tool, proj_dir)
                 return None
             return output
-    except subprocess.TimeoutExpired:
-        warnings.warn(f"{tool} timed out decompiling 0x{va:08x}", stacklevel=2)
+    except subprocess.TimeoutExpired as exc:
+        warnings.warn(f"{_timeout_detail(exc, verb='decompiling')} 0x{va:08x}", stacklevel=2)
     except (OSError, subprocess.SubprocessError) as e:
         warnings.warn(f"{tool} failed decompiling 0x{va:08x}: {e}", stacklevel=2)
     else:
@@ -727,7 +750,7 @@ def _run_kuna(
             stacklevel=3,
         )
     except subprocess.TimeoutExpired as exc:
-        raise KunaProcessError(f"kuna timed out decompiling 0x{va:08x}") from exc
+        raise KunaProcessError(f"{_timeout_detail(exc, verb='decompiling')} 0x{va:08x}") from exc
     except OSError as exc:
         reason = exc.strerror or type(exc).__name__
         raise KunaProcessError(f"kuna could not start for 0x{va:08x}: {reason}") from exc
@@ -1126,8 +1149,8 @@ def fetch_m2c(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
         )
         if result.returncode == 0 and result.stdout:
             return _clean_output(result.stdout)
-    except subprocess.TimeoutExpired:
-        warnings.warn(f"m2c timed out decompiling 0x{va:08x}", stacklevel=2)
+    except subprocess.TimeoutExpired as exc:
+        warnings.warn(f"{_timeout_detail(exc, verb='decompiling')} 0x{va:08x}", stacklevel=2)
     except (OSError, subprocess.SubprocessError) as e:
         warnings.warn(f"m2c failed decompiling 0x{va:08x}: {e}", stacklevel=2)
     return None

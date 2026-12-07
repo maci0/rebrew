@@ -914,7 +914,16 @@ def _matching_embedded_bytes(
         if raw_path.samefile(cfg.target_binary):
             return 0
         built = load_binary(raw_path)
-    except OSError, ValueError:
+    except (OSError, ValueError) as exc:
+        # A configured raw_link that exists but cannot be read/parsed is not
+        # "nothing reproduced": it is a broken link the operator configured.
+        # Log it so the zero credit is diagnosable, while keeping the
+        # status report (a best-effort view) from failing on the link.
+        log.warning(
+            "raw_link %s could not be read for status credit; counting no reproduced bytes: %s",
+            raw_path,
+            exc,
+        )
         return 0
     section = built.sections.get(".text")
     if section is None:
