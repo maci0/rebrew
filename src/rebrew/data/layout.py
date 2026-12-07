@@ -2034,22 +2034,21 @@ def _converge_target(root: Path, target: str | None) -> str:
     raise ValueError("no targets in rebrew-project.toml (cannot resolve converge build output)")
 
 
+def _built_section_va(dll: Path, section: str) -> int:
+    sec = load_binary(dll).sections.get(section)
+    if sec is None:
+        raise ValueError(f"no {section} section in the built binary")
+    return sec.va
+
+
 def built_data_va(dll: Path) -> int:
     """image-base-correct .data VA of a built DLL (never hardcode)."""
-    info = load_binary(dll)
-    sec = info.sections.get(".data")
-    if sec is None:
-        raise ValueError("no .data section in the built DLL")
-    return sec.va
+    return _built_section_va(dll, ".data")
 
 
 def built_text_va(dll: Path) -> int:
     """image-base-correct .text VA of a built binary (never hardcode)."""
-    info = load_binary(dll)
-    sec = info.sections.get(".text")
-    if sec is None:
-        raise ValueError("no .text section in the built binary")
-    return sec.va
+    return _built_section_va(dll, ".text")
 
 
 def _target_module(root: Path, target: str) -> str | None:

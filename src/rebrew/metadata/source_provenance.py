@@ -144,13 +144,17 @@ def _read(
     return result
 
 
-def load_source_provenance(directory: Path) -> tuple[AssemblyProvenance, ...]:
-    """Read immutable records, rejecting malformed stores instead of trusting evidence."""
+def _load(directory: Path) -> tuple[tuple[AssemblyProvenance, ...], tuple[SourceFilePurpose, ...]]:
     path = resolved_store_path(directory, SOURCE_PROVENANCE_FILENAME)
     metadata_format(path)
     store = metadata_store(path)
     fingerprint = store.fingerprint()
-    return _read(store, fingerprint)[0] if fingerprint else ()
+    return _read(store, fingerprint) if fingerprint else ((), ())
+
+
+def load_source_provenance(directory: Path) -> tuple[AssemblyProvenance, ...]:
+    """Read immutable records, rejecting malformed stores instead of trusting evidence."""
+    return _load(directory)[0]
 
 
 def document_assembly(
@@ -460,11 +464,7 @@ def _move_source_provenance(
 
 def load_source_files(directory: Path) -> tuple[SourceFilePurpose, ...]:
     """Read validated file metadata; source comments never supply file purpose."""
-    path = resolved_store_path(directory, SOURCE_PROVENANCE_FILENAME)
-    metadata_format(path)
-    store = metadata_store(path)
-    fingerprint = store.fingerprint()
-    return _read(store, fingerprint)[1] if fingerprint else ()
+    return _load(directory)[1]
 
 
 def set_source_file(directory: Path, file: str, module: str, purpose: str) -> None:

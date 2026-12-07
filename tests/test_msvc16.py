@@ -96,7 +96,7 @@ class TestStageTreeSource:
             (tree / sub / "tool.exe").write_bytes(b"fake")
         sandbox = tmp_path / "sandbox"
 
-        def _no_symlink(self, target, target_is_directory=False):  # noqa: ANN001, ANN202
+        def _no_symlink(self, target, target_is_directory=False):
             raise OSError(22, "Invalid argument")
 
         monkeypatch.setattr(Path, "symlink_to", _no_symlink)

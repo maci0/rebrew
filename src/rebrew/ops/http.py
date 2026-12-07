@@ -246,7 +246,7 @@ class OpsServer(ThreadingHTTPServer):
             else:
                 refused = active
         if refused is not None:
-            self._refuse_connection(request, client_address, refused)
+            self._refuse_connection(request, refused)
             self.shutdown_request(request)
             return
         # The handler releases the slot. If its thread never starts, this accept
@@ -268,7 +268,7 @@ class OpsServer(ThreadingHTTPServer):
             with self._connections_lock:
                 self._connections -= 1
 
-    def _refuse_connection(self, request: Any, client_address: Any, active: int) -> None:
+    def _refuse_connection(self, request: Any, active: int) -> None:
         """Answer one over-cap connection without creating a handler thread."""
         request_id = next_request_id()
         detail = (

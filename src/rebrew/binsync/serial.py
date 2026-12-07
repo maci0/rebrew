@@ -26,9 +26,8 @@ lazy from typing import Any
 
 lazy import tomlkit
 
-lazy from rebrew.utils import RESERVED_WINDOWS_STEMS
-
 from rebrew import __version__
+lazy from rebrew.utils import RESERVED_WINDOWS_STEMS
 
 log = logging.getLogger(__name__)
 

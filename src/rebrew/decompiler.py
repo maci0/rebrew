@@ -521,15 +521,19 @@ def _run_re(binary: Path, va: int, cmd: str, root: Path) -> str | None:
     return None
 
 
+def _fetch_re(binary: Path, va: int, root: Path, backend: str, command: str) -> str | None:
+    if not binary.exists() or backend_state(backend, endpoint=None).state != "available":
+        return None
+    return _run_re(binary, va, command, root)
+
+
 def fetch_r2ghidra(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
     """Fetch decompilation using the ghidra decompiler plugin (``pdg``).
 
     Works with both r2ghidra (radare2) and rz-ghidra (rizin).
     Requires ``r2`` or ``rz`` on PATH with the ghidra plugin installed.
     """
-    if not binary.exists() or backend_state("r2ghidra", endpoint=None).state != "available":
-        return None
-    return _run_re(binary, va, "pdg", root)
+    return _fetch_re(binary, va, root, "r2ghidra", "pdg")
 
 
 def fetch_r2dec(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
@@ -538,9 +542,7 @@ def fetch_r2dec(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None
     Works with both r2dec (radare2) and rz-dec (rizin).
     Requires ``r2`` or ``rz`` on PATH with the jsdec/dec plugin installed.
     """
-    if not binary.exists() or backend_state("r2dec", endpoint=None).state != "available":
-        return None
-    return _run_re(binary, va, "pdd", root)
+    return _fetch_re(binary, va, root, "r2dec", "pdd")
 
 
 #: ``KUNA_SPECS`` values already reported as non-directories.  The override is
