@@ -2,8 +2,8 @@
 # Install missing CI host tools and native capabilities without an apt round trip
 # when all are available. Retry transient mirror errors as in tools/ci_clone_resembl.sh.
 # Packages: nasm (assembly tests), patch (vendoring), build-essential (python-flirt),
-# pkg-config and libjson-c-dev (native runner tests), default-jdk (vnu), shellcheck
-# and yamllint (pre-commit), jq (nightly drift checks).
+# pkg-config and libjson-c-dev (native runner tests), default-jdk (vnu), shellcheck,
+# yamllint and clang-format (pre-commit / lint), jq (nightly drift checks).
 #
 # Usage: bash tools/ci_apt_install.sh <package>...
 # Exit 1 if update/install exhausts MAX_ATTEMPTS or a required capability stays unavailable.

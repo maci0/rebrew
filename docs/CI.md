@@ -32,7 +32,7 @@ hashes reject wrong bytes on every attempt.
 
 [`tools/ci_apt_install.sh`](../tools/ci_apt_install.sh) checks for existing
 tools and retries apt failures. Lint and test install `build-essential`
-for the python-flirt sdist build. The test job adds `default-jdk` for vnu and
+for the python-flirt sdist build; lint also installs `clang-format`. The test job adds `default-jdk` for vnu and
 `nasm`, `patch`, `pkg-config`, and `libjson-c-dev` for assembly, vendor, and
 native runner tests. Its disposable runner enables unprivileged user
 namespaces and probes them before testing. Rebrew leaves host policy changes
@@ -55,6 +55,7 @@ the Ruff and mypy hooks because lint runs those checks directly.
   `--fixture-dir` when the existing directory lacks its ownership marker.
 - The lint job runs `make audit` against the lock. See the
   [security policy](../SECURITY.md) for the scope of dependency checks.
+- The lint job also runs `make clang-format-check` on the shipped C source.
 - Help and shell-output assertions use consistent terminal settings.
   `make test`, `make check`, and `make cli-contract` disable forced ANSI
   output, and the pytest plugin applies the same settings to
@@ -90,12 +91,12 @@ sibling clone and drift check. It reports drift for manual review.
 Branch protection on `main` must require every job in `ci.yml`; a rule that
 lists a subset leaves the rest advisory. GitHub names the checks after the job
 ID, expanding each matrix entry into its own check. The required contexts are
-`lint`, `test (3.15.2)`, `platforms (ubuntu-24.04)`, `platforms (macos-latest)`,
-`platforms (windows-latest)`, `pre-commit`, `package`, and `cli-contract`.
+`lint`, `test (3.15.2)`, `platforms (ubuntu-24.04)`, `platforms (macos-15)`,
+`platforms (windows-2025)`, `pre-commit`, `package`, and `cli-contract`.
 
 | Job | Gate |
 |-----|------|
-| `lint` | ruff, ruff format, mypy, `uv audit` |
+| `lint` | ruff, ruff format, C format check, mypy, `uv audit` |
 | `test` | the full suite on Python 3.15.2 with the coverage floor, fixture freshness, idempotency sweep, and W3C validation |
 | `platforms` | On Linux, macOS, and Windows, every Rebrew module imports and `rebrew ops serve` answers its release op. The test prints the startup probe report and checks successful supervision or a 501 `supervision-unavailable` refusal with the probe's detail (`tests/test_platforms.py`). |
 | `pre-commit` | hook parity, including shellcheck, yamllint and biome |

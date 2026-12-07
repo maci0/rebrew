@@ -26,6 +26,7 @@ uv selects Python from `.python-version`.
 | **GNU patch** | | vendor tests, `rebrew library vendor` | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
 | **shellcheck**, **yamllint** | | pre-commit shell and YAML hooks | warns: the hooks exit 0 locally, so `make check` can pass where CI's pre-commit job fails |
 | **biome** | `tools/ci_install_biome.sh` | pre-commit dashboard-JS hook | warns, same shape; `make biome` installs the pin |
+| **clang-format** | | `make clang-format-check` on `src/rebrew/compiler/unshare_runner.c` (CI lint job); `make check` also warns | warns: the check skips itself locally, so `make all` / `make check` can pass where CI's lint job fails |
 | **vnu** (W3C validator) | `tools/ci_install_vnu.sh` | `tests/html_validate.py` validates the dashboard shell and reports | Local tests skip with a warning. CI runs them. `make vnu` needs `curl`, `tar`, and `java` and installs into `~/.cache/rebrew/vnu`. The launcher needs `java`. |
 | venv `prove` extra and `similarity` group | | `make mypy`, `make test`, `make coverage` | Bare `uv sync` omits them. Those targets fail and give the fix. `make test-one` warns. |
 

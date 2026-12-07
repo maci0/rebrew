@@ -2248,10 +2248,12 @@ unshare() {
         config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
         ids = {hook["id"] for repo in config["repos"] for hook in repo["hooks"]}
         assert not skipped - ids, f"SKIP names hooks the config no longer defines: {skipped - ids}"
-        # Every target the lint job runs is one of the skipped hooks, so the
+        # Every Ruff/mypy target the lint job runs is one of the skipped hooks, so the
         # pre-commit job never re-runs a gate rather than dropping one.
+        # `make clang-format-check` is not a pre-commit hook; the lint job runs it
+        # directly, and `make check` / `make all` run it locally.
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
-        for target in ("make lint", "make format-check", "make mypy"):
+        for target in ("make lint", "make format-check", "make mypy", "make clang-format-check"):
             assert target in lint_job, target
 
     def test_pre_commit_job_installs_only_what_its_hooks_need(self) -> None:
@@ -2424,8 +2426,15 @@ class TestCiAptInstall:
                 f"{path.name}: call tools/ci_apt_install.sh instead"
             )
         ci = CI_YML.read_text(encoding="utf-8")
-        assert ci.count("bash tools/ci_apt_install.sh") == 5, ci
-        for pkg in ("nasm", "shellcheck", "yamllint", "build-essential", "default-jdk"):
+        assert ci.count("bash tools/ci_apt_install.sh") == 6, ci
+        for pkg in (
+            "nasm",
+            "shellcheck",
+            "yamllint",
+            "build-essential",
+            "default-jdk",
+            "clang-format",
+        ):
             assert f"bash tools/ci_apt_install.sh {pkg}" in ci, pkg
         sync = SYNC_YML.read_text(encoding="utf-8")
         assert "bash tools/ci_apt_install.sh jq" in sync
