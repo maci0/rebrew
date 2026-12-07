@@ -176,7 +176,7 @@ def backend_routes(raw: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
 
 @lru_cache(maxsize=64)
 def _configured_routes(
-    path: Path, fingerprint: _ConfigIdentity
+    path: Path, _fingerprint: _ConfigIdentity
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     return backend_routes(load_tomllib(path).get("metadata", {}))
 

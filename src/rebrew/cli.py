@@ -1018,7 +1018,7 @@ NO_COLOR_HELP = "Disable color output (same as NO_COLOR=1)."
 SOURCE_HELP = "Source file, symbol name, or VA (hex)"
 
 
-def _print_version(ctx: TyperContext, param: TyperParameter, value: bool) -> None:
+def _print_version(ctx: TyperContext, _param: TyperParameter, value: bool) -> None:
     """Eager ``--version`` callback: print ``rebrew <version>`` and exit 0.
 
     The module's ``__version__``, not ``importlib.metadata``: the installed
@@ -1109,13 +1109,13 @@ def configure_logging(verbose: int = 0, *, quiet: bool = False) -> None:
             formatter.datefmt = LOG_DATE_FORMAT
 
 
-def _apply_verbose(ctx: TyperContext, param: TyperParameter, value: int) -> None:
+def _apply_verbose(ctx: TyperContext, _param: TyperParameter, value: int) -> None:
     """Eager ``--verbose`` callback: raise the log level before the body runs."""
     if value and not ctx.resilient_parsing:
         configure_logging(value)
 
 
-def _apply_quiet(ctx: TyperContext, param: TyperParameter, value: bool) -> None:
+def _apply_quiet(ctx: TyperContext, _param: TyperParameter, value: bool) -> None:
     """Eager ``--quiet`` callback: pin logs at warning."""
     if value and not ctx.resilient_parsing:
         configure_logging(quiet=True)
@@ -1138,13 +1138,13 @@ def disable_color() -> None:
     rich.get_console()._color_system = None  # rich global console, not owned here
 
 
-def _apply_no_color(ctx: TyperContext, param: TyperParameter, value: bool) -> None:
+def _apply_no_color(ctx: TyperContext, _param: TyperParameter, value: bool) -> None:
     """Eager ``--no-color`` callback: strip ANSI from help and text output."""
     if value and not ctx.resilient_parsing:
         disable_color()
 
 
-def _apply_no_input(ctx: TyperContext, param: TyperParameter, value: bool) -> None:
+def _apply_no_input(ctx: TyperContext, _param: TyperParameter, value: bool) -> None:
     """Eager ``--no-input`` callback: record the choice after the subcommand.
 
     The root flag lands in the root context; this injected copy lands in the

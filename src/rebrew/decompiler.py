@@ -1162,7 +1162,7 @@ def fetch_m2c(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
     return None
 
 
-def fetch_angr(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
+def fetch_angr(binary: Path, va: int, _root: Path, **_kwargs: Any) -> str | None:
     """Decompile a recovered function at its linked VA with the optional [prove] extra."""
     from rebrew.angr_analysis import AngrImage
 

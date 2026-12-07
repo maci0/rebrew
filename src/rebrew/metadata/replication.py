@@ -733,7 +733,7 @@ class RoutedStore:
         return record
 
     def read(
-        self, description: str, *, validate: Validator | None = None, roundtrip: bool = False
+        self, _description: str, *, validate: Validator | None = None, roundtrip: bool = False
     ) -> dict[str, Any]:
         record = self._view()
         if record is None or record.deleted:
@@ -857,7 +857,7 @@ class RoutedStore:
         with self.transaction():
             _ACTIVE.sessions[self.root].adopt(source)
 
-    def write(self, doc: dict[str, Any], description: str) -> None:
+    def write(self, doc: dict[str, Any], _description: str) -> None:
         self.write_text(render(doc) or "\n")
 
     def text(self) -> str | None:

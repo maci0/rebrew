@@ -828,7 +828,7 @@ class SqliteStore:
             validate(doc)
         return doc
 
-    def write(self, doc: dict[str, Any], description: str) -> None:
+    def write(self, doc: dict[str, Any], _description: str) -> None:
         """Replace a document atomically, advancing its revision only on change."""
         self.write_text(render(doc) or "\n")
 

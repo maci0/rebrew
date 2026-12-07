@@ -413,7 +413,7 @@ class PgsqlStore:
             validate(doc)
         return doc
 
-    def write(self, doc: dict[str, Any], description: str) -> None:
+    def write(self, doc: dict[str, Any], _description: str) -> None:
         """Replace a document, preserving its revision when content is unchanged."""
         self.write_text(render(doc) or "\n")
 

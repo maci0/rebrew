@@ -1988,7 +1988,7 @@ def unlink_readonly(filepath: Path, *, missing_ok: bool = False) -> None:
 
 
 def _rmtree_retry_readonly(
-    function: Callable[..., object], path: object, exc: BaseException
+    function: Callable[..., object], path: object, _exc: BaseException
 ) -> None:
     """``rmtree`` onexc handler: make a read-only entry removable, then retry.
 
