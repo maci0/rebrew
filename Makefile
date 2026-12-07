@@ -1266,13 +1266,13 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # cli-contract jobs: ruff, ruff format, C format and analysis checks, mypy, uv audit,
 # pytest under the
 # COV_FLOOR gate (CI runs `make coverage` on Python 3.15.2), fixture
-# freshness, idempotency sweep, CLI help greps, plus the
+# freshness (fixtures + dispatch schema), idempotency sweep, CLI help greps, plus the
 # import-cycle and import-layering hooks that the CI pre-commit job also
 # runs).  For full hook parity (hygiene + skills validate) also run
 # `make check` before a PR.
 # `all` checks .agents/skills/ directly. CI covers test_skills_sync.py via make
 # coverage, and the pre-commit pytest hook covers it only on push.
-all: format-check clang-format-check clang-tidy-check c-unoptimized-check lint mypy audit coverage gen-fixtures-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
+all: format-check clang-format-check clang-tidy-check c-unoptimized-check lint mypy audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
 
 # Mirror CI locally. `sdist-check` and `build-repro` depend on the
 # dist/rebrew.buildinfo file rule. `smoke-wheel` installs the built wheel,
