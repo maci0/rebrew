@@ -480,7 +480,7 @@ def _rewrite_response_files(
         content = re.sub(r'"[^"\r\n]*"|[^\s"]+', rewrite, content)
         active.remove(source)
         dest = directory / (uuid.uuid4().hex + ".rsp")
-        dest.write_text(content, encoding="utf-8", errors="surrogateescape")
+        dest.write_text(content, encoding="utf-8", errors="surrogateescape", newline="")
         return "@" + _to_w(str(dest))
 
     return [copy_arg(arg) for arg in args]

@@ -585,7 +585,7 @@ def main(
         dry_dir = tempfile.TemporaryDirectory(dir=dry_root, prefix=f"{filename_component(sym)}-")
         try:
             score_path = Path(dry_dir.name) / path.name
-            score_path.write_text(original, encoding=encoding)
+            score_path.write_text(original, encoding=encoding, newline="")
         except BaseException:
             # The cleanup is in the finally far below, which this window
             # never reaches, so the staged copy would survive to the GC.

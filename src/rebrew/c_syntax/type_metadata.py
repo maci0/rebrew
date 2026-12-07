@@ -294,6 +294,7 @@ def compile_type(cfg: ProjectConfig, record: dict[str, Any]) -> None:
             )
             + "\n",
             encoding="utf-8",
+            newline="",
         )
         flags = resolve_include_flags(safe_shlex_split(record["cflags"]), file.parent, cfg.root)
         cfg = replace(

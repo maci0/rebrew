@@ -1654,7 +1654,7 @@ def _assemble_nasm(source: str, tmp: Path) -> tuple[bytes | None, frozenset[int]
     numbers of the lines NASM rejected (empty when it named none or did not run)."""
     asm_path = tmp / "input.asm"
     bin_path = tmp / "output.bin"
-    asm_path.write_text(source, encoding="utf-8")
+    asm_path.write_text(source, encoding="utf-8", newline="")
     bin_path.unlink(missing_ok=True)
     try:
         # run_process_group kills the whole group on timeout; plain

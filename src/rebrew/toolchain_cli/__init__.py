@@ -682,7 +682,7 @@ def smoke_cmd(
             obj.unlink(missing_ok=True)
             src = _SMOKE_SOURCE if src_name == "t.c" else _SMOKE_DPR
             src_path = workdir / src_name
-            src_path.write_text(src, encoding="utf-8")
+            src_path.write_text(src, encoding="utf-8", newline="")
             os.utime(src_path, (_SDE, _SDE))
             if spec.image is not None:
                 try:

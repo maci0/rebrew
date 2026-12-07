@@ -221,7 +221,7 @@ def wine_load(
         # The short relative DLL name works even for host paths Wine cannot open directly.
         with tempfile.TemporaryDirectory(prefix="rebrew-wine-load-") as directory:
             root = Path(directory)
-            (root / "load.c").write_text(_WINE_LOADER, encoding="ascii")
+            (root / "load.c").write_text(_WINE_LOADER, encoding="ascii", newline="")
             shutil.copyfile(binary, root / "target.dll")
             build = run_process_group(
                 [compiler, "-o", "load.exe", "load.c"],

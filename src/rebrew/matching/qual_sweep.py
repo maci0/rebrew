@@ -325,7 +325,9 @@ def main(
                 alt[k] = new
                 # Compile a copy: parallel candidates must not share one path.
                 tmp = _tmpdir / f"{sym_file}_{k}_{lab}.c"
-                tmp.write_text("".join(head) + "".join(alt) + "".join(tail), encoding=encoding)
+                tmp.write_text(
+                    "".join(head) + "".join(alt) + "".join(tail), encoding=encoding, newline=""
+                )
                 return (k, lab, new), score_fn(
                     cfg, tmp, va_int, size, sym, toolchain, cflags, path.resolve().parent
                 )

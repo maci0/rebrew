@@ -447,6 +447,19 @@ class TestRegisterImportCalls:
         )
         assert past == []
 
+    def test_vas_hold_a_64_bit_address(self) -> None:
+        # array("I") overflows past 4 GiB and is 4 bytes on Windows (LLP64);
+        # _vas must hold a full VA on every platform.
+        from rebrew.binary.analysis import _RegisterImportCalls
+
+        md = type("M", (), {"disasm": lambda *_a, **_k: iter(())})()
+        held = _RegisterImportCalls(md, b"\x90", 0x1000, frozenset(), [], [])  # type: ignore[arg-type]
+        va = 0x1_0000_1000
+        insn = type("I", (), {"address": va, "op_str": "nop", "operands": ()})()
+        held.observe(insn, "nop", (), False)  # type: ignore[arg-type]
+        assert held._vas[0] == va
+        assert held._vas.itemsize == 8
+
 
 class TestIterStrings:
     def test_ascii_and_utf16(self, tmp_path: Path) -> None:

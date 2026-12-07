@@ -79,7 +79,7 @@ def main(
             map_output.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(result.map_path, map_output)
         log_path = output.with_suffix(".dcc.log")
-        log_path.write_text(result.log, encoding="utf-8")
+        log_path.write_text(result.log, encoding="utf-8", newline="")
     except (OSError, ValueError, Delphi16Error) as exc:
         error_exit(str(exc), json_mode=json_output)
     if json_output:

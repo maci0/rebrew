@@ -263,7 +263,7 @@ def run_dosbox(
         )
     sandbox.mkdir(parents=True, exist_ok=True)
     conf = sandbox / "run.conf"
-    conf.write_text(_build_dosbox_conf(sandbox, autoexec), encoding="utf-8")
+    conf.write_text(_build_dosbox_conf(sandbox, autoexec), encoding="utf-8", newline="")
 
     env = dict(os.environ)
     # Fully headless: the dummy video driver suppresses the DOSBox window

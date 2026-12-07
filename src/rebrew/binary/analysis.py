@@ -942,7 +942,9 @@ class _RegisterImportCalls:
         self._slots = slots
         self._starts = starts
         self._ends = ends
-        self._vas = array("I")
+        # Q (unsigned long long, always 64-bit), not I: unsigned int is
+        # 32-bit on Windows (LLP64) and would overflow a VA past 4 GiB.
+        self._vas = array("Q")
         self._falls_through = bytearray()
         self._branch_sources: dict[int, list[int]] = {}
         self._entries: set[int] = set()

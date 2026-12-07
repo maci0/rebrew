@@ -2468,11 +2468,13 @@ def _msvc_batch_args(prefix: list[str], sources: list[str], workdir: Path) -> li
     if len(subprocess.list2cmdline(command)) > _WIN32_CMDLINE_LIMIT - _WIN32_CMDLINE_HEADROOM:
         flags_rsp = workdir / "rebrew-batch-flags.rsp"
         flags_rsp.write_text(
-            _msvc_response_body(prefix), encoding="utf-8", errors="surrogateescape"
+            _msvc_response_body(prefix), encoding="utf-8", errors="surrogateescape", newline=""
         )
         command = ["@" + flags_rsp.name, kept, "@" + _BATCH_RESPONSE_NAME]
     rsp = workdir / _BATCH_RESPONSE_NAME
-    rsp.write_text(_msvc_response_body(rsp_args), encoding="utf-8", errors="surrogateescape")
+    rsp.write_text(
+        _msvc_response_body(rsp_args), encoding="utf-8", errors="surrogateescape", newline=""
+    )
     return command
 
 

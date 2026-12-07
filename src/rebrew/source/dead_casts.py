@@ -690,6 +690,7 @@ def _sdk_overlay(sdk: Path) -> Path:
                 }
             ),
             encoding="utf-8",
+            newline="",
         )
     return path
 
@@ -846,6 +847,7 @@ def _plan(
                     }
                 ),
                 encoding="utf-8",
+                newline="",
             )
 
             def fingerprint(ast: dict[str, Any]) -> Any:
