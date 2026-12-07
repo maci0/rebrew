@@ -302,6 +302,54 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="truncated ranking"):
             bench.bench_signature_search()
 
+    def test_catalog_grid_rejects_empty_payload_on_timed_runs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Exit-code-only timed checks passed a catalog that skipped the
+        # registry/grid build (registry/text_size 0). Payload shape must
+        # be verified on every run, outside the timed window.
+        import typer.testing
+
+        orig_invoke = typer.testing.CliRunner.invoke
+        calls = {"n": 0}
+
+        def fake(self: Any, *args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig_invoke(self, *args, **kwargs)
+            if calls["n"] <= 1:  # warm-up invocation keeps real payload
+                return result
+            empty = (
+                '{"target":"SERVER","annotations":0,"unique_vas":0,'
+                '"registry":0,"identified_bytes":0,"text_size":0,"identified_pct":0.0}\n'
+            )
+            encoded = empty.encode()
+            return type(result)(
+                self, encoded, b"", encoded, None, result.exit_code, result.exception
+            )
+
+        monkeypatch.setattr(typer.testing.CliRunner, "invoke", fake)
+        with pytest.raises(AssertionError, match="did no fixture work"):
+            bench.bench_catalog_grid()
+
+    def test_metadata_load_rejects_wrong_rows_on_timed_runs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Sink-and-verify-after must still refuse a loader that empties
+        # rows on timed repeats while passing the warm-up.
+        import rebrew.metadata.functions as functions_mod
+
+        orig = functions_mod.load_metadata
+        calls = {"n": 0}
+
+        def fake(root: Any, *args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig(root, *args, **kwargs)
+            return result if calls["n"] <= 1 else {}
+
+        monkeypatch.setattr(functions_mod, "load_metadata", fake)
+        with pytest.raises(AssertionError, match="wrong rows"):
+            bench.bench_metadata_load()
+
     def test_rejects_unrelated_wall_time_baselines(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

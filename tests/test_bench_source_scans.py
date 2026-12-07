@@ -139,6 +139,52 @@ class TestMainSink:
             scans.main()
 
 
+def test_main_does_not_serialize_inside_timed_runs(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Serializing every result inside the timed wrapper charged harness
+    # json work (up to 200x the scan) to the CPU samples; results must be
+    # sunk raw during timing and compared after.
+    import json as json_mod
+
+    orig_dumps = json_mod.dumps
+    timed_dumps = {"n": 0}
+    in_measure = {"active": False}
+
+    def spy_dumps(obj: Any, *args: Any, **kwargs: Any) -> Any:
+        if in_measure["active"]:
+            timed_dumps["n"] += 1
+        return orig_dumps(obj, *args, **kwargs)
+
+    def timed_measure(fn: Any, **kwargs: Any) -> dict[str, Any]:
+        in_measure["active"] = True
+        try:
+            fn()
+            for _ in range(kwargs.get("repeat", 9)):
+                reset = kwargs.get("reset")
+                if reset is not None:
+                    reset()
+                fn()
+        finally:
+            in_measure["active"] = False
+        return {
+            "cpu_seconds": 0.001,
+            "wall_seconds": 0.001,
+            "cpu_samples": [0.001],
+            "wall_samples": [0.001],
+        }
+
+    monkeypatch.setattr(json_mod, "dumps", spy_dumps)
+    # bench module imported json as module attr; patch there too if separate.
+    monkeypatch.setattr("tools.bench_source_scans.json.dumps", spy_dumps, raising=False)
+    monkeypatch.setattr(scans, "measure", timed_measure)
+    monkeypatch.setattr("sys.argv", ["bench", "struct_scan"])
+    scans.main()
+    out = capsys.readouterr().out
+    assert json_mod.loads(out)["case"] == "struct_scan"
+    assert timed_dumps["n"] == 0, "harness serialization ran inside timed repeats"
+
+
 def _measure_stub(fn: Any, **kwargs: Any) -> dict[str, Any]:
     fn()
     for _ in range(kwargs.get("repeat", 9)):

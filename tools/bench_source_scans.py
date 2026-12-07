@@ -204,11 +204,14 @@ def main() -> None:
         # Sink every run so timed repeats themselves are verified: checking
         # one extra run after measure verified none of them, so a workload
         # emptied on exactly the timed repeats passed as a speedup.
-        observed: list[bytes] = []
+        # Sink the raw result only: serializing it inside ``checked``
+        # charged harness json work to every timed sample (measured up to
+        # 200x the scan itself), so comparisons read harness speed.
+        observed: list[Any] = []
 
         def checked() -> Any:
             result = run()
-            observed.append(json.dumps(result, sort_keys=True, default=_serialize).encode())
+            observed.append(result)
             return result
 
         # Some workloads memoize per source text (parse, signature, extern,
@@ -226,7 +229,7 @@ def main() -> None:
         timing = measure(checked, repeat=9, reset=_reset_caches)
         # Warm-up + 9 timed runs inside measure must all match the first output.
         assert len(observed) == 10, f"{args.case}: every timed run must produce output"
-        assert all(seen == output for seen in observed), (
+        assert all(seen == first for seen in observed), (
             f"{args.case}: timed repeat output differs from first run"
         )
         cpu_median = timing["cpu_seconds"]

@@ -130,16 +130,21 @@ def bench_annotation_parsing() -> dict[str, Any]:
         src = Path(d) / "multi.c"
         src.write_text(text, encoding="utf-8")
 
-        def run() -> None:
-            # C syntax caches are shared by normal scans.
-            annos = read_source_bindings(src, metadata_dir=None)
-            # Names and addresses, not only the count: 200 placeholder
-            # bindings would pass ``len == 200`` while timing no parse.
-            assert [(a.name, a.va) for a in annos] == [
-                (f"func_{i}", 0x10001000 + i * 0x100) for i in range(200)
-            ]
+        sink: list[list[tuple[str, int]]] = []
 
-        return {"ops": 200, **measure(run, repeat=10, reset=_clear_parse_caches)}
+        def run() -> None:
+            # C syntax caches are shared by normal scans. Sink the result;
+            # the full expected-list compare runs after timing (below), so
+            # harness list-building is not charged to the scan.
+            annos = read_source_bindings(src, metadata_dir=None)
+            sink.append([(a.name, a.va) for a in annos])
+
+        row = measure(run, repeat=10, reset=_clear_parse_caches)
+        expected = [(f"func_{i}", 0x10001000 + i * 0x100) for i in range(200)]
+        assert sink and all(seen == expected for seen in sink), (
+            "annotation parsing returned wrong bindings"
+        )
+        return {"ops": 200, **row}
 
 
 def bench_metadata_load() -> dict[str, Any]:
@@ -162,13 +167,20 @@ def bench_metadata_load() -> dict[str, Any]:
             clear_parsed_members()
             shutil.rmtree(meta_dir / ".rebrew", ignore_errors=True)
 
-        def run() -> None:
-            entries = load_metadata(meta_dir)
-            # Full content, not only the count: a loader returning 500
-            # placeholder rows would pass ``len == 500`` while timing nothing.
-            assert entries == rows, "metadata load returned wrong rows"
+        sink: list[Any] = []
 
-        return {"ops": 500, **measure(run, repeat=10, reset=reset)}
+        def run() -> None:
+            # Sink only; full-row compare runs after timing (below), so
+            # harness equality is not charged to the load.
+            sink.append(load_metadata(meta_dir))
+
+        row = measure(run, repeat=10, reset=reset)
+        # Full content, not only the count: a loader returning 500
+        # placeholder rows would pass ``len == 500`` while timing nothing.
+        assert sink and all(entries == rows for entries in sink), (
+            "metadata load returned wrong rows"
+        )
+        return {"ops": 500, **row}
 
 
 def bench_catalog_grid() -> dict[str, Any]:
@@ -219,18 +231,31 @@ def bench_catalog_grid() -> dict[str, Any]:
         os.chdir(root)
         try:
             # Import and configure the CLI before measuring repeated catalog reads.
-            assert (
-                runner.invoke(
-                    app, ["coverage", "catalog", "--json"], catch_exceptions=False
-                ).exit_code
-                == 0
+            warm = runner.invoke(
+                app, ["coverage", "catalog", "--json"], catch_exceptions=False
             )
+            assert warm.exit_code == 0
+            payload_sink: list[str] = [warm.stdout]
 
             def run() -> None:
                 r = runner.invoke(app, ["coverage", "catalog", "--json"], catch_exceptions=False)
-                assert r.exit_code == 0
+                # Exit code only inside the window; payload shape checked
+                # after timing (below) so json parsing is not timed.
+                payload_sink.append(r.stdout if r.exit_code == 0 else "")
 
-            return {"ops": 1, **measure(run, repeat=5)}
+            row = measure(run, repeat=5)
+            # Every run (warm-up + 5 timed) must report the full fixture
+            # work, not only exit 0: a catalog skipping the registry/grid
+            # build (registry/text_size 0) would pass exit-code-only while
+            # timing no catalog work. Pin the fields the fixture decides:
+            # 2 inventory functions, nonempty .text.
+            assert len(payload_sink) == 1 + 1 + 5, "every timed run must invoke catalog"
+            for stdout in payload_sink:
+                doc = _json.loads(stdout)
+                assert doc["registry"] == 2 and doc["text_size"] > 0, (
+                    f"catalog_grid timed run did no fixture work: {doc!r}"
+                )
+            return {"ops": 1, **row}
         finally:
             # Restore on every path: a failed assert would leave the process
             # standing in a directory the enclosing TemporaryDirectory removes.
@@ -257,15 +282,20 @@ def bench_verify_cache() -> dict[str, Any]:
         )
     cache = VerifyCache(version=2, target="SERVER", compiler_hash="bench", entries=entries)
 
-    def run() -> None:
-        data = cache.to_dict()
-        # Exact round-trip: a shortcut ``from_dict`` returning an empty or
-        # partial cache must fail here, not read as a speedup. ``is not None``
-        # passed for any dict, including ``{}``.
-        restored = VerifyCache.from_dict(data)
-        assert restored.entries == entries, "verify cache round-trip lost entries"
+    sink: list[Any] = []
 
-    return {"ops": 500, **measure(run, repeat=10)}
+    def run() -> None:
+        # Sink only; exact round-trip compare runs after timing (below).
+        sink.append(VerifyCache.from_dict(cache.to_dict()))
+
+    row = measure(run, repeat=10)
+    # Exact round-trip: a shortcut ``from_dict`` returning an empty or
+    # partial cache must fail here, not read as a speedup. ``is not None``
+    # passed for any dict, including ``{}``.
+    assert sink and all(restored.entries == entries for restored in sink), (
+        "verify cache round-trip lost entries"
+    )
+    return {"ops": 500, **row}
 
 
 def bench_near_diag() -> dict[str, Any]:
@@ -483,16 +513,21 @@ def bench_parse_tree() -> dict[str, Any]:
             },
         )
 
-        def run() -> None:
-            # C syntax caches are shared by normal scans. Full names and
-            # addresses, not only the count: 1000 placeholder bindings would
-            # pass ``len == 1000`` while timing no parse/merge.
-            anns = read_source_bindings(src, metadata_dir=meta_dir)
-            assert [(a.name, a.va) for a in anns] == [
-                (f"f_{i}", 0x10001000 + i * 0x100) for i in range(1000)
-            ]
+        sink: list[list[tuple[str, int]]] = []
 
-        return {"ops": 1000, **measure(run, repeat=5, reset=_clear_parse_caches)}
+        def run() -> None:
+            # Sink only; full names/addresses compare runs after timing.
+            anns = read_source_bindings(src, metadata_dir=meta_dir)
+            sink.append([(a.name, a.va) for a in anns])
+
+        row = measure(run, repeat=5, reset=_clear_parse_caches)
+        # Full names and addresses, not only the count: 1000 placeholder
+        # bindings would pass ``len == 1000`` while timing no parse/merge.
+        expected = [(f"f_{i}", 0x10001000 + i * 0x100) for i in range(1000)]
+        assert sink and all(seen == expected for seen in sink), (
+            "parse tree returned wrong bindings"
+        )
+        return {"ops": 1000, **row}
 
 
 def bench_diff_structural() -> dict[str, Any]:
@@ -552,16 +587,21 @@ def bench_registry_build() -> dict[str, Any]:
         fl = Path(d) / "function_structure.json"
         fl.write_text(_json.dumps(rows), encoding="utf-8")
 
+        sink: list[Any] = []
+
         def run() -> None:
             funcs = [
                 {"va": e.va, "size": e.size, "name": e.name} for e in load_function_structure(fl)
             ]
-            reg = build_function_registry(funcs, None)
-            # Exact registry size, not a floor: a registry padded with
-            # placeholder entries (or built from one row) passes ``>=``.
-            assert len(reg) == 2000, f"registry holds {len(reg)} entries, want 2000"
+            sink.append(build_function_registry(funcs, None))
 
-        return {"ops": 2000, **measure(run, repeat=5, reset=clear_structure_json_cache)}
+        row = measure(run, repeat=5, reset=clear_structure_json_cache)
+        # Exact registry size, not a floor: a registry padded with
+        # placeholder entries (or built from one row) passes ``>=``.
+        assert sink and all(len(reg) == 2000 for reg in sink), (
+            "registry holds wrong number of entries, want 2000"
+        )
+        return {"ops": 2000, **row}
 
 
 def bench_status_aggregation() -> dict[str, Any]:
@@ -609,13 +649,18 @@ def bench_status_aggregation() -> dict[str, Any]:
             source_ext=".c",
         )
 
-        def run() -> None:
-            report = collect_status(cfg)
-            # Exact count, not a floor: a report padded to exceed 500 would
-            # pass ``>=`` while timing no aggregation.
-            assert report.total_functions == 500
+        sink: list[Any] = []
 
-        return {"ops": 500, **measure(run, repeat=5, reset=_clear_parse_caches)}
+        def run() -> None:
+            sink.append(collect_status(cfg))
+
+        row = measure(run, repeat=5, reset=_clear_parse_caches)
+        # Exact count, not a floor: a report padded to exceed 500 would
+        # pass ``>=`` while timing no aggregation.
+        assert sink and all(report.total_functions == 500 for report in sink), (
+            "status aggregation returned wrong total"
+        )
+        return {"ops": 500, **row}
 
 
 def bench_compile_cache() -> dict[str, Any]:
@@ -630,14 +675,17 @@ def bench_compile_cache() -> dict[str, Any]:
             for k, b in zip(keys, blobs, strict=True):
                 cc.put(k, b)
 
-            def run() -> None:
-                for k, b in zip(keys, blobs, strict=True):
-                    # Exact bytes, not only presence: a ``get`` returning a
-                    # constant/truncated blob would pass ``is not None``
-                    # while timing no cache read.
-                    assert cc.get(k) == b
+            sink: list[Any] = []
 
-            return {"ops": len(keys), **measure(run, repeat=5)}
+            def run() -> None:
+                sink.extend(cc.get(k) for k in keys)
+
+            row = measure(run, repeat=5)
+            # Exact bytes, not only presence: a ``get`` returning a
+            # constant/truncated blob would pass ``is not None`` while
+            # timing no cache read.
+            assert sink == blobs * 6, "compile cache returned wrong bytes"
+            return {"ops": len(keys), **row}
         finally:
             cc.close()
 
@@ -781,14 +829,25 @@ def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
         save_metadata(root, functions)
         save_data_metadata(root, data, expected_hash=None)
 
+        sink: list[tuple[int, str, frozenset[str]]] = []
+
         def scan() -> None:
             for path in paths:
-                bindings = read_source_bindings(path, metadata_dir=root)
-                assert len(bindings) == 2
-                assert bindings[0].name == path.stem
-                assert {b.kind for b in bindings} == {"FUNCTION", "DATA"}
+                # Sink only; shape/kind checks run after timing (below).
+                for b in read_source_bindings(path, metadata_dir=root):
+                    sink.append((len([b]), b.name, frozenset({b.kind})))
 
-        return {"ops": len(paths), **measure(scan, reset=_clear_parse_caches)}
+        row = measure(scan, reset=_clear_parse_caches)
+        # measure default repeat=7: warm-up + 7 timed = 8 runs.
+        # 100 paths x 2 bindings each (FUNCTION + DATA), first name = stem.
+        assert len(sink) == len(paths) * 2 * 8, "every timed run must bind every source"
+        for i, path in enumerate(paths):
+            for run_index in range(8):
+                base = run_index * len(paths) * 2 + i * 2
+                first, second = sink[base], sink[base + 1]
+                assert first[1] == path.stem and first[2] == frozenset({"FUNCTION"}), sink[base]
+                assert second[2] == frozenset({"DATA"}), sink[base + 1]
+        return {"ops": len(paths), **row}
 
 
 def bench_bindings_small() -> dict[str, Any]:
@@ -826,13 +885,16 @@ def bench_source_purposes() -> dict[str, Any]:
         purposes = [SourceFilePurpose(f"support{i}.c", "SERVER", "link support") for i in range(20)]
         replace_source_metadata(root, definitions, purposes, expected_hash=None)
 
+        sink: list[int] = []
+
         def read() -> None:
             for _ in range(100):
                 clear_source_read_cache()
-                records = load_source_files(root)
-                assert len(records) == 20
+                sink.append(len(load_source_files(root)))
 
-        return {"ops": 100, **measure(read)}
+        row = measure(read)
+        assert sink and all(count == 20 for count in sink), "source purposes returned wrong count"
+        return {"ops": 100, **row}
 
 
 _BENCHES: dict[str, Callable[[], dict[str, Any]]] = {
