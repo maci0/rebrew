@@ -276,7 +276,11 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
             name = case.get("name") or ""
             key = (classname, name)
             first = seen.get(key)
-            if first is not None and first != record.name:
+            if first is not None:
+                # A repeat inside one record is the same double-run as a
+                # repeat across records (one file handed to two shards,
+                # or a filter naming it twice): the first wins nothing,
+                # the second is proof the partition promise broke.
                 problems.append(
                     f"duplicate testcase {classname}::{name} in {first} and {record.name}"
                 )
@@ -333,6 +337,7 @@ def main() -> int:
     # A separate interpreter per shard: slipcover instruments the process it
     # starts, so in-process parallelism would not be measured.
     runs = []
+    started = time.monotonic()
     try:
         for index, files in enumerate(shards):
             log = (out_dir / f"shard-{index}.log").open("wb")
@@ -384,7 +389,10 @@ def main() -> int:
                     failed.append(index)
             finally:
                 log.close()
-            sys.stdout.write(f"--- shard {index} ({len(shards[index])} files) ---\n")
+            elapsed = time.monotonic() - started
+            sys.stdout.write(
+                f"--- shard {index} ({len(shards[index])} files, {elapsed:.1f}s) ---\n"
+            )
             sys.stdout.write((out_dir / f"shard-{index}.log").read_text(errors="replace"))
     except BaseException:
         # Ctrl+C: terminate siblings still running, close every log handle.

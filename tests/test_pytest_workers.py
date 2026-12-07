@@ -10,7 +10,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from pytest_ansi_env import pytest_load_initial_conftests
+from pytest_ansi_env import (
+    _selection_paths,
+    _warn_missing_test_extras,
+    pytest_load_initial_conftests,
+)
 
 _ROOT = Path(__file__).resolve().parents[1]
 #: Fails a wedged child pytest instead of hanging the suite; a healthy run takes about 2 s.
@@ -104,6 +108,66 @@ class TestSuiteWorkers:
         args = ["tests/", "-q"]
         pytest_load_initial_conftests(_early(["tests/"], xdist=False), None, args)
         assert args == ["tests/", "-q"]
+
+
+class TestMissingExtrasWarning:
+    """Bare pytest without CI extras never reads as a full green run."""
+
+    def _config(self, paths: list[str]) -> Any:
+        return SimpleNamespace(known_args_namespace=SimpleNamespace(file_or_dir=paths))
+
+    def test_full_suite_spellings_warn(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # ``tests/.`` collected the whole suite but normalized to neither
+        # ``tests`` nor ``tests/``, so the full-suite warning and the
+        # xdist injection both missed it.
+        monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+        monkeypatch.setattr(
+            "pytest_ansi_env._missing_extras",
+            lambda: [("angr", "'prove' extra (angr)")],
+        )
+        for paths in ([], ["tests"], ["tests/"], ["tests/."], ["./tests"]):
+            capsys.readouterr()
+            _warn_missing_test_extras(self._config(paths))
+            assert "WARNING: full-suite pytest without" in capsys.readouterr().out, paths
+
+    def test_gated_single_file_names_its_skip(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A whole-module importorskip file (test_prove_strings.py) collects
+        # zero tests without angr: ``-rs`` shows nothing because no test
+        # was collected to skip. The plugin names the gate instead.
+        monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+        monkeypatch.setattr(
+            "pytest_ansi_env._missing_extras",
+            lambda: [
+                ("angr", "'prove' extra (angr)"),
+                ("resembl", "'similarity' group (resembl)"),
+            ],
+        )
+        _warn_missing_test_extras(self._config(["tests/test_prove_strings.py"]))
+        out = capsys.readouterr().out
+        assert "SKIPPED-prove:" in out
+        assert "SKIPPED-similarity:" not in out
+        _warn_missing_test_extras(self._config(["tests/test_scoring.py::TestX"]))
+        out = capsys.readouterr().out
+        assert "SKIPPED-similarity:" in out
+        assert "SKIPPED-prove:" not in out
+
+    def test_unrelated_single_file_stays_silent(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+        monkeypatch.setattr(
+            "pytest_ansi_env._missing_extras",
+            lambda: [("angr", "'prove' extra (angr)")],
+        )
+        _warn_missing_test_extras(self._config(["tests/test_core.py"]))
+        assert capsys.readouterr().out == ""
+
+    def test_selection_paths_normalize_separators(self) -> None:
+        assert _selection_paths(self._config(["tests\\test_prove.py"])) == ["tests/test_prove.py"]
 
 
 def test_the_frozen_graph_is_released_at_session_end(tmp_path: Path) -> None:

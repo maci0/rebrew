@@ -2633,9 +2633,9 @@ class TestCiPins:
         CI relaxes AppArmor and probes `unshare --user --map-root-user true`
         before the suite; locally the same denial only became a skip inside
         test_unshare.py, so a green run hid that the namespace tests never
-        exercised the helper. The local probe warns (never hard-fails, so
-        Alpine/offline hosts without unshare stay runnable) and names the
-        sysctl fix docs/TOOLCHAIN.md documents.
+        exercised the helper. The local probe warns by name (never
+        hard-fails, so Alpine/offline hosts without unshare stay runnable)
+        and names the sysctl fix docs/TOOLCHAIN.md documents.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         recipe = text.split("ensure-unshare-build:\n", 1)[1].split(
@@ -2643,7 +2643,7 @@ class TestCiPins:
         )[0]
         assert "unshare --user --map-root-user true" in recipe
         assert "kernel.apparmor_restrict_unprivileged_userns" in recipe
-        assert "WARNING: unshare" in recipe
+        assert "SKIPPED-unshare:" in recipe
 
     @pytest.mark.parametrize(
         ("key_exists", "set_exit", "probe_exit", "expected"),

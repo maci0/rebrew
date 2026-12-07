@@ -325,7 +325,7 @@ ensure-nasm:
 warn-nasm:
 	@set -eu; \
 	if ! command -v nasm >/dev/null 2>&1; then \
-	  echo "WARNING: nasm not on PATH (required for make test, same as CI; asm round-trip tests skip in make test-one)."; \
+	  echo "SKIPPED-nasm: nasm not on PATH (required for make test, same as CI; asm round-trip tests skip in make test-one)."; \
 	  echo "Install it before running tests: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
 	fi
 
@@ -333,7 +333,7 @@ warn-nasm:
 warn-unshare-build:
 	@set -eu; \
 	if ! command -v cc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists json-c; then \
-	  echo "WARNING: cc, pkg-config and json-c development files not on PATH (native runner tests need them, same as CI; they skip in make test-one)."; \
+	  echo "SKIPPED-native-runner: cc, pkg-config and json-c development files not on PATH (native runner tests need them, same as CI; they skip in make test-one)."; \
 	  echo "Install them before running the full suite: apt install build-essential pkg-config libjson-c-dev"; \
 	fi
 
@@ -349,7 +349,7 @@ ensure-unshare-build:
 	fi; \
 	if command -v unshare >/dev/null 2>&1; then \
 	  if ! unshare --user --map-root-user true >/dev/null 2>&1; then \
-	    echo "WARNING: unshare --user --map-root-user failed (native namespace tests will skip)."; \
+	    echo "SKIPPED-unshare: unshare --user --map-root-user failed (native namespace tests will skip)."; \
 	    echo "On Ubuntu 24.04+, check: sysctl kernel.apparmor_restrict_unprivileged_userns"; \
 	    echo "CI relaxes it with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 (disposable runner only; see docs/TOOLCHAIN.md)."; \
 	  fi; \
@@ -359,7 +359,7 @@ ensure-unshare-build:
 warn-patch:
 	@set -eu; \
 	if ! command -v patch >/dev/null 2>&1; then \
-	  echo "WARNING: GNU patch not on PATH. The vendor tests and 'rebrew library vendor' require it."; \
+	  echo "SKIPPED-patch: GNU patch not on PATH. The vendor tests and 'rebrew library vendor' require it."; \
 	  echo "Install it before running the full suite: e.g. apt install patch / pacman -S patch / dnf install patch"; \
 	fi
 
@@ -442,7 +442,7 @@ ensure-bun:
 warn-bun:
 	@set -eu; \
 	if ! command -v bun >/dev/null 2>&1 && ! command -v node >/dev/null 2>&1; then \
-	  echo "WARNING: bun or node not on PATH (required by the dashboard interaction tests; they skip in make test-one)."; \
+	  echo "SKIPPED-dashboard-js: bun or node not on PATH (required by the dashboard interaction tests; they skip in make test-one)."; \
 	  echo "Install bun $(BUN_VERSION) (CI bun-version) or any Node.js before running the full suite: e.g. pacman -S bun (packagers pin it; https://bun.sh/docs/installation for the upstream installer — verify its checksum before piping it to a shell)"; \
 	elif command -v bun >/dev/null 2>&1; then \
 	  bun_ver=$$(bun --version); \
@@ -529,7 +529,7 @@ biome: ensure-bash warn-curl
 warn-vnu:
 	@set -eu; \
 	if ! command -v vnu >/dev/null 2>&1; then \
-	  echo "WARNING: vnu not on PATH; the W3C HTML validation tests skip."; \
+	  echo "SKIPPED-vnu: vnu not on PATH; the W3C HTML validation tests skip."; \
 	  echo "CI installs it, so invalid markup passes 'make test' here and fails after push:"; \
 	  echo "  make vnu    # then eval the line it prints"; \
 	fi

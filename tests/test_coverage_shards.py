@@ -355,6 +355,21 @@ def test_junit_problems_name_duplicate_across_shards(tmp_path: Path) -> None:
     assert any("duplicate testcase tests.test_alpha::test_a" in p for p in problems)
 
 
+def test_junit_problems_name_duplicate_within_one_record(tmp_path: Path) -> None:
+    # A testcase repeated inside a single record is the same double-run
+    # as one repeated across records: the old first-wins branch only
+    # named cross-record repeats, so a file handed to one shard twice
+    # (or a filter naming it twice) passed with each test counted twice.
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    case = '<testcase classname="tests.test_alpha" name="test_a" time="1"/>'
+    (tmp_path / "junit-0.xml").write_text(
+        f"<testsuites><testsuite>{case}{case}</testsuite></testsuites>", encoding="utf-8"
+    )
+    problems = junit_problems(tmp_path, tmp_path, [tmp_path / "tests" / "test_alpha.py"])
+    assert any("duplicate testcase tests.test_alpha::test_a" in p for p in problems)
+
+
 def test_junit_problems_pass_when_every_file_ran_once(tmp_path: Path) -> None:
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")

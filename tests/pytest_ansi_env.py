@@ -189,37 +189,102 @@ def _refuse_lief_bytes() -> None:
         setattr(module, name, guarded)
 
 
-def _warn_missing_test_extras(config: Any) -> None:
-    """Warn on a bare full-suite run whose venv lacks CI's test extras.
+#: Missing-extra groups by the module a gated test probes for.
+_MISSING_GROUPS: tuple[tuple[str, str, str], ...] = (
+    ("angr", "'prove' extra (angr)", "SKIPPED-prove: prove tests not run"),
+    ("resembl", "'similarity' group (resembl)", "SKIPPED-similarity: similarity tests not run"),
+)
 
-    ``make test`` refuses this venv via ``ensure-test-extras``; the documented
-    bare ``uv run --frozen pytest`` reaches the same suite through this plugin
-    without that check, and the prove/similarity tests then skip green — a run
-    that looks like CI's but never exercised that code. Probe with
-    ``find_spec`` (no angr import cost), once, in the controller only.
+
+def _missing_extras() -> list[tuple[str, str]]:
+    """``(module, label)`` for each CI test extra this venv lacks.
+
+    Probe with ``find_spec`` (no angr import cost), once, in the controller only.
+    """
+    import importlib.util
+
+    return [
+        (module, label)
+        for module, label, _skip in _MISSING_GROUPS
+        if importlib.util.find_spec(module) is None
+    ]
+
+
+def _selection_paths(config: Any) -> list[str]:
+    """Positional paths the caller named, normalized to ``/`` separators."""
+    return [
+        str(raw).replace("\\", "/")
+        for raw in (getattr(config.known_args_namespace, "file_or_dir", None) or [])
+    ]
+
+
+def _warn_missing_test_extras(config: Any) -> None:
+    """Name the extras a bare run skips, at the scope the caller selected.
+
+    ``make test`` refuses a venv without CI's extras via
+    ``ensure-test-extras``; the documented bare ``uv run --frozen pytest``
+    reaches the same suite through this plugin without that check. A
+    full-suite selection (bare, ``tests``, or ``tests`` filtered by ``-k``/
+    ``-m``, which still runs every collectable file's gated tests) warns
+    that green is not CI coverage. A narrower selection names only the
+    gates it actually reaches: a file that probes a missing extra (a
+    whole-module ``importorskip``/``find_spec`` gate, or the ``resembl``
+    similarity fixture) prints its ``SKIPPED-`` line instead of reading
+    as a full run, because ``-rs`` only surfaces a skip once the gated
+    test is collected. An unrelated file prints nothing.
     """
     if os.environ.get("PYTEST_XDIST_WORKER"):
         return
-    if not _full_suite(config):
+    missing = _missing_extras()
+    if not missing:
         return
-    import importlib.util
-
-    missing = [
-        label
-        for label, modules in (
-            ("'prove' extra (angr)", ("angr",)),
-            ("'similarity' group (resembl)", ("resembl",)),
-        )
-        if any(importlib.util.find_spec(name) is None for name in modules)
-    ]
-    if missing:
+    by_module = {module: (label, skip) for module, label, skip in _MISSING_GROUPS}
+    fix = (
+        "Run 'make setup' (or 'uv sync --locked --all-extras --group similarity'),"
+        " then re-run; 'make test' refuses this venv instead of warning."
+    )
+    if _full_suite(config):
         print(
             "WARNING: full-suite pytest without "
-            + ", ".join(missing)
-            + ": those tests skip, so a green run here is not CI coverage."
-            " Run 'make setup' (or 'uv sync --locked --all-extras --group similarity'),"
-            " then re-run; 'make test' refuses this venv instead of warning."
+            + ", ".join(label for _mod, label in missing)
+            + ": those tests skip, so a green run here is not CI coverage. "
+            + fix
         )
+        return
+    # Narrow run: only a gated file inherits a skip. Match on the file
+    # stem the caller named (``tests/test_prove.py::TestX`` included);
+    # a directory below ``tests/`` cannot be full-suite-checked here, so
+    # it names every missing gate it could contain.
+    missing_modules = {module for module, _label in missing}
+    for raw in _selection_paths(config):
+        norm = raw.rstrip("/")
+        if norm.startswith("./"):
+            norm = norm[2:]
+        stem = Path(norm.partition("::")[0]).name.removesuffix(".py")
+        for module in sorted(missing_modules):
+            if stem in _GATED_FILES.get(module, frozenset()) or norm == "tests":
+                label, skip = by_module[module]
+                print(f"{skip} (missing {label}; {fix})")
+
+
+#: Test files whose collection or fixtures probe a missing extra.
+_GATED_FILES: dict[str, frozenset[str]] = {
+    "angr": frozenset(
+        {
+            "test_prove",
+            "test_prove_coverage",
+            "test_prove_memory_watch",
+            "test_prove_soundness",
+            "test_prove_strings",
+            "test_cross_import",
+            "test_near_diag",
+            "test_near_diag_cli",
+            "test_switch",
+            "test_decompiler",
+        }
+    ),
+    "resembl": frozenset({"test_scoring", "test_verify_extended"}),
+}
 
 
 def pytest_configure(config: Any) -> None:
@@ -252,11 +317,12 @@ def _explicit_workers(args: list[str]) -> bool:
 
 def _full_suite(early_config: Any) -> bool:
     """True for a bare pytest or an invocation whose only path is ``tests``."""
-    paths = list(getattr(early_config.known_args_namespace, "file_or_dir", None) or [])
-    for raw in paths:
-        norm = str(raw).replace("\\", "/").rstrip("/")
+    for raw in _selection_paths(early_config):
+        norm = raw.rstrip("/")
         if norm.startswith("./"):
             norm = norm[2:]
+        if norm.endswith("/."):
+            norm = norm[:-2].rstrip("/")
         if norm != "tests":
             return False
     return True
