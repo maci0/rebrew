@@ -1154,11 +1154,13 @@ class TestHandle:
         # Comments stay in the source, not on the wire: a full-line comment
         # is dropped whole, and a comment after code is cut at the marker.
         # The client carries no ``//`` inside a string literal, so the wire
-        # copy must contain none at all.
+        # copy must contain none at all. Leading indentation drops too,
+        # which is safe only while the client has no template literal.
         assert "// Hash" in APP_JS
         assert "//" not in body
+        assert chr(96) not in body
         source_lines = [
-            line.split("//", 1)[0].rstrip()
+            line.split("//", 1)[0].strip()
             for line in APP_JS.splitlines()
             if not line.lstrip().startswith("//")
         ]
@@ -2743,7 +2745,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12226), ("gzip", None)],
+        [("zstd", 11915), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

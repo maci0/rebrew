@@ -2929,8 +2929,10 @@ first use and cached at both codecs. Measured 500-row functions JSON:
 gzip-5 4728 → zstd-5 2912 bytes. Gates: `TestEncodingNegotiation`,
 `test_handler_serves_precompressed_static`.
 
-Shell HTML (zstd-19): 3841 bytes on the wire (was ~8.2 KB with inlined JS).
-`/app.js` is served without its comments (they stay in the source the bun harness runs). At this checkpoint, both entry assets totaled 12226 bytes zstd / 12836 gzip, inside the RFC 6928
+Shell HTML (zstd-19): 3801 bytes on the wire (was ~8.2 KB with inlined JS).
+`/app.js` is served without its comments or leading indentation, and the
+shell's inline stylesheet collapses to one line (they stay readable in
+source; the bun harness runs the commented copy). At this checkpoint, both entry assets totaled 11915 bytes zstd / 12456 gzip, inside the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before
 `/app.js` finishes. Gate:

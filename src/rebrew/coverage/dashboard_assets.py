@@ -1429,21 +1429,28 @@ APP_JS = APP_JS.replace("__STATUS_REFERENCE__", STATUS_REFERENCE_JS).replace(
 
 
 def script_for_wire(source: str) -> str:
-    """Drop comments from a script every cold load downloads.
+    """Drop comments and leading whitespace from a script every cold load downloads.
 
     The comments document the client for the people editing it. A browser
     never reads them, and they still cost the compressed body that gates
     interactivity. A line that is only a comment is removed. For a comment
     after code, only the trailing ``// ...`` is cut, and only when it sits
     outside any string: the client contains no ``//`` inside a string
-    literal, and a test pins the wire copy still parses under bun.
+    literal, and a test pins the wire copy still parses under bun. Leading
+    whitespace is indentation the browser ignores, so each kept line is
+    dedented; that stays safe only while the client has no template
+    literal (a backtick would make leading space part of a string), which
+    is why a backtick refuses the transform instead of silently changing
+    a string's bytes.
     """
     kept: list[str] = []
     for line in source.splitlines():
         if line.lstrip().startswith("//"):
             continue
         marker = line.find("//")
-        kept.append(line[:marker].rstrip() if marker >= 0 else line)
+        kept.append((line[:marker].rstrip() if marker >= 0 else line).lstrip())
+    if chr(96) in "\n".join(kept):
+        raise ValueError("script_for_wire: template literal would make dedenting unsafe")
     if source.endswith("\n"):
         return "\n".join(kept) + "\n"
     return "\n".join(kept)
@@ -1503,6 +1510,19 @@ def _dashboard_status_forced() -> str:
     return "    .st { color: CanvasText; font-weight: 700; }"
 
 
+def _style_for_wire(style: str) -> str:
+    """Collapse the inline stylesheet's line breaks onto one line for the wire.
+
+    The shell source keeps one declaration per line for the reader editing
+    it; a browser reads the same rules with the newlines as whitespace, and
+    every break costs bytes on the congestion-window flight that gates
+    first paint. Joining with a single space preserves the descendant
+    combinators and media-query whitespace CSS needs, so the joined copy
+    is the same stylesheet.
+    """
+    return " ".join(line.strip() for line in style.splitlines() if line.strip())
+
+
 # The heading carries the same ink title band the report pages open on, bled to
 # the page edge by the negative margin that matches ``body``'s own inset, so the
 # two HTML surfaces read as one tool.  Its padding matches the report header's.
@@ -1517,6 +1537,14 @@ INDEX_HTML = (
     .replace("__BOOT_GUARD_JS__", BOOT_GUARD_JS)
     .replace("__FAVICON__", FAVICON_URL)
 )
+_style_start = INDEX_HTML.index("<style>") + len("<style>")
+_style_end = INDEX_HTML.index("</style>")
+INDEX_HTML = (
+    INDEX_HTML[:_style_start]
+    + _style_for_wire(INDEX_HTML[_style_start:_style_end])
+    + INDEX_HTML[_style_end:]
+)
+del _style_start, _style_end
 INDEX_HTML_BYTES = INDEX_HTML.encode("utf-8")
 INDEX_ETAG = '"' + hashlib.sha256(INDEX_HTML_BYTES).hexdigest()[:16] + '"'
 CACHE_REVALIDATE = "private, no-cache"

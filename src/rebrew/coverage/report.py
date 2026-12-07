@@ -178,12 +178,15 @@ _CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 # The report shares theme tokens and status colors with the dashboard.
 @cache
 def _stylesheet() -> str:
-    """The inlined report stylesheet with comments stripped.
+    """The inlined report stylesheet with comments and line breaks stripped.
 
     The template keeps its comments for the people editing it; the served
     copy drops them, mirroring ``dashboard_assets.script_for_wire`` for JS.
     Stripping stays in ``_stylesheet`` (not the template) so the source
-    comments survive where a reader of the template needs them.
+    comments survive where a reader of the template needs them. Line
+    breaks collapse the same way, joined on one space so descendant
+    combinators keep their required whitespace; the stylesheet rides in
+    every page head, so each break is paid per page.
     """
     css = inline(
         _render_template(
@@ -192,7 +195,8 @@ def _stylesheet() -> str:
             status_forced=_status_forced_selectors(),
         )
     )
-    return _CSS_COMMENT_RE.sub("", css)
+    css = _CSS_COMMENT_RE.sub("", css)
+    return " ".join(line.strip() for line in css.splitlines() if line.strip())
 
 
 def _paged_href(stem: str, page: int) -> str:
