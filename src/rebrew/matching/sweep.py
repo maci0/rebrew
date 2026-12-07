@@ -801,7 +801,10 @@ def run_single_toolchain_sweep(
                 "results": [
                     {
                         "toolchain": profile,
-                        "score": score,
+                        # Failed compiles carry the inf sentinel; JSON cannot
+                        # represent it (json_print uses allow_nan=False), so
+                        # emit null like the other sweep reports.
+                        "score": round(score, 2) if math.isfinite(score) else None,
                         "matched": matched,
                         "bytes": f"{count}/{total}",
                     }

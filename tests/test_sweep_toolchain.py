@@ -185,3 +185,34 @@ def test_flag_combos_msvc_line_share_msvc_6_0_flags() -> None:
         assert combos == base, prof
         nonempty = [c for c in combos if c]
         assert nonempty and all("/" in c for c in nonempty), prof  # MSVC-style
+
+
+def test_toolchain_sweep_failed_compile_score_is_null_not_inf(monkeypatch, capsys) -> None:
+    """A failed compile carries the inf sentinel score; JSON output must
+    emit null for it, not crash on allow_nan=False."""
+    monkeypatch.setattr(
+        "rebrew.matching.sweep._vendored_msvc_toolchains",
+        lambda cfg, cl, inc, *a, **k: [("broken", "wine broken", "/broken")],
+    )
+    monkeypatch.setattr("rebrew.compare.coff_reloc.build_name_to_va", lambda cfg: {})
+    monkeypatch.setattr("rebrew.compare.coff_reloc.build_iat_region", lambda cfg: None)
+
+    class _Failed:
+        def __init__(self) -> None:
+            self.ok = False
+            self.obj_bytes = b""
+            self.reloc_offsets: list = []
+            self.typed_relocs = None
+
+    monkeypatch.setattr(
+        "rebrew.matcher.compiler.build_candidate_obj_only",
+        lambda *a, **k: _Failed(),
+    )
+    monkeypatch.setattr(
+        "rebrew.matching.sweep._installed_toolchains",
+        lambda cfg, tcs: (tcs, []),
+    )
+    run_single_toolchain_sweep(_make_params(), json_output=True)
+    out = json.loads(capsys.readouterr().out)
+    assert out["results"][0]["toolchain"] == "broken"
+    assert out["results"][0]["score"] is None

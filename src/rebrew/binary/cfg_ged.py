@@ -20,6 +20,7 @@ capped at ``MAX_CFG_BLOCKS_PER_FUNCTION`` (consumed by ``rebrew binary asm show
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from typing import NamedTuple
@@ -35,6 +36,7 @@ lazy from rebrew.binary.jump_table import (
     dispatch_operand,
     index_bound,
 )
+lazy from rebrew.utils import floor_pct
 
 #: Terminators that end a basic block.
 _BLOCK_END_MNEMONICS = frozenset(
@@ -832,10 +834,13 @@ def cfg_similarity(
     edge_union = len(te) + len(ce) - edge_matches
     edge_sim = edge_matches / edge_union if edge_union else 1.0  # both empty = identical flow
 
+    # Floored like every other percent in rebrew (floor_pct): rounding to
+    # nearest reads an imperfect match as 100.0 (999999/1000000 -> 100.0).
+    overall_sim = 0.5 * node_sim + 0.5 * edge_sim
     return {
-        "node_sim": round(node_sim * 100.0, 1),
-        "edge_sim": round(edge_sim * 100.0, 1),
-        "overall": round((0.5 * node_sim + 0.5 * edge_sim) * 100.0, 1),
+        "node_sim": floor_pct(node_sim, 1.0, 1) if math.isfinite(node_sim) else 0.0,
+        "edge_sim": floor_pct(edge_sim, 1.0, 1) if math.isfinite(edge_sim) else 0.0,
+        "overall": floor_pct(overall_sim, 1.0, 1) if math.isfinite(overall_sim) else 0.0,
         "target_blocks": len(tb),
         "candidate_blocks": len(cb),
         "matched_blocks": len(match_map),

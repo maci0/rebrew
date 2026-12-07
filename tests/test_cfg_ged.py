@@ -477,16 +477,16 @@ class TestCfgSimilarity:
             "target_blocks": 64,
             "candidate_blocks": 64,
             "matched_blocks": 64,
-            "node_sim": 75.2,
+            "node_sim": 75.1,
             "edge_sim": 100.0,
-            "overall": 87.6,
+            "overall": 87.5,
         }
         assert scalar_reads <= 65
 
     def test_vector_lanes_match_scalar_greedy_on_every_case(self) -> None:
         """The numpy cosine/greedy lanes must not drift from the scalar form.
 
-        ``cfg_similarity`` rounds to one decimal, which can hide a lane that
+        ``cfg_similarity`` floors to one decimal, which can hide a lane that
         differs by less than the rounding quantum, so the scalar reference
         here is compared on the full returned dict (node/edge/overall plus
         block counts) for identical, disjoint, empty and tied inputs.
@@ -545,10 +545,12 @@ class TestCfgSimilarity:
             )
             edge_union = len(tedges) + len(cedges) - edge_matches
             edge_sim = edge_matches / edge_union if edge_union else 1.0
+            from rebrew.utils import floor_pct
+
             return {
-                "node_sim": round(node_sim * 100.0, 1),
-                "edge_sim": round(edge_sim * 100.0, 1),
-                "overall": round((0.5 * node_sim + 0.5 * edge_sim) * 100.0, 1),
+                "node_sim": floor_pct(node_sim, 1.0, 1),
+                "edge_sim": floor_pct(edge_sim, 1.0, 1),
+                "overall": floor_pct(0.5 * node_sim + 0.5 * edge_sim, 1.0, 1),
                 "target_blocks": len(tblocks),
                 "candidate_blocks": len(cblocks),
                 "matched_blocks": len(match_map),
