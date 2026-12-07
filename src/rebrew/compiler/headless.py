@@ -127,13 +127,27 @@ def _proc_environ(pid: int) -> dict[str, str]:
 
 
 def _readable_cookie(path: Path) -> Path | None:
-    """*path* when it is a cookie file this user can actually open."""
+    """*path* when it is a private cookie file owned by this user.
+
+    A world- or group-readable ``XAUTHORITY`` lets any local user steal the
+    cookie and connect to the (world-reachable) X socket, and a cookie
+    owned by another user must never be adopted on their say-so: the file
+    is only trusted when this process owns it and no other user can read
+    it (mode 0600, as ``mkstemp`` creates it).  Off POSIX (no uid) the
+    readable check is the only one available.
+    """
     try:
-        if path.is_file() and os.access(path, os.R_OK):
-            return path
+        st = path.stat()
     except OSError:
         return None
-    return None
+    if not path.is_file():
+        return None
+    if hasattr(os, "geteuid"):
+        if st.st_uid != os.geteuid() or st.st_mode & 0o077:
+            return None
+    elif not os.access(path, os.R_OK):
+        return None
+    return path
 
 
 def _server_cookie(pid: int) -> Path | None:
@@ -217,6 +231,29 @@ def _drop_cookie(cookie: Path) -> None:
         cookie.unlink()
 
 
+def _server_auth_state(pid: int) -> Path | bool | None:
+    """What *pid*'s cmdline says about its ``-auth`` enforcement.
+
+    The ``Path`` of its ``-auth`` file when the server runs one, ``False``
+    when it is an Xvfb cmdline with no ``-auth`` at all, ``None`` when the
+    cmdline cannot be read or is not Xvfb's (off Linux, a dead race, or a
+    fake pid in tests).  ``/proc/<pid>/cmdline`` is world-readable, so this
+    holds for another user's server too.
+    """
+    try:
+        raw = (Path("/proc") / str(pid) / "cmdline").read_bytes()
+    except OSError:
+        return None
+    tokens = raw.decode("utf-8", "replace").replace("\0", " ").split()
+    if not _XVFB_PROC_RE.search(" ".join(tokens)):
+        return None
+    if "-auth" in tokens:
+        idx = tokens.index("-auth")
+        if idx + 1 < len(tokens):
+            return Path(tokens[idx + 1])
+    return False
+
+
 def _adopt(display: str, pid: int) -> bool:
     """Take over live Xvfb *display* when this process can read a cookie for it.
 
@@ -225,10 +262,25 @@ def _adopt(display: str, pid: int) -> bool:
     Caller must hold ``_XVFB_INIT_LOCK``; the two environment writes and the
     cookie they belong to have to become visible together (see
     :func:`xvfb_cookie_for`).
+
+    A server whose cmdline carries no ``-auth`` is refused outright: its
+    socket accepts every local user, so a readable ambient ``XAUTHORITY``
+    proves nothing about it.  When the cmdline names an ``-auth`` file, the
+    cookie adopted must be that very file (a peer's or the operator's own
+    ``xvfb-run`` file), never an unrelated readable one.
     """
+    state = _server_auth_state(pid)
+    if state is False:
+        return False
     cookie = _server_cookie(pid) or _local_cookie()
     if cookie is None:
         return False
+    if isinstance(state, Path):
+        try:
+            if cookie.resolve() != state.resolve():
+                return False
+        except OSError:
+            return False
     os.environ["XAUTHORITY"] = str(cookie)
     os.environ[XVFB_DISPLAY_ENV] = display
     return True
@@ -533,7 +585,17 @@ def _ensure_xvfb_locked() -> str | None:
                 "wine will run without a virtual display (temp dir unwritable?)"
             )
             return None
-        child_env = {**os.environ, "XAUTHORITY": str(cookie), _XVFB_AUTH_ENV: str(cookie)}
+        # Xvfb needs no credentials: scrub secret-bearing variables so the
+        # long-lived server (its /proc/<pid>/environ is readable by same-user
+        # processes, and it survives a SIGKILLed rebrew) never carries them.
+        child_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("GH_TOKEN", "GITHUB_TOKEN")
+            and not k.endswith(("_API_KEY", "_SECRET", "_TOKEN"))
+        }
+        child_env["XAUTHORITY"] = str(cookie)
+        child_env[_XVFB_AUTH_ENV] = str(cookie)
         try:
             proc = subprocess.Popen(
                 ["Xvfb", display, *_XVFB_SCREEN, "-nolisten", "tcp", "-auth", str(cookie)],
