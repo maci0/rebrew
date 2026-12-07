@@ -102,7 +102,7 @@ See `rebrew-data-analysis` for declarations, ownership, and backing views.
 rebrew skeleton 0x<VA>                             # pure-C stub plus its MODULE.0xVA row
 rebrew skeleton 0x<VA> --decomp --decompiler ghidra # embed Ghidra decompilation via MCP
 rebrew skeleton 0x<VA> --xrefs                     # include caller context from Ghidra xrefs
-rebrew skeleton 0x<VA> --append existing_file.c    # append to multi-function file (path relative to reversed_dir)
+rebrew skeleton 0x<VA> --append <file>.c           # append to multi-function file (relative path resolves under reversed_dir; --append target must already exist)
 rebrew skeleton --batch 10                         # generate 10 skeletons (smallest first)
 rebrew skeleton 0x<VA> --force                     # overwrite if the file already exists
 ```

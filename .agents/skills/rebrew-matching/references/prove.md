@@ -26,7 +26,9 @@ Try proof after `REGISTER (N% of delta)`. For a loop with "no terminal states",
 retry with `--loop-bound 50 --timeout 120`. `rebrew prove --all` excludes
 `--start-offset` and `--end-offset`. `--ceiling` and `--max-delta` require
 `--all` and exclude each other. `rebrew prove src/bench/<file>.c --watch`
-rejects `--json`. Selection rules are in `rebrew-workflow`.
+rejects `--json`. Single-function mode selects the file/symbol against
+metadata; `--all` selects stored NEAR_MATCHING/SIZE_MISMATCH candidates
+above. Routine byte-match selection is `rebrew-workflow` (`rebrew todo`).
 
 `rebrew diagnose near --json` → `categories` + `verdict`. Invalid relocs surface as `structural`.
 `--fix-blocker` writes each verdict as BLOCKER (including suggested GA mutations).

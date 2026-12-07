@@ -44,8 +44,10 @@ Config lives in `rebrew-project.toml` under `[targets.<name>]`:
 - `ghidra_program_path`: identifies the expected Ghidra program. The MCP probe
   warns on a mismatch. Standalone MCP operations use the open program's path
   if the probe returns one. Chained pull sends the path resolved before probing.
-- MCP endpoint: default `http://localhost:8080/mcp/message`, override per run with `--endpoint URL`.
-- `ghidra_backend`: `reva` (MCP, default) or `cli` (headless `ghidra-cli` subprocess); an unknown value is a config error.
+- MCP endpoint: `sync` commands default to `http://localhost:8080/mcp/message`
+  (per-run `--endpoint URL` wins). Decompiler-backed paths (`skeleton --decomp`,
+  `decompile`) use `REBREW_GHIDRA_MCP_ENDPOINT` when set, else that default.
+- `ghidra_backend`: `reva` (MCP, default) or `cli` (headless `ghidra-cli` subprocess); an unknown value is a config error. With `reva`, a clean MCP-connection failure before any op lands falls back to `ghidra-cli`; a mid-apply abort does not (re-run would duplicate ops). `sync pull-data` is MCP-only either way.
 
 Point `--state-dir` at the directory containing the BinSync artifacts
 (`functions/*.toml`, `global_vars.toml`, and `structs/*.toml`), or configure

@@ -151,8 +151,8 @@ Scope:
 - Program path validation (`ghidra_program_path` in config).
 - Preview / inspect commands.
 - Push and pull recipes with safety guarantees.
-- Default ReVa MCP endpoint (`http://localhost:8080/mcp/message`); overrideable via
-  `--endpoint URL`.
+- Default ReVa MCP endpoint (`http://localhost:8080/mcp/message`); `sync` overrides
+  via `--endpoint URL`, decompiler-backed paths via `REBREW_GHIDRA_MCP_ENDPOINT`.
 
 Excludes: source editing, picking functions, data analysis without Ghidra.
 
@@ -248,8 +248,8 @@ See the current command reference for [`rebrew skills`](../CLI.md#rebrew-skills)
 
 - CLI example validation does not check frontmatter descriptions or
   selection phrases.
-- The `rebrew-ghidra-sync` skill and all CLI tools share a single canonical
-  default endpoint of `http://localhost:8080/mcp/message`. See the gap report for the endpoint audit.
+- `sync` commands default to `http://localhost:8080/mcp/message` (`--endpoint` wins);
+  decompiler-backed paths use `REBREW_GHIDRA_MCP_ENDPOINT` when set, else that default.
 - `rebrew-init` ships bare-directory scaffolding for `rebrew init`
   (ADR-020). `rebrew intake` invokes the same init app in-process when no
   project exists, so a bare directory is covered by either skill; `rebrew-init`

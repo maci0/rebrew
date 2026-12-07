@@ -205,7 +205,7 @@ See `rebrew-ghidra-sync` for pull, conflict resolution, and structural operation
 ### 10. Coverage Dashboard (optional, ask first)
 
 ```bash
-rebrew coverage serve                        # read-only UI at http://127.0.0.1:8000 (blocks the shell)
+rebrew coverage serve                        # read-only dashboard (default http://127.0.0.1:8000; blocks the shell)
 ```
 
 The dashboard reads live inputs. See [Inspect coverage](#3-inspect-coverage)

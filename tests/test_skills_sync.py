@@ -231,6 +231,21 @@ class TestSkillFacts:
         missing = sorted(b for b in (*BACKENDS, "ghidra", "auto") if b not in text)
         assert missing == [], f"rebrew-intake SKILL.md --decomp-backend list lacks {missing}"
 
+    def test_ghidra_sync_names_endpoint_env(self) -> None:
+        """Decompiler paths honor REBREW_GHIDRA_MCP_ENDPOINT; sync --endpoint does not.
+
+        ``configured_ghidra_endpoint`` reads the env var, but the ``sync``
+        commands take a literal ``--endpoint`` default. A skill that only
+        documents ``--endpoint`` sends the agent to the wrong knob for
+        ``skeleton --decomp`` / ``decompile``.
+        """
+        from rebrew.config import GHIDRA_MCP_ENDPOINT_ENV
+
+        text = (_SRC / "rebrew-ghidra-sync" / "SKILL.md").read_text(encoding="utf-8")
+        assert GHIDRA_MCP_ENDPOINT_ENV in text, (
+            f"rebrew-ghidra-sync SKILL.md lacks {GHIDRA_MCP_ENDPOINT_ENV}"
+        )
+
     def test_flag_sweep_table_matches_the_engine(self) -> None:
         """The reference quotes a combination count per tier; recompute them.
 
