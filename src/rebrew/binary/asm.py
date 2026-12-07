@@ -36,6 +36,7 @@ from __future__ import annotations
 import functools
 import logging
 import re
+import threading
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 lazy import bisect
@@ -1713,6 +1714,10 @@ def _nasm_present() -> bool:
 _NASM_PROBE_TTL_S = 30.0
 _nasm_present_at: float | None = None
 _listing_renderer_at: float | None = None
+#: One probe at a time across ops handler and GA worker threads: each
+#: (memo, timestamp) pair is published together, and an unguarded expiry let
+#: every concurrent caller clear the memo and spawn its own ``nasm -v``.
+_PROBE_LOCK = threading.RLock()
 
 
 def _nasm_on_path() -> bool:
@@ -1725,16 +1730,17 @@ def _nasm_on_path() -> bool:
     global _nasm_present_at
     import time
 
-    if _nasm_present.cache_info().currsize and _nasm_present_at is not None:
-        if time.monotonic() - _nasm_present_at < _NASM_PROBE_TTL_S:
-            return True
-        _nasm_present.cache_clear()
-        _nasm_present_at = None
-    if shutil.which("nasm") is None:
-        return False
-    _nasm_present()
-    _nasm_present_at = time.monotonic()
-    return True
+    with _PROBE_LOCK:
+        if _nasm_present.cache_info().currsize and _nasm_present_at is not None:
+            if time.monotonic() - _nasm_present_at < _NASM_PROBE_TTL_S:
+                return True
+            _nasm_present.cache_clear()
+            _nasm_present_at = None
+        if shutil.which("nasm") is None:
+            return False
+        _nasm_present()
+        _nasm_present_at = time.monotonic()
+        return True
 
 
 @functools.lru_cache(maxsize=1)
@@ -1771,17 +1777,18 @@ def listing_renderer() -> str:
     global _listing_renderer_at
     import time
 
-    if _listing_renderer_cached.cache_info().currsize and _listing_renderer_at is not None:
-        if time.monotonic() - _listing_renderer_at < _NASM_PROBE_TTL_S:
-            return _listing_renderer_cached()
-        _listing_renderer_cached.cache_clear()
-        _listing_renderer_at = None
-    result = _listing_renderer_cached()
-    if result.endswith("+nasm-none"):
-        _listing_renderer_cached.cache_clear()
-    else:
-        _listing_renderer_at = time.monotonic()
-    return result
+    with _PROBE_LOCK:
+        if _listing_renderer_cached.cache_info().currsize and _listing_renderer_at is not None:
+            if time.monotonic() - _listing_renderer_at < _NASM_PROBE_TTL_S:
+                return _listing_renderer_cached()
+            _listing_renderer_cached.cache_clear()
+            _listing_renderer_at = None
+        result = _listing_renderer_cached()
+        if result.endswith("+nasm-none"):
+            _listing_renderer_cached.cache_clear()
+        else:
+            _listing_renderer_at = time.monotonic()
+        return result
 
 
 def _roundtrip_exit_code(passed: bool, message: str) -> int:

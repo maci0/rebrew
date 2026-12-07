@@ -399,3 +399,44 @@ class TestDetectFunctionPattern:
             lambda p, va, n: bytes.fromhex("55 8b ec 83 ec 08 b8 01 00 00 00 c9 c3"),
         )
         assert detect_function_pattern(self._cfg(tmp_path), 0x1000) is None
+
+
+class TestListingRendererProbes:
+    def test_concurrent_callers_probe_once(self) -> None:
+        """Expired probes serialize: one ``nasm -v`` for all concurrent callers."""
+        import threading
+        import time
+
+        from rebrew.binary import asm
+
+        probes = 0
+        original = asm.run_process_group
+
+        def counting(*args: Any, **kwargs: Any) -> Any:
+            nonlocal probes
+            probes += 1
+            time.sleep(0.02)
+            return original(*args, **kwargs)
+
+        asm.run_process_group = counting  # type: ignore[assignment]
+        asm._listing_renderer_cached.cache_clear()
+        asm._nasm_present.cache_clear()
+        asm._listing_renderer_at = 0.0
+        asm._nasm_present_at = 0.0
+        try:
+            barrier = threading.Barrier(8)
+            values: set[str] = set()
+
+            def worker() -> None:
+                barrier.wait()
+                values.add(asm.listing_renderer())
+
+            threads = [threading.Thread(target=worker) for _ in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=30)
+            assert len(values) == 1
+            assert probes == 1
+        finally:
+            asm.run_process_group = original  # type: ignore[assignment]
