@@ -739,7 +739,7 @@ def _index_key_inside(base: Path, key: Any) -> bool:
         return False
     current = base
     for part in Path(key).parts:
-        current = current / part
+        current /= part
         if current.is_symlink():
             return False
     return True

@@ -316,7 +316,7 @@ def parse_coff_aliases(obj_data: bytes) -> Iterator[tuple[str, str]]:
     loaded = load_coff(obj_data)
     if loaded is None:
         return
-    coff, symbols, names = loaded
+    _, symbols, names = loaded
     # Weak auxiliary records use raw symbol indices, which count other AUX records.
     by_index: dict[int, str] = {}
     index = 0

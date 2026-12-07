@@ -1670,7 +1670,7 @@ def _plan_file_move(
         return
     if new_filename:
         if fold_ident(Path(new_filename).suffix) != fold_ident(filepath.suffix):
-            new_filename = new_filename + filepath.suffix
+            new_filename += filepath.suffix
         if "/" in new_filename or "\\" in new_filename:
             candidate = (Path(cfg.reversed_dir) / new_filename).resolve()
             try:

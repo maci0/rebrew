@@ -213,7 +213,7 @@ def migrate_metadata(
             key=lambda store: str(store.location),
         ):
             locks.enter_context(store.transaction())
-        stores, documents, report = prepare()
+        _, documents, report = prepare()
         if not report["changed"]:
             return report
         destination = metadata_store(root / "rebrew-functions.toml", backend=backend, root=root)

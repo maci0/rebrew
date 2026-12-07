@@ -21,6 +21,10 @@
 # name or a variadic function is a defect class, not style.
 # readability-braces-around-statements is enabled after adding braces to
 # every single-statement branch (goto-fail class); clang-format owns layout.
+# misc-multiple-statement-macro, misc-non-copyable-objects,
+# misc-overloaded-operator, misc-unconventional-assign-operator,
+# misc-use-anonymous-namespace, cppcoreguidelines-avoid-goto and
+# cppcoreguidelines-avoid-c-arrays verified zero-finding (2026-12).
 # - clang-analyzer-security.insecureAPI.*: snprintf/memcpy/fprintf are the
 #   bounded idiom here (sizes are sizeof buffers / checked returns);
 #   the analyzer's C11 _s replacements do not exist on glibc/Linux.
@@ -44,7 +48,14 @@ Checks: >
   misc-use-internal-linkage,
   misc-suspicious-semicolon,
   misc-misleading-identifier-name,
+  misc-multiple-statement-macro,
+  misc-non-copyable-objects,
+  misc-overloaded-operator,
+  misc-unconventional-assign-operator,
+  misc-use-anonymous-namespace,
   cppcoreguidelines-pro-type-vararg,
+  cppcoreguidelines-avoid-goto,
+  cppcoreguidelines-avoid-c-arrays,
   readability-const-return-type,
   readability-duplicate-include,
   readability-inconsistent-declaration-parameter-name,

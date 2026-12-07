@@ -1334,7 +1334,7 @@ def vendored_binary(spec: ToolchainSpec) -> Path | None:
     # ``source/`` (<family>/<ver>-<arch>/source/... — vendored into the
     # recompile-toolchains checkout) so every vendored tree has the same shape.
     if (host / "source").is_dir():
-        host = host / "source"
+        host /= "source"
     hit = _match_binary(host, spec.binary)
     if hit is not None:
         return hit

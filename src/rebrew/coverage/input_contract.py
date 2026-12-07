@@ -156,7 +156,7 @@ def _lstat_confined(root: Path, name: str) -> os.stat_result | None:
     path = root
     info: os.stat_result | None = None
     for part in parts:
-        path = path / part
+        path /= part
         try:
             info = path.lstat()
         except FileNotFoundError:

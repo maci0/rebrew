@@ -561,7 +561,7 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     struct.pack_into("<I", built, h + 16, len(reloc_raw))
     struct.pack_into("<I", built, h + 20, new_rptr)
     # .reloc data directory size
-    e, opt, _ = _section_table(info_b)
+    _, opt, _ = _section_table(info_b)
     dd = opt + 96
     for i in range(16):
         rva = struct.unpack_from("<I", built, dd + 8 * i)[0]

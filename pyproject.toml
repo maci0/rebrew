@@ -277,7 +277,7 @@ select = [
     "PIE790", "PIE794", "PIE796", "PIE800", "PIE804", "PIE807", "PIE808", "PIE810",
     "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ANN204", "ANN205", "ANN206",
     "LOG001", "LOG002", "LOG004", "LOG007", "LOG009", "LOG014", "LOG015", "G010",
-    "ARG003", "ARG004", "ARG005",
+    "ARG001", "ARG003", "ARG004", "ARG005",
     "TC001", "TC002", "TC003", "TC004", "TC005", "TC006", "TC007", "TC010",
     "INT001", "INT002", "INT003", "ISC003", "EM103", "COM819",
     "PTH100", "PTH102", "PTH103", "PTH104", "PTH106", "PTH107", "PTH109",
@@ -310,6 +310,7 @@ select = [
     "C400", "C401", "C403", "C404", "C405", "C406", "C408", "C409", "C410", "C411",
     "C413", "C414", "C415", "C417", "C418", "C419", "C420",
     "PLW0244", "PLW3201", "RSE102", "PLC2801", "RUF056", "RUF070", "D421",
+    "PLR6104", "RUF059", "B903",
     "DTZ005", "DTZ011", "RUF018", "SIM108", "SIM110",
     "ASYNC100", "ASYNC105", "ASYNC109", "ASYNC110", "ASYNC115", "ASYNC116", "ASYNC210",
     "ASYNC212", "ASYNC220", "ASYNC221", "ASYNC222", "ASYNC230", "ASYNC240", "ASYNC250",
@@ -324,13 +325,14 @@ select = [
     "D300",
 ]
 # E501: formatter owns wrapping (line-length=100).  B008: Typer Option/Argument
-# defaults are intentional function calls in signatures.  B901/B903: preview
+# defaults are intentional function calls in signatures.  B901: preview
 # findings owned by later passes (generator return values are StopIteration
-# payloads; the B903 class is a test double) -- listed here so the preview
-# ratchet stays blocking for every other code instead of silently uncovered.
+# payloads) -- listed here so the preview ratchet stays blocking for every
+# other code instead of silently uncovered.  B903 is waived only for the two
+# fixture classes that are the subject under test (see per-file-ignores).
 # ASYNC401 is selected but waived under tests/ (see per-file-ignores): it is
 # clean on src/+tools/ and fires only on test raises-group style.
-ignore = ["E501", "B008", "B901", "B903"]
+ignore = ["E501", "B008", "B901"]
 
 [tool.ruff.lint.per-file-ignores]
 # The codes below are selected globally but waived under tests/: each is
@@ -340,12 +342,16 @@ ignore = ["E501", "B008", "B901", "B903"]
 # instead of leaving the code unselected keeps the shipped tree gated;
 # drop an entry as tests/ comes clean, mirroring the mypy allowlist ratchet.
 "tests/**" = [
-    "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ARG005", "ASYNC401", "D415",
-    "FURB148", "FURB152", "PLW1510", "PLW1514", "PTH108", "PYI036", "RUF043", "RUF029", "TC002",
+    "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ARG001", "ARG005", "ASYNC401", "B903", "D415",
+    "FURB148", "FURB152", "PLW1510", "PLW1514", "PTH108", "PYI036", "RUF043", "RUF029", "RUF059", "TC002",
 ]
 # archives.py matches raw NUL bytes (`b"\0|/\n"`); `rb"\0|/\n"` would match a
 # literal backslash-zero instead, so the unraw form is the correct one there.
 "src/rebrew/formats/archives.py" = ["RUF039"]
+# _Fixture in bench_perf10_metadata.py is the subject under test (a bench
+# fixture class holding a Path and dicts), so B903's dataclass advice does
+# not apply to it; every other non-tests file is gated.
+"tools/bench_perf10_metadata.py" = ["B903"]
 
 [tool.uv]
 package = true

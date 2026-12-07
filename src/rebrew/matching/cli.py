@@ -302,7 +302,7 @@ def execute_search(
     )
 
     if all_mode:
-        matched, failed = run_all_batch(cfg=cfg, jobs=jobs, json_output=json_output)
+        _, failed = run_all_batch(cfg=cfg, jobs=jobs, json_output=json_output)
         # Documented exit contract (epilog): 1 = no match found.  A batch
         # with any failed stub is not a success for CI gates — mirror
         # `rebrew test --all`'s failed>0 → EXIT_MISMATCH.

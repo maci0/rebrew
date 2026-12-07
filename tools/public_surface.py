@@ -456,7 +456,7 @@ def _literal_constants(
 
 
 def _module_names(
-    tree: ast.Module, module: str, is_package: bool, defaults: FieldDefaults
+    tree: ast.Module, module: str, defaults: FieldDefaults
 ) -> dict[str, tuple[str, ...]]:
     """Every public name this module binds at module level, with its descriptor."""
     out: dict[str, tuple[str, ...]] = {}
@@ -471,7 +471,7 @@ def _module_names(
                 out[f"{node.name}.{name}"] = value
         elif (
             isinstance(node, ast.ImportFrom)
-            and (origin := _re_export_target(node, module, is_package)) is not None
+            and (origin := _re_export_target(node, module)) is not None
         ):
             for alias in node.names:
                 if _public(alias.asname or alias.name):
@@ -480,7 +480,7 @@ def _module_names(
     return out
 
 
-def _re_export_target(node: ast.ImportFrom, module: str, is_package: bool) -> str | None:
+def _re_export_target(node: ast.ImportFrom, module: str) -> str | None:
     """The package module *node* re-exports from, or ``None`` for an outside import.
 
     A relative ``from .utils import x`` is always one, and so is the absolute
@@ -548,7 +548,6 @@ def _module_name(path: Path, root: Path) -> str:
 def _surface_from_tree(
     tree: ast.Module,
     module: str,
-    is_package: bool,
     constants: Mapping[str, ConstValue],
     defaults: FieldDefaults,
 ) -> dict[str, tuple[str, ...]]:
@@ -563,7 +562,7 @@ def _surface_from_tree(
         if not isinstance(rewritten, ast.Module):
             raise TypeError("constant substitution must keep the module")
         scored = rewritten
-    return _module_names(scored, module, is_package, defaults)
+    return _module_names(scored, module, defaults)
 
 
 def _parse_surface_module(body: str, path: Path) -> ast.Module:
@@ -607,7 +606,6 @@ def public_surface(
         module: _surface_from_tree(
             trees[module],
             module,
-            path.name == f"{_INIT}.py",
             constants.get(module, {}),
             defaults,
         )

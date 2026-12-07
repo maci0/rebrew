@@ -491,7 +491,7 @@ def classify_compare_result(
                 if 0 <= r < cmp_len:
                     end = min(r + 4, cmp_len)
                     reloc_mask[r:end] = True
-            diff_mask = diff_mask & ~reloc_mask
+            diff_mask &= ~reloc_mask
         mismatches = int(np.count_nonzero(diff_mask))
         matching_bytes = cmp_len - mismatches
         match_percent = (matching_bytes / target_len) * 100 if target_len else 0.0
