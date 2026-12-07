@@ -71,6 +71,7 @@ _G_EXTERN_RE = re.compile(
     r"^(\s*)extern\s+(?:const\s+)?char\s*\*?\s*([A-Za-z_]\w*)\s*(?:\[\s*\])?\s*;"
 )
 _G_NAME_RE = re.compile(r"^g_[0-9a-fA-F]{6,}$")
+_G_VA_RE = re.compile(r"g_([0-9a-fA-F]+)")
 
 #: Word tokens in a source text (single scan answers every name).
 _WORD_TOKEN_RE = re.compile(r"\b\w+\b")
@@ -943,7 +944,7 @@ def inline_raw_addresses(
                 )
                 continue
             if node.type == "identifier":
-                match = re.fullmatch(r"g_([0-9a-fA-F]+)", node_text(node, node_source))
+                match = _G_VA_RE.fullmatch(node_text(node, node_source))
                 if match is not None:
                     va = int(match[1], 16)
                 else:
@@ -959,14 +960,27 @@ def inline_raw_addresses(
                 uses[va] += 1
 
     image = load_binary(cfg.target_binary)
-    owned = [
+    owned = sorted(
         (va, va + int(row.get("size") or 1))
         for (module, va), row in load_data_metadata(cfg.metadata_dir, deepcopy=False).items()
         if module_visible_to_target(module, cfg) and row.get("storage_kind") != "span"
-    ]
+    )
+    owned_starts = [start for start, _ in owned]
+    # Prefix max end: va (with all starts <= va at indices <= i) is owned iff
+    # some interval ending past va starts at or before va, i.e. pref[i] > va.
+    owned_pref: list[int] = []
+    best = -1
+    for _, end in owned:
+        best = max(best, end)
+        owned_pref.append(best)
+
+    def _owned(va: int) -> bool:
+        i = bisect_right(owned_starts, va) - 1
+        return i >= 0 and owned_pref[i] > va
+
     literals: dict[int, str] = {}
     for va, count in uses.items():
-        if count != 1 or any(start <= va < end for start, end in owned):
+        if count != 1 or _owned(va):
             continue
         for section in image.sections.values():
             if section.name not in {".data", ".rdata", ".rodata"}:

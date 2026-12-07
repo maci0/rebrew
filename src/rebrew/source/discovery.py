@@ -322,6 +322,8 @@ def iter_sources(
 def iter_headers(
     directory: Path | str | ProjectConfig,
     cfg: ProjectConfig | None = None,
+    *,
+    scanned: Sequence[Path] | None = None,
 ) -> list[Path]:
     """Project ``*.h`` files under *directory*, including the shared root.
 
@@ -329,9 +331,11 @@ def iter_headers(
     configured source extension and a ``.h`` is never compiled or counted as
     a function file. Data declarations live here too: the data scan and
     rename walk this list beside the sources.
+
+    *scanned* is a :func:`scan_files` result for the same directory.
     """
     dir_path, cfg = _resolve_dir_and_cfg(directory, cfg)
-    files = files_with_ext(dir_path, {".h"})
+    files = files_with_ext(dir_path, {".h"}, scanned=scanned)
     shared = _should_include_shared(dir_path, cfg)
     if shared is not None:
         files = sorted(set(files) | set(files_with_ext(shared, {".h"})))

@@ -1331,7 +1331,7 @@ def capture_project(
     """
     from rebrew.config import inventory_path_for, load_config
     from rebrew.coverage.project import coverage_inputs
-    from rebrew.source.discovery import iter_headers, iter_sources
+    from rebrew.source.discovery import iter_headers, iter_sources, scan_files
 
     cfg = load_config(root, target=target)
     confined_snapshot_config(cfg, root)
@@ -1340,8 +1340,11 @@ def capture_project(
     if not cfg.target_binary.is_file() or sha256_file(cfg.target_binary) != sha256:
         raise invalid_request(f"{what} binary does not match the request")
     inventory = inventory_path_for(cfg.reversed_dir, cfg).resolve()
-    source_paths = {p.resolve() for p in iter_sources(cfg.reversed_dir, cfg)}
-    source_paths.update(p.resolve() for p in iter_headers(cfg.reversed_dir, cfg))
+    scanned = scan_files(cfg.reversed_dir)
+    source_paths = {p.resolve() for p in iter_sources(cfg.reversed_dir, cfg, scanned=scanned)}
+    source_paths.update(
+        p.resolve() for p in iter_headers(cfg.reversed_dir, cfg, scanned=scanned)
+    )
     paths = {Path(entry[0]) for entry in coverage_inputs(cfg)}
     entries: list[dict[str, Any]] = []
     total = 0
@@ -1407,8 +1410,13 @@ def capture_project(
     # The report is an assertion by this worker, so its complete captured
     # readset must still match after the report was constructed.
     current_paths = {Path(entry[0]) for entry in coverage_inputs(cfg)}
-    current_sources = {p.resolve() for p in iter_sources(cfg.reversed_dir, cfg)}
-    current_sources.update(p.resolve() for p in iter_headers(cfg.reversed_dir, cfg))
+    current_scanned = scan_files(cfg.reversed_dir)
+    current_sources = {
+        p.resolve() for p in iter_sources(cfg.reversed_dir, cfg, scanned=current_scanned)
+    }
+    current_sources.update(
+        p.resolve() for p in iter_headers(cfg.reversed_dir, cfg, scanned=current_scanned)
+    )
     if current_paths != paths or current_sources != source_paths:
         raise capture_failed(f"{what} input changed during reporting")
     # A row may bind a source outside the reversed directory (a library row's reference

@@ -255,6 +255,18 @@ def iter_masked(
     pattern length (one byte for an empty pattern) so the yield count matches
     the ``bytes.count`` fast path when nothing is excluded.
     """
+    ordered = sorted(exclude)
+    starts = [lo for lo, _ in ordered]
+    pref: list[int] = []
+    best = -1
+    for _, hi in ordered:
+        best = max(best, hi)
+        pref.append(best)
+
+    def excluded(va: int) -> bool:
+        i = bisect.bisect_right(starts, va) - 1
+        return i >= 0 and pref[i] >= va
+
     start = 0
     step = max(1, len(pattern))
     while start <= len(text):
@@ -262,7 +274,7 @@ def iter_masked(
         if index < 0:
             return
         va = base_va + index
-        if not any(lo <= va <= hi for lo, hi in exclude):
+        if not excluded(va):
             yield va
         start = index + step
 
