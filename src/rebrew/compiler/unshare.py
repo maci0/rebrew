@@ -221,11 +221,7 @@ def _helper(root: Path) -> Path:
                 and recorded[3] == f"pkg={pkg_flags}"
             ):
                 return helper
-            if len(recorded) == 1:
-                pass  # fall through to rebuild with provenance
-            elif len(recorded) >= 3:
-                pass  # stale compiler, epoch or pkg flags: rebuild below
-            else:
+            if len(recorded) == 2:
                 return helper
         else:
             raise UnshareError(f"experimental helper failed its digest check; remove {directory}")

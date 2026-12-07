@@ -135,7 +135,7 @@ def order_sources(
         else:
             known.append((va, f))
     known.sort(key=lambda t: t[0])
-    unknown.sort(key=lambda p: str(p))
+    unknown.sort(key=str)
     return [f for _, f in known] + unknown, excluded
 
 

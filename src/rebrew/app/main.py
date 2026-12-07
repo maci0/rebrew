@@ -224,6 +224,7 @@ def _global_options(
     ),
 ) -> None:
     """Compiler-in-the-loop decompilation workbench."""
+    del version  # eager callback prints and exits; value unused here
     del output_format  # read from the click context by cli._apply_output_choice
     del no_input  # read from the click context by cli.no_input_requested
     if no_color:
