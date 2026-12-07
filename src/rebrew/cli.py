@@ -371,12 +371,7 @@ def require_config(
     json_mode: bool = False,
     root: Path | None = None,
 ) -> ProjectConfig:
-    """Load the project config, exiting with a user-friendly error on failure.
-
-    Each except branch calls error_exit() which is typed ``NoReturn``; the
-    explicit ``return cfg`` makes the successful code path unambiguous to
-    static analysers (mypy/pyright) and avoids an implicit ``None`` return.
-    """
+    """Load the project config, exiting with a user-friendly error on failure."""
     try:
         cfg = load_config(root=root, target=target)
     except ConfigNotFoundError as exc:
@@ -385,7 +380,7 @@ def require_config(
         error_exit(str(exc), json_mode=json_mode, code=EXIT_ERROR)
     except (KeyError, ValueError) as exc:
         error_exit(f"Config error: {exc}", json_mode=json_mode, code=EXIT_ERROR)
-    return cfg  # reached only when load_config() succeeds; branches above are NoReturn
+    return cfg
 
 
 def require_root(root: Path | None = None, *, json_mode: bool = False) -> Path:

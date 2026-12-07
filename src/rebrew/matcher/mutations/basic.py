@@ -270,10 +270,7 @@ def mut_goto_to_return(s: str, rng: random.Random) -> str | None:
     """Reverse: replace 'goto ret_false;' with 'return 0;'."""
     b_source = encode_source(s)
 
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        return b"return 0;"
-
-    res = apply_query_once(b_source, QUERY_GOTO_RET_FALSE, _repl, rng)
+    res = apply_query_once(b_source, QUERY_GOTO_RET_FALSE, lambda _captures: b"return 0;", rng)
     if not res:
         return None
 

@@ -1,8 +1,7 @@
-"""advanced.py — advanced logical and manual-decomp mutation operators.
+"""advanced.py — logical/evaluation and manual-decomp mutation operators.
 
-Phase 3 logical/evaluation rewrites, Phase 4 hand-written decomp insights, the
-loop-break group, the if/else-call-to-ternary group, and the common-tail
-hoist/sink pair.
+The logical/evaluation rewrites, the manual-decomp insights, the loop-break
+group, the if/else-call-to-ternary group, and the common-tail hoist/sink pair.
 """
 
 from __future__ import annotations
@@ -35,7 +34,7 @@ lazy from rebrew.matcher.mutations.runtime import (
     query_cursor,
 )
 
-# --- Phase 3: Advanced Logical & Evaluation Mutations ---
+# --- Logical & evaluation mutations ---
 
 
 def _bin_cond_if_ops(b_source: bytes, op: bytes) -> list[tuple[Any, Any, Any, Any]]:
@@ -497,7 +496,7 @@ def mut_commute_float_operands(s: str, rng: random.Random) -> str | None:
     return result if result != s else None
 
 
-# --- Phase 4: Manual decomp insight mutations ---
+# --- Manual decomp insight mutations ---
 
 
 _QUERY_FUNC_PARAM = LazyQuery(
@@ -629,8 +628,7 @@ def mut_add_loop_break(s: str, rng: random.Random) -> str | None:
         return None
 
     close_brace = body.end_byte - 1
-    indent = b"\n    "
-    result = b_source[:close_brace] + indent + b"break;" + indent[:-4] + b_source[close_brace:]
+    result = b_source[:close_brace] + b"\n    break;\n" + b_source[close_brace:]
     return decode_source(result)
 
 

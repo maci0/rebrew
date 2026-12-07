@@ -50,12 +50,7 @@ lazy from rebrew.matcher.mutations.runtime import (
     under_postfix,
 )
 
-# ---------------------------------------------------------------------------
-# MSVC6-targeted structural mutations (2026-03 batch)
-# ---------------------------------------------------------------------------
-
-
-# --- Category 1: Control Flow & Branch Inversion ---
+# --- Control flow & branch inversion ---
 
 
 def mut_while_to_goto_loop(s: str, rng: random.Random) -> str | None:
@@ -124,7 +119,7 @@ def mut_while_to_goto_loop(s: str, rng: random.Random) -> str | None:
     return decode_source(result)
 
 
-# --- Category 2: Stack Frame Manipulation ---
+# --- Stack frame manipulation ---
 
 
 def mut_inject_dummy_var(s: str, rng: random.Random) -> str | None:
@@ -197,7 +192,7 @@ def mut_scope_variable(s: str, rng: random.Random) -> str | None:
     return decode_source(result)
 
 
-# --- Category 3: Instruction Folding (lea vs. Arithmetic) ---
+# --- Instruction folding (lea vs. arithmetic) ---
 
 
 def mut_array_to_ptr_arith(s: str, rng: random.Random) -> str | None:
@@ -287,7 +282,7 @@ def mut_decouple_index_math(s: str, rng: random.Random) -> str | None:
     return decode_source(result)
 
 
-# --- Category 4: Zero-Extension & Register Clearing ---
+# --- Zero-extension & register clearing ---
 
 
 def mut_preinit_byte_load(s: str, rng: random.Random) -> str | None:
@@ -349,7 +344,7 @@ def mut_cast_to_bitmask(s: str, rng: random.Random) -> str | None:
     return res_str if res_str != s else None
 
 
-# --- Category 5: Register Pressure Fuzzing ---
+# --- Register pressure fuzzing ---
 
 _QUERY_ALL_DECLARATIONS = LazyQuery(C_LANGUAGE, "(declaration) @decl")
 
@@ -756,9 +751,7 @@ def mut_move_switch_default(s: str, rng: random.Random) -> str | None:
     return decode_source(result)
 
 
-# ---------------------------------------------------------------------------
-# Advanced Control Flow & Switch Edge Cases (MSVC6 blocks)
-# ---------------------------------------------------------------------------
+# --- Control flow & switch edge cases ---
 
 
 def mut_if_chain_to_switch(s: str, rng: random.Random) -> str | None:

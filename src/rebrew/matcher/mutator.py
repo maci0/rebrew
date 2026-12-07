@@ -259,7 +259,7 @@ _BUILTIN_MUTATIONS = [
     mut_switch_to_if_chain,
     mut_split_switch,
     mut_move_switch_default,
-    # --- Advanced Control Flow & Switch Edge Cases (MSVC6 blocks) ---
+    # --- Control flow & switch edge cases ---
     mut_if_chain_to_switch,
     mut_switch_add_explicit_default,
     mut_wrap_in_else,

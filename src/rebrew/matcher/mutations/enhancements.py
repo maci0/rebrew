@@ -1,8 +1,7 @@
 """enhancements.py — MSVC6 codegen-insight and register-pressure operators.
 
-Phase 5 commutative/block-register/type-retyping/zero-clearing mutations,
-Enhancements 2-4, the Phase 6 binary-cleanup set, and Category 7 register
-pressure manipulation.
+Commutative/block-register/type-retyping/zero-clearing mutations, the
+binary-cleanup set, and register-pressure manipulation.
 """
 
 from __future__ import annotations
@@ -36,7 +35,7 @@ lazy from rebrew.matcher.mutations.runtime import (
     toggle_zero_assignment,
 )
 
-# --- Queries for Phase 5 mutations ---
+# --- Queries ---
 
 _QUERY_COMMUTE_BIT_OR = LazyQuery(
     C_LANGUAGE,
@@ -136,7 +135,7 @@ def mut_commute_mul_general(s: str, rng: random.Random) -> str | None:
     return commute_operands(s, rng, _QUERY_COMMUTE_MUL_GENERAL, b"*")
 
 
-# --- Enhancement 2: C89 Block-Scoped Register Injection ---
+# --- C89 block-scoped register injection ---
 
 _QUERY_LOOP_BODY_BLOCK = LazyQuery(
     C_LANGUAGE,
@@ -213,7 +212,7 @@ def mut_inject_block_register(s: str, rng: random.Random) -> str | None:
     return decode_source(result)
 
 
-# --- Enhancement 3: Equivalent-Size Local Type Retyping ---
+# --- Equivalent-size local type retyping ---
 
 # Cycle through same-size types to influence MSVC6 register weighting.
 # int, char*, DWORD, long are all 4 bytes on 32-bit MSVC6.
@@ -286,7 +285,7 @@ def mut_retype_local_equiv(s: str, rng: random.Random) -> str | None:
     return result_str if result_str != s else None
 
 
-# --- Enhancement 4: Zero-to-Bitand Transform ---
+# --- Zero-to-bitand transform ---
 
 
 def mut_zero_to_bitand(s: str, rng: random.Random) -> str | None:
@@ -307,10 +306,10 @@ def mut_zero_to_bitand(s: str, rng: random.Random) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# Phase 6: MSVC6 high-impact targeted mutations (2026-03)
+# MSVC6 binary-cleanup mutations
 # ---------------------------------------------------------------------------
 
-# --- Queries for Phase 6 ---
+# --- Queries ---
 
 _QUERY_IF_ELSE_FULL = LazyQuery(
     C_LANGUAGE,
@@ -484,7 +483,7 @@ def mut_dummy_stack_vars(s: str, rng: random.Random) -> str | None:
     return decode_source(result)
 
 
-# --- Category 7: Register Pressure Manipulation ---
+# --- Register pressure manipulation ---
 
 
 def mut_inject_dummy_registers(s: str, rng: random.Random) -> str | None:
