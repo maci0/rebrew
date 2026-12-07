@@ -968,7 +968,12 @@ class OpsHandler(BaseHTTPRequestHandler):
             logger.exception("%s answer failed trace_id=%s", self.request_id, trace_id())
             server.record_unhandled()
             status = 500
-            reply = error_body(ENGINE_ERROR, "the engine failed while answering this call", 500)
+            # Through ``_request_error_body`` like every other transport
+            # refusal, so a compiling op carries its zero ``remote_compile``
+            # totals here too: the schema promises them on every refusal.
+            reply = self._request_error_body(
+                ENGINE_ERROR, "the engine failed while answering this call", 500
+            )
         finally:
             answered.set()
             REPLY_HEADERS_VAR.reset(replied)

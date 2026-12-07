@@ -8411,6 +8411,48 @@ class TestMalformedInput:
         }
         assert second[0] == 200
 
+    def test_engine_error_on_a_compiling_op_carries_zero_remote_compile(self) -> None:
+        """The transport's own 500 keeps the compiling-op envelope zeros.
+
+        Every other refusal of a compiling op carries ``remote_compile``
+        (the schema promises it), including the 401/405/415 ones the
+        transport answers itself.  The engine-failure 500 built in
+        ``_answer`` was the one exception, so a client billing-reconciling
+        on that member alone saw it vanish exactly when the engine died.
+        """
+        from rebrew.ops import OpsServer
+
+        def answer(_config: WorkerConfig, _name: str, _body: bytes) -> tuple[int, bytes]:
+            raise RuntimeError("boom")
+
+        with OpsServer(
+            ("127.0.0.1", 0),
+            WorkerConfig(),
+            TOKEN,
+            1,
+            ops={"rebrew.build"},
+            answer=answer,
+        ) as server:
+            thread = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            thread.start()
+            try:
+                port = server.server_address[1]
+                status, _headers, body = TestCallerOpTable._call(
+                    port, "POST", "/rebrew.build", b"{}"
+                )
+            finally:
+                server.shutdown()
+                thread.join(timeout=WAIT_SECONDS)
+        assert status == 500
+        assert json.loads(body) == {
+            "error": "engine-error",
+            "detail": "the engine failed while answering this call",
+            "status": 500,
+            "remote_compile": {"count": 0, "billed_undelivered": 0, "unsettled": 0, "wait_ms": 0},
+        }
+
 
 def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> None:
     """NaN/inf/negative elapsed_ms must not poison latency aggregates.
