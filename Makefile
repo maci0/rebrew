@@ -111,12 +111,12 @@ BUILD_REPRO_DIR ?= .scratch/rebuild
 # egg-info exclusions apply: a test run rewrites those directories constantly
 # and none of it changes a byte of the package.
 BUILD_INPUT_DIRS := $(shell find src -type d \
-	-not -path '*/__pycache__*' -not -path '*.egg-info*')
+	-not -path '*/__pycache__*' -not -path '*.egg-info*' | LC_ALL=C sort)
 BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.lock \
 	.python-version tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py \
 	.gitattributes \
 	README.md CHANGELOG.md SECURITY.md LICENSE LICENSE.containerd NOTICE \
-	$(shell find src -type f -not -path '*/__pycache__/*' -not -path '*.egg-info/*')
+	$(shell find src -type f -not -path '*/__pycache__/*' -not -path '*.egg-info/*' | LC_ALL=C sort)
 
 # Reproducible package builds: honor SOURCE_DATE_EPOCH when set; otherwise use
 # the committer timestamp (or 0 for a non-git tree). `make build` rewrites the
@@ -737,14 +737,14 @@ format-check: ensure-uv
 	uv run --frozen ruff format --check . --exclude docs
 
 # Verify every shipped C source is clang-formatted (see .clang-format),
-# derived from `find src -name '*.c'` like c-unoptimized-check, so a new
+# derived from `find src -name '*.c' | LC_ALL=C sort` like c-unoptimized-check, so a new
 # shipped .c enters without a hand-kept list.
 # Warns and skips when clang-format is absent, matching the other native
 # gates; CI installs it so the check is blocking there.
 clang-format-check:
 	@set -eu; \
 	if command -v clang-format >/dev/null 2>&1; then \
-	  set -- $$(find src -name '*.c' -print); \
+	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
 	  [ "$$#" -gt 0 ]; \
 	  clang-format --dry-run --Werror "$$@"; \
 	else \
@@ -752,13 +752,13 @@ clang-format-check:
 	fi
 
 # Static analysis for every shipped C source (see .clang-tidy), from the
-# same `find src -name '*.c'` set.
+# same `find src -name '*.c' | LC_ALL=C sort` set.
 # Warns and skips when clang-tidy is absent, matching the other native
 # gates; CI installs it so the check is blocking there.
 clang-tidy-check:
 	@set -eu; \
 	if command -v clang-tidy >/dev/null 2>&1; then \
-	  set -- $$(find src -name '*.c' -print); \
+	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
 	  [ "$$#" -gt 0 ]; \
 	  for c_src in "$$@"; do \
 	    clang-tidy $$c_src -- -std=c11; \
@@ -768,7 +768,7 @@ clang-tidy-check:
 	fi
 
 # Compile every shipped C source unoptimized (-O0), from the shipped set
-# itself: `find src -name '*.c'` (the wheel ships `compiler/*.c`, so a new
+# itself: `find src -name '*.c' | LC_ALL=C sort` (the wheel ships `compiler/*.c`, so a new
 # shipped .c enters this gate without a hand-kept list). The shipped
 # helper is built -O2 with -D_FORTIFY_SOURCE=2 in compiler/unshare.py
 # (fortify needs -O), so an error only -O0 hits — or only a compiler
@@ -782,7 +782,7 @@ c-unoptimized-check:
 	@set -eu; \
 	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
 	    && pkg-config --exists json-c; then \
-	  set -- $$(find src -name '*.c' -print); \
+	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
 	  [ "$$#" -gt 0 ]; \
 	  for c_src in "$$@"; do \
 	    echo "cc -O0 (unoptimized): $$c_src"; \

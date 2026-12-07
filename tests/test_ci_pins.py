@@ -2426,7 +2426,7 @@ unshare() {
         recipe = text.split("\nc-unoptimized-check:\n", 1)[1].split("\n\n", 1)[0]
         assert "-O0" in recipe
         assert "-fsyntax-only" in recipe
-        assert "find src -name '*.c'" in recipe
+        assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe
         shipped = {p.name for p in (ROOT / "src").rglob("*.c")}
         assert shipped, "no shipped C source under src/"
         # No file the wheel ships is named by hand: a second hard-coded
@@ -2468,7 +2468,7 @@ unshare() {
             assert target in _makefile_prereqs("all"), target
             assert target in _makefile_prereqs("check"), target
             recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
-            assert "find src -name '*.c'" in recipe, target
+            assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe, target
             for name in shipped:
                 assert name not in recipe, f"{name} hard-coded in {target}"
 

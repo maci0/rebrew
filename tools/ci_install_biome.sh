@@ -72,7 +72,7 @@ trap cleanup EXIT
 attempt=0
 while [[ ${attempt} -lt ${MAX_ATTEMPTS} ]]; do
   attempt=$((attempt + 1))
-  if curl --proto '=https' --tlsv1.2 -sSfL --retry 2 -o "${archive}" "${BIOME_URL}"; then
+  if curl --proto '=https' --proto-redir '=https' --tlsv1.2 -sSfL --retry 2 -o "${archive}" "${BIOME_URL}"; then
     got="$(sha256_of "${archive}")"
     if [[ "${got}" != "${BIOME_SHA256}" ]]; then
       echo "biome binary sha256 ${got}, expected ${BIOME_SHA256}" >&2

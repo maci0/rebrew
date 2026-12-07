@@ -492,10 +492,10 @@ def main(argv: list[str] | None = None) -> int:
     if not args.lock.is_file():
         print(f"error: lockfile not found: {args.lock}", file=sys.stderr)
         return 1
-    epoch_raw = os.environ.get("SOURCE_DATE_EPOCH", "0").strip()
+    epoch_raw = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
     if not epoch_raw.isdigit():
         print(
-            f"error: SOURCE_DATE_EPOCH must be decimal UTC seconds, got {epoch_raw!r}",
+            f"error: SOURCE_DATE_EPOCH must be set to decimal UTC seconds, got {epoch_raw!r}",
             file=sys.stderr,
         )
         return 1
