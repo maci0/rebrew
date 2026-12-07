@@ -148,6 +148,12 @@ class TestSanitizeName:
         assert len(sanitize_name("a" * 100)) == 64
         assert sanitize_name("_" * 10 + "b" * 100) == "b" * 64
 
+    def test_cap_does_not_leave_trailing_underscore(self) -> None:
+        # Stripped names never end in "_"; slicing at the cap must not
+        # reintroduce one when the cut lands on the separator.
+        assert sanitize_name("a" * 63 + "_b") == "a" * 63
+        assert sanitize_name("a" * 63 + "_bcdef") == "a" * 63
+
 
 class TestMakeFilename:
     def test_custom_name_wins(self) -> None:

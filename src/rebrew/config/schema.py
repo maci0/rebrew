@@ -428,11 +428,14 @@ def parse_source_ext(value: Any) -> str:
         config_warn(f"Expected string for source_ext, got {type(value).__name__}; using default .c")
         return ".c"
     exts = [part.strip() for part in value.split(",") if part.strip()]
-    if not exts or exts == ["."]:
+    if not exts or all(ext == "." for ext in exts):
         config_warn("Expected non-empty source_ext; using default .c")
         return ".c"
     normalized: list[str] = []
     for ext in exts:
+        if ext == ".":
+            config_warn("source_ext has an empty extension '.'; ignoring it")
+            continue
         if "/" in ext or "\\" in ext:
             config_warn(f"source_ext must be a file extension, got {value!r}; using default .c")
             return ".c"
@@ -440,7 +443,7 @@ def parse_source_ext(value: Any) -> str:
             config_warn(f"source_ext {ext!r} is missing a leading dot; using .{ext}")
             ext = f".{ext}"
         normalized.append(ext)
-    return ",".join(normalized)
+    return ",".join(normalized) if normalized else ".c"
 
 
 def as_table(value: Any, field_name: str) -> dict[str, Any]:

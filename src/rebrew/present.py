@@ -58,18 +58,24 @@ def filled_cells(part: float, whole: float, width: int = BAR_WIDTH) -> int:
     return min(width, cells)
 
 
+def _bar_width(width: int) -> int:
+    return width if isinstance(width, int) and not isinstance(width, bool) and width > 0 else 0
+
+
 def bar_plain(part: float, whole: float, width: int = BAR_WIDTH) -> str:
     """Block string for *part* / *whole*. Empty cells are the unfilled share."""
-    filled = filled_cells(part, whole, width)
-    return "█" * filled + "░" * (width - filled)
+    w = _bar_width(width)
+    filled = filled_cells(part, whole, w)
+    return "█" * filled + "░" * (w - filled)
 
 
 def ratio_bar(part: float, whole: float, width: int = BAR_WIDTH) -> Text:
     """Rich bar. Filled cells are green, the remainder dim."""
-    filled = filled_cells(part, whole, width)
+    w = _bar_width(width)
+    filled = filled_cells(part, whole, w)
     bar = Text()
     bar.append("█" * filled, style="green")
-    bar.append("░" * (width - filled), style="dim")
+    bar.append("░" * (w - filled), style="dim")
     return bar
 
 

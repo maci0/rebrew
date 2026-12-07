@@ -111,6 +111,14 @@ def test_filled_cells_custom_width() -> None:
     assert bar_plain(0, 10, width=10) == "░" * 10
 
 
+def test_bar_rejects_invalid_width_without_crashing() -> None:
+    # filled_cells guards a bool / non-int / non-positive width to 0 cells;
+    # bar_plain and ratio_bar must agree instead of crashing on width-filled.
+    assert bar_plain(1, 2, width=2.5) == ""
+    assert bar_plain(1, 2, width=True) == ""
+    assert str(ratio_bar(1, 2, width=2.5)) == ""
+
+
 def test_ratio_bar_spans_match_filled_cells() -> None:
     bar = ratio_bar(1, 2)
     assert str(bar) == bar_plain(1, 2)

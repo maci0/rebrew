@@ -57,6 +57,14 @@ class TestParseHelpers:
         with pytest.warns(UserWarning, match="Expected string"):
             assert parse_source_ext(5) == ".c"
 
+    def test_parse_source_ext_bare_dot_entry_dropped(self) -> None:
+        # A lone "." is not an extension (source_glob would emit "*." /
+        # "*.{,c}"); mixed with valid entries it must drop, not survive.
+        with pytest.warns(ConfigWarning, match="empty extension"):
+            assert parse_source_ext(".,.c") == ".c"
+        with pytest.warns(ConfigWarning, match="Expected non-empty source_ext"):
+            assert parse_source_ext(".,.") == ".c"
+
     def test_parse_optional_int_invalid_warns(self) -> None:
         with pytest.warns(UserWarning, match="Invalid integer"):
             assert parse_optional_int("abc", "test") is None

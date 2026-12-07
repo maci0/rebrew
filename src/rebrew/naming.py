@@ -669,7 +669,7 @@ def sanitize_name(ghidra_name: str) -> str:
     if name and name[0] in "0123456789":
         name = "_" + name
     if len(name) > 64:
-        name = name[:64]
+        name = name[:64].rstrip("_")
     return name or "unnamed"
 
 
