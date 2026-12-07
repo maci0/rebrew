@@ -331,7 +331,7 @@ def main() -> None:
     parser.add_argument(
         "--ref",
         default=None,
-        help="Commit or tag to sync from (required; Makefile defaults to the Commit: stamp in flag_data.py)",
+        help="Commit or tag to sync from (required; Makefile defaults to the Commit: stamp in flag_data.py when present)",
     )
     parser.add_argument(
         "--output",

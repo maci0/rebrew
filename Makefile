@@ -1445,11 +1445,12 @@ gen-skills-check: ensure-uv
 # Re-sync the MSVC flag axes from decomp.me. This maintainer target reads
 # a remote repository, so it needs
 # network, and it is deliberately not in `make all` or any CI job.  Default
-# FLAGS_REF is the `Commit:` stamp in the committed flag_data.py, so a bare
-# run regenerates from the same upstream commit the checked-in file came
-# from; pass FLAGS_REF=<ref> explicitly to move to a newer upstream state.
-# A tree whose flag_data.py carries no stamp fails loud instead of silently
-# following the remote's mutable default branch. Makefile-resolved
+# FLAGS_REF is the `Commit:` stamp in the committed flag_data.py when that
+# stamp is present (the checked-in file carries no stamp, so a bare run
+# fails loud below rather than regenerating); pass FLAGS_REF=<ref>
+# explicitly to sync (or to move to a newer upstream state).  The target
+# never silently follows the remote's mutable default branch.
+# Makefile-resolved
 # SOURCE_DATE_EPOCH (commit time, else 0) stamps the generated `Synced:`
 # date, so the run is reproducible without the caller remembering to export
 # it (sync_decomp_flags.py refuses an unset epoch rather than falling back

@@ -130,6 +130,27 @@ class TestDriftedLines:
         ]
 
 
+class TestCheckedInStamp:
+    def test_flag_data_stamp_matches_make_extraction(self) -> None:
+        # `make gen-flags` defaults FLAGS_REF to the `Commit:` stamp in
+        # src/rebrew/flag_data.py. The checked-in file carries only a
+        # `Synced:` date, so the bare target fails loud; this gate keeps
+        # the Makefile extraction, the generated header, and the docs in
+        # agreement about whether a stamp exists.
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        flag_data = (root / "src" / "rebrew" / "flag_data.py").read_text(encoding="utf-8")
+        makefile = (root / "Makefile").read_text(encoding="utf-8")
+        assert "Synced:" in flag_data
+        has_stamp = sdf._COMMIT_LINE_RE.search(flag_data) is not None
+        assert "Commit:" in makefile
+        if not has_stamp:
+            assert "carries no stamp" in makefile
+            threat = (root / "docs" / "THREAT_MODEL.md").read_text(encoding="utf-8")
+            assert "carries no stamp" in threat
+
+
 class TestCloneRef:
     def test_ref_is_passed_to_git(self, monkeypatch: Any, tmp_path: Any) -> None:
         commands: list[list[str]] = []
