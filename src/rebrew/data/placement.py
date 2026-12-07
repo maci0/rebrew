@@ -164,13 +164,13 @@ def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dic
                 continue
             if not isinstance(output, str):
                 raise ValueError(f"{commands}: compile command output must be a path string")
-            obj = Path(output)
+            obj = Path(output.replace("\\", "/"))
             if not obj.is_absolute():
                 directory = command.get("directory")
                 if not isinstance(directory, str) or not directory:
                     raise ValueError(f"{commands}: relative output requires a directory path")
-                obj = Path(directory) / obj
-            selected = by_object.get(obj.name, [])
+                obj = Path(directory.replace("\\", "/")) / obj
+            selected = by_object.get(PureWindowsPath(obj.name).name, [])
             if selected and (inside := project_build_file(cfg, obj)) is not None:
                 add(inside.read_bytes(), selected)
     for library, archive in cached_data_archives(cfg).items():

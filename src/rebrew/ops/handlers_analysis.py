@@ -1741,6 +1741,18 @@ def _exchange_project_directories(staged: Path, project: Path) -> None:
     except AttributeError:
         renameat2 = None
     if renameat2 is not None:
+        # Pin the C signature (int, const char *, int, const char *, unsigned int):
+        # without argtypes ctypes truncates at 32 bits on LLP64 hosts and
+        # passes Python ints/bytes by guessing, which breaks the exchange
+        # call on Windows-adjacent/wide-pointer builds and silences overflow.
+        renameat2.argtypes = [
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_uint,
+        ]
+        renameat2.restype = ctypes.c_int
         at_fdcwd = -100
         rename_exchange = 2
         if renameat2(

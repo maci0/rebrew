@@ -255,3 +255,40 @@ def test_private_symbols_reject_malformed_compile_commands(
     )
     with pytest.raises(ValueError, match="compile_commands.json"):
         private_data_symbols(SimpleNamespace(root=tmp_path), tmp_path / "built", map_path)
+
+
+def test_private_symbols_read_windows_spelled_compile_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from rebrew.data.placement import private_data_symbols
+
+    real_obj = tmp_path / "build" / "ref.obj"
+    real_obj.parent.mkdir(parents=True)
+    real_obj.write_bytes(b"object")
+    map_path = tmp_path / "built.map"
+    map_path.write_text("map", encoding="utf-8")
+    (tmp_path / "compile_commands.json").write_text(
+        json.dumps(
+            [{"output": "build\\ref.obj", "directory": str(tmp_path).replace("/", chr(92))}]
+        ),
+        encoding="utf-8",
+    )
+    rows = [SimpleNamespace(object="ref.obj", member="", library="", name="a", va=1)]
+    monkeypatch.setattr("rebrew.data.ownership.parse_link_map", lambda _: rows)
+    monkeypatch.setattr("rebrew.data.ownership.cached_data_archives", lambda _: {})
+    monkeypatch.setattr(
+        "rebrew.formats.binary_loader.load_binary", lambda _: SimpleNamespace(format="pe")
+    )
+    seen = []
+
+    def recover(body, anchors, read):
+        seen.append(body)
+        return {"private": 10}
+
+    monkeypatch.setattr("rebrew.data.placement.coff_data_symbols", recover)
+    assert private_data_symbols(SimpleNamespace(root=tmp_path), tmp_path / "built", map_path) == {
+        "private": 10
+    }
+    assert seen == [b"object"]
