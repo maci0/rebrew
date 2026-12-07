@@ -1673,6 +1673,28 @@ class TestRenderTerminal:
         assert "Verify cache  5/6 byte-matched, 1 failed" in out
         assert "3 source files" in out
 
+    def test_binary_and_store_text_is_printed_not_read_as_markup(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Section names come from the reference binary, the binary name and status
+        spellings from the project: printed as text (D-engines10-1010)."""
+        from rebrew.status import render_terminal
+
+        buf = self._capture(monkeypatch)
+        render_terminal(
+            self._report(
+                target="[i]T[/i]",
+                binary="original/[i]B.dll",
+                status_counts={"[i]Z[/i]": 1},
+                file_total_bytes=10,
+                file_matched_bytes=5,
+                file_sections={"[i]S[/i]": {"matched_bytes": 5, "total_bytes": 10}},
+            )
+        )
+        out = buf.getvalue()
+        for literal in ("[i]T[/i]", "[i]B.dll", "[i]Z[/i]", "[i]S[/i]"):
+            assert literal in out
+
     def test_headline_is_byte_matched(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """One progress percentage: the .text share, pictured by the bar.
         Function progress is a count. PROVEN has its own line."""

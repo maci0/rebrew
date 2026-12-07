@@ -181,12 +181,12 @@ def data_block(report: StatusReport) -> list[Any]:
 
 def panel_title(report: StatusReport) -> str:
     """Target, the binary's file name, and the arch. Not the full path."""
-    parts = [f"[bold]{report.target}[/bold]"]
+    parts = [f"[bold]{escape(report.target)}[/bold]"]
     binary = str(report.binary or "")
     if binary:
         name = Path(binary).name
         if name and name != report.target:
-            parts.append(f"[dim]{name}[/dim]")
+            parts.append(f"[dim]{escape(name)}[/dim]")
     if report.arch:
         parts.append(f"[dim]{report.arch}[/dim]")
     return "  ".join(parts)
@@ -242,7 +242,7 @@ def file_rows(report: StatusReport) -> list[Any]:
             table.add_column(label, justify="right", no_wrap=True)
         for name, counts in report.file_sections.items():
             same, total = counts["matched_bytes"], counts["total_bytes"]
-            table.add_row(name, f"{same:,}", f"{total - same:,}", f"{total:,}")
+            table.add_row(escape(name), f"{same:,}", f"{total - same:,}", f"{total:,}")
         rows.append(table)
         text_on_disk = report.file_sections.get(".text", {}).get("total_bytes", 0)
         if text_on_disk and report.total_text_bytes and text_on_disk != report.total_text_bytes:
@@ -343,7 +343,7 @@ def render_terminal(report: StatusReport) -> None:
         part = report.status_bytes.get(status, 0) if byte_percentages else count
         color = STATUS_COLORS.get(status, "red")
         status_table.add_row(
-            f"[{color}]{status}[/{color}]",
+            f"[{color}]{escape(status)}[/{color}]",
             f"[{color}]{count}[/{color}]",
             *([f"{report.status_bytes.get(status, 0):,}"] if show_bytes else []),
             *ratio_cells(part, color=color),

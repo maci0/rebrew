@@ -34,6 +34,7 @@ lazy from typing import Any
 
 import typer
 lazy import msgspec
+lazy from rich.markup import escape
 lazy from typer.testing import CliRunner
 
 from rebrew.utils import (
@@ -941,7 +942,9 @@ def main(
         )
     else:
         console.print(f"[green]Intake complete:[/green] {result.target} ({result.profile})")
-        console.print(f"  detected family: {result.family} ({result.version_hint or 'n/a'})")
+        console.print(
+            f"  detected family: {result.family} ({escape(result.version_hint or 'n/a')})"
+        )
         console.print(f"  functions: {result.function_count}, documented: {result.documented}")
         if linked:
             console.print(f"  toolchain: {linked}")

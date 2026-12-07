@@ -126,6 +126,20 @@ class TestOnboardingJourney:
         assert "GETTING_STARTED.md" in combined
         assert "ONBOARDING.md" in combined
 
+    def test_intake_prints_the_binary_version_hint_as_text(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The hint is a string out of the analysed binary: printed, never read as markup
+        (D-engines10-1010)."""
+        runner = self._patch_env(monkeypatch, tmp_path)
+        hint = "[link=https://example.invalid]MSVC 6.0[/link]"
+        monkeypatch.setattr(
+            "rebrew.intake._suggest_profile", lambda _binary: ("msvc-6.0", "msvc", hint, [])
+        )
+        result = runner.invoke(main_mod.app, ["intake", str(FIXTURE)])
+        assert result.exit_code == 0, result.output
+        assert f"detected family: msvc ({hint})" in result.stdout + result.stderr
+
     def test_intake_names_the_configured_container_runtime(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
