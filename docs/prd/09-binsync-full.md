@@ -86,7 +86,7 @@ All subcommands accept `--target` and `--json`. All except `init` accept
 `overlay`, `export`, and `import`) accept `--dry-run`. `diff` is
 read-only. `summary` previews field changes without applying them, and
 can initialize missing peer-baseline fields from the existing baseline.
-`push` / `pull` / `export` / `import` also accept `--user FILTER` (the
+`push` / `pull` / `export` / `init` also accept `--user FILTER` (the
 BinSync user rebrew writes as); `pull` / `import` accept `--create-missing`.
 
 ### F2: `push` writes via declib

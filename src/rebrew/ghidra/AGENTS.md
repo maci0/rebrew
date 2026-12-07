@@ -12,7 +12,7 @@ Sync Rebrew's annotations with Ghidra. Field-level sync (names, comments, protot
 | `cli_backend.py` | `ghidra-cli` subprocess backend, the alternative transport to MCP |
 | `cli.py` | the `rebrew sync` group (`push`, `pull`, `summary`, `watch`, `create-functions`, `bookmarks`, `pull-data`) |
 
-Externals (the only allowed imports from other Rebrew packages): `binsync.export`, `binsync.importer`, `binsync.serial`, `binsync.state`, `catalog`, `cli`, `config`, `errors`, `formats.binary_loader`, `metadata.document`, `status_style`, `utils`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
+Externals (the only allowed imports from other Rebrew packages): `binsync.export`, `binsync.importer`, `binsync.serial`, `binsync.state`, `catalog`, `cli`, `config`, `errors`, `formats.binary_loader`, `metadata.document`, `status_style`, `telemetry`, `utils`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 
 ## Public surface
 

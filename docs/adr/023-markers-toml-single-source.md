@@ -72,18 +72,17 @@ identity and state. A migrated `.c` file is pure C.**
   `// SOURCE: naked`), intake stubs, BinSync stubs, data annotate, BSS
   gaps, layout comments, cross-import, and splat import do not write
   `// FUNCTION:`, `// LIBRARY:`, `// STUB:`, `// GLOBAL:`, `// DATA:`,
-  `// VTABLE:`, or `// STRING:`. `rebrew source merge` and `rebrew source
-  split` still rearrange a file that already carries those lines.
-  At acceptance `rebrew migrate-markers` dropped them; ADR-030 retired it.
-- `rebrew migrate-markers` moves data identity into `rebrew-data.toml`
-  on the same pass as function identity. A data row gains `file` and
-  `marker_type` (`GLOBAL`, `DATA`, `VTABLE`, or `STRING`), and gains `name`,
-  `type`, `size`, and `section` when the row does not already hold them.
-  The two stores stay separate: function STATUS and data STATUS are different
-  vocabularies, and a global is not compiled. The parser still reads an
-  unmigrated data marker. A file with no data-marker line is read from
-  `rebrew-data.toml` rows whose `file` matches. A file that still has a
-  data-marker line is read from that line.
+  `// VTABLE:`, or `// STRING:`. At acceptance `rebrew source merge` and
+  `rebrew source split` still rearranged a file that already carried those
+  lines, and `rebrew migrate-markers` dropped them; ADR-030 retired the
+  migration and the marker lines themselves.
+- At acceptance `rebrew migrate-markers` moved data identity into
+  `rebrew-data.toml` on the same pass as function identity. A data row gained
+  `file` and `marker_type` (`GLOBAL`, `DATA`, `VTABLE`, or `STRING`), and gained
+  `name`, `type`, `size`, and `section` when the row did not already hold them.
+  The two stores stayed separate: function STATUS and data STATUS are different
+  vocabularies, and a global is not compiled. At acceptance the parser still
+  read an unmigrated data marker; ADR-030 removed that reader.
 - `file` matching is by metadata-root-relative path, stored display path,
   or bare filename; a moved metadata root keeps working through the
   trailing-suffix rule.

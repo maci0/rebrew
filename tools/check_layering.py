@@ -476,6 +476,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "formats.binary_loader",
             "metadata.document",
             "status_style",
+            "telemetry",
             "utils",
         }
     ),
