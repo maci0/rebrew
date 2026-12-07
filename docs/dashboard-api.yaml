@@ -776,6 +776,8 @@ components:
         - timeouts
         - slow_requests
         - slowest_ms
+        - latency_ms_total
+        - latency_ms_avg
         - active_connections
         - trace_spans_dropped
         - trace_spans_failed
@@ -844,6 +846,17 @@ components:
           type: number
           minimum: 0
           description: Slowest request handled since the server started, in milliseconds.
+        latency_ms_total:
+          type: number
+          minimum: 0
+          description: >-
+            Sum of handler latency over answered requests, in milliseconds.
+            With `latency_ms_avg` it separates a route degraded on every
+            request from the single outlier `slowest_ms` pins.
+        latency_ms_avg:
+          type: number
+          minimum: 0
+          description: Mean handler latency over answered requests (`latency_ms_total` over `requests`), in milliseconds.
         active_connections:
           type: integer
           minimum: 0

@@ -634,6 +634,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         content_type: str = _JSON_CONTENT_TYPE,
     ) -> None:
         self._free_slot()
+        self._response_size = len(body)
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))

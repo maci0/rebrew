@@ -1693,6 +1693,11 @@ class _Handler(BaseHTTPRequestHandler):
     #: which is the number that tells the two apart.
     _slow_requests: ClassVar[int] = 0
     _slowest_ms: ClassVar[float] = 0.0
+    #: Sum of handler latency over served requests.  With ``_requests`` it
+    #: gives the mean ``/api/health`` reports beside ``_slowest_ms``: a
+    #: route that degraded moderately on every request moves the mean
+    #: while the worst case stays pinned by the same outlier.
+    _latency_ms_total: ClassVar[float] = 0.0
 
     @classmethod
     def reset_served_totals(cls) -> None:
@@ -1705,6 +1710,7 @@ class _Handler(BaseHTTPRequestHandler):
             cls._timeouts = 0
             cls._slow_requests = 0
             cls._slowest_ms = 0.0
+            cls._latency_ms_total = 0.0
 
     def _respond(self, method: str) -> None:
         # getattr: requestline is set by parse_request, and a handler built
@@ -2095,6 +2101,7 @@ class _Handler(BaseHTTPRequestHandler):
                 # own outcome rather than lost in the 200s they avoided.
                 type(self)._not_modified += 1
             type(self)._slowest_ms = max(type(self)._slowest_ms, elapsed_ms)
+            type(self)._latency_ms_total += elapsed_ms
             if elapsed_ms >= _SLOW_REQUEST_MS:
                 type(self)._slow_requests += 1
         if elapsed_ms >= _SLOW_REQUEST_MS:
@@ -2168,7 +2175,9 @@ def served_totals() -> dict[str, Any]:
     and so has no status in any other total.  ``slow_requests`` rides with them
     because ``slowest_ms`` is a worst case: one outlier sets it for the whole
     run, and a route that degrades to sit just under the threshold on every
-    request never moves it.
+    request never moves it.  ``latency_ms_total``/``latency_ms_avg`` ride
+    with them for the same reason the ops server reports both: the mean
+    separates a route degraded on every request from one outlier.
     """
     with _Handler._stats_lock:
         totals = {
@@ -2179,6 +2188,12 @@ def served_totals() -> dict[str, Any]:
             "timeouts": _Handler._timeouts,
             "slow_requests": _Handler._slow_requests,
             "slowest_ms": round(_Handler._slowest_ms, 1),
+            "latency_ms_total": round(_Handler._latency_ms_total, 1),
+            "latency_ms_avg": (
+                round(_Handler._latency_ms_total / _Handler._requests, 1)
+                if _Handler._requests
+                else 0.0
+            ),
         }
     totals["active_connections"] = active_connections()
     return totals

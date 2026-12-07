@@ -8273,3 +8273,47 @@ def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> 
         assert buckets[0] == 4
     finally:
         server.server_close()
+
+
+def test_access_line_reports_response_size(tmp_path: Path, caplog: Any) -> None:
+    """``_send`` must stamp the body length the access line reports.
+
+    Only ``send_error`` set ``_response_size``, so every served reply logged
+    ``-`` for its size while the Content-Length header carried the length.
+    """
+    import http.client
+    import threading
+
+    from rebrew.ops.core import WorkerConfig
+    from rebrew.ops.http import OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(
+        ("127.0.0.1", 0),
+        config,
+        "token",
+        1,
+        ops={"ping"},
+        answer=lambda cfg, name, body: (200, b'{"ok":true}'),
+    )
+    serve = threading.Thread(target=server.serve_forever, daemon=True)
+    serve.start()
+    try:
+        with caplog.at_level(logging.INFO, logger="rebrew.ops"):
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+            conn.request(
+                "POST",
+                "/ping",
+                body=b"{}",
+                headers={"Authorization": "Bearer token", "Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            assert resp.status == 200
+            resp.read()
+            conn.close()
+        assert any(" ping 200 11 " in r.getMessage() for r in caplog.records), [
+            r.getMessage() for r in caplog.records
+        ]
+    finally:
+        server.shutdown()
+        server.server_close()

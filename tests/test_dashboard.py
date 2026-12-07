@@ -4422,6 +4422,8 @@ class TestSlowRequestLine:
             totals = served_totals()
             assert totals["requests"] == 4
             assert totals["slow_requests"] == 3
+            assert totals["latency_ms_total"] >= 3 * _SLOW_REQUEST_MS
+            assert totals["latency_ms_avg"] >= _SLOW_REQUEST_MS / 2
         finally:
             _Handler.reset_served_totals()
 
