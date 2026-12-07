@@ -320,11 +320,16 @@ class TestPeDirectories:
         )
 
     def test_directories_are_deterministic(self, tmp_path: Path) -> None:
-        path, _handlers, _targets, _cookie = _load_config_pe(tmp_path)
+        path, handlers, targets, cookie = _load_config_pe(tmp_path)
         first = pe_directories(path)
         second = pe_directories(path)
         assert first == second
-        assert len(first.safe_seh_handlers) > 0
+        # Exact values, not ``> 0``: a reader returning one duplicated
+        # handler (or the CFG table as SEH) is deterministic and nonempty
+        # yet wrong — pin the fixture's declared handler/CFG/cookie VAs.
+        assert list(first.safe_seh_handlers) == handlers
+        assert list(first.cfg_targets) == targets
+        assert first.security_cookie == cookie
 
     @pytest.mark.parametrize("rva_based", [False, True])
     def test_delay_import_dll_name_keeps_basename(self, tmp_path: Path, rva_based: bool) -> None:
@@ -394,11 +399,20 @@ class TestPeSymbols:
         assert "binary not found" in table.notes[0]
 
     def test_symbols_are_deterministic(self, tmp_path: Path) -> None:
-        path, _handlers, _targets, _cookie = _load_config_pe(tmp_path)
+        path, handlers, targets, cookie = _load_config_pe(tmp_path)
         first = pe_symbols(path)
         second = pe_symbols(path)
         assert first == second
-        assert len(first.symbols) > 0
+        # Exact table: ``> 0`` passes if every origin regressed to the lone
+        # entrypoint. Pin names/origins/VAs the fixture declares.
+        assert [(s.name, s.va, s.origin) for s in first.symbols] == [
+            ("entrypoint", IMAGE_BASE + TEXT_VA, "entrypoint"),
+            ("safeseh_0", handlers[0], "safeseh"),
+            ("safeseh_1", handlers[1], "safeseh"),
+            ("cfg_target_0", targets[0], "cfg_target"),
+            ("cfg_target_1", targets[1], "cfg_target"),
+            ("security_cookie", cookie, "security_cookie"),
+        ]
 
 
 # ---------------------------------------------------------------------------

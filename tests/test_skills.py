@@ -246,7 +246,9 @@ class TestUserSkillsDir:
         self._user_skill(tmp_path, "my-skill")
         monkeypatch.setenv(REBREW_SKILLS_DIR_ENV, str(tmp_path))
         path = _find_skill("my-skill")
-        assert path is not None and "my-skill" in str(path)
+        # Exact user path: substring-in-string passes if the lookup returned
+        # a packaged or parent path that merely mentions the dir name.
+        assert path == tmp_path / "my-skill" / "SKILL.md"
 
     def test_unset_env_returns_packaged_only(self, tmp_path, monkeypatch) -> None:
         from rebrew.skills import REBREW_SKILLS_DIR_ENV

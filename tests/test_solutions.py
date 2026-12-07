@@ -464,13 +464,22 @@ class TestFindSimilar:
     def test_sorts_by_size_distance(self, project_root: Path) -> None:
         self._seed_db(project_root)
         results = find_similar(project_root, 100, top_k=10)
-        # _game_o1 (100B, dist 0) should be first, then _medium (128B, dist 28), then _crt_func (64B, dist 36)
-        assert results[0].symbol == "_game_o1"
+        # Full order, not just head: a sort that only places the exact-size
+        # entry first but scrambles the rest (e.g. by insertion order) would
+        # pass a [0]-only check while seeding GA with the wrong neighbours.
+        assert [e.symbol for e in results] == [
+            "_game_o1",
+            "_medium",
+            "_crt_func",
+            "_small",
+            "_large",
+        ]
+        assert [e.size for e in results] == [100, 128, 64, 32, 512]
 
     def test_top_k_limits(self, project_root: Path) -> None:
         self._seed_db(project_root)
         results = find_similar(project_root, 100, top_k=2)
-        assert len(results) == 2
+        assert [e.symbol for e in results] == ["_game_o1", "_medium"]
 
     def test_cflags_tiebreak(self, project_root: Path) -> None:
         self._seed_db(project_root)
@@ -478,8 +487,17 @@ class TestFindSimilar:
         # When querying with /O2 /Gd and size 114 (equidistant from 100 and 128):
         # 114-100=14 vs 128-114=14, but /O2 /Gd should break tie in favor of _medium
         results = find_similar(project_root, 114, cflags="/O2 /Gd")
-        # Both are distance 14 from size 114, but _medium has matching cflags
-        assert results[0].symbol == "_medium"
+        # Both are distance 14 from size 114, but _medium has matching cflags.
+        # Pin the full following order: _game_o1 (dist 14, wrong cflags)
+        # must still outrank _crt_func (dist 50) — a tiebreak that swapped
+        # them would hide behind a [0]-only check.
+        assert [e.symbol for e in results] == [
+            "_medium",
+            "_game_o1",
+            "_crt_func",
+            "_small",
+            "_large",
+        ]
 
     def test_returns_all_when_below_top_k(self, project_root: Path) -> None:
         self._seed_db(project_root)
@@ -568,15 +586,14 @@ class TestTargetScoping:
         save_solution(project_root, self._entry("_a", target="CLIENT", cflags="/O2"))
         save_solution(project_root, self._entry("_b", target="SERVER", cflags="/O2"))
         result = find_similar(project_root, size=64, target="SERVER")
-        assert result[0].target == "SERVER"
-        assert result[0].symbol == "_b"
+        assert [(e.symbol, e.target) for e in result] == [("_b", "SERVER"), ("_a", "CLIENT")]
 
     def test_find_similar_without_target_keeps_legacy_order(self, project_root: Path) -> None:
         save_solution(project_root, self._entry("_a", target="", cflags="/O2"))
         save_solution(project_root, self._entry("_b", target="SERVER", cflags="/O2"))
         result = find_similar(project_root, size=64)
         # Unscoped query: legacy entries first (flag 0), then target-scoped.
-        assert result[0].symbol == "_a"
+        assert [(e.symbol, e.target) for e in result] == [("_a", ""), ("_b", "SERVER")]
 
 
 class TestGaRunHistory:

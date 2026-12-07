@@ -38,15 +38,44 @@ class TestGenerateFlagCombinations:
 
     def test_combinations_are_valid_flag_strings(self) -> None:
         combos = generate_flag_combinations("targeted", "msvc-6.0")
-        assert combos, "expected flag combinations for msvc-6.0"
+        # Exact pin, not merely nonempty: a dropped axis (e.g. losing /Oy-)
+        # keeps every combo slash-prefixed while silently shrinking the
+        # sweep. Token set pins the axes; count/dedup/order pin the product.
+        assert len(combos) == 1152
+        assert len(set(combos)) == 1152
+        assert combos == sorted(combos)
+        assert combos[0] == ""
+        tokens = {token for combo in combos for token in combo.split()}
+        assert tokens == {
+            "/G3",
+            "/G4",
+            "/G5",
+            "/G6",
+            "/GB",
+            "/Gd",
+            "/Gr",
+            "/Gz",
+            "/O1",
+            "/O2",
+            "/Od",
+            "/Og",
+            "/Op",
+            "/Os",
+            "/Ot",
+            "/Ox",
+            "/Oy",
+            "/Oy-",
+        }
         for c in combos:
             assert c.startswith("/") or c == ""
 
     def test_watcom_profile_uses_watcom_flags(self) -> None:
         combos = generate_flag_combinations("targeted", "watcom-2.0-win32")
-        assert len(combos) > 0
         # wcc386 flags are -style: -os/-ot/-ol/-ox x -3..-6 + none = 25
         assert len(combos) == 25
+        assert len(set(combos)) == 25
+        assert combos == sorted(combos)
+        assert combos[0] == ""
         for c in combos:
             assert c.startswith("-") or c == ""
         assert any("-ox" in c for c in combos)
@@ -82,11 +111,12 @@ class TestFlagSweepsNewProfiles:
 
     def test_borland_3_1_uses_borland_flags(self) -> None:
         combos = generate_flag_combinations("targeted", "borland-3.1")
-        assert len(combos) > 0
+        # Exact list: ``len > 0`` + ``any("-O2")`` passes with the -K axis
+        # dropped (4 combos instead of 8), halving the sweep unnoticed.
+        assert combos == ["", "-K", "-O1", "-O1 -K", "-O2", "-O2 -K", "-Od", "-Od -K"]
         for c in combos:
             assert c.startswith("-") or c == ""
             assert "/" not in c
-        assert any("-O2" in c for c in combos)
 
     def test_borlandc55_uses_borland_flags(self) -> None:
         combos = generate_flag_combinations("quick", "borland-5.5")
@@ -95,6 +125,9 @@ class TestFlagSweepsNewProfiles:
     def test_watcom_2_0_win16_shares_watcom_flags(self) -> None:
         combos = generate_flag_combinations("targeted", "watcom-2.0-win16")
         assert len(combos) == 25  # same wcc axes as watcom
+        assert combos == generate_flag_combinations("targeted", "watcom-2.0-win32")
+        tokens = {token for combo in combos for token in combo.split()}
+        assert tokens == {"-3", "-4", "-5", "-6", "-ol", "-os", "-ot", "-ox"}
         for c in combos:
             assert c.startswith("-") or c == ""
 
@@ -106,14 +139,21 @@ class TestUnlistedProfileFlagFallback:
 
     def test_posix_profile_gets_posix_axes(self) -> None:
         combos = generate_flag_combinations("targeted", "ido-5.3")
-        assert combos
+        # Exact list: a bare ``assert combos`` passes even if the fallback
+        # returned MSVC axes truncated to one combo — the exact tokens are
+        # the point of the fallback (no /Gd handed to a posix compiler).
+        assert combos == ["", "-O0", "-O1", "-O2", "-O3", "-Os"]
         for c in combos:
             assert c.startswith("-") or c == ""
             assert "/" not in c
 
     def test_unregistered_profile_keeps_msvc_axes(self) -> None:
         combos = generate_flag_combinations("targeted", "totally-made-up")
-        assert combos
+        # Unregistered profile falls back to the msvc-6.0 targeted sweep
+        # verbatim; pin equality so a fallback that returned a truncated
+        # or reordered subset cannot pass on nonemptiness alone.
+        assert combos == generate_flag_combinations("targeted", "msvc-6.0")
+        assert len(combos) == 1152
         for c in combos:
             assert c.startswith("/") or c == ""
 

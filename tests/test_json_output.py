@@ -99,7 +99,12 @@ class TestDiffFunctionsAsDict:
         candidate = b"\x55\x8b\xec\x83\xec\x10\x5d\xc3"
         result = diff_functions(target, candidate, as_dict=True)
         assert result is not None
-        assert result["target_size"] != result["candidate_size"]
+        # Exact sizes, not ``!=``: swapped target/candidate fields also
+        # satisfy ``!=`` while reporting the diff backwards.
+        assert result["target_size"] == len(target)
+        assert result["candidate_size"] == len(candidate)
+        assert result["candidate_size"] - result["target_size"] == 3
+        assert len(result["instructions"]) == result["summary"]["total"]
 
     def test_with_reloc_offsets(self) -> None:
         """Reloc offsets should affect match classification.

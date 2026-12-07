@@ -44,7 +44,11 @@ class TestMakeElf:
         elf2 = make_elf(CODE)
         assert elf1 == elf2
         assert elf1.startswith(b"\x7fELF")
-        assert len(elf1) > 0
+        # Exact length, not ``> 0``: a builder that truncated the payload
+        # or dropped a section header still emits a nonempty ELF; the
+        # round-trip test pins the layout, this pins total size.
+        assert len(elf1) == 4284
+        assert elf1[0x1000 : 0x1000 + len(CODE)] == CODE
 
     def test_pe_fixture_unaffected(self, tmp_path: Path) -> None:
         """The existing PE builder still round-trips unchanged."""
