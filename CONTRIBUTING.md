@@ -155,6 +155,9 @@ for artifact and reproducibility checks.
 3. Add tests for changed behavior and keep the `COV_FLOOR` line-coverage
    gate in the Makefile. Record user-visible changes to installs, CLI,
    config, or on-disk formats under `[Unreleased]` in `CHANGELOG.md`.
-4. Run `make gen-fixtures` after changing the fixture generator and
-   `make gen-skills` after changing packaged skills. Include the regenerated
-   files with the change.
+4. Run `make gen-fixtures` after changing the fixture generator,
+   `make gen-dispatch-schema` after changing an ops closed set or reply
+   declaration, and `make gen-skills` after changing packaged skills.
+   Include the regenerated files with the change. Verify without writing
+   with `make gen-fixtures-check`, `make gen-dispatch-schema-check`, and
+   `make gen-skills-check`.

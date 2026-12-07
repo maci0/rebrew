@@ -1,5 +1,5 @@
 .PHONY: help doctor setup clean test test-one platforms lint format format-check check build sbom all pr-check \
-	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-skills gen-skills-check gen-flags gen-flags-check \
+	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-dispatch-schema-check gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
 	warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check \
@@ -176,7 +176,7 @@ help:
 		'  make biome              # install the pinned Biome CLI and print the PATH line for it' \
 		'  make clean              # remove build/dist artifacts and caches' \
 		'  make test               # full suite (uv, test extras, nasm, bun, GNU patch, cc/pkg-config/json-c; vnu optional)' \
-		'  make test-one T=<node>  # one file/nodeid, e.g. T=tests/test_foo.py::TestBar (nasm/bun/extras optional)' \
+		'  make test-one T=<node>  # one file/nodeid, e.g. T=tests/test_annotation_roundtrip.py::test_roundtrip_multi_target (nasm/bun/extras optional)' \
 		'  make coverage           # full suite under slipcover with the COV_FLOOR fail-under gate' \
 		'  make lint               # ruff check .' \
 		'  make format             # ruff format (writes)' \
@@ -200,6 +200,7 @@ help:
 		'  make gen-fixtures       # regenerate tests/fixtures/ from tools/gen_fixtures.py' \
 		'  make gen-fixtures-check # tools/gen_fixtures.py --check' \
 		'  make gen-dispatch-schema # write the closed sets rebrew enforces into the dispatch schema' \
+		'  make gen-dispatch-schema-check # verify the checked-in dispatch schema matches the code (tests/test_ops.py also gates it)' \
 		'  make gen-skills         # regenerate .agents/skills/ from src/rebrew/agent-skills/' \
 		'  make gen-skills-check   # verify .agents/skills/ matches src/rebrew/agent-skills/' \
 		'  make gen-flags          # re-sync MSVC flag axes from decomp.me (maintainer; needs network)' \
@@ -397,7 +398,7 @@ ensure-bun:
 	if ! command -v bun >/dev/null 2>&1; then \
 	  echo "ERROR: bun not on PATH (required by the dashboard interaction tests, same as CI)."; \
 	  echo "Install bun $(BUN_VERSION) (CI bun-version), then re-run: e.g. pacman -S bun (packagers pin it; https://bun.sh/docs/installation for the upstream installer — verify its checksum before piping it to a shell)"; \
-	  echo "Or iterate without it: make test-one T=tests/test_foo.py (dashboard_*.mjs tests skip)."; \
+	  echo "Or iterate without it: make test-one T=tests/test_annotation_roundtrip.py (dashboard_*.mjs tests skip)."; \
 	  exit 1; \
 	fi; \
 	bun_ver=$$(bun --version); \
@@ -1302,6 +1303,13 @@ gen-dispatch-schema: ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		uv run --frozen python tools/gen_dispatch_schema.py
+
+# Fixture freshness: checked-in dispatch schema matches the generator
+# (tests/test_ops.py also gates it in the full suite).
+gen-dispatch-schema-check: ensure-uv
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+		uv run --frozen python tools/gen_dispatch_schema.py --check
 
 # Regenerate rendered agent skills from src/rebrew/agent-skills/ (target bench).
 # tools/render_skills.py substitutes deterministically and names failing files.
