@@ -113,6 +113,7 @@ _IDEMPOTENT = frozenset(
         "cfg target remove",
         "cfg module add",
         "cfg module remove",
+        "source rehome",
         "types apply",
     }
 )

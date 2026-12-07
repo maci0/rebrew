@@ -29,6 +29,19 @@ def _cfg(tmp_path: Path) -> SimpleNamespace:
     )
 
 
+def test_positional_rehome_rerun_is_a_noop(tmp_path: Path) -> None:
+    """Positional form: re-running the same spec leaves the store byte-identical."""
+    cfg = _cfg(tmp_path)
+    (tmp_path / "src" / "b.c").write_text(
+        "int g(void);\nint f(void)\n{\n\treturn g();\n}\n", encoding="utf-8"
+    )
+    rehome_functions(cfg, ["0x1000=src/b.c"])
+    meta = tmp_path / "rebrew-functions.toml"
+    after_first = meta.read_bytes()
+    rehome_functions(cfg, ["0x1000=src/b.c"])
+    assert meta.read_bytes() == after_first
+
+
 def test_points_row_at_defining_file(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path)
     (tmp_path / "src" / "b.c").write_text(
@@ -306,6 +319,48 @@ class TestRetargetFile:
         assert "does not define f" in result.output
         assert (root / "rebrew-functions.toml").read_text(encoding="utf-8") == _FUNCTIONS_TOML
         assert (root / "rebrew-data.toml").read_text(encoding="utf-8") == _DATA_TOML
+
+    def test_rerun_is_a_noop_success(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A retry after the first pass completes \u2014 or crashes midway \u2014 converges."""
+        root = self._project(
+            tmp_path, monkeypatch, "int g_count;\nint f(void)\n{\n\treturn 0;\n}\n"
+        )
+        first = self._rehome("--from", "src/a/x.c", "--to", "src/b/y.c", "--json")
+        assert first.exit_code == 0, first.output
+        assert cli_payload(first)["changed"] is True
+        stores = (
+            (root / "rebrew-functions.toml").read_bytes(),
+            (root / "rebrew-data.toml").read_bytes(),
+        )
+        second = self._rehome("--from", "src/a/x.c", "--to", "src/b/y.c", "--json")
+        assert second.exit_code == 0, second.output
+        assert cli_payload(second) == {"rows": [], "data": [], "dry_run": False, "changed": False}
+        assert stores == (
+            (root / "rebrew-functions.toml").read_bytes(),
+            (root / "rebrew-data.toml").read_bytes(),
+        )
+
+    def test_partial_rerun_moves_only_the_store_left_behind(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Crash between the function and data writes: the rerun finishes the data move."""
+        root = self._project(
+            tmp_path, monkeypatch, "int g_count;\nint f(void)\n{\n\treturn 0;\n}\n"
+        )
+        # Simulate the crash: functions already at the destination, data behind.
+        write_store_fixture(
+            root / "rebrew-functions.toml",
+            _FUNCTIONS_TOML.replace('file = "src/a/x.c"', 'file = "src/b/y.c"'),
+            encoding="utf-8",
+        )
+        result = self._rehome("--from", "src/a/x.c", "--to", "src/b/y.c", "--json")
+        assert result.exit_code == 0, result.output
+        payload = cli_payload(result)
+        assert payload["rows"] == [] and payload["changed"] is True
+        assert [(r["va"], r["name"]) for r in payload["data"]] == [("0x3000", "g_count")]
+        functions, data = self._stores(root)
+        assert data["SERVER.0x3000"]["file"] == "src/b/y.c"
+        assert functions["SERVER.0x1000"]["file"] == "src/b/y.c"
 
     def test_refuses_a_missing_destination(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
