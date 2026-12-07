@@ -1349,8 +1349,9 @@ class TestSessionPoolReleaseRace:
         worker._process = _Process()  # type: ignore[assignment]
         worker._bundle = tmp_path / "bundle"
         monkeypatch.setattr(unshare, "_remove_bundle", removed.append)
-        with pytest.raises(subprocess.TimeoutExpired):
-            worker.stop()
+        # An unkillable helper must not escape stop(): pool close/eviction
+        # loop over workers, and one survivor would strand the rest.
+        worker.stop()
         assert waits[0] == 2
         assert removed == [worker._bundle]
 
@@ -1805,6 +1806,72 @@ class TestAcceptConnectionCap:
             release.set()
 
 
+class TestServeSessionsChildGroupCleanup:
+    def test_successful_child_exit_kills_its_session_group(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A descendant left in the child's session must not outlive serve.
+
+        The child is its own session leader; when it exits promptly its
+        group survives it.  Only the timeout/interrupt branches killed the
+        group, so a helper the wrapped command left behind (ignoring
+        SIGHUP) kept running after ``serve_sessions`` returned.
+        """
+        killed: list[Any] = []
+
+        class _FakePool:
+            def close(self) -> None:
+                pass
+
+        class _FakeProcess:
+            pid = 4242
+
+            def wait(self, timeout: float | None = None) -> int:
+                return 0
+
+        monkeypatch.setattr(unshare, "_SessionPool", lambda _limit: _FakePool())
+        monkeypatch.setattr(unshare, "kill_process_group", killed.append)
+        monkeypatch.setattr(unshare.subprocess, "Popen", lambda *_a, **_k: _FakeProcess())
+        assert unshare.serve_sessions(["wrapped"], workers=1) == 0
+        assert killed and getattr(killed[0], "pid", None) == 4242
+
+    def test_stop_never_exits_helper_does_not_block_pool_close(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """An unkillable helper's second TimeoutExpired must not escape stop().
+
+        Pool close and eviction loop over workers calling ``stop()``; the
+        second bounded wait propagating stranded every later worker.
+        """
+        import threading
+
+        worker = unshare._SessionWorker.__new__(unshare._SessionWorker)
+        worker._stopped = False
+        worker._stop_lock = threading.Lock()
+
+        class _Channel:
+            def shutdown(self, *_a: Any) -> None:
+                pass
+
+            def close(self) -> None:
+                pass
+
+        class _NeverExits:
+            def wait(self, timeout: float | None = None) -> int:
+                raise subprocess.TimeoutExpired("helper", timeout or 0)
+
+            def kill(self) -> None:
+                pass
+
+        worker._channel = _Channel()  # type: ignore[attr-defined]
+        worker._process = _NeverExits()  # type: ignore[attr-defined]
+        worker._bundle = tmp_path / "bundle"  # type: ignore[attr-defined]
+        removed: list[Path] = []
+        monkeypatch.setattr(unshare, "_remove_bundle", removed.append)
+        worker.stop()  # must not raise
+        assert removed == [tmp_path / "bundle"]
+
+
 class TestServeSessionsAcceptThread:
     def test_command_failure_joins_accept_thread_and_closes_pool(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1881,6 +1948,9 @@ class TestServeSessionsAcceptThread:
             def wait(self, timeout: float | None = None) -> int:
                 modes.append(Path(self._address).stat().st_mode & 0o777)
                 return 0
+
+            def kill(self) -> None:
+                pass
 
         def _record(*args: Any, **kwargs: Any) -> _FakeChild:
             return _FakeChild(str(kwargs.get("env", {}).get(unshare.SESSIONS_ENV, "")))

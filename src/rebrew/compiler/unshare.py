@@ -1046,7 +1046,13 @@ class _SessionWorker:
                 self._process.kill()
                 # Bounded re-wait: an unkillable helper must not hang stop()
                 # (and pool close) forever after the first timeout already fired.
-                self._process.wait(timeout=_SESSION_STOP_TIMEOUT_S)
+                # Suppressed, not propagated: stop() is a teardown contract
+                # its callers loop over (pool close, eviction), and one
+                # helper that survives SIGKILL (D-state) escaping as
+                # TimeoutExpired would strand every later worker's process
+                # and bundle tree — the leak this bound exists to prevent.
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    self._process.wait(timeout=_SESSION_STOP_TIMEOUT_S)
         finally:
             # A second interrupt (or a still-unkillable helper) must not skip
             # the bundle removal: the stopped claim above makes a retry a
@@ -1275,7 +1281,7 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
             accept_thread.join(timeout=5)
             raise
         try:
-            return child.wait()
+            rc = child.wait()
         except KeyboardInterrupt:
             # The terminal interrupted the command too; let it finish exiting,
             # but bound the wait: a wedged wrapped command must not park
@@ -1286,6 +1292,10 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
                 kill_process_group(child)
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     child.wait(timeout=_SESSION_STOP_TIMEOUT_S)
+            else:
+                # Exited promptly, but its session survives it: see the
+                # success path below.
+                kill_process_group(child)
             raise
         except BaseException:
             # wait()/setup interrupted: reap the child instead of leaving
@@ -1296,7 +1306,21 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
                 kill_process_group(child)
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     child.wait(timeout=5)
+            else:
+                kill_process_group(child)
             raise
+        # The command exited on its own: its session survives it, and any
+        # descendant still in that session (a compiler's helper, a daemonized
+        # build step) would outlive the warm pool that spawned it, holding
+        # the session dir and its ports while ``serve_sessions`` has already
+        # returned.  The interrupt paths above kill the group for the same
+        # reason when the wait times out; this is the exit where the leader
+        # reaped promptly and every branch used to skip the group kill.
+        # ``kill_process_group`` suppresses a group that no longer exists,
+        # and a group id is only reused after pid_max wraps, so a reaped
+        # leader's pgid reused within this window is not a plausible risk.
+        kill_process_group(child)
+        return rc
     finally:
         with contextlib.suppress(OSError):  # never bound, or already shut down
             listener.shutdown(socket.SHUT_RDWR)
