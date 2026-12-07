@@ -94,9 +94,12 @@ class ProgressPipe:
             os.close(self.write_fd)
 
     def close(self) -> None:
-        """Close both ends."""
+        """Close both ends.  A second close is a no-op: the read number may
+        already name another owner's descriptor by then."""
         self.close_write()
-        os.close(self._read)
+        if self._read >= 0:
+            read, self._read = self._read, -1
+            os.close(read)
 
     def poll(self) -> tuple[int, int] | None:
         """The newest valid ``(done, total)`` written since the last poll, or ``None`` when it did not change."""

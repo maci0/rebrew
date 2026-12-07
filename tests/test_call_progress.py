@@ -123,3 +123,16 @@ class TestPipe:
         assert pipe.poll() == (1, 2)
         os.write(pipe.write_fd, b'{"done": 1, "total": 2}\n')
         assert pipe.poll() is None
+
+
+class TestPipeClose:
+    def test_close_is_idempotent_and_releases_both_ends(self) -> None:
+        opened = ProgressPipe()
+        write_fd, read_fd = opened.write_fd, opened._read
+        opened.close_write()
+        opened.close()
+        opened.close()
+        with pytest.raises(OSError):
+            os.fstat(write_fd)
+        with pytest.raises(OSError):
+            os.fstat(read_fd)
