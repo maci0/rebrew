@@ -148,6 +148,11 @@ POLL_SECONDS = 0.5
 #: Seconds a child's own deadline comes before the worker's, and the worker waits
 #: after ``SIGTERM`` before ``SIGKILL``: time to stop a command the child started.
 CHILD_STOP_SECONDS = 2
+#: Bounded wait for the capabilities probe child.  The probe only sets rlimits
+#: and reserves address space, so a child that has not answered within this
+#: window is wedged: terminate it and report supervision unavailable rather
+#: than parking the worker's startup (or first supervised call) forever.
+PROBE_TIMEOUT_SECONDS = 30.0
 
 
 #: The rebrew commands one call of an op runs beside its child, one by one
@@ -379,13 +384,23 @@ def capabilities() -> Supervision:
     )
     probe.start()
     sender.close()
+    probe_deadline = _monotonic() + PROBE_TIMEOUT_SECONDS
     try:
-        preloaded = bool(_received(receiver))
+        preloaded = bool(_received(receiver, probe_deadline))
         report: tuple[list[str], dict[int, str | None], dict[int, str | None]] | None = (
-            _received(receiver) if preloaded else None
+            _received(receiver, probe_deadline) if preloaded else None
         )
     finally:
-        probe.join()
+        # A wedged probe (one that neither answers nor exits) must not park
+        # startup forever: terminate, escalate to kill, then bounded join.
+        if probe.is_alive():
+            probe.terminate()
+            probe.join(CHILD_STOP_SECONDS)
+            if probe.is_alive():
+                probe.kill()
+                probe.join(CHILD_STOP_SECONDS)
+        else:
+            probe.join()
         receiver.close()
     if not preloaded:
         # multiprocessing records nothing about who started its server, so the caller
@@ -393,7 +408,13 @@ def capabilities() -> Supervision:
         logger.error("%s", FORK_SERVER_WITHOUT_PRELOAD)
         return Supervision(preloaded=False)
     if report is None:
-        lacking.append(f"the probe child exited with status {probe.exitcode} before it reported")
+        if probe.is_alive():  # timed out above and was just terminated/killed
+            lacking.append(
+                f"the probe child did not report within {PROBE_TIMEOUT_SECONDS:.0f}s "
+                "and was terminated"
+            )
+        else:
+            lacking.append(f"the probe child exited with status {probe.exitcode} before it reported")
         supervision = Supervision(lacking=tuple(lacking))
     else:
         probed_lacking, cpu_seconds, address_space_bytes = report
@@ -413,10 +434,28 @@ def capabilities() -> Supervision:
     return supervision
 
 
-def _received(receiver: Connection) -> Any:
-    """The probe child's next message, or None once it has ended without one."""
+def _monotonic() -> float:
+    import time
+
+    return time.monotonic()
+
+
+def _received(receiver: Connection, deadline: float | None = None) -> Any:
+    """The probe child's next message, or None once it has ended (or timed out).
+
+    With *deadline* (monotonic), poll instead of blocking in ``recv`` so a
+    wedged probe that neither answers nor exits cannot park the caller; the
+    ``finally`` in :func:`capabilities` then terminates it.
+    """
     try:
-        return receiver.recv()
+        if deadline is None:
+            return receiver.recv()
+        while True:
+            remaining = deadline - _monotonic()
+            if remaining <= 0:
+                return None
+            if receiver.poll(remaining):
+                return receiver.recv()
     except EOFError:
         return None
 

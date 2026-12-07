@@ -3904,6 +3904,22 @@ class TestReconstructionOps:
         status, reply = dispatch(config, "rebrew.release", b"{}")
         assert status == 200, reply
 
+    def test_received_returns_none_past_deadline_without_blocking(self) -> None:
+        """A probe child that never sends (wedged, alive) must time out, not park recv()."""
+        import time
+
+        from rebrew.ops import supervise
+
+        class _SilentPipe:
+            def poll(self, _timeout: float) -> bool:
+                return False
+
+            def recv(self):  # pragma: no cover - poll gates this
+                raise AssertionError("recv called past deadline")
+
+        deadline = time.monotonic() - 1
+        assert supervise._received(_SilentPipe(), deadline) is None  # type: ignore[arg-type]
+
     @pytest.mark.supervised
     def test_this_host_proves_every_declared_ceiling_and_the_sweep(self) -> None:
         """The probe child at start sets each ceiling an op declares; on Linux each holds,

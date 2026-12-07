@@ -1000,7 +1000,9 @@ class _SessionWorker:
             self._process.wait(timeout=_SESSION_STOP_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             self._process.kill()
-            self._process.wait()
+            # Bounded re-wait: an unkillable helper must not hang stop()
+            # (and pool close) forever after the first timeout already fired.
+            self._process.wait(timeout=_SESSION_STOP_TIMEOUT_S)
         try:
             _remove_bundle(self._bundle)
         except OSError as exc:
@@ -1180,7 +1182,7 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
                 child.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 child.kill()
-                child.wait()
+                child.wait(timeout=5)
             raise
     finally:
         with contextlib.suppress(OSError):  # never bound, or already shut down

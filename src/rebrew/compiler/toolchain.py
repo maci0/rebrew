@@ -791,6 +791,10 @@ _toolchain_digest_inflight: dict[tuple[str, str], threading.Event] = {}
 #: Bumped by :func:`invalidate_toolchain_digest`.  An inspect that started
 #: before an invalidation must not store its (pre-swap) digest afterwards.
 _toolchain_digest_generation = 0
+#: Bounded wait for one leader inspect (15s run timeout plus slack); a leader
+#: that dies before ``event.set()`` must not park waiters forever.  Mirrors
+#: ``rebrew.coverage.toml._ALL_WAIT_TIMEOUT_S`` / recompile-client waits.
+_TOOLCHAIN_DIGEST_WAIT_TIMEOUT_S = 30.0
 _IMAGE_ID_HEX_LEN = 64
 _IMAGE_ID_RE = re.compile(rf"^sha256:[0-9a-f]{{{_IMAGE_ID_HEX_LEN}}}$")
 
@@ -913,13 +917,13 @@ def cached_image_digest(image: str, *, runtime: str | None = None, refresh: bool
                 _toolchain_digest_inflight[key] = event
                 generation = _toolchain_digest_generation
                 break
-        event.wait()
+        event.wait(timeout=_TOOLCHAIN_DIGEST_WAIT_TIMEOUT_S)
         with _DOCKER_MEMO_LOCK:
             cached = image_content_id(_toolchain_digest_cache.get(key, ""))
         if cached:
             return cached
-        # The leader failed or was invalidated. One waiter retries; the others
-        # share that inspection too.
+        # The leader failed, was invalidated, or its wait timed out. One
+        # waiter retries as the next leader; the others share that too.
     try:
         digest = ""
         try:
@@ -940,7 +944,13 @@ def cached_image_digest(image: str, *, runtime: str | None = None, refresh: bool
             )
             if r.returncode == 0:
                 digest = image_content_id(r.stdout.rpartition("@")[2] if nerdctl else r.stdout)
-        except OSError, subprocess.TimeoutExpired:
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            # "" is the caller's fail-closed signal (no admitted id, no pin);
+            # without this line a hung/unavailable daemon reads as a malformed
+            # id and the compile proceeds unattributed.
+            logging.getLogger(__name__).warning(
+                "docker image inspect %s failed (%s); no image id admitted", image, exc
+            )
             digest = ""
         if digest:
             with _DOCKER_MEMO_LOCK:
@@ -1057,7 +1067,12 @@ def image_environment(image_id: str) -> dict[str, str] | None:
         ):
             return None
         return dict(v.split("=", 1) for v in values)
-    except OSError, ValueError, subprocess.TimeoutExpired:
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        # Fail closed (None rejects the driver cache), but name the inspect:
+        # a daemon timeout must not read as "image has no environment".
+        logging.getLogger(__name__).warning(
+            "docker image inspect (environment) %s failed (%s); failing closed", image_id, exc
+        )
         return None
 
 

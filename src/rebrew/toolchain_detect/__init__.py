@@ -350,7 +350,11 @@ def _detect_toolchain_core(
         try:
             with open(path, "rb") as fh:
                 head = fh.read(0x400)
-        except OSError:
+        except OSError as exc:
+            # Packed stays undetermined (None); log at debug so an unreadable
+            # file does not read as "scanned, not packed" when debugging why
+            # detection said nothing about packing.
+            logger.debug("PKLITE probe failed for %s: %s", path, exc)
             head = None
         if head is not None and b"PKLITE" in head:
             info.packed, info.packer = True, "pklite"

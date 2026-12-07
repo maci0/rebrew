@@ -500,6 +500,26 @@ class TestInvalidateToolchainDigest:
         assert cached_image_digest("rebrew/msvc:6.0-win32") == ""
         assert calls["n"] == 2  # retried — not memoized
 
+    def test_cached_image_digest_inspect_timeout_warns(
+        self, monkeypatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A timed-out inspect is the fail-closed "" — it must log, not read as malformed."""
+        import logging
+
+        import rebrew.compiler.toolchain as toolchain_mod
+        from rebrew.compiler.toolchain import cached_image_digest
+
+        toolchain_mod._toolchain_digest_cache.clear()
+
+        def _timeout(*_a, **_k):
+            raise subprocess.TimeoutExpired(cmd="docker", timeout=15)
+
+        monkeypatch.setattr(toolchain_mod, "run_process_group", _timeout)
+        with caplog.at_level(logging.WARNING, logger="rebrew.compiler.toolchain"):
+            assert cached_image_digest("rebrew/msvc:6.0-win32") == ""
+        assert "no image id admitted" in caplog.text
+        assert "rebrew/msvc:6.0-win32" in caplog.text
+
     def test_cached_image_digest_stores_success(self, monkeypatch) -> None:
         import rebrew.compiler.toolchain as toolchain_mod
         from rebrew.compiler.toolchain import cached_image_digest
