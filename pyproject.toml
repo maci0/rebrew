@@ -618,6 +618,7 @@ files = [
     "tests/fuzz_flirt_pat.py",
     "tests/fuzz_lzexe_dfm.py",
     "tests/fuzz_mz.py",
+    "tests/fuzz_ne_slice.py",
     "tests/fuzz_obj_symbol.py",
     "tests/fuzz_ops.py",
     "tests/fuzz_signature_parser.py",

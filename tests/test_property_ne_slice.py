@@ -1,0 +1,198 @@
+"""Property-based fuzzing for the NE relocation applier (``build_ne_slice``).
+
+``formats.ne_relocations`` rewrites segment bytes in place: it follows
+fixup chains whose links live in the segment image itself, parses the
+counted relocation block after the segment, resolves movable entries and
+import ordinals, and allocates far-call stubs past the segment end.
+Every count, location and target word is forgeable in an untrusted
+16-bit NE target, so malformed input must surface only as
+:class:`NeParseError` — never ``struct.error``, ``IndexError``, a silent
+out-of-segment write, or an unbounded chain walk.
+
+The harness feeds linker-shaped images (``bin_util.make_ne`` with a
+forged relocation block, plus truncations and byte flips) and asserts:
+
+* the slice geometry: ``length`` is the segment's declared length, the
+  image holds the segment followed only by named stubs, each stub body
+  lands at its recorded offset;
+* pair assertions across the apply boundary: applied + unapplied counts
+  equal the number of fixup sites ``read_segment_fixups`` reports for the
+  same bytes, bytes no fixup covers are byte-identical to the raw
+  segment, and re-running on the same bytes is deterministic;
+* ``walk_fixup_chain`` yields distinct in-segment locations whose stored
+  words are exactly the next location, and always terminates.
+"""
+
+from __future__ import annotations
+
+import itertools
+import struct
+from contextlib import suppress
+from typing import Any
+
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+_SOURCE_WIDTH = {0: 1, 2: 2, 3: 4, 5: 2}  # mirrors ne_relocations._SOURCE_WIDTH
+_LOCATION = st.one_of(st.integers(min_value=0, max_value=64), st.integers(0, 0xFFFF))
+_RECORD = st.tuples(
+    st.integers(0, 0xFF),
+    st.integers(0, 0xFF),
+    _LOCATION,
+    st.integers(0, 0xFFFF),
+    st.integers(0, 0xFFFF),
+)
+
+
+@st.composite
+def _ne_slice_bytes(draw: st.DrawFn) -> bytes:
+    """A linker-shaped NE whose first segment carries a forged fixup block."""
+    from bin_util import make_ne
+
+    code = bytearray(draw(st.binary(max_size=48)))
+    if code and draw(st.booleans()):
+        # A far call/jump opcode at a fixup site selects the stub paths.
+        code[draw(st.integers(0, len(code) - 1))] = draw(st.sampled_from((0x9A, 0xEA, 0xFF)))
+    flags = draw(st.integers(0, 0xFF)) | (0x0100 if draw(st.booleans()) else 0)
+    records = draw(st.lists(_RECORD, max_size=4))
+    count = len(records) + (draw(st.integers(0, 3)) if draw(st.booleans()) else 0)
+    fixups = struct.pack("<H", count) + b"".join(struct.pack("<BBHHH", *r) for r in records)
+    segments: list[tuple[bytes, int] | tuple[bytes, int, bytes]] = [(bytes(code), flags, fixups)]
+    if draw(st.booleans()):
+        segments.append((draw(st.binary(max_size=32)), draw(st.integers(0, 0xFFFF))))
+    modules = draw(
+        st.lists(
+            st.text(alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789", min_size=1, max_size=8),
+            max_size=3,
+        )
+    )
+    blob = bytearray(make_ne(segments=segments, modules=modules))
+    style = draw(st.integers(0, 2))
+    if style == 1 and blob:
+        blob = blob[: draw(st.integers(0, len(blob)))]
+    elif style == 2 and blob:
+        for _ in range(draw(st.integers(1, 4))):
+            blob[draw(st.integers(0, len(blob) - 1))] ^= draw(st.integers(1, 0xFF))
+    return bytes(blob)
+
+
+def _fixups_for(data: bytes, segment_index: int) -> tuple[int, bytes, dict[int, Any]] | None:
+    """The segment, its raw bytes and fixup sites, read independently."""
+    from rebrew.formats.ne_loader import parse_segments, read_ne_header
+    from rebrew.formats.ne_relocations import read_segment_fixups
+
+    ne_offset, header = read_ne_header(data)
+    segments = parse_segments(data, ne_offset, header)
+    if not 1 <= segment_index <= len(segments):
+        return None
+    segment = segments[segment_index - 1]
+    raw = data[segment.file_offset : segment.file_offset + segment.length]
+    end = segment.file_offset + segment.length
+    limit = min(
+        (s.file_offset for s in segments if s.on_disk and s.file_offset >= end),
+        default=len(data),
+    )
+    return segment.length, raw, read_segment_fixups(data[:limit], segment, raw)
+
+
+def _check_slice(data: bytes, segment_index: int) -> None:
+    from rebrew.formats.ne_loader import NeParseError
+    from rebrew.formats.ne_relocations import STUB_BODY, build_ne_slice
+
+    try:
+        sl = build_ne_slice(data, segment_index)
+    except NeParseError:
+        return
+    found = _fixups_for(data, segment_index)
+    assert found is not None, "build_ne_slice accepted a segment parse_segments cannot find"
+    length, raw, fixups = found
+    assert sl.segment == segment_index
+    assert sl.length == length <= len(data)
+    assert len(sl.image) >= length
+    # Applied plus every counted refusal accounts for each fixup site once.
+    assert sl.applied + sum(sl.unapplied.values()) == len(fixups)
+    assert all(count > 0 for count in sl.unapplied.values())
+    # Bytes no fixup covers survive byte-identical (pair across the rewrite).
+    covered: set[int] = set()
+    for site, fixup in fixups.items():
+        covered.update(range(site, site + _SOURCE_WIDTH.get(fixup.source, 2)))
+    for at in range(length):
+        if at not in covered:
+            assert sl.image[at] == raw[at]
+    # Stubs sit past the segment, aligned, holding the retf body, and are
+    # exactly the tail of the image.
+    stub_base = (length + len(STUB_BODY) - 1) // len(STUB_BODY) * len(STUB_BODY)
+    for offset, name in sl.stub_names.items():
+        assert offset >= stub_base
+        assert offset + len(STUB_BODY) <= len(sl.image) < 0x10000 + len(STUB_BODY)
+        assert sl.image[offset : offset + len(STUB_BODY)] == STUB_BODY
+        assert isinstance(name, str) and name
+    assert len(set(sl.stub_names.values())) == len(sl.stub_names)
+    expected_len = stub_base + len(STUB_BODY) * len(sl.stub_names) if sl.stub_names else length
+    assert len(sl.image) == expected_len
+    # Pair: the same bytes rebuild the identical slice, and stub tokens in
+    # decompiled text are renamed to their targets.
+    again = build_ne_slice(data, segment_index)
+    assert (again.image, again.stub_names, again.applied, again.unapplied) == (
+        sl.image,
+        sl.stub_names,
+        sl.applied,
+        sl.unapplied,
+    )
+    for offset, name in sl.stub_names.items():
+        assert name in sl.name_calls(f"sub_{offset:x}();")
+    assert sl.flat_va(0) == (segment_index - 1) << 16
+    assert f"{sl.applied} relocations applied" in sl.summary()
+
+
+@settings(max_examples=200, deadline=None)
+@given(_ne_slice_bytes(), st.integers(min_value=-1, max_value=4))
+def test_build_ne_slice_structured_blobs(data: bytes, segment_index: int) -> None:
+    """Fuzz: linker-shaped NE with forged fixups.  Either ``NeParseError``
+    or a slice honouring the geometry, accounting and rewrite invariants."""
+    _check_slice(data, segment_index)
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.binary(max_size=512), st.integers(min_value=-1, max_value=3))
+def test_build_ne_slice_random_bytes_never_leak(data: bytes, segment_index: int) -> None:
+    """Fuzz: arbitrary bytes as an NE image.  Refusal is ``NeParseError``
+    only, never a traceback from the relocation applier."""
+    _check_slice(data, segment_index)
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.binary(max_size=64), st.integers(min_value=-2, max_value=0x10000))
+def test_walk_fixup_chain_terminates_with_distinct_sites(raw: bytes, location: int) -> None:
+    """Fuzz: chain links are the segment's own words.  The walk terminates,
+    yields distinct in-segment locations, and each stored word is the
+    next location yielded."""
+    from rebrew.formats.ne_relocations import CHAIN_END, walk_fixup_chain
+
+    sites = list(walk_fixup_chain(raw, location))
+    assert len(sites) == len(set(sites))
+    for at in sites:
+        assert 0 <= at <= len(raw) - 2
+    for at, nxt in itertools.pairwise(sites):
+        assert struct.unpack_from("<H", raw, at)[0] == nxt
+    if sites:
+        assert struct.unpack_from("<H", raw, sites[-1])[0] == CHAIN_END or not (
+            0 <= struct.unpack_from("<H", raw, sites[-1])[0] <= len(raw) - 2
+        )
+
+
+@settings(max_examples=200, deadline=None)
+@given(_ne_slice_bytes())
+def test_read_segment_fixups_sites_stay_in_segment(data: bytes) -> None:
+    """Fuzz: every site ``read_segment_fixups`` reports lies inside the raw
+    segment, and re-reading the same bytes reports the same sites."""
+    from rebrew.formats.ne_loader import NeParseError
+
+    with suppress(NeParseError):
+        found = _fixups_for(data, 1)
+        assert found is not None
+        _length, raw, _fixups = found
+        again = _fixups_for(data, 1)
+        assert again is not None and again[2] == _fixups
+        for site in _fixups:
+            assert 0 <= site <= len(raw) - 2 or site < len(raw)
