@@ -1583,6 +1583,30 @@ def _definitions_in_text(text: str) -> dict[str, tuple[int, int, str, str]]:
     return found
 
 
+def _decl_type_and_count(
+    decl_node: Any, child: Any, analyzed: tuple[str, bool, str, str], raw: bytes
+) -> tuple[str, int | None]:
+    """``(base type, element count)`` for one declarator.
+
+    The single rendering ``_decl_info`` and ``_decl_infos_in_text`` share, so
+    a per-name lookup and a bulk scan cannot drift on multi-declarator
+    declarations (``int a, *b;``) or pointer-to-array forms.
+    """
+    _var_name, is_ptr_to_arr, own_brackets, ptr_prefix = analyzed
+    decl_inner = (
+        child.child_by_field_name("declarator") if child.type == "init_declarator" else child
+    )
+    type_end = int(decl_inner.start_byte) if decl_inner is not None else int(child.start_byte)
+    base = _WS_RE.sub(
+        " ",
+        raw[int(decl_node.start_byte) : type_end].decode("utf-8", errors="surrogateescape"),
+    ).strip()
+    if is_ptr_to_arr:
+        return base, None
+    typ = f"{base} {ptr_prefix}".strip() if ptr_prefix else base
+    return typ, _declared_element_count(own_brackets)
+
+
 def _decl_infos_in_text(text: str) -> dict[str, tuple[str, int | None]]:
     """``name -> (type, array size or None)`` for every file-scope declaration.
 
@@ -1595,26 +1619,10 @@ def _decl_infos_in_text(text: str) -> dict[str, tuple[str, int | None]]:
             analyzed = _analyze_var_declarator(child, raw)
             if analyzed is None:
                 continue
-            var_name, is_ptr_to_arr, own_brackets, ptr_prefix = analyzed
+            var_name = analyzed[0]
             if var_name in found:
                 continue
-            decl_inner = (
-                child.child_by_field_name("declarator")
-                if child.type == "init_declarator"
-                else child
-            )
-            type_end = (
-                int(decl_inner.start_byte) if decl_inner is not None else int(child.start_byte)
-            )
-            base = _WS_RE.sub(
-                " ",
-                raw[int(decl_node.start_byte) : type_end].decode("utf-8", errors="surrogateescape"),
-            ).strip()
-            if is_ptr_to_arr:
-                found[var_name] = (base, None)
-                continue
-            typ = f"{base} {ptr_prefix}".strip() if ptr_prefix else base
-            found[var_name] = (typ, _declared_element_count(own_brackets))
+            found[var_name] = _decl_type_and_count(decl_node, child, analyzed, raw)
     return found
 
 
@@ -1684,23 +1692,7 @@ def _decl_info(text: str, name: str) -> tuple[str, int | None] | None:
             analyzed = _analyze_var_declarator(child, raw)
             if analyzed is None or analyzed[0] != name:
                 continue
-            _var_name, is_ptr_to_arr, own_brackets, ptr_prefix = analyzed
-            decl_inner = (
-                child.child_by_field_name("declarator")
-                if child.type == "init_declarator"
-                else child
-            )
-            type_end = (
-                int(decl_inner.start_byte) if decl_inner is not None else int(child.start_byte)
-            )
-            base = _WS_RE.sub(
-                " ",
-                raw[int(decl_node.start_byte) : type_end].decode("utf-8", errors="surrogateescape"),
-            ).strip()
-            if is_ptr_to_arr:
-                return base, None
-            typ = f"{base} {ptr_prefix}".strip() if ptr_prefix else base
-            return typ, _declared_element_count(own_brackets)
+            return _decl_type_and_count(decl_node, child, analyzed, raw)
     return None
 
 

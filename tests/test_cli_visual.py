@@ -8,6 +8,7 @@ cells, and a second percentage is labeled as a different quantity.
 from __future__ import annotations
 
 from io import StringIO
+from typing import Any
 
 import pytest
 from rich.console import Console
@@ -114,9 +115,13 @@ def test_filled_cells_custom_width() -> None:
 def test_bar_rejects_invalid_width_without_crashing() -> None:
     # filled_cells guards a bool / non-int / non-positive width to 0 cells;
     # bar_plain and ratio_bar must agree instead of crashing on width-filled.
-    assert bar_plain(1, 2, width=2.5) == ""
-    assert bar_plain(1, 2, width=True) == ""
-    assert str(ratio_bar(1, 2, width=2.5)) == ""
+    # The invalid widths are the point: cast through Any so the deliberately
+    # out-of-contract call stays visible without a type: ignore.
+    bad_widths: list[Any] = [2.5, True]
+    assert all(isinstance(width, (float, bool)) for width in bad_widths)
+    assert bar_plain(1, 2, width=bad_widths[0]) == ""
+    assert bar_plain(1, 2, width=bad_widths[1]) == ""
+    assert str(ratio_bar(1, 2, width=bad_widths[0])) == ""
 
 
 def test_ratio_bar_spans_match_filled_cells() -> None:

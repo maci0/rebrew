@@ -318,7 +318,8 @@ class TestParseMetadataDocValidation:
                 # Only the functions store's digest fails; other probes delegate.
                 if self._inner is real_store:
                     raise OSError("digest boom")
-                return self._inner.digest()
+                result: str | None = self._inner.digest()
+                return result
 
         def _store(path: Path) -> Any:
             inner = metadata_store(path)

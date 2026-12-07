@@ -29,6 +29,22 @@ lazy import time
 lazy from collections.abc import Callable
 lazy from typing import Any
 
+__all__ = [
+    "BUILD_MODE",
+    "DATA_GLOBALS",
+    "EXPECTED",
+    "REPEAT",
+    "SEED",
+    "TODO_FUNCTIONS",
+    "TODO_VERIFY_ONLY",
+    "WORKLOADS",
+    "bench_data_inventory",
+    "bench_todo_rank",
+    "main",
+    "measure",
+    "time",
+]
+
 SEED = 20260630
 REPEAT = 9
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
