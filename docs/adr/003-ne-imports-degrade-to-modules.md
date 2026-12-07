@@ -16,7 +16,8 @@ The NE import parser expected a uint16 count and uint16 entries per module immed
   imports flow through entry-table entries + segment thunks.
 
 The parser never validated counts, so garbage silently propagated into
-`analyze`, `imports`, `describe`, and `report`: thousands of fabricated
+`binary analyze`, `binary imports`, `binary describe`, and `report`:
+thousands of fabricated
 "ordinals" presented as real data.
 
 ## Decision
@@ -25,12 +26,14 @@ The parser never validated counts, so garbage silently propagated into
 
 - A per-module count outside `1..0x1000` (or past the file) aborts the
   table walk: the module list is kept, and no detail past that module is
-  read (detail already read for the modules before it stands; a
-  misplaced by-name offset drops every module's detail).
+  read (detail already read for the modules before it stands, including
+  a valid zero count; a misplaced by-name offset drops every module's
+  detail).
 - By-name offsets must resolve to a printable Pascal string inside the
   imported names table; otherwise the block is treated as misplaced.
-- `rebrew imports` reports module-level records (dll + empty name) when a
-  module has no recoverable detail, so the DLL set stays visible.
+- `rebrew binary imports list` reports module-level records (dll + empty
+  name) when a module has no recoverable detail, so the DLL set stays
+  visible.
 
 Per-API Win16 import recovery through entry-table analysis was deferred.
 

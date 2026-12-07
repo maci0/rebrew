@@ -1,6 +1,6 @@
 # ADR-034: Managed metadata storage backends
 
-- **Status**: Amended by [ADR-035](035-metadata-replication.md) (ordered multi-backend reads and replicated writes; PostgreSQL is an additional backend)
+- **Status**: Amended by [ADR-035](035-metadata-replication.md) (ordered multi-backend reads and replicated writes; PostgreSQL is an additional backend). Amends [ADR-012](012-metadata-store-tiers.md) (storage boundary behind the tiers).
 - **Date**: 2026-10
 
 > See [the metadata guide](../METADATA.md) for current backends and routing.

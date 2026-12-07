@@ -1,6 +1,6 @@
 # ADR-035: Ordered metadata reads and durable replicated writes
 
-- **Status**: Accepted. Amends [ADR-034](034-metadata-storage-backends.md) (adds ordered multi-backend reads and replicated writes beside the single-backend selection).
+- **Status**: Accepted. Amends [ADR-034](034-metadata-storage-backends.md) (adds ordered multi-backend reads and replicated writes beside the single-backend selection) and [ADR-012](012-metadata-store-tiers.md) (replication state beside the canonical tier).
 - **Date**: 2026-11-05
 
 ## Context

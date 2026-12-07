@@ -17,12 +17,12 @@ carried all 68 of its reversed CRT functions this way.
 
 The existing detectors do not settle the question:
 
-- **`rebrew flirt`** matches short byte signatures against prebuilt `.pat`
+- **`rebrew library scan-signatures`** matches short byte signatures against prebuilt `.pat`
   files. A signature set built from a different library build misses real
   matches, and short patterns cannot cover every function. Measured on that
   project: FLIRT identified 9 of the 68 CRT functions present; even after
   regenerating signatures from the exact `LIBCMT.LIB` it still found 9 of 68.
-- **`rebrew crt-match`** compares against reference *source*, which exists
+- **`rebrew library crt-match`** compares against reference *source*, which exists
   only for the CRT/zlib families.
 - **Name-based** checks are useless: a decompiler names library code
   `fcn_XXXX` like anything else.
@@ -35,7 +35,7 @@ exactly what a linked-in object looks like.
 
 ## Decision
 
-Add `rebrew lib-match`, a command that:
+Add `rebrew library match`, a command that:
 
 - takes one or more `--lib PATH` archives (`.lib`/`.a`),
 - can instead (or additionally) take `--stock-lib NAME`, a stock archive the
@@ -86,8 +86,9 @@ The command errors when the resulting archive and object set is empty.
 - Reversed-library-code detection no longer depends on signature coverage or
   reference-source availability: if the archive is given, a matching function
   is found.
-- `flirt` and `crt-match` remain useful for *naming* matches and
-  `// SOURCE:` annotation; `lib-match` is the byte-level arbiter when a miss
+- `library scan-signatures` and `library crt-match` remain useful for
+  *naming* matches and `// SOURCE:` annotation; `library match` is the
+  byte-level arbiter when a miss
   leaves the question open.
 - The archive index cost is per-`.lib` load, amortised across all VAs in a
   scan; single-`--va` checks pay the same one-time index.

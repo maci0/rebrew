@@ -37,10 +37,10 @@ overridable via `REBREW_TOOLCHAINS_DIR`. See the
 [contributor bootstrap](../../CONTRIBUTING.md#bootstrap-clean-clone) for the
 pinned checkout.
 
-- `rebrew.toolchain_paths.toolchains_repo()` resolves the checkout (returns a
-  non-existent sentinel when absent, so registry assembly still works);
-  commands that consume the build source call
-  `rebrew.toolchain.require_toolchains_repo()`, which raises a hard,
+- `rebrew.compiler.toolchain_paths.toolchains_repo()` resolves the checkout
+  (returns a non-existent sentinel when absent, so registry assembly still
+  works); commands that consume the build source call
+  `rebrew.compiler.toolchain.require_toolchains_repo()`, which raises a hard,
   actionable `ToolchainError` telling the user to clone it or set
   `REBREW_TOOLCHAINS_DIR` (`toolchain build`/`vendor`/`update`).  Plain
   registry/status commands never require the checkout.

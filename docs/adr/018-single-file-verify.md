@@ -26,9 +26,10 @@ narrower. The earlier JSON baseline was keyed for per-entry comparisons.
   verified nor reported: the gate answers "did *this file* regress".
 - The TOML baseline stays whole-project. Scoped comparison filters to
   the selected entries in that file.
-- A scope-filtered run never advances the baseline. `--nolib`, `--dir`,
-  `--origin` and the positional FILE all narrow the run, and a baseline
-  written from a narrowed report would drop every excluded function's row,
+- A scope-filtered run never advances the baseline. `--skip-libraries`,
+  `--dir`, `--module` and the positional FILE all narrow the run, and a
+  baseline written from a narrowed report would drop every excluded
+  function's row,
   so the next unscoped run reports the whole corpus as new. The baseline is
   written by an unscoped run only. A failed `--compare` gate preserves
   the baseline and skips the cache write.

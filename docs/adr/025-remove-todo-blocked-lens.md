@@ -19,7 +19,7 @@ unblocked.
 
 - Remove the `blocked` lens from `rebrew todo`, the blocked count from
   `rebrew status` (terminal line and JSON `unresolved_blockers`), and the
-  "blocked" wording for NEAR_MATCHING in `rebrew analyze`.
+  "blocked" wording for NEAR_MATCHING in `rebrew binary analyze`.
 - A row keeps its BLOCKER text in the description (`— Blocked: <text>`) and
   in JSON (`blocker`), so the note is still visible where the work is.
 - `todo -c` accepts only real categories and fails on anything else,

@@ -1,6 +1,6 @@
 # ADR-022: Shared single-file imports (`source import-related --shared`)
 
-- **Status**: Amended by [ADR-030](030-address-only-source.md) (the shared import records a metadata row; address anchors replaced the stacked `// FUNCTION:` / `// SIZE:` block)
+- **Status**: Amended by [ADR-030](030-address-only-source.md) (the shared import records a metadata row; address anchors replaced the stacked `// FUNCTION:` / `// SIZE:` block). Amends [ADR-009](009-cross-target-import.md) (adds the `--shared` single-file mode beside the copy import).
 - **Date**: 2026-09
 
 ## Context

@@ -15,14 +15,14 @@ function discovery, and the old behavior was to reject the format outright
 
 ## Decision
 
-`load_binary` parses NE natively via `rebrew.ne_loader`:
+`load_binary` parses NE natively via `rebrew.formats.ne_loader`:
 
 - Seek to the MZ `e_lfanew` offset before reading the NE header. The MSVC
   16-bit linker places it at 0x400, while Borland places it at 0x40.
 - Segment table, resident-name table (exports), module reference +
   imported names tables (imports), and the entry table are parsed.
 - Segments map to `BinaryInfo` sections with synthetic flat VAs
-  `(segment << 16 | offset)`, so every downstream tool (`strings`,
+  `((segment - 1) << 16 | offset)`, so every downstream tool (`strings`,
   `analyze`, `asm`, `describe`, `data`, `report`, `graph`) works on NE
   without special-casing beyond the `x86_16` arch preset.
 - `is_ne(path)` gates the NE path ahead of LIEF; the signature is read at
@@ -40,7 +40,7 @@ function discovery, and the old behavior was to reject the format outright
   It compiles C89 to 16-bit OMF using DOSBox inside the
   `rebrew/msvc:1.52-win16` image. The built-in `omf16` parser decodes both
   OMF dialects (objconv crashes on them). The commands at the time were
-  `test`, `verify` and `match --flag-sweep-only`. Execution was Docker-only
+  `test`, `verify` and `match flags`. Execution was Docker-only
   under [ADR-008](008-docker-only-execution.md). See [ADR-032](032-experimental-unshare.md)
   for backend selection and [16-bit Windows NE](../TOOLCHAIN.md#16-bit-windows-ne-binaries-native-parsing--disassembly--byte-matching)
   for current commands. Delphi's Borland ABI remains unmatchable in this

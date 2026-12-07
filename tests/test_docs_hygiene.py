@@ -571,6 +571,95 @@ def test_adr_cross_references_resolve() -> None:
     assert not dangling, "ADR links to a record that does not exist:\n  " + "\n  ".join(dangling)
 
 
+def test_adr_lifecycle_links_are_bidirectional() -> None:
+    """Amends/Amended-by (and the supersede pair) agree on both records.
+
+    A record that claims an amender the amender never names back — or
+    vice versa — sends a reader of one record to a story the other
+    record does not tell. The index row and the record must agree too.
+    """
+    record_re = re.compile(r"\[ADR-(\d{3})\]\(")
+
+    def status_block(text: str) -> str:
+        block: list[str] = []
+        for line in text.splitlines()[1:]:
+            if line.startswith("- **Date**"):
+                break
+            block.append(line)
+        return " ".join(block)
+
+    def linked(block: str, verb: str) -> set[str]:
+        # Only the first entry in a comma list carries the verb; later
+        # entries are bare links in the same sentence.
+        start = block.find(verb)
+        if start < 0:
+            return set()
+        tail = block[start + len(verb) :]
+        end = tail.find(". ")
+        return set(record_re.findall(tail[:end] if end >= 0 else tail))
+
+    status = {p.name[:3]: status_block(p.read_text(encoding="utf-8")) for p in _adr_files()}
+    bad: list[str] = []
+    for num, block in status.items():
+        for other in linked(block, "Amended by"):
+            if num not in linked(status.get(other, ""), "Amends"):
+                bad.append(f"ADR-{num} amended by ADR-{other}, ADR-{other} lacks Amends")
+        for other in linked(block, "Amends"):
+            if num not in linked(status.get(other, ""), "Amended by"):
+                bad.append(f"ADR-{num} amends ADR-{other}, ADR-{other} lacks Amended by")
+        for other in linked(block, "Superseded by"):
+            if num not in linked(status.get(other, ""), "Supersedes"):
+                bad.append(f"ADR-{num} superseded by ADR-{other}, no Supersedes back")
+        for other in linked(block, "Supersedes"):
+            if num not in linked(status.get(other, ""), "Superseded by"):
+                bad.append(f"ADR-{num} supersedes ADR-{other}, no Superseded by back")
+    index = (ROOT / "docs" / "adr" / "README.md").read_text(encoding="utf-8")
+    for line in index.splitlines():
+        row = re.match(r"\| (\d{3}) \|", line)
+        if row is None:
+            continue
+        num = row.group(1)
+        claimed = set(re.findall(r"\[(\d{3})\]\(", line))
+        actual = linked(status.get(num, ""), "Amended by") | linked(
+            status.get(num, ""), "Superseded by"
+        )
+        if claimed != actual:
+            bad.append(f"index ADR-{num}: lists {sorted(claimed)}, status says {sorted(actual)}")
+    assert not bad, "ADR lifecycle link asymmetry:\n  " + "\n  ".join(bad)
+
+
+def test_adr_dead_command_names_are_gone() -> None:
+    """ADR-028 renames must not reappear as current commands.
+
+    ADR-001/007/009/025 still quoted `match --flag-sweep-only`,
+    `match --flag-sweep-toolchains`, `rebrew similar`, and
+    `rebrew analyze` as if runnable long after the umbrella split;
+    `rebrew cross-import`/`lib-match` survive only inside rename notes.
+    """
+    dead = (
+        "match --flag-sweep-only",
+        "match --flag-sweep-toolchains",
+        "rebrew similar",
+        "rebrew analyze",
+        "rebrew imports",
+        "rebrew flirt",
+        "rebrew crt-match",
+    )
+    bad: list[str] = []
+    for path in _adr_files():
+        text = path.read_text(encoding="utf-8")
+        for token in dead:
+            if f"`{token}`" in text:
+                bad.append(f"{path.name}: dead command `{token}`")
+        for line in text.splitlines():
+            for token in ("rebrew cross-import", "rebrew lib-match"):
+                if f"`{token}`" in line and not any(
+                    word in line for word in ("became", "renamed", "was", "landed as")
+                ):
+                    bad.append(f"{path.name}: `{token}` outside a rename note")
+    assert not bad, "ADR dead command names:\n  " + "\n  ".join(bad)
+
+
 def test_every_prd_is_listed_and_carries_status() -> None:
     """Each PRD is in the directory index and declares Status, Date, Owner.
 

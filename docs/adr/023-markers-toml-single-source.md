@@ -74,8 +74,8 @@ identity and state. A migrated `.c` file is pure C.**
   `// FUNCTION:`, `// LIBRARY:`, `// STUB:`, `// GLOBAL:`, `// DATA:`,
   `// VTABLE:`, or `// STRING:`. `rebrew source merge` and `rebrew source
   split` still rearrange a file that already carries those lines.
-  `rebrew source migrate-markers` is how an unmigrated tree drops them.
-- `rebrew source migrate-markers` moves data identity into `rebrew-data.toml`
+  At acceptance `rebrew migrate-markers` dropped them; ADR-030 retired it.
+- `rebrew migrate-markers` moves data identity into `rebrew-data.toml`
   on the same pass as function identity. A data row gains `file` and
   `marker_type` (`GLOBAL`, `DATA`, `VTABLE`, or `STRING`), and gains `name`,
   `type`, `size`, and `section` when the row does not already hold them.

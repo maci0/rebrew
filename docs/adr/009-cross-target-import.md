@@ -23,7 +23,7 @@ isolation.  Two common scenarios make that wasteful:
    (a static-lib blob linked into both, or the EXE duplicating library
    functions).  The shared functions are the same code at different VAs.
 
-The existing `rebrew similar` command already computes structural
+The existing `rebrew similarity function` command already computes structural
 signatures (mnemonic histogram + call/branch agreement) for one target;
 what was missing is the cross-target workflow: find the same code in
 another target and reuse the already-matched source.

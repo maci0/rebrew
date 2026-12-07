@@ -25,7 +25,11 @@ SkiFree): segments start directly with code, and the entry function opens
   index to make this check.
 - For markerless (MSVC-style) code segments, force a candidate at the
   segment start even without a recognizable prolog. This recovers entry
-  points and startup code such as LibMain or WinMain-adjacent code.
+  points and startup code such as LibMain or WinMain-adjacent code. The
+  program entry and every entry-table entry are likewise forced as
+  function starts (`ne_entry_seeds`), whatever their bytes look like;
+  seeded starts decode first and are kept on a long decoded run even
+  without an epilog.
 - Borland segments must NOT get the forced-start candidate: their content
   after the name string can be a far-call fixup table, and the real
   function only starts at its own prolog (holiday.exe regresses to a

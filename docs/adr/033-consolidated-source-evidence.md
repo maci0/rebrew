@@ -1,6 +1,6 @@
 # ADR-033: Source evidence shares the function metadata store
 
-- **Status**: Accepted. Amends [ADR-030](030-address-only-source.md) (separate source store, function format version and migration policy).
+- **Status**: Accepted. Amends [ADR-030](030-address-only-source.md) (separate source store, function format version and migration policy) and [ADR-012](012-metadata-store-tiers.md) (source evidence joins the canonical tier).
 - **Date**: 2026-10
 
 ## Context
@@ -28,7 +28,7 @@ the original function document; interrupted identical publications can be retrie
 
 ## Consequences
 
-Projects must migrate each metadata root before using version 5.0. Preview and
+Projects must migrate each metadata root before using Rebrew 5.0. Preview and
 apply use the same schema validation; stale reviews cannot overwrite newer
 inputs. Addressless helpers and file purposes remain explicit identities and
 never become fabricated function rows or byte verdicts. Comments stay in their
