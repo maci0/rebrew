@@ -407,9 +407,21 @@ class _TargetSafeConsole(Console):
 console = _TargetSafeConsole(stderr=True, highlight=False)
 
 
+#: Every stdout console ``make_stdout_console`` handed out, so one
+#: ``disable_color`` call silences color on stderr and stdout together.
+STDOUT_CONSOLES: list[_TargetSafeConsole] = []
+
+
 def make_stdout_console() -> _TargetSafeConsole:
-    """A piped-data stdout console with the same color-reset surface as ``console``."""
-    return _TargetSafeConsole(highlight=False)
+    """A piped-data stdout console with the same color-reset surface as ``console``.
+
+    Registered in :data:`STDOUT_CONSOLES` so ``disable_color`` (which reaches
+    only ``console``) also strips ANSI from piped stdout: ``--version`` and
+    ``skills show`` must honor ``--no-color``/``NO_COLOR`` like stderr output.
+    """
+    instance = _TargetSafeConsole(highlight=False)
+    STDOUT_CONSOLES.append(instance)
+    return instance
 
 
 #: Bytes per mebibyte.  Every byte figure rebrew sizes, caps, or displays is

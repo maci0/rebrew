@@ -15,6 +15,19 @@ from rich.console import Console
 from rebrew.present import BAR_WIDTH, bar_plain, count_column, filled_cells, ratio_bar
 
 
+def test_no_color_disables_stdout_consoles() -> None:
+    # --no-color/NO_COLOR must strip ANSI from piped stdout (--version,
+    # skills show) as well as stderr, or a screen reader braille display
+    # hears escape soup on those surfaces.
+    from rebrew.cli import disable_color
+    from rebrew.utils import STDOUT_CONSOLES, make_stdout_console
+
+    out = make_stdout_console()
+    assert out in STDOUT_CONSOLES
+    disable_color()
+    assert out.no_color is True
+
+
 def _console(monkeypatch: pytest.MonkeyPatch, module: object) -> StringIO:
     buf = StringIO()
     monkeypatch.setattr(

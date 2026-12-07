@@ -124,6 +124,15 @@ function formatWhen(value) {
     return String(value);
   }
 }
+function announceEmpty(el) {
+  // An empty result replaces the table, so a reader still needs the spoken
+  // sentence and its action (WCAG 4.1.3). role=status speaks the unhide;
+  // callers set innerHTML (with its button) while hidden first. Already
+  // visible means this reveal already spoke, and a later innerHTML change
+  // inside the live region announces on its own.
+  if (!el.hidden) return;
+  el.hidden = false;
+}
 function setFunctionsEmptyMessage() {
   const el = $("empty-state");
   if (filtersActive("functions")) {
@@ -411,7 +420,8 @@ function renderFunctions(data, options) {
     filtered: filtersActive("functions"),
   });
   setFunctionsEmptyMessage();
-  $("empty-state").hidden = shown !== 0;
+  if (!shown) announceEmpty($("empty-state"));
+  else $("empty-state").hidden = true;
   $("results").hidden = shown === 0;
   viewLoaded.functions = true;
   syncError();
@@ -590,7 +600,8 @@ function renderSections(data) {
   const rows = data.sections || [];
   const body = $("sections-rows").querySelector("tbody");
   body.innerHTML = rows.map(sectionRowHtml).join("");
-  $("sections-empty").hidden = rows.length !== 0;
+  if (!rows.length) announceEmpty($("sections-empty"));
+  else $("sections-empty").hidden = true;
   $("sections-results").hidden = rows.length === 0;
   syncError();
   // Unpaged, so the shared message counts the rows as the whole list.
@@ -622,7 +633,8 @@ function renderGlobals(data, options) {
   }
   const total = data.total ?? loadedGlobalsCount;
   setGlobalsEmptyMessage();
-  $("globals-empty").hidden = loadedGlobalsCount !== 0;
+  if (!loadedGlobalsCount) announceEmpty($("globals-empty"));
+  else $("globals-empty").hidden = true;
   $("globals-results").hidden = loadedGlobalsCount === 0;
   setListPageMessage({
     count: loadedGlobalsCount,
@@ -657,7 +669,8 @@ function renderHistory(data, options) {
     loadedHistoryCount = rows.length;
     body.innerHTML = rows.map(historyRowHtml).join("");
   }
-  $("history-empty").hidden = loadedHistoryCount !== 0;
+  if (!loadedHistoryCount) announceEmpty($("history-empty"));
+  else $("history-empty").hidden = true;
   $("history-results").hidden = loadedHistoryCount === 0;
   syncError();
   const total = data.total ?? loadedHistoryCount;
@@ -862,6 +875,8 @@ function bindControls() {
       clearTimeout(searchTimer);
       resetPaging();
       loadFunctions();
+      setListPageMessage({ count: 0, total: 0, noun: "functions", nounOne: "function", hintId: "results-hint", moreWrapId: "show-more-wrap", moreBtnId: "show-more", tip: "Use Show more below, or narrow Status, Module, or Search.", tipCapped: "", filtered: false });
+      $("q").focus();
       updateFilterActions();
     }
   };
@@ -877,6 +892,8 @@ function bindControls() {
       clearTimeout(globalsSearchTimer);
       resetGlobalsPaging();
       loadGlobals();
+      setListPageMessage({ count: 0, total: 0, noun: "globals", nounOne: "global", hintId: "globals-hint", moreWrapId: "globals-show-more-wrap", moreBtnId: "show-more-globals", tip: "Use Show more below, or narrow the search.", tipCapped: "", filtered: false });
+      $("gq").focus();
       updateFilterActions();
     }
   };
@@ -1328,7 +1345,7 @@ __STATUS_FORCED__
 <p id="boot-status" role="status">Loading coverage…</p>
 <noscript><p id="no-script">The dashboard needs JavaScript to load coverage data.
   Enable it for this page, then reload.</p></noscript>
-<p id="no-targets" hidden>No readable targets. Check project inputs or the selected snapshots, then <button type="button" id="empty-r-targets" class="link-button">Reload</button>.</p>
+<p id="no-targets" hidden role="status">No readable targets. Check project inputs or the selected snapshots, then <button type="button" id="empty-r-targets" class="link-button">Reload</button>.</p>
 <div id="views" class="views" hidden role="tablist" aria-label="Coverage views">
 <button type="button" role="tab" id="tab-functions" data-view="functions"
   aria-controls="view-functions" class="btn active" aria-selected="true" tabindex="0">Functions</button>
@@ -1380,7 +1397,7 @@ __STATUS_FORCED__
 <div id="view-functions" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-functions">
 <h2 class="visually-hidden">Functions</h2>
 <p id="results-hint" hidden></p>
-<p id="empty-state" hidden></p>
+<p id="empty-state" hidden role="status"></p>
 <div id="results" class="table-scroll" tabindex="0" role="region"
   aria-label="Function results" aria-busy="false" hidden>
 <table id="rows"><caption class="visually-hidden">Functions matching the selected filters</caption><thead><tr>
@@ -1396,7 +1413,7 @@ __STATUS_FORCED__
 <div id="view-sections" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-sections" hidden>
 <h2 class="visually-hidden">Sections</h2>
 <p id="sections-hint" hidden></p>
-<p id="sections-empty" hidden>No section stats for this target yet. Check the target binary, then <button type="button" id="empty-r-sections" class="link-button">Reload</button>.</p>
+<p id="sections-empty" hidden role="status">No section stats for this target yet. Check the target binary, then <button type="button" id="empty-r-sections" class="link-button">Reload</button>.</p>
 <div id="sections-results" class="table-scroll" tabindex="0" role="region"
   aria-label="Section results" aria-busy="false" hidden>
 <table id="sections-rows"><caption class="visually-hidden">Per-section cell stats</caption><thead><tr>
@@ -1411,7 +1428,7 @@ __STATUS_FORCED__
 <div id="view-globals" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-globals" hidden>
 <h2 class="visually-hidden">Globals</h2>
 <p id="globals-hint" hidden></p>
-<p id="globals-empty" hidden></p>
+<p id="globals-empty" hidden role="status"></p>
 <div id="globals-results" class="table-scroll" tabindex="0" role="region"
   aria-label="Global results" aria-busy="false" hidden>
 <table id="globals-rows"><caption class="visually-hidden">Global data symbols</caption><thead><tr>
@@ -1426,7 +1443,7 @@ __STATUS_FORCED__
 <div id="view-history" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-history" hidden>
 <h2 class="visually-hidden">Status history</h2>
 <p id="history-hint" hidden></p>
-<p id="history-empty" hidden>No status changes recorded for this target yet. Comparisons record history, then <button type="button" id="empty-r-history" class="link-button">Reload</button>.</p>
+<p id="history-empty" hidden role="status">No status changes recorded for this target yet. Comparisons record history, then <button type="button" id="empty-r-history" class="link-button">Reload</button>.</p>
 <div id="history-results" class="table-scroll" tabindex="0" role="region"
   aria-label="History results" aria-busy="false" hidden>
 <table id="history-rows"><caption class="visually-hidden">Recent status changes</caption><thead><tr>

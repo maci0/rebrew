@@ -1010,6 +1010,11 @@ class TestHandle:
         assert "<noscript><style>#boot-status { display: none; }</style></noscript>" in body
         assert '<noscript><p id="no-script">The dashboard needs JavaScript' in body
         assert 'role="status" aria-live="polite"' in body
+        # Each empty state is its own polite live region (WCAG 4.1.3): a
+        # zero-count message alone leaves the next action unspoken.
+        for empty_id in ("empty-state", "sections-empty", "globals-empty", "history-empty", "no-targets"):
+            assert f'id="{empty_id}" hidden role="status"' in body, empty_id
+        assert "function announceEmpty" in body
         assert 'id="dashboard-error" role="alert" hidden' in body
         assert '<caption class="visually-hidden">' in body
         assert body.count('scope="col"') >= 7
@@ -2793,7 +2798,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12098), ("gzip", None)],
+        [("zstd", 12200), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
