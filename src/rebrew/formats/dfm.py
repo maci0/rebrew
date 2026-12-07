@@ -62,7 +62,7 @@ class Value:
     type_byte: int = 0
 
     def encode(self) -> bytes:
-        raise DfmError(f"cannot encode bare {type(self).__name__} value")
+        raise DfmError(f"cannot encode a bare value of type {type(self).__name__!r}")
 
 
 class Int8(Value):
