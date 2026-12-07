@@ -952,6 +952,19 @@ class TestCiPins:
         )
         assert "set -eu" in text
 
+    def test_test_targets_pin_locale_timezone_and_hash_seed(self) -> None:
+        """`make test` compiles C embedding __DATE__/__TIME__ and timestamps.
+
+        The recipe pinned SOURCE_DATE_EPOCH (commit time) but left TZ,
+        LC_ALL and PYTHONHASHSEED to the caller's shell, so the same tree
+        cached different objects locally than CI (where the workflow env
+        supplies them) and dict/set iteration order depended on the host.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for target in ("test:", "test-one:", "coverage:"):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            assert "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0" in recipe, target
+
     def test_buildinfo_rule_rebuilds_on_a_source_edit(self) -> None:
         """A stale dist/ must not pass `sdist-check` / `smoke-wheel`.
 
@@ -1123,7 +1136,7 @@ class TestCiPins:
             MAKEFILE.read_text(encoding="utf-8").split("\nsmoke-wheel:", 1)[1].split("\n#", 1)[0]
         )
         assert "ci_uv_sync.sh --frozen --no-dev --no-default-groups --no-install-project" in recipe
-        assert "uv pip install --python .venv-pkg --no-deps" in recipe
+        assert "uv pip install --python .venv-pkg --no-deps --no-index" in recipe
         assert "dist/rebrew.buildinfo" in package_job
         # Repro check rebuilds through `make build` at another path (no
         # re-inlined recipe) and must not hide a failing build behind `tail`.
@@ -2046,7 +2059,7 @@ unshare() {
         # Locked runtime deps, then the wheel overlaid with --no-deps: a live
         # PyPI resolve must not drift past the audited lock.
         assert "ci_uv_sync.sh --frozen --no-dev --no-default-groups --no-install-project" in recipe
-        assert "uv pip install --python .venv-pkg --no-deps" in recipe
+        assert "uv pip install --python .venv-pkg --no-deps --no-index" in recipe
         assert "tools/smoke_wheel_install.py" in recipe
         assert ".venv-pkg/bin/rebrew --help" in recipe
         # A missing artifact must be named, not globbed literally into uv.

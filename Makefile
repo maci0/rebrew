@@ -656,14 +656,14 @@ doctor:
 # otherwise depend on the wall clock and the host timezone, so a bare run
 # here would cache different objects than CI's pinned run.
 test: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-uv ensure-test-extras
-	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen pytest tests/ -v -rs --tb=short --durations=50
 
 # Fast edit-test loop: one file or pytest node id.  Only warns about the host
 # deps (nasm, bun, patch, cc/json-c): their tests skip without those binaries,
 # so unrelated files still run.
 test-one: warn-nasm warn-bun warn-patch warn-unshare-build ensure-uv warn-test-extras
-	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen pytest $(T) $(FLAGS) -v --tb=short
 
 # Coverage floor (AGENTS.md: ratchet up, never down).  slipcover ignores
@@ -672,7 +672,7 @@ test-one: warn-nasm warn-bun warn-patch warn-unshare-build ensure-uv warn-test-e
 # pytest process per shard, and merges the results. Slipcover undercounts
 # coverage when pytest uses xdist inside a shard.
 coverage: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-uv ensure-test-extras
-	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen python tools/coverage_shards.py --fail-under $(COV_FLOOR)
 
 # Run linting.  The path is `.` (ruff's default, the same scope the
@@ -885,6 +885,7 @@ build: warn-uv-version
 	  echo "PYTHONHASHSEED=0"; \
 	  echo "PYTHONDONTWRITEBYTECODE=1"; \
 	  echo "uv=$$uv_ver"; \
+	  echo "uv-version=$(UV_VERSION)"; \
 	  echo "python=$$py_ver"; \
 	  echo "python-version=$(PYTHON_PIN)"; \
 	  echo "setuptools=$$st"; \
@@ -1150,7 +1151,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 	rm -rf .venv-pkg; \
 	uv venv --python $(PYTHON_PIN) .venv-pkg; \
 	UV_PROJECT_ENVIRONMENT=.venv-pkg bash tools/ci_uv_sync.sh --frozen --no-dev --no-default-groups --no-install-project; \
-	uv pip install --python .venv-pkg --no-deps "$$wheel"; \
+	uv pip install --python .venv-pkg --no-deps --no-index "$$wheel"; \
 	.venv-pkg/bin/python tools/smoke_wheel_install.py; \
 	.venv-pkg/bin/rebrew --help >/dev/null
 
