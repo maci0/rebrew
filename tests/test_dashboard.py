@@ -1046,6 +1046,10 @@ class TestHandle:
             in html
         )
         assert f'rel="preload" href="/app.js?v={_APP_JS_VERSION}" as="script"' in html
+        # The lazy chunk is modulepreloaded at low priority: fetched in
+        # parallel from the head instead of discovered only after the
+        # deferred client runs and idles, without queueing ahead of paint.
+        assert f'<link rel="modulepreload" href="{VIEWS_JS_URL}" fetchpriority="low">' in html
         assert 'fetchpriority="high"' in html
         assert "content-visibility:auto" in html
         assert "const $" in js
@@ -2899,7 +2903,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11856), ("gzip", None)],
+        [("zstd", 11881), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

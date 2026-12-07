@@ -1154,6 +1154,7 @@ INDEX_HTML = """<!doctype html>
 <title>Rebrew coverage dashboard</title>
 <link rel="preload" href="/api/bootstrap" as="fetch" crossorigin fetchpriority="high">
 <link rel="preload" href="__APP_JS_URL__" as="script" fetchpriority="high">
+<link rel="modulepreload" href="__VIEWS_JS_URL__" fetchpriority="low">
 <link rel="icon" href="__FAVICON__" type="image/svg+xml" sizes="16x16" fetchpriority="low">
 <style>
   [hidden] { display: none !important; }
@@ -1754,6 +1755,7 @@ INDEX_HTML = INDEX_HTML.replace("__STATUS_CSS__", status_text_css("  ")).replace
 INDEX_HTML = inline(INDEX_HTML)
 INDEX_HTML = (
     INDEX_HTML.replace("__APP_JS_URL__", APP_JS_URL)
+    .replace("__VIEWS_JS_URL__", VIEWS_JS_URL)
     .replace("__BOOT_GUARD_JS__", BOOT_GUARD_JS)
     .replace("__FAVICON__", FAVICON_URL)
 )
