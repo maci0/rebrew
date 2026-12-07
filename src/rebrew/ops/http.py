@@ -1328,7 +1328,10 @@ class OpsHandler(BaseHTTPRequestHandler):
                     "trace_spans_failed": telemetry.export_stats()["failed"],
                 }
                 body = msgspec.json.encode(payload)
-                self._send(200, body)
+                # Draining answers 503, not 200: probes read the status
+                # code, so a 200 would keep routing new calls to a server
+                # already refusing them. Body unchanged for debuggers.
+                self._send(503 if snapshot.get("draining") else 200, body)
                 return
             lines = [
                 "# HELP rebrew_ops_requests_total Total ops requests answered.",

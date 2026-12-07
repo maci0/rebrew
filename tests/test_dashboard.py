@@ -5341,6 +5341,18 @@ class TestHealthRoute:
         payload = json.loads(dashboard.handle("GET", "/api/health", {})[2])
         assert "requests" not in payload
 
+    def test_degraded_health_answers_503_not_200(
+        self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Probes read the status code: degraded on a 200 routes traffic to a
+        server already failing live targets and pages nobody."""
+        monkeypatch.setattr(dashboard, "failures", lambda: {"game": "unreadable"})
+        status, _, body = dashboard.handle("GET", "/api/health", {})
+        assert status == 503
+        payload = json.loads(body)
+        assert payload["status"] == "degraded"
+        assert payload["failures"]
+
     def test_metrics_exposes_the_running_totals_as_prometheus_text(
         self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
     ) -> None:

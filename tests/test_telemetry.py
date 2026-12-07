@@ -674,7 +674,11 @@ def test_ops_health_request_is_a_span_in_the_callers_trace(
 
 
 def test_ops_draining_health_is_not_up() -> None:
-    """A draining server refuses new calls, so /health must not read "up"."""
+    """A draining server refuses new calls, so /health must not read "up".
+
+    The status code carries it too: probes read HTTP status, not the body,
+    so a draining server answering 200 keeps receiving routed calls.
+    """
     from rebrew.ops import OpsServer, WorkerConfig
 
     with OpsServer(("127.0.0.1", 0), WorkerConfig(), TOKEN, 1) as server:
@@ -699,6 +703,7 @@ def test_ops_draining_health_is_not_up() -> None:
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
             conn.request("GET", "/health", headers=auth)
             resp = conn.getresponse()
+            status = resp.status
             payload = json.loads(resp.read())
             conn.close()
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
@@ -710,5 +715,6 @@ def test_ops_draining_health_is_not_up() -> None:
         finally:
             server.shutdown()
             thread.join(timeout=WAIT_SECONDS)
+    assert status == 503
     assert payload["status"] == "draining"
     assert "rebrew_ops_draining 1" in metrics

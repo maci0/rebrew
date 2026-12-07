@@ -28,7 +28,8 @@ info:
     no readable target on `/api/health`, and `internal_error` for other route
     faults. Healthy live targets remain available when siblings fail; their
     failures appear in the target list and bootstrap response, and health is
-    `degraded`. In portable mode, unreadable documents are skipped with a log
+    `degraded` with HTTP 503 (body unchanged, so a body-reading client still
+    sees the failures map). In portable mode, unreadable documents are skipped with a log
     line. A target with no readable view answers 404 `unknown_target` on
     target-scoped routes. A 500 is a server-side failure a client cannot fix,
     so it retries later rather than changing the request.
@@ -210,7 +211,8 @@ paths:
         root, or the snapshot directory selected by `--snapshots`. It is present
         only when `--host` is `127.0.0.1`, `localhost`, or `::1`. When one
         live target fails, healthy targets remain readable. The health response
-        reports `degraded` and includes a `failures` map.
+        reports `degraded`, includes a `failures` map, and answers 503 so a
+        probe reading only the status code still sees the partial outage.
       responses:
         "200":
           description: The coverage source was read.
@@ -225,7 +227,7 @@ paths:
         "403": { $ref: "#/components/responses/HostNotAllowed" }
         "405": { $ref: "#/components/responses/MethodNotAllowed" }
         "500": { $ref: "#/components/responses/DatabaseError" }
-        "503": { $ref: "#/components/responses/ServerBusy" }
+        "503": { $ref: "#/components/responses/HealthDegraded" }
         "406": { $ref: "#/components/responses/NotAcceptable" }
     head:
       tags: [database]
@@ -236,7 +238,7 @@ paths:
         "403": { $ref: "#/components/responses/HeadRefusal" }
         "405": { $ref: "#/components/responses/HeadMethodNotAllowed" }
         "500": { $ref: "#/components/responses/HeadRefusal" }
-        "503": { $ref: "#/components/responses/ServerBusy" }
+        "503": { $ref: "#/components/responses/HealthDegraded" }
         "406": { $ref: "#/components/responses/HeadRefusal" }
 
   /api/metrics:
@@ -1270,6 +1272,22 @@ components:
         Vary: { $ref: "#/components/headers/Vary" }
         Server-Timing: { $ref: "#/components/headers/ServerTiming" }
         X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+
+    HealthDegraded:
+      description: |
+        One or more live targets could not be read (`status: degraded` with
+        a `failures` map); healthy targets remain readable. Answered 503 so
+        a probe that reads only the status code stops routing here; a
+        body-reading client still gets the full `Health` schema to debug
+        which targets failed.
+      headers:
+        Cache-Control: { $ref: "#/components/headers/CacheControl" }
+        Vary: { $ref: "#/components/headers/Vary" }
+        Server-Timing: { $ref: "#/components/headers/ServerTiming" }
+        X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Health" }
 
     HealthHeadOk:
       description: Headers for the health probe.

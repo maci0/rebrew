@@ -1166,7 +1166,12 @@ class Dashboard:
                 trace_spans_dropped=telemetry.export_stats()["dropped"],
                 trace_spans_failed=telemetry.export_stats()["failed"],
             )
-            return self._json(200, payload)
+            # Degraded answers 503, not 200: a probe or load balancer reads
+            # the status code, not the body, so a 200 here routes traffic to
+            # (and pages nobody about) a server already failing live targets.
+            # The body is unchanged, so a body-reading client still sees the
+            # failures map it needs to debug the partial outage.
+            return self._json(503 if payload["status"] == "degraded" else 200, payload)
         if parsed.path == "/api/metrics":
             # Prometheus text exposition of the same totals /api/health
             # carries as JSON, so a scrape can alert on error rate and

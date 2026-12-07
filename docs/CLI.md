@@ -5695,7 +5695,7 @@ sections, inventory and link evidence. GET/HEAD only; bind defaults to
 `--snapshots <directory>` explicitly serves portable exports instead; it is
 mutually exclusive with `--root`. No export step or `db_dir` setting is needed.
 Failed live targets appear in `failures` beside healthy targets, and health says
-`degraded`. Detailed reasons and source paths are withheld off loopback.
+`degraded` with HTTP 503. Detailed reasons and source paths are withheld off loopback.
 `--print-url` reports the URL without serving; `--print-url --json` returns
 `{"url", "coverage_source"}`. JSON without `--print-url` is rejected before
 project loading. The full contract is [dashboard-api.yaml](dashboard-api.yaml).
