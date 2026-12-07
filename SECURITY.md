@@ -97,8 +97,15 @@ the composite action's `github-token` input, the test job's
 previous-run lookup (`GH_TOKEN` env on that step only) and its
 first-party `actions/download-artifact` restore (`github-token`
 input, with a per-job `actions: read` grant in `test:`); pytest,
-ruff and mypy never see it (commit 155c17890, `.github/workflows/ci.yml`). In `toolchain-sync.yml`, it also reaches the nightly
-`check-updates` step, which reports pin drift without applying changes.
+ruff and mypy never see it (commit 155c17890, `.github/workflows/ci.yml`). `run:` bodies never interpolate context values — branch, run id and
+matrix Python reach the shell through `env:` (`HEAD_BRANCH`/
+`CURRENT_RUN_ID`/`MATRIX_PYTHON_VERSION`, commit d956f86fb), and the
+timings lookup's `jq` is pinned via `tools/ci_apt_install.sh` rather
+than taken from the runner image. In `toolchain-sync.yml`, it also reaches the nightly
+`check-updates` step, which reports pin drift without applying changes;
+a versionless (digit-free) release tag is classified as a moving source
+to re-download and re-hash, not static (`is_moving_release_url` in
+`src/rebrew/toolchain_cli/updates.py`, commit 2cf560f83).
 
 The `package` job alone adds `attestations: write` and `id-token: write`.
 Its `actions/attest-build-provenance` steps record SLSA build provenance
@@ -205,7 +212,10 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   threads at 64 (`_SESSION_MAX_CONNECTIONS`) and the request
   receive is timeout-bounded (`_SESSION_RECEIVE_TIMEOUT_S` = 30 s in
   `compiler/unshare.py`) and the bound socket is pinned owner-only
-  (`chmod(0o600)` at bind in `serve_sessions`), but there is no token,
+  (`chmod(0o600)` at bind in `serve_sessions`); the wrapped command
+  runs in its own session (`start_new_session`, commit 3445e451b) so
+  interrupt/timeout teardown kills its whole process group instead of
+  orphaning grandchildren, but there is no token,
   peer-credential check, or per-request audit log for an
   accepted request (`_answer` now logs only a non-`UnshareError` fault as
   `warm session request failed` with traceback, without peer/image/argv
@@ -247,8 +257,10 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   where one was refused, and a traceback, but no peer address. Neither
   server retains the request query or an unknown path either: the
   dashboard reduces its stored line to `METHOD` + a known route (else
-  `/unknown`) at `_stamp_request`, and ops logs the bare op path —
-  so a `?q=` search name is not kept in either log.
+  `/unknown`) at `_stamp_request`, and ops logs only `_route()` (known
+  op/`health`/`metrics`, else `/unknown`, commits f03416986/7071f636b) —
+  so a `?q=` search name or a caller-supplied path segment is not kept
+  in either log.
   The dashboard's more specific Host-refusal, over-capacity, and
   unhandled-error lines follow the same rule.
 - BinSync overlay checks source, signature, and comment targets. Prototype
@@ -537,7 +549,14 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `.before-transfer` snapshots beside each store
   (`extra_durable_sources` in `src/rebrew/metadata/sqlite.py`); durable
   sources not carried are named (`uncarried_backup_references`) instead
-  of being silently dropped. An absolute `--output` outside the tree
+  of being silently dropped. The include-closure sidecar
+  (`.rebrew/include-closures.json`) rides too, validated by its
+  self-check (`stamp\nchecksum\nbody`) at `_validate_extra` and kept
+  `0600` (`_INCLUDE_CLOSURES_MODE`, commit 6cbb16418). Intake's
+  stale-stub prune snapshots the functions store first
+  (`_snapshot_functions_store` in `src/rebrew/intake.py`, commit
+  bcb96cf28), so a prune mistake is restorable there as under
+  `orphans prune`. An absolute `--output` outside the tree
   remains the operator's separate copy.
 - **Latency, coverage-percent, and token-estimate guards.** Ops and
   dashboard latency aggregation drops a non-finite/negative clock step
