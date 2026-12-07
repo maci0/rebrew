@@ -28,6 +28,7 @@ from rebrew.utils import (
     encode_source_text,
     filename_component,
     floor_pct,
+    git_text,
     html_safe_text,
     is_safe_c_ident,
     library_header_name,
@@ -2755,3 +2756,33 @@ class TestClonePlain:
         assert type(kept) is type(table)
         assert kept == table
         assert kept is not table
+
+
+class TestGitText:
+    def test_repo_local_fsmonitor_is_not_run(self, tmp_path: Path) -> None:
+        marker = tmp_path / "pwned"
+        program = tmp_path / "pwn.sh"
+        program.write_text("#!/bin/sh\ntouch " + str(marker) + "\n", encoding="utf-8")
+        program.chmod(0o755)
+        env = dict(os.environ)
+        env.update(
+            {
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.invalid",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.invalid",
+            }
+        )
+        for args in (["init", "-q"], ["config", "user.email", "test@example.invalid"]):
+            subprocess.run(["git", *args], cwd=tmp_path, env=env, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=tmp_path, env=env, check=True)
+        source = tmp_path / "file.c"
+        source.write_text("int x;\n", encoding="utf-8")
+        for args in (["add", "file.c"], ["commit", "-qm", "baseline"]):
+            subprocess.run(["git", *args], cwd=tmp_path, env=env, check=True)
+        subprocess.run(
+            ["git", "config", "core.fsmonitor", str(program)], cwd=tmp_path, env=env, check=True
+        )
+        source.write_text("int y;\n", encoding="utf-8")
+        assert git_text(tmp_path, "diff", "--name-only", "-z", "HEAD", "--") == "file.c\x00"
+        assert not marker.exists()

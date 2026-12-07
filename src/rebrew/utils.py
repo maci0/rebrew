@@ -2584,6 +2584,25 @@ def interruptible_pool(max_workers: int) -> Generator[concurrent.futures.ThreadP
         executor.shutdown(wait=True)
 
 
+#: Repo-local git settings that can make git execute a program, pinned empty
+#: on every :func:`git_text` command line (``-c`` outranks ``.git/config``).
+#: A project tree received as an archive can carry a ``.git/config`` naming a
+#: ``core.fsmonitor`` program, and ``diff``/``ls-files`` query it; the same
+#: pin set :mod:`rebrew.binsync.git` uses for a received state directory.
+_GIT_EXEC_PINS: tuple[str, ...] = (
+    "core.fsmonitor=",
+    f"core.hooksPath={os.devnull}",
+    "protocol.ext.allow=never",
+    "core.sshCommand=ssh",
+    "gpg.program=gpg",
+    "credential.helper=",
+    "core.pager=cat",
+    "pager.diff=cat",
+    "pager.log=cat",
+    "pager.show=cat",
+)
+
+
 def git_text(root: Path, *args: str, timeout: float = 60.0) -> str:
     """Checked ``git --literal-pathspecs -C root`` stdout as text.
 
@@ -2592,9 +2611,15 @@ def git_text(root: Path, *args: str, timeout: float = 60.0) -> str:
     (``surrogateescape`` paths vs strict UTF-8), and on the
     ``--literal-pathspecs`` guard.  Group-killed via
     :func:`run_process_group` so a timeout takes git's children too.
+    Repo-local execution settings are pinned out by :data:`_GIT_EXEC_PINS`
+    so a received tree's ``.git/config`` cannot make a read-only check run
+    a program.
     """
+    git_argv: list[str] = ["git"]
+    for pin in _GIT_EXEC_PINS:
+        git_argv.extend(("-c", pin))
     result = run_process_group(
-        ["git", "--literal-pathspecs", "-C", str(root), *args],
+        [*git_argv, "--literal-pathspecs", "-C", str(root), *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
