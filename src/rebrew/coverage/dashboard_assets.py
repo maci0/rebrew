@@ -849,31 +849,44 @@ function bindControls() {
   };
   $("show-more").onclick = async () => {
     retryAppend = true;
-    $("show-more").disabled = true;
+    const btn = $("show-more");
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Loading more functions…";
     try {
       await loadFunctions({ append: true });
     } finally {
-      $("show-more").disabled = false;
+      btn.disabled = false;
+      // A landed page repaints the counted label; restore only on failure.
+      if (btn.textContent === "Loading more functions…") btn.textContent = label;
     }
     restoreFocus(["show-more", "retry-functions", "results", "main"]);
   };
   $("show-more-globals").onclick = async () => {
     retryGlobalsAppend = true;
-    $("show-more-globals").disabled = true;
+    const btn = $("show-more-globals");
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Loading more globals…";
     try {
       await loadGlobalsWhenReady({ append: true });
     } finally {
-      $("show-more-globals").disabled = false;
+      btn.disabled = false;
+      if (btn.textContent === "Loading more globals…") btn.textContent = label;
     }
     restoreFocus(["show-more-globals", "retry-view", "globals-results", "main"]);
   };
   $("show-more-history").onclick = async () => {
     retryHistoryAppend = true;
-    $("show-more-history").disabled = true;
+    const btn = $("show-more-history");
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Loading more history…";
     try {
       await loadHistoryWhenReady({ append: true });
     } finally {
-      $("show-more-history").disabled = false;
+      btn.disabled = false;
+      if (btn.textContent === "Loading more history…") btn.textContent = label;
     }
     restoreFocus(["show-more-history", "retry-view", "history-results", "main"]);
   };
@@ -1202,7 +1215,8 @@ __STATUS_CSS__
     font-size: var(--rb-size-cell); background: var(--rb-surface); }
   th, td { border-bottom: 1px solid var(--rb-line); padding: .3rem .5rem; text-align: left;
     overflow-wrap: anywhere; }
-  th { background: var(--rb-sunken); white-space: nowrap; font-weight: 600; }
+  th { background: var(--rb-sunken); white-space: nowrap; font-weight: 600;
+    position: sticky; top: 0; z-index: 1; }
   tbody tr:hover { background: var(--rb-hover); }
   td.va, code { font-family: var(--rb-mono); }
   td.va { white-space: nowrap; }

@@ -2899,7 +2899,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11802), ("gzip", None)],
+        [("zstd", 11856), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
@@ -3050,6 +3050,13 @@ class TestEncodingNegotiation:
         # The sticky band is about 3.5rem tall (1.5rem padding + title line):
         # focusing a control below it must scroll it clear (WCAG 2.4.11).
         assert "html{scroll-padding-top:5rem;scroll-padding-bottom:5rem}" in _INDEX_HTML
+        # The capped region scrolls its rows under the header: without a
+        # sticky header row the column names scroll away with the first
+        # rows, and on Sections (15 columns) the reader loses which count
+        # is which mid-table.  The header carries an opaque ground, so
+        # rows pass under it without showing through.
+        header = _INDEX_HTML.split("th{")[1].split("}")[0]
+        assert "position:sticky;top:0" in header, header
 
     def test_page_hint_never_renders_an_absent_tip(self) -> None:
         """A view with no Show more button supplies no tip; the hint must omit it.

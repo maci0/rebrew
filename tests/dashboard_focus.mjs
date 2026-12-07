@@ -123,6 +123,12 @@ assert.equal(
 	el("show-more"),
 	"focus stays on Show more during the load",
 );
+assert.equal(
+	el("show-more").textContent,
+	"Loading more functions…",
+	"the click itself says so while the page loads, not only the corner veil",
+);
+assert.equal(el("show-more").disabled, true, "and cannot be double-clicked");
 releaseMore();
 await click;
 assert.equal(
