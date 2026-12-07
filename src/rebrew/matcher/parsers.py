@@ -31,6 +31,16 @@ _PPC_RELOC_PAIR = 1
 
 log = logging.getLogger(__name__)
 
+__all__ = [
+    "detect_obj_format",
+    "detect_obj_format_data",
+    "extract_function_from_binary",
+    "list_obj_symbols",
+    "parse_obj_relocs_full",
+    "parse_obj_symbol_and_relocs",
+    "parse_obj_symbol_bytes",
+]
+
 
 # ---------------------------------------------------------------------------
 # Shared helpers for format-specific parsers
@@ -123,7 +133,7 @@ def parse_obj_symbol_and_relocs(
     try:
         with open(obj_path, "rb") as handle:
             magic = handle.read(4)
-            fmt = _detect_obj_format_data(magic)
+            fmt = detect_obj_format_data(magic)
             data = magic + handle.read() if fmt == "omf" else None
     except OSError as exc:
         log.debug("cannot read object %s: %s", obj_path, exc)
@@ -293,20 +303,20 @@ def _coff_reloc_types(path: str | Path, section: Any, relocations: list[Any]) ->
 # ---------------------------------------------------------------------------
 
 
-def _detect_obj_format(obj_path: str) -> str:
+def detect_obj_format(obj_path: str) -> str:
     """Detect object file format from magic bytes."""
     try:
         with open(obj_path, "rb") as f:
             magic = f.read(4)
     except OSError:
         return "unknown"
-    return _detect_obj_format_data(magic)
+    return detect_obj_format_data(magic)
 
 
-def _detect_obj_format_data(magic: bytes) -> str:
+def detect_obj_format_data(magic: bytes) -> str:
     """Detect object file format from a 4-byte magic prefix.
 
-    Data-based sibling of :func:`_detect_obj_format` so hot paths that
+    Data-based sibling of :func:`detect_obj_format` so hot paths that
     already hold the file bytes (e.g. the OMF branch of
     ``parse_obj_symbol_and_relocs``) do not re-open the file to re-detect.
     """
@@ -723,7 +733,7 @@ def parse_obj_symbol_bytes(
     MSVC 1.52 — via objconv or the built-in 16-bit parser).
     """
     path_str = str(obj_path)
-    fmt = _detect_obj_format(path_str)
+    fmt = detect_obj_format(path_str)
 
     if fmt == "coff":
         return _parse_coff_symbol_bytes(path_str, symbol)
@@ -743,7 +753,7 @@ def list_obj_symbols(obj_path: str | Path) -> list[str]:
     Supports COFF ``.obj``, ELF ``.o``, and Mach-O ``.o`` files.
     """
     path_str = str(obj_path)
-    fmt = _detect_obj_format(path_str)
+    fmt = detect_obj_format(path_str)
 
     if fmt == "coff":
         return _list_coff_symbols(path_str)

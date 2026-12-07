@@ -333,9 +333,9 @@ def _extract_from_obj(
         return {}, {}
     if magic == b"\x7fELF":
         return _extract_elf_string_symbols(obj_path, referenced), {}
-    from rebrew.matcher.parsers import _detect_obj_format_data
+    from rebrew.matcher.parsers import detect_obj_format_data
 
-    if _detect_obj_format_data(magic) != "coff":
+    if detect_obj_format_data(magic) != "coff":
         return _extract_string_symbols(obj_path, referenced), _extract_local_labels(
             obj_path, fn_symbol, fn_va, referenced=referenced
         )

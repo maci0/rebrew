@@ -191,11 +191,11 @@ def _require_objconv() -> None:
 
 
 def test_omf_format_detected() -> None:
-    from rebrew.matcher.parsers import _detect_obj_format
+    from rebrew.matcher.parsers import detect_obj_format
 
     omf = _FIXTURES / "tg_watcom.o"
     assert omf.exists()
-    assert _detect_obj_format(str(omf)) == "omf"
+    assert detect_obj_format(str(omf)) == "omf"
 
 
 def test_omf_converted_and_parsed() -> None:

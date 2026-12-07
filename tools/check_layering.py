@@ -159,6 +159,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
         {
             "binary.gate",
             "c_syntax.parser",
+            "c_syntax.types",
             "catalog.loaders",
             "catalog.registry",
             "cli",
@@ -390,6 +391,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "buildsys.layout_meta",
             "c_syntax.cast_rewrite",
             "c_syntax.parser",
+            "c_syntax.types",
             "catalog",
             "cli",
             "config",
