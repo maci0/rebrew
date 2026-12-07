@@ -123,43 +123,53 @@ def safe_extract_tar(archive: Path, dest: Path, *, strip_components: int = 0) ->
 
     dest.mkdir(parents=True, exist_ok=True)
     dest_root = dest.resolve()
-    with tarfile.open(archive) as tf:
-        if strip_components <= 0:
-            tf.extractall(dest, filter="data")
-            return
-        for member in tf.getmembers():
-            # ``filter='data'`` below already refuses absolute members, but
-            # ``lstrip('/')`` here would silently re-root ``/abs`` under
-            # *dest* instead of refusing the archive.  Refuse outright.
-            if member.name.startswith(("/", "\\")) or (
-                len(member.name) > 1 and member.name[1] == ":"
-            ):
-                raise ToolchainError(
-                    f"refusing absolute tar member: {member.name!r}", kind="validation"
-                )
-            name = member.name
-            parts = Path(name).parts
-            if ".." in parts:
-                raise ToolchainError(
-                    f"refusing unsafe tar member: {member.name!r}", kind="validation"
-                )
-            if len(parts) <= strip_components:
-                continue
-            stripped = str(Path(*parts[strip_components:]))
-            if member.islnk():
-                link = Path(member.linkname)
-                if link.is_absolute() or ".." in link.parts or len(link.parts) <= strip_components:
+    try:
+        with tarfile.open(archive) as tf:
+            if strip_components <= 0:
+                tf.extractall(dest, filter="data")
+                return
+            for member in tf.getmembers():
+                # ``filter='data'`` below already refuses absolute members, but
+                # ``lstrip('/')`` here would silently re-root ``/abs`` under
+                # *dest* instead of refusing the archive.  Refuse outright.
+                if member.name.startswith(("/", "\\")) or (
+                    len(member.name) > 1 and member.name[1] == ":"
+                ):
                     raise ToolchainError(
-                        f"refusing unsafe tar hard link: {member.linkname!r}", kind="validation"
+                        f"refusing absolute tar member: {member.name!r}", kind="validation"
                     )
-                member.linkname = str(Path(*link.parts[strip_components:]))
-            member.name = stripped
-            target = (dest_root / stripped).resolve()
-            if not target.is_relative_to(dest_root):
-                raise ToolchainError(
-                    f"refusing path escape in tar member: {name!r}", kind="validation"
-                )
-            tf.extract(member, dest, filter="data")
+                name = member.name
+                parts = Path(name).parts
+                if ".." in parts:
+                    raise ToolchainError(
+                        f"refusing unsafe tar member: {member.name!r}", kind="validation"
+                    )
+                if len(parts) <= strip_components:
+                    continue
+                stripped = str(Path(*parts[strip_components:]))
+                if member.islnk():
+                    link = Path(member.linkname)
+                    if (
+                        link.is_absolute()
+                        or ".." in link.parts
+                        or len(link.parts) <= strip_components
+                    ):
+                        raise ToolchainError(
+                            f"refusing unsafe tar hard link: {member.linkname!r}",
+                            kind="validation",
+                        )
+                    member.linkname = str(Path(*link.parts[strip_components:]))
+                member.name = stripped
+                target = (dest_root / stripped).resolve()
+                if not target.is_relative_to(dest_root):
+                    raise ToolchainError(
+                        f"refusing path escape in tar member: {name!r}", kind="validation"
+                    )
+                tf.extract(member, dest, filter="data")
+    except ToolchainError:
+        raise
+    except (tarfile.TarError, EOFError, KeyError, ValueError) as exc:
+        raise ToolchainError(f"refusing unreadable tar archive {archive.name}: {exc}") from exc
 
 
 def validate_7z_listing(text: str, dest_root: Path, archive: Path | None = None) -> None:
@@ -180,6 +190,8 @@ def validate_7z_listing(text: str, dest_root: Path, archive: Path | None = None)
         # `7z l` opens with the archive's own path (often absolute); skip it.
         if archive is not None and current_path == str(archive):
             return
+        if "\x00" in current_path:
+            raise ToolchainError(f"refusing unsafe 7z member: {current_path!r}", kind="validation")
         name = current_path.replace("\\", "/")
         if name.startswith("/") or (len(name) > 1 and name[1] == ":"):
             raise ToolchainError(

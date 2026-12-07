@@ -1,0 +1,6 @@
+Path = mingw64/bin/gcc.exe
+Attributes = A
+
+Path = mingw64/bin
+Attributes = D
+folder = +

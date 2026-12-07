@@ -309,6 +309,13 @@ def _helper(root: Path) -> Path:
 
 def _unpack(archive: Path, destination: Path) -> None:
     """Extract local image contents before links; never write through a link."""
+    try:
+        _unpack_archive(archive, destination)
+    except (tarfile.TarError, EOFError, ValueError) as exc:
+        raise UnshareError(f"unreadable image archive {archive.name}: {exc}") from exc
+
+
+def _unpack_archive(archive: Path, destination: Path) -> None:
     resolved_destination = destination.resolve()
     links: list[tarfile.TarInfo] = []
     directories: list[tuple[Path, int, float]] = []
