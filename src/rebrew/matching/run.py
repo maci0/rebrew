@@ -1067,7 +1067,9 @@ def _filter_recently_run(
     Lets long batch runs resume without re-attempting recently-processed
     stubs (see ``--skip-recent``).  *now* is the window's end: passing it
     makes the kept set a function of the run log alone, so a batch replayed
-    from a seed skips the stubs it skipped the first time.
+    from a seed skips the stubs it skipped the first time.  Without it the
+    window ends at the wall clock, also under ``SOURCE_DATE_EPOCH``: that
+    epoch pins the stamps a run writes, so a run stamped with it is old.
 
     A zone-less *now* is read as UTC, the same rule
     :func:`_as_utc_instant` applies to a zone-less ``ts``; comparing the two
@@ -1075,13 +1077,7 @@ def _filter_recently_run(
     """
     from datetime import UTC, datetime, timedelta
 
-    if now is None:
-        from rebrew.config import source_date_epoch
-
-        epoch = source_date_epoch()
-        end = datetime.fromtimestamp(int(epoch), UTC) if epoch is not None else datetime.now(UTC)
-    else:
-        end = now
+    end = now if now is not None else datetime.now(UTC)
     if end.tzinfo is None:
         end = end.replace(tzinfo=UTC)
     cutoff = end - timedelta(hours=hours)
