@@ -282,7 +282,11 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   to `nerdctl`. Executable paths must be absolute, using POSIX or Windows
   syntax. The path identifies the program to spawn, so select it from a
   trusted location. The separate `REBREW_OCI_RUNTIME` setting names a
-  runtime registered with the frontend.
+  runtime registered with the frontend. `load_config` also validates a
+  non-empty `REBREW_CONTAINER_RUNTIME` at load (except the `unshare`
+  spelling, commit 2debf249c), so a typo fails there, not at first spawn;
+  a present-but-empty `REBREW_LLM_ENDPOINT` disables the LLM for one run
+  instead of falling back to the project TOML endpoint.
 - No claim that the project tree cannot redirect outbound traffic. A
   project's `[compiler] recompile_url` applies unless `REBREW_RECOMPILE_URL`
   is set, and its `[llm] endpoint` overrides `REBREW_LLM_ENDPOINT`, so a
@@ -552,6 +556,28 @@ These are checked behaviors, not guarantees beyond their stated scope.
 - **Toolchain 7z extraction.** `validate_7z_listing` in
   `src/rebrew/toolchain_cli/vendor.py` refuses absolute, `..`-escaping and
   symlink 7z members from the pre-extraction listing before extraction runs.
+- **MCP streaming cap, session echo, argv helper.** Streamed MCP tool
+  replies (`src/rebrew/ghidra/client.py` `_read_body_capped` /
+  `_post_mcp_tool_streamed`, commit e9ea99b38) stop at
+  `MAX_MCP_RESPONSE_BYTES` plus one chunk instead of buffering whole (a
+  `post`-only client still buffers, then checks); a server-supplied
+  `Mcp-Session-Id` is echoed only when printable-ASCII `_valid_session_id`
+  accepts it, else dropped sessionless. `run_process_group`
+  (`src/rebrew/utils.py`) refuses `shell=True`/`executable=` kwargs before
+  spawning. Tar unpacking (`toolchain_cli/vendor.py` `safe_extract_tar`,
+  `compiler/unshare.py` `_unpack`) refuses absolute/drive members and
+  maps unreadable archives to `ToolchainError`/`UnshareError`;
+  `tests/fuzz_toolchain_tar.py`, `tests/fuzz_unshare_tar.py`, and
+  `tests/fuzz_c_ast.py` are the coverage-guided harnesses for these parsers.
+- **Ops idempotency reclaim.** An ops `Idempotency-Key` claim still held
+  when the handler produces no reply is freed (`_abandon_idempotency` in
+  `src/rebrew/ops/http.py`, commit 00f4048fa), so a retry does not draw
+  `idempotency-key-in-progress` forever.
+- **CI installer pins and stalls.** `tools/ci_apt_install.sh` resolves bare
+  apt names through the `APT_PINS` noble pins (commit 10553b16d);
+  `tools/ci_install_biome.sh`/`ci_install_vnu.sh` refuse a dest not ending
+  `/biome` resp. `/vnu` before `rm -rf` and pass curl `--speed-time 30
+  --speed-limit 10240` so a stalled mirror fails fast (commit ca4e673fd).
 - **Ops caller cflags gate.** `checked_cflags` in `src/rebrew/ops/core.py` refuses a bearer-supplied flag string naming a file, path or output, passing through to another program, or using the long `--` spellings, file-writing/inspection forms, plugin-arg forms or a bare `-`/`--`; only a normalized plain-token string is written.
 - **Parser load failures are logged, not swallowed.** `find_import_stub_slots`
   in `src/rebrew/formats/import_table.py` warns when `load_binary` cannot load
