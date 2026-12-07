@@ -57,9 +57,13 @@ BUN_VERSION ?= 1.4.5
 # warns (never hard-fails) on drift, like the uv/bun checks, so a newer
 # toolchain that still builds the sdist does not block `make setup`.
 RUST_VERSION ?= 1.99.1
-# Maturin pin for the same sdist build. python-flirt's own build backend
-# range is `maturin>=1.7.4` (uv.lock), so without this pin a fresh PyPI
-# maturin release could change the wheel the sdist build produces.
+# Maturin pin for the same sdist build. python-flirt's sdist pins
+# `maturin==1.15.0` exactly in its [build-system] requires (`uv.lock`
+# records only the dev-extra `maturin>=1.7.4`), and `uv sync` builds in an
+# isolated env from that pin, so this host version is advice only:
+# `ensure-rust` warns (never hard-fails) on drift, like the uv/bun checks.
+# Keep in step with the sdist's pin; a flirt bump that moves it must move
+# this line too (tests/test_packaging.py pins both to the same value).
 MATURIN_VERSION ?= 1.15.0
 
 # tests/test_ci_pins.py checks this version against the CI installer and the

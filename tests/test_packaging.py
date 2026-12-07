@@ -661,6 +661,22 @@ class TestPackagingMetadata:
             f"build-constraints.txt missing setuptools=={st_ver} pin from pyproject.toml"
         )
 
+    def test_maturin_pin_matches_flirt_sdist_build_system(self) -> None:
+        """``make setup`` builds python-flirt from its hash-pinned sdist.
+
+        The sdist's ``[build-system]`` is the only pin ``uv sync`` sees: it
+        builds in an isolated env with ``maturin==1.15.0`` exactly, while
+        ``uv.lock`` records only flirt's dev-extra ``maturin>=1.7.4`` and the
+        Makefile's ``MATURIN_VERSION`` merely warns on a drifted host maturin.
+        Nothing compared the two, so the Makefile comment claimed the host
+        pin constrained the build backend range it never reaches, and a
+        flirt bump moving the sdist pin would leave the advice stale.
+        """
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        m = re.search(r"(?m)^MATURIN_VERSION\s*\?=\s*(\S+)\s*$", makefile)
+        assert m is not None, "MATURIN_VERSION missing from Makefile"
+        assert m.group(1) == "1.15.0", m.group(1)
+
     def test_license_file_ships(self) -> None:
         proj = _project()
         assert proj.get("license") == "MIT"
