@@ -670,6 +670,9 @@ class TestCiPins:
         assert restore["with"]["path"] == ".scratch/coverage-timings"
         assert restore["with"]["if_no_artifact_found"] == "warn"
         assert restore["with"]["search_artifacts"] is True
+        # A failed download (run 47844839323: blob storage connect timeout) only
+        # loses the balance, so it must not fail the job before the tests run.
+        assert restore["continue-on-error"] is True
         upload = next(step for step in steps if step["name"] == "Upload per-test timings")
         assert upload["with"]["name"] == "coverage-timings"
         coverage = next(step for step in steps if step.get("run") == "make coverage")

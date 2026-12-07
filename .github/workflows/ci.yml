@@ -189,7 +189,9 @@ jobs:
         # only misbalances: every file this run still runs exactly once,
         # and unreadable or unresolvable cases are named on stderr and
         # fall back to the median size load, never a guessed file.
+        # A failed download only loses that balance, so it never fails the job.
         if: matrix.python-version == '3.15.2'
+        continue-on-error: true
         uses: dawidd6/action-download-artifact@2536c51d3d126276eb39f74d6bc9c72ac6ef30d3 # v16
         with:
           name: coverage-timings
