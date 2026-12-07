@@ -69,6 +69,59 @@ def test_shared_file_lock_refuses_on_windows(tmp_path: Path) -> None:
         handle.close()
 
 
+def test_coordinated_publish_without_fchmod(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows has no ``os.fchmod``: publish must still land mode and bytes.
+
+    Simulated by deleting ``fchmod`` (the platforms job runs the real
+    Windows branch too), pinning that the fallback chmods by path and
+    that rollback's hard link needs no ``follow_symlinks=False``.
+    """
+    from rebrew.metadata.coordinated import CoordinatedStage
+
+    monkeypatch.delattr(os, "fchmod", raising=False)
+    target = tmp_path / "out.c"
+    stage = CoordinatedStage([target])
+    stage.publish(target, b"int x;", mode=0o644)
+    assert target.read_bytes() == b"int x;"
+    assert stage.is_unchanged_publication(target)
+    stage.remove_publication(target)
+    assert not target.exists()
+
+
+def test_sqlite_restore_survives_unopenable_parent_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows cannot ``os.open`` a directory: restore publishes, then fsyncs the parent.
+
+    The directory fsync after ``os.replace`` must be best-effort; unguarded
+    it raised after publishing and rolled siblings back. Simulated by
+    refusing directory opens; the platforms job runs the real branch too.
+    """
+    from rebrew.metadata.sqlite import backup_metadata_database, restore_metadata_database
+    from rebrew.metadata.storage import metadata_store
+
+    real_open = os.open
+
+    def _no_dir_open(path: object, flags: int, *args: object, **kwargs: object) -> int:
+        if Path(str(path)).is_dir():
+            raise PermissionError("cannot open directory")
+        return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+
+    (tmp_path / "rebrew-project.toml").write_text("format=3\n", encoding="utf-8")
+    store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+    store.write({"format": 2}, "test")
+    backup = backup_metadata_database(tmp_path, tmp_path.parent / (tmp_path.name + "-off-tree"))
+    monkeypatch.setattr(os, "open", _no_dir_open)
+    try:
+        installed = restore_metadata_database(backup, tmp_path)
+    finally:
+        monkeypatch.undo()
+    assert installed.is_file()
+    assert installed.read_bytes()
+
+
 def _exchange_trees(tmp_path: Path, name: str) -> tuple[Path, Path, Path]:
     """A staged tree and an installed project tree under *tmp_path*/*name*."""
     base = tmp_path / name

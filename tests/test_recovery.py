@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
+import os
 import shutil
 import sqlite3
 from contextlib import closing, contextmanager
@@ -1314,20 +1314,27 @@ class TestTomlBackup:
         real_write = utils.atomic_write_bytes
 
         def _write(dest: Path, payload: bytes, **kwargs: Any) -> None:
-            for name in locks:
-                with (tmp_path / name).open("a") as probe:
-                    try:
-                        fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        held.setdefault(dest.name, []).append(True)
-                    else:
-                        fcntl.flock(probe, fcntl.LOCK_UN)
-                        held.setdefault(dest.name, []).append(False)
+            # fcntl is POSIX-only; on Windows the utils lock is msvcrt-based
+            # and this probe cannot run, so only record held locks there.
+            if os.name == "posix":
+                import fcntl
+
+                for name in locks:
+                    with (tmp_path / name).open("a") as probe:
+                        try:
+                            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            held.setdefault(dest.name, []).append(True)
+                        else:
+                            fcntl.flock(probe, fcntl.LOCK_UN)
+                            held.setdefault(dest.name, []).append(False)
             real_write(dest, payload, **kwargs)
 
         monkeypatch.setattr(utils, "atomic_write_bytes", _write)
         backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
 
+        if os.name != "posix":
+            return
         assert held["rebrew-functions.toml"] == [True, True]
         assert held["crt.toml"] == [True, True]
         assert held["rebrew-project.toml"] == [True, True]

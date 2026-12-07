@@ -15,9 +15,14 @@ Imports from a tests/ file work because pytest inserts the test directory into
 from __future__ import annotations
 
 import contextlib
-import resource
+import sys
 from pathlib import Path
 lazy from collections.abc import Generator
+
+try:
+    import resource
+except ImportError:  # Windows: no RLIMIT_AS; the cap is a no-op there.
+    resource = None  # type: ignore[assignment]
 
 #: Address space a capped block may map beyond what the process already maps.
 #: The forged-header cases parse files of a few KiB; a regression asks for GiBs.
@@ -26,7 +31,15 @@ CAP_HEADROOM_BYTES = 512 * 1024 * 1024
 
 @contextlib.contextmanager
 def address_space_cap(headroom: int = CAP_HEADROOM_BYTES) -> Generator[None]:
-    """Lower ``RLIMIT_AS`` to the current mapping plus *headroom* for the block."""
+    """Lower ``RLIMIT_AS`` to the current mapping plus *headroom* for the block.
+
+    Hosts without ``resource`` (Windows) or ``/proc`` (macOS) cannot cap
+    this way; the context then yields uncapped rather than failing import
+    or collection. The forged-size cases still assert their parsers raise.
+    """
+    if resource is None or sys.platform == "darwin" or not Path("/proc/self/statm").exists():
+        yield
+        return
     soft, hard = resource.getrlimit(resource.RLIMIT_AS)
     mapped = int(Path("/proc/self/statm").read_text().split()[0]) * resource.getpagesize()
     # Never raise an existing, tighter limit (a run under `prlimit --as`).

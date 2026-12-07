@@ -24,8 +24,13 @@ arbitrary bytes, in 16- and 32-bit modes, and assert:
 """
 
 import gc
-import resource
+import time
 from typing import Any
+
+try:
+    import resource
+except ImportError:  # Windows has no resource module; wall clock stands in.
+    resource = None  # type: ignore[assignment]
 
 import capstone
 import pytest
@@ -308,13 +313,20 @@ def test_self_jump_chain_segments_one_block_per_jump(count: int) -> None:
     enabled = gc.isenabled()
     gc.disable()
     try:
-        before = resource.getrusage(resource.RUSAGE_SELF)
+        # Process CPU, not wall clock: descheduling does not move it.
+        # resource.getrusage where present (POSIX), process_time elsewhere.
+        def _cpu_now() -> float:
+            if resource is not None:
+                usage = resource.getrusage(resource.RUSAGE_SELF)
+                return usage.ru_utime + usage.ru_stime
+            return time.process_time()
+
+        before = _cpu_now()
         graph = build_cfg(code, 0x401000, capstone.CS_MODE_32)
-        after = resource.getrusage(resource.RUSAGE_SELF)
+        cpu = _cpu_now() - before
     finally:
         if enabled:
             gc.enable()
-    cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
     assert len(graph["blocks"]) == count
     assert graph["edges"] == [(i, i) for i in range(count)]
     # Process CPU, not wall clock: descheduling does not move it. The

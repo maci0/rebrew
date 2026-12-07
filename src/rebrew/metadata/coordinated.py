@@ -113,8 +113,14 @@ class CoordinatedStage(dict[Path, Path]):
             with os.fdopen(fd, "wb") as output:
                 output.write(content)
                 output.flush()
-                os.fchmod(output.fileno(), mode)
+                # os.fchmod is Unix-only; Windows has only the read-only bit,
+                # which os.chmod by path expresses portably. Apply the mode
+                # after close there so the published mode still holds on POSIX.
+                if hasattr(os, "fchmod"):
+                    os.fchmod(output.fileno(), mode)
                 os.fsync(output.fileno())
+            if not hasattr(os, "fchmod"):
+                os.chmod(temp, mode)
             os.link(temp, path)
             _fsync_dir_best_effort(path.parent)
             stat = path.lstat()
@@ -170,7 +176,11 @@ class CoordinatedStage(dict[Path, Path]):
                 held.unlink()
                 return
             try:
-                os.link(held, path, follow_symlinks=False)
+                # *held* is verified a regular non-symlink above, so the
+                # default follow_symlinks=True names the same file on every
+                # host; requesting False raises NotImplementedError on
+                # Windows where the flag is unimplemented.
+                os.link(held, path)
             except FileExistsError as exc:
                 raise FileExistsError(
                     f"concurrent output retained at {held}; output exists at {path}"
@@ -395,7 +405,10 @@ def coordinated_transaction(
                             failures.append(FileExistsError(f"{exc}{detail}"))
                             continue
                     if path in staged:
-                        os.link(staged[path], path, follow_symlinks=False)
+                        # Staged backups are regular files (mkstemp + replace
+                        # of a checked regular source); default link keeps
+                        # Windows, where follow_symlinks=False is unimplemented.
+                        os.link(staged[path], path)
                         staged[path].unlink()
                 except OSError as exc:
                     failures.append(exc)
