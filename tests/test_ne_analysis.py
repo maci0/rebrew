@@ -111,9 +111,7 @@ class TestNeComparison:
         """Vectorised ``_powers`` equals ``base**k % prime`` lane for lane, incl. empty."""
         from rebrew.formats.ne_analysis import _powers
 
-        assert _powers(base, count, prime).tolist() == [
-            pow(base, k, prime) for k in range(count)
-        ]
+        assert _powers(base, count, prime).tolist() == [pow(base, k, prime) for k in range(count)]
 
     @pytest.mark.parametrize("window", [1, 3, 5])
     def test_window_keys_match_direct_polynomial_hash(self, window: int) -> None:
@@ -128,10 +126,7 @@ class TestNeComparison:
             for parts in zip(
                 *(
                     [
-                        sum(
-                            image[i + m] * pow(base, window - 1 - m, prime)
-                            for m in range(window)
-                        )
+                        sum(image[i + m] * pow(base, window - 1 - m, prime) for m in range(window))
                         % prime
                         for i in range(len(image) - window + 1)
                     ]

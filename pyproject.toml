@@ -190,6 +190,9 @@ preview = false
 # it, so a new finding is a regression rather than pre-existing debt. RUF100
 # keeps a `noqa` honest: a stale or wrong-code suppression fails lint. Family
 # entries below are the zero-finding subset; codes that still fire stay off.
+# Zero-finding tail codes joined this pass (verified tree-clean):
+# DOC102/DOC202/DOC403, NPY002/NPY003 (bare `B` and `NPY` already cover
+# B027 and any future NPY codes; PGH003/PGH004/PGH005 ride bare `PGH`).
 # Preview codes are selected explicitly below (preview=true above);
 # remapped aliases are selected through their current code
 # (PLR1701->SIM101, RUF011->B035, RUF035->S704, TRY200->B904).
@@ -276,6 +279,7 @@ select = [
     "ISC001", "ISC002",
     "PD002", "PD003", "PD004", "PD007", "PD008", "PD009", "PD010", "PD011",
     "PD012", "PD013", "PD015", "PD101",
+    "DOC102", "DOC202", "DOC403", "NPY002", "NPY003",
     "D300",
 ]
 # E501: formatter owns wrapping (line-length=100).  B008: Typer Option/Argument
@@ -511,6 +515,19 @@ files = [
     "tests/test_workspace_public_api.py",
     "tests/test_workspace_va.py",
     "tests/test_xrefs.py",
+    "tests/test_archives.py",
+    "tests/test_bench_source_scans.py",
+    "tests/test_cache_json_limits.py",
+    "tests/test_c_statement_macros.py",
+    "tests/test_coverage_input_compat.py",
+    "tests/test_data_definition_hash.py",
+    "tests/test_identity_file_symlink.py",
+    "tests/test_matcher_lazy_exports.py",
+    "tests/test_pe_historical_arches.py",
+    "tests/test_readability.py",
+    "tests/test_source_paths.py",
+    "tests/test_stmt_walk.py",
+    "tests/test_telemetry_dropped.py",
 ]
 exclude = ["venv", ".venv"]
 # tools/gen_fixtures.py imports the COFF builders from tests/bin_util.py at

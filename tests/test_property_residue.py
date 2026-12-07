@@ -274,12 +274,12 @@ def test_section_diffs_clips_span_to_available_bytes() -> None:
     mismatched bytes in that prefix.
     """
     built, reference = b"abce", b"abcd"
-    assert _section_diffs(
-        built, reference, {".text": (0, 0, 0, 4)}, {".text": (0, 0, 0, -2)}
-    ) == {".text": {"ref_raw": -2, "built_raw": 4, "differing": 0, "span": 0}}
-    assert _section_diffs(
-        built, reference, {".text": (0, 0, 0, 4)}, {".text": (0, 0, 2, 4)}
-    ) == {".text": {"ref_raw": 4, "built_raw": 4, "differing": 2, "span": 2}}
-    assert _section_diffs(
-        built, reference, {".text": (0, 0, 0, 4)}, {".text": (0, 0, 0, 3)}
-    ) == {".text": {"ref_raw": 3, "built_raw": 4, "differing": 0, "span": 3}}
+    assert _section_diffs(built, reference, {".text": (0, 0, 0, 4)}, {".text": (0, 0, 0, -2)}) == {
+        ".text": {"ref_raw": -2, "built_raw": 4, "differing": 0, "span": 0}
+    }
+    assert _section_diffs(built, reference, {".text": (0, 0, 0, 4)}, {".text": (0, 0, 2, 4)}) == {
+        ".text": {"ref_raw": 4, "built_raw": 4, "differing": 2, "span": 2}
+    }
+    assert _section_diffs(built, reference, {".text": (0, 0, 0, 4)}, {".text": (0, 0, 0, 3)}) == {
+        ".text": {"ref_raw": 3, "built_raw": 4, "differing": 0, "span": 3}
+    }

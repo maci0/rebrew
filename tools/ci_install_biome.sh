@@ -46,6 +46,9 @@ if ! command -v curl >/dev/null 2>&1; then
   exit 1
 fi
 
+# checksum tool reads as an empty digest and the caller exits on the mismatch
+# below instead of installing unchecked (command substitution disables
+# errexit for the callee; SC2311).
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | cut -d' ' -f1

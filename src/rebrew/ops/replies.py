@@ -1750,9 +1750,7 @@ def _members(declared: Any) -> tuple[dict[str, Any], frozenset[str]]:
                 (hint,) = get_args(hint)
             members[name] = hint
         with _MEMBERS_LOCK:
-            found = _MEMBERS.setdefault(
-                declared, (members, frozenset(declared.__required_keys__))
-            )
+            found = _MEMBERS.setdefault(declared, (members, frozenset(declared.__required_keys__)))
     return found
 
 
