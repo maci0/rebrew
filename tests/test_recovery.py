@@ -1911,3 +1911,24 @@ class TestRestoreDrill:
         )
         assert bad.exit_code != 0
         assert json.loads(bad.stderr.strip().splitlines()[-1])["error"]["kind"]
+
+    def test_verify_backup_cli_works_outside_project(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Restore drill on a fresh host (live tree lost): verify-backup
+        # needs only the bundle, so it must not demand a project config.
+        _project(tmp_path, backend="toml")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        dest = _off_tree(tmp_path, "off-tree")
+        backup_metadata_toml(tmp_path, dest)
+        bundle = next(d for d in dest.iterdir() if d.is_dir())
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+        ok = CliRunner().invoke(
+            app,
+            ["metadata", "verify-backup", "--file", str(bundle), "--json"],
+            catch_exceptions=False,
+        )
+        assert ok.exit_code == 0, ok.output
+        assert json.loads(ok.stdout)["ok"] is True

@@ -379,9 +379,11 @@ the whole backup set, not by replay.
 A successful `rebrew metadata backup` also leaves an in-tree receipt at
 `.rebrew/backup-receipt.json` (publish instant + backend + file count,
 nothing else). `rebrew doctor`'s Backup readiness check warns when no
-receipt exists and when the last recorded backup is more than a week
-old, so a backup job that stops running is visible instead of silent;
-a fresh receipt keeps the check at `pass`. The receipt is derived
+receipt exists, when the last recorded backup is more than a week
+old, and when the receipt names a different backend than the active
+one (a pre-migration receipt proves nothing about the current store),
+so a backup job that stops running is visible instead of silent;
+a fresh receipt for the active backend keeps the check at `pass`. The receipt is derived
 state: it never rides in a bundle and never restores, so a restored
 tree must take a new backup before doctor passes again. The GA-only
 `rebrew match solutions --backup` path intentionally leaves no
@@ -435,7 +437,9 @@ and every collection lock, so it never captures half of a collection write. A
 backup never restored is a hypothesis, not a backup: run
 `rebrew metadata verify-backup --file <backup>` on a schedule against
 the newest bundle (manifest + every pre-write restore check, installs
-nothing; nonzero exit / JSON error is the alertable signal), and run
+nothing; nonzero exit / JSON error is the alertable signal). The drill
+needs only the bundle path — run it from any directory, including a
+fresh host with no project config — and run
 the full restore procedure against a scratch copy of the latest bundle
 (not the live tree) whenever the backup job, the backend, or the
 restore command changes, and after any incident in which the live

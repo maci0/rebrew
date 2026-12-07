@@ -224,11 +224,19 @@ def verify_backup_cmd(
     target: str | None = TargetOption,
 ) -> None:
     """Verify a backup bundle is restorable, without installing it (restore drill)."""
+    # The drill needs only the bundle: it must run against a fresh host
+    # (or after the live tree is lost) where no project config exists,
+    # so --target is validated only when a config is present.
+    from rebrew.config import find_root
+    from rebrew.errors import ConfigNotFoundError
     from rebrew.metadata.sqlite import verify_backup_bundle
 
-    # Inside a project so the shared --target contract holds; the drill
-    # itself needs only the bundle path.
-    require_config(target=target, json_mode=json_output)
+    try:
+        find_root()
+    except ConfigNotFoundError:
+        pass
+    else:
+        require_config(target=target, json_mode=json_output)
     try:
         report = verify_backup_bundle(file.resolve())
     except (OSError, ValueError) as exc:

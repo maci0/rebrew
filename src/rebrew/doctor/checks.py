@@ -1329,7 +1329,13 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         receipt_stale = True
     else:
         _age, _receipt_backend = receipt
-        if _age > BACKUP_RECEIPT_STALE_SECONDS:
+        if _receipt_backend != backend:
+            receipt_note = (
+                f" Last recorded backup is for backend {_receipt_backend!r}, "
+                f"not the active {backend!r} backend; take a fresh backup."
+            )
+            receipt_stale = True
+        elif _age > BACKUP_RECEIPT_STALE_SECONDS:
             receipt_note = (
                 f" Last recorded backup is {_age / 86400:.1f} day(s) old "
                 f"(.rebrew/backup-receipt.json); RPO is bounded by that age."

@@ -1137,6 +1137,24 @@ class TestBackupReadiness:
         result = check_backup_readiness(self._cfg(tmp_path))
         assert "rides in" in result.message
 
+    def test_receipt_for_other_backend_warns(self, tmp_path: Path) -> None:
+        # A fresh receipt for a different backend (e.g. left over from a
+        # pre-migration TOML backup) must not pass a SQLite project:
+        # the receipt proves only that it was the backend it names.
+        import json
+        import time
+
+        (tmp_path / "rebrew-metadata.sqlite3").write_bytes(b"x")
+        receipt = tmp_path / ".rebrew" / "backup-receipt.json"
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_text(
+            json.dumps({"backend": "toml", "files": 2, "recorded_at_ns": time.time_ns()}),
+            encoding="utf-8",
+        )
+        result = check_backup_readiness(self._cfg(tmp_path, "sqlite"))
+        assert result.status == WARN, result.message
+        assert "not the active 'sqlite' backend" in result.message
+
     def test_recent_receipt_restores_pass(self, tmp_path: Path) -> None:
         import json
         import time
