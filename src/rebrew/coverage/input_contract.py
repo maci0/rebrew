@@ -45,11 +45,18 @@ def confined_snapshot_config(cfg: Any, root: Path) -> None:
     """Refuse config paths outside the retained snapshot."""
     from rebrew.config import inventory_path_for
 
+    # Library files are read by an unbounded ancestor walk (coverage inputs),
+    # so any ancestor ``rebrew-libraries.toml`` breaks self-containment.  The
+    # project-root and metadata walk-ups stop at the nearest project file, so
+    # an ancestor project file or ``.rebrew`` past that barrier is unreachable
+    # and must not refuse every snapshot (e.g. a stray ``/tmp/.rebrew``).
     for parent in root.parents:
-        if any(
-            (parent / name).exists()
-            for name in ("rebrew-project.toml", "rebrew-libraries.toml", ".rebrew")
-        ):
+        if (parent / "rebrew-libraries.toml").exists():
+            raise CoverageInputError("retained snapshot has project metadata outside its root")
+    for parent in (root, *root.parents):
+        if (parent / "rebrew-project.toml").is_file():
+            break
+        if parent != root and (parent / ".rebrew").exists():
             raise CoverageInputError("retained snapshot has project metadata outside its root")
     paths = [
         cfg.target_binary,

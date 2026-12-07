@@ -284,3 +284,37 @@ def test_readset_gains_shared_sources_when_src_shared_appears(tmp_path):
     (tmp_path / "src" / "shared").mkdir()
     (tmp_path / "src" / "shared" / "common.h").write_text("int x;\n", encoding="utf-8")
     assert rebrew_coverage_paths(tmp_path, "A") - before == {"src/shared/common.h"}
+
+
+def test_confined_snapshot_ignores_unreachable_ancestor_metadata(tmp_path) -> None:
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from rebrew.coverage.input_contract import confined_snapshot_config
+
+    root = tmp_path / "outer" / "snap"
+    root.mkdir(parents=True)
+    (root / "rebrew-project.toml").write_text("", encoding="utf-8")
+    (tmp_path / "outer" / ".rebrew").mkdir()
+    cfg = SimpleNamespace(
+        target_binary=root / "a.exe",
+        reversed_dir=root / "src",
+        shared_dir=None,
+        bin_dir=root / "bin",
+        output_dir=root / "out",
+        raw_link=None,
+        compiler_includes=Path(),
+        compiler_libs=Path(),
+        crt_sources={},
+        external_libs={},
+        metadata_dir=root / ".rebrew",
+    )
+    confined_snapshot_config(cfg, root.resolve())
+    # Library files are read by an unbounded ancestor walk: always refused.
+    (tmp_path / "outer" / "rebrew-libraries.toml").write_text("", encoding="utf-8")
+    with pytest.raises(CoverageInputError):
+        confined_snapshot_config(cfg, root.resolve())
+    (tmp_path / "outer" / "rebrew-libraries.toml").unlink()
+    (root / "rebrew-project.toml").unlink()
+    with pytest.raises(CoverageInputError):
+        confined_snapshot_config(cfg, root.resolve())
