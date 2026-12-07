@@ -77,14 +77,16 @@ repos:
       # shellcheck is absent from PATH.
       - id: shellcheck
         name: ShellCheck
-        entry: bash -c 'command -v shellcheck >/dev/null 2>&1 || exit 0; exec shellcheck "$@"' --
+        entry: >-
+          bash -c 'command -v shellcheck 2>/dev/null || { echo SKIPPED-shellcheck; exit 0; }; exec shellcheck "$@"' --
         language: system
         types: [shell]
 
       # Apply strict YAML lint rules after check-yaml. CI installs yamllint.
       - id: yamllint
         name: yamllint
-        entry: bash -c 'command -v yamllint >/dev/null 2>&1 || exit 0; exec yamllint --strict "$@"' --
+        entry: >-
+          bash -c 'command -v yamllint 2>/dev/null || { echo SKIPPED-yaml; exit 0; }; exec yamllint --strict "$@"' --
         language: system
         types: [yaml]
 
@@ -94,7 +96,8 @@ repos:
       # `make check` warns locally when missing (warn-biome).
       - id: biome-check
         name: Biome Check (dashboard JS)
-        entry: bash -c 'command -v biome >/dev/null 2>&1 || exit 0; exec biome check "$@"' --
+        entry: >-
+          bash -c 'command -v biome 2>/dev/null || { echo SKIPPED-biome; exit 0; }; exec biome check "$@"' --
         language: system
         files: ^tests/dashboard_.*\.mjs$
 

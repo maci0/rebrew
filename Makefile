@@ -607,7 +607,7 @@ doctor:
 # self-documenting and covers any non-pytest child processes.
 test: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-uv ensure-test-extras
 	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen pytest tests/ -v --tb=short
+		uv run --frozen pytest tests/ -v --tb=short --durations=50
 
 # Fast edit-test loop: one file or pytest node id.  Only warns about the host
 # deps (nasm, bun, patch, cc/json-c): their tests skip without those binaries,
