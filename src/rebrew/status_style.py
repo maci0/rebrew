@@ -55,6 +55,7 @@ STATUS_HEX: dict[str, str] = {
     "MISSING_SIZE": LIGHT["fail"],
     "INVALID_VA": LIGHT["fail"],
     "INTERNAL_ERROR": LIGHT["fail"],
+    "NOT_RUN": LIGHT["fail"],
     "SKIP": "#616873",
     "UNKNOWN": "#636a73",
     "DISPATCH": TOKENS["ink"],

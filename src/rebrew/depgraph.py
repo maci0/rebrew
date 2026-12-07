@@ -534,6 +534,7 @@ _MERMAID_SHARED_CLASS: dict[str, str] = {
     "MISSING_SIZE": "annotation_error",
     "INVALID_VA": "annotation_error",
     "INTERNAL_ERROR": "tooling_error",
+    "NOT_RUN": "tooling_error",
 }
 
 

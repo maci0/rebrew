@@ -529,6 +529,7 @@ class TestRenderers:
 
         nodes: dict[str, NodeInfo] = {
             "Broken": {"status": "COMPILE_ERROR", "va": 1, "file": "b.c"},
+            "NotRun": {"status": "NOT_RUN", "va": 2, "file": "n.c"},
             "Unknown": {"status": "UNKNOWN", "va": 0, "file": ""},
         }
         mermaid = render_mermaid(nodes, [])
@@ -539,6 +540,7 @@ class TestRenderers:
         class_defs = [ln for ln in mermaid.splitlines() if ln.strip().startswith("classDef")]
         assert len(class_defs) == len({ln.split()[1] for ln in class_defs})
         assert STATUS_HEX["COMPILE_ERROR"] in render_dot(nodes, [])
+        assert STATUS_HEX["NOT_RUN"] in render_dot(nodes, [])
 
     def test_summary_output(self) -> None:
         nodes, edges = self._sample()

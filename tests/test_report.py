@@ -1024,7 +1024,12 @@ class TestStatusLegend:
         """A new STATUS reaches the report; the reference must follow it."""
         assert set(COVERAGE_DB_STATUSES) == set(STATUS_SUMMARIES)
         assert set(COVERAGE_DB_STATUSES) == set(STATUS_LEGEND_ORDER)
-        assert set(STATUS_SUMMARIES) == set(STATUS_HEX) - {"DISPATCH", "INTERNAL_ERROR", "LIBRARY"}
+        assert set(STATUS_SUMMARIES) == set(STATUS_HEX) - {
+            "DISPATCH",
+            "INTERNAL_ERROR",
+            "NOT_RUN",
+            "LIBRARY",
+        }
         assert status_legend_rows(set(COVERAGE_DB_STATUSES)) == [
             (status, STATUS_SUMMARIES[status]) for status in STATUS_LEGEND_ORDER
         ]
@@ -1059,6 +1064,7 @@ class TestStatusLegend:
             "MISSING_SIZE",
             "INVALID_VA",
             "INTERNAL_ERROR",
+            "NOT_RUN",
         }
 
     def test_text_css_one_rule_per_group_with_unknown_unbolded(self) -> None:
@@ -1081,6 +1087,7 @@ class TestStatusLegend:
             "MISSING_SIZE",
             "INVALID_VA",
             "INTERNAL_ERROR",
+            "NOT_RUN",
         ):
             assert f".status-{status}" in error_line
         assert "DISPATCH" not in css

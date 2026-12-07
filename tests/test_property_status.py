@@ -210,13 +210,19 @@ class TestVocabularyCoverage:
         assert not missing, f"statuses without display color: {missing}"
 
     def test_hex_marks_cover_known_statuses(self) -> None:
+        from typing import get_args
+
+        from rebrew.compiler.compile import CompareStatus
         from rebrew.status_style import STATUS_HEX
         from rebrew.workspace.status import KNOWN_STATUSES
 
         # report/dashboard render ``status-<STATUS>`` for whatever a row
         # carries, so a status with no STATUS_HEX mark is unstyled ink.
-        missing = set(KNOWN_STATUSES) - set(STATUS_HEX)
-        assert not missing, f"statuses without page mark: {missing}"
+        # CompareStatus adds the never-persisted INTERNAL_ERROR/NOT_RUN,
+        # which depgraph renders straight from STATUS_HEX.
+        assert not (set(KNOWN_STATUSES) - set(STATUS_HEX))
+        missing = set(get_args(CompareStatus)) - set(STATUS_HEX)
+        assert not missing, f"compare statuses without page mark: {missing}"
 
     def test_gate_ranks_cover_known_statuses(self) -> None:
         from rebrew.verify.cli import _STATUS_ORDER, _STATUS_RANK
