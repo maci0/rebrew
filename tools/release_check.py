@@ -15,7 +15,7 @@ artifacts are verified separately.
 This script reads the version from the package, checks the changelog, and
 reports the reason for each failure.
 
-Usage::
+Usage:
 
     python tools/release_check.py
 

@@ -10,7 +10,7 @@ The default prints a human summary to stderr. ``--json`` emits the manifest.
 ``exports.txt`` in the text style of the layout package (``#`` comment
 headers and hex values). The usual destination is ``layout/<target>/text-map/``.
 
-Usage::
+Usage:
 
     rebrew build layout-map --target game.dll
     rebrew build layout-map --target game.dll --output layout/game.dll/text-map/

@@ -8,7 +8,7 @@ image/executable, runner, include/lib paths, function-list existence,
 source-dir existence, metadata-file existence, integration tooling, and
 whether source bindings disagree with stored function identities.
 
-Usage::
+Usage:
 
     rebrew doctor
     rebrew doctor --target client_exe

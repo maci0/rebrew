@@ -13,7 +13,7 @@ clock is ``time.process_time_ns``; ``perf_counter_ns`` is sampled alongside.
 Both results are checked against a SHA-256 of the canonical result, so a
 change that alters output (or an input that degenerates into a no-op) fails.
 
-Usage::
+Usage:
 
     python tools/bench_perf10_matcher.py --json
 """

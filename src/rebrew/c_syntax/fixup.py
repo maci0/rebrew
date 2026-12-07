@@ -12,7 +12,7 @@ The CLI sanitizes the source and optionally compiles the result with
 ``--compile-check``. A failed check writes the fixed source with a diagnostic
 and exits with an error. Use ``--dry-run`` to preview without writing.
 
-Usage::
+Usage:
 
     rebrew source fix src/ghidra_out.c            # sanitize + report what changed
     rebrew source fix src/ghidra_out.c --json     # machine-readable change list

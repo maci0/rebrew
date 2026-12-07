@@ -24,7 +24,7 @@ left as written.  ``vN = a0;`` aliases inherit the match, and the smallest
 covering struct wins.  The pass never edits files — it only rewrites the
 decompilation text.
 
-Usage::
+Usage:
 
     rebrew decompile 0x1000d350 --named
 """

@@ -19,7 +19,7 @@ Licenses come from ``tools/licenses.py`` (each pinned artifact's own declared
 string), not from the network, so a component without a recorded grant fails
 the run instead of reaching a scanner as a blank field.
 
-Usage::
+Usage:
 
     uv run --no-project --offline --python 3.15.2 python tools/generate_sbom.py
     uv run --no-project --offline --python 3.15.2 \\

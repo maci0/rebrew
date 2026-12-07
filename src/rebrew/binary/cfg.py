@@ -7,7 +7,7 @@ Dotted key paths (e.g. ``targets.mygame.arch``) are resolved
 using greedy longest-match so TOML keys that contain dots (like
 target names) are handled correctly.
 
-Usage::
+Usage:
 
     rebrew cfg target list
     rebrew cfg show [KEY]

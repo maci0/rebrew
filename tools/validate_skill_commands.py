@@ -13,7 +13,7 @@ Exit codes:
     0 — all flags resolved
     1 — one or more flags missing or subcommand not found
 
-Usage::
+Usage:
 
     uv run --frozen python tools/validate_skill_commands.py
     uv run --frozen python tools/validate_skill_commands.py --quiet

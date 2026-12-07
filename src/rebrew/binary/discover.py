@@ -18,7 +18,7 @@ Unwind records supply exact extents and ELF function symbols contribute
 candidates. The merged inventory uses disassembly, padding and adjacent
 function starts to refine heuristic extents and recover missed boundaries.
 
-Usage::
+Usage:
 
     rebrew binary functions original/game.exe
     rebrew binary functions game.exe --output src/game/function_structure.json

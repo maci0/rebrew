@@ -11,7 +11,7 @@ Walking the tree here instead makes the render deterministic (sorted, UTF-8,
 LF) and lets a failure name the file.  The substitution mirrors
 ``rebrew.init.agent_skill_files``.
 
-Usage::
+Usage:
 
     python tools/render_skills.py            # (re)write .agents/skills/
     python tools/render_skills.py --check    # verify it matches, no write

@@ -32,7 +32,7 @@ Pass the PDB document to ``llvm-pdbutil yaml2pdb`` as JSON on stdin, then
 verify its identity with ``llvm-pdbutil dump -summary``. Both steps require
 ``llvm-pdbutil`` on PATH.
 
-Usage::
+Usage:
 
     rebrew export pdb
     rebrew export pdb --pe-symbols --output build/game.pdb

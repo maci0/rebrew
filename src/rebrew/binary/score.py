@@ -9,7 +9,7 @@ optimizes, with the same breakdown.
 The reference's own section windows define what is compared, so a shortened or
 padded build never gains credit for bytes beyond the reference's sections.
 
-Usage::
+Usage:
 
     rebrew binary score --built build/<target>
     rebrew binary score --built build/<target> --reference original.exe --json

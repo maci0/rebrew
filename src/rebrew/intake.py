@@ -15,7 +15,7 @@ Takes a target binary and produces a working rebrew decomp project:
 The result is a lint-clean project where every function is either matched or
 blocker-documented — ready for the per-function decomp loop.
 
-Usage::
+Usage:
 
     rebrew intake ./game.exe --target game
     rebrew intake game.exe --toolchain msvc-6.0-sp3 --dry-run

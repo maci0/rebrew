@@ -3,7 +3,7 @@
 Aggregates coverage data from annotations, function structure, and verify
 cache into a concise project health dashboard.  No compilation is performed.
 
-Usage::
+Usage:
 
     rebrew status                   Quick project overview
     rebrew status --json            Machine-readable JSON output

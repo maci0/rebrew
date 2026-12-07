@@ -42,7 +42,7 @@ The merge step compares against the project's existing structs (via
 ``rebrew.c_syntax.struct_parser``) and reports only NEW structs / new offsets beyond
 the existing layout — never rewrites what is already declared.
 
-Usage::
+Usage:
 
     rebrew types recover --all                      # every annotated function
     rebrew types recover --functions 0x401000,0x401100 --decompiler kuna

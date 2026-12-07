@@ -13,7 +13,7 @@ The schema is written the way the backend's generator writes it: two-space
 indent, sorted keys, a final newline.  A frozenset's values are written sorted,
 a tuple's in its own order.
 
-Usage::
+Usage:
 
     python tools/gen_dispatch_schema.py          # (re)write the schema
     python tools/gen_dispatch_schema.py --check  # exit 1 when the file differs

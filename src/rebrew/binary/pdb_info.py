@@ -14,7 +14,7 @@ supports PDB 7.0+ (VC7+ and modern compilers); classic VC2–6 PDBs are a
 different format it cannot read, and it has a known crash on some VC7 PDBs —
 both are handled gracefully (reported as unsupported, never an exception).
 
-Usage::
+Usage:
 
     rebrew binary pdb show original/game.exe
     rebrew binary pdb import-cflags game.exe # import candidate flags into project config

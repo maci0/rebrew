@@ -41,7 +41,8 @@ _EPILOG = (
     "  # Compare built .text VAs against metadata addresses\n"
     "  rebrew build check-text-placement\n\n"
     "  rebrew build check-text-placement --json  # Machine-readable mismatch list\n\n"
-    "  rebrew build check-text-placement --json --fields symbol,delta  # Select row fields\n\n"
+    "  # JSON rows limited to symbol and delta\n"
+    "  rebrew build check-text-placement --json --fields symbol,delta\n\n"
     "  # Report linked extents shorter than the reference rounding\n"
     "  rebrew build check-text-placement --rounding\n"
 )

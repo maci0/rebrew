@@ -17,7 +17,7 @@ template is supplied. Redirect ``/out:`` and any ``/pdb:`` to scratch
 outputs, and append the candidate options to the command. A ``--link-cmd``
 template supplies ``{options}`` and ``{out}`` itself.
 
-Usage::
+Usage:
 
     rebrew build sweep-link-flags --target server.dll
     rebrew build sweep-link-flags --target server.dll --link-cmd "link.exe @objs.rsp /out:{out} {options}"

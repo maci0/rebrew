@@ -24,7 +24,7 @@ bytes, not zip metadata, so they stay valid.  The same name and entry-type
 refusals as the sdist apply; a directory-mode entry without the trailing
 slash is rewritten with it so extractors read it as a directory.
 
-Usage::
+Usage:
 
     SOURCE_DATE_EPOCH=... uv run --no-project --offline \\
         --python 3.15.2 python tools/normalize_sdist.py dist/*.tar.gz dist/*.whl

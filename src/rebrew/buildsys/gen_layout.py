@@ -39,7 +39,7 @@ goes in ``layout/<target>/`` under the project root.
 
 The generator reads the binary and can run immediately after intake.
 
-Usage::
+Usage:
 
     rebrew build layout --target server.dll
     rebrew build layout --target game.dll --def-only

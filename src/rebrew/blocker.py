@@ -5,7 +5,7 @@ Use this command to record an ad hoc blocker, such as a missing struct
 or reference library. Diff, diagnose near and document-unmatched also
 record blockers through the store.
 
-Usage::
+Usage:
 
     rebrew blocker set 0x401000 "needs RE structs -- see struct_recover"
     rebrew blocker set src/client/foo.c "SEH helper -- not matchable from C"

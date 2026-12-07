@@ -17,7 +17,7 @@ when a host toolchain uses it.
 Exit 0 when every project passes every command; 1 otherwise.  A project whose
 ``rebrew-project.toml`` is missing is skipped (not a failure).
 
-Usage::
+Usage:
 
     python tools/corpus_sweep.py                          # siblings of this repo
     python tools/corpus_sweep.py --root ../               # explicit corpus root

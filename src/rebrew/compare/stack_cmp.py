@@ -6,7 +6,7 @@ owns the CLI surface: argument parsing, the Rich output, and the exit code.
 The frame analysis itself lives in the library so ``near_analysis`` can reach
 it without importing a command.
 
-Usage::
+Usage:
 
     rebrew diagnose stack src/game/my_func.c
     rebrew diagnose stack 0x10009310

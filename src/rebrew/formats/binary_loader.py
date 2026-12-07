@@ -8,7 +8,7 @@ The parsed result is a :class:`rebrew.formats.binary_model.BinaryInfo`, whose ty
 lives in its own module so this dispatcher can depend on the format loaders
 without the reverse.
 
-Usage::
+Usage:
 
     from rebrew.formats.binary_loader import load_binary, extract_bytes_at_va
 

@@ -14,7 +14,7 @@ and the ``gen_flirt_pat`` → ``flirt`` pipeline — run end-to-end in CI:
 asserts the checked-in bytes are byte-identical, so the fixtures and this
 script can never drift apart.
 
-Usage::
+Usage:
 
     python tools/gen_fixtures.py          # (re)write tests/fixtures/
     python tools/gen_fixtures.py --check  # verify files match, no write

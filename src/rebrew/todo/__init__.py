@@ -3,7 +3,7 @@
 Synthesizes verify results, coverage data, and function catalog into a single
 ranked list of "what to work on next" by affected extent, then estimated effort.
 
-Usage::
+Usage:
 
     rebrew todo                     Top 20 actions by overall impact
     rebrew todo --limit 50          Show top 50

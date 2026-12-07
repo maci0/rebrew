@@ -12,7 +12,7 @@ a wheel that works and an sdist that installs broken.
 (``tools/normalize_sdist.py`` replaces the sdist's tar and gzip metadata), so
 the shipped sdist is not the byte stream setuptools produced either.
 
-Usage::
+Usage:
 
     python tools/check_sdist_wheel.py dist/rebrew-1.2.3-py3-none-any.whl \\
         .sdist-check/rebrew-1.2.3-py3-none-any.whl

@@ -56,7 +56,7 @@ What a splat config cannot give rebrew (skipped on purpose, reported by
   reason).  rebrew's sources are hand-written and its layout comes from the
   binary, so none of them has an effect here.
 
-Usage::
+Usage:
 
     rebrew source import-splat splat.yaml            # dry run: what it would write
     rebrew source import-splat splat.yaml --apply    # apply

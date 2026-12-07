@@ -7,7 +7,7 @@ build a :class:`BinaryInfo` without importing the dispatcher that selects it:
 keeping them in ``rebrew.formats.binary_loader`` made the loader depend on its own
 loaders.
 
-Usage::
+Usage:
 
     from rebrew.formats.binary_loader import load_binary
     from rebrew.formats.binary_model import BinaryInfo

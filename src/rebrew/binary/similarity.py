@@ -23,7 +23,7 @@ both match the same B function) — a similarity metric, not an alignment.
 Pairwise scoring is vectorised (numpy), so two ~2000-function binaries
 compare in seconds.
 
-Usage::
+Usage:
 
     rebrew similarity binary ../v2/server.dll --other-list ../v2/src/SERVER/function_structure.json
     rebrew similarity binary --other-target CLIENT --json

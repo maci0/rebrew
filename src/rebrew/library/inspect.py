@@ -15,7 +15,7 @@ Short import members (the 20-byte ``0000 FFFF`` header of an import library)
 carry no sections; LINK synthesizes the thunk and IAT slot from the DLL name
 and imported name they hold, which are printed instead.
 
-Usage::
+Usage:
 
     rebrew library inspect LIBCMT.LIB --member mbctype.obj
     rebrew library inspect LIBCMT.LIB --refs __imp__GetCPInfo@8

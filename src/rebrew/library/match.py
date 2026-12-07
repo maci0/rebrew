@@ -32,7 +32,7 @@ Details that matter, learned from real linked CRT code:
   ordinary CRT bodies. Their names remain candidates; the body cannot choose
   between an alias and its target.
 
-Usage::
+Usage:
 
     rebrew library match --lib LIBCMT.LIB                  # scan all reversed funcs
     rebrew library match --lib LIBCMT.LIB --va 0x1001a7f7  # one function

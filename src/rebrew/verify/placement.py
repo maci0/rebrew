@@ -41,7 +41,8 @@ _EPILOG = (
     "  rebrew build check-data-placement --cut 0x100273e0\n\n"
     "  # Machine-readable result\n"
     "  rebrew build check-data-placement --target win16 --json\n\n"
-    "  rebrew build check-data-placement --json --fields symbol,delta  # Select row fields\n"
+    "  # JSON rows limited to symbol and delta\n"
+    "  rebrew build check-data-placement --json --fields symbol,delta\n"
 )
 
 
