@@ -2358,6 +2358,22 @@ class TestCountedOnlyWhenStored:
         orphan = _ledger_totals(f"1 5 {call}\n1 5 {call}\n")
         assert (orphan["count"], orphan["unsettled"], orphan["wait_ms"]) == (1, 0, 5)
 
+    def test_torn_tail_does_not_fuse_the_next_line(self, tmp_path: Path) -> None:
+        """A full-disk partial write leaves no trailing newline; the next
+        append must terminate it, or the end line fuses onto the fragment
+        and a billed call reads as unsettled."""
+        from rebrew.compiler.compile import RemoteCompiles
+
+        ledger = tmp_path / "ledger"
+        call = "b" * 16
+        ledger.write_bytes(b"+ " + b"a" * 16 + b"\n+ " + b"b" * 13)
+        remote = RemoteCompiles(ledger)
+        remote.record(call, outcome="verdict", wait_ms=10)
+        totals = remote.totals()
+        assert (totals["count"], totals["wait_ms"]) == (1, 10)
+        remote.record(call, outcome="verdict", wait_ms=10)
+        assert remote.totals() == totals
+
     def test_unusable_wait_ms_still_counts_the_call(self, tmp_path: Path) -> None:
         from rebrew.compiler.compile import RemoteCompiles
 

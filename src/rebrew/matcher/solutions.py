@@ -776,10 +776,20 @@ def _append_durable(path: Path, line: str) -> None:
     # append outside the project (the atomic writers in rebrew.utils replace
     # such a link; an append cannot, so it refuses instead).  O_NOFOLLOW is
     # absent on some platforms (Windows); getattr keeps those hosts working.
-    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags, 0o600)
     try:
-        view = memoryview(line.encode("utf-8"))
+        # Terminate a torn tail left by a crash mid-append: without the
+        # separator this record fuses onto the fragment as one undecodable
+        # line, so a retry silently loses the run it just recorded (and
+        # every re-run repeats the loss).  Same guard as collect-pairs.
+        prefix = b""
+        size = os.fstat(fd).st_size
+        if size:
+            os.lseek(fd, size - 1, os.SEEK_SET)
+            if os.read(fd, 1) != b"\n":
+                prefix = b"\n"
+        view = memoryview(prefix + line.encode("utf-8"))
         while view:
             view = view[os.write(fd, view) :]
         os.fsync(fd)

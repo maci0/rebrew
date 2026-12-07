@@ -1105,9 +1105,18 @@ class RemoteCompiles:
 
     def _append(self, line: str) -> None:
         # No O_CREAT: once the ledger is closed (:meth:`close`), a late writer fails.
-        descriptor = os.open(self.ledger, os.O_WRONLY | os.O_APPEND)
+        descriptor = os.open(self.ledger, os.O_RDWR | os.O_APPEND)
         try:
-            data = line.encode("ascii")
+            # Terminate a torn tail (a full-disk partial write): without it
+            # this line fuses onto the fragment and totals() drops both — a
+            # billed call then reads as unsettled and its retry re-records.
+            prefix = b""
+            size = os.fstat(descriptor).st_size
+            if size:
+                os.lseek(descriptor, size - 1, os.SEEK_SET)
+                if os.read(descriptor, 1) != b"\n":
+                    prefix = b"\n"
+            data = prefix + line.encode("ascii")
             if os.write(descriptor, data) != len(data):
                 # A begin line cut short (a full disk) must stop the call before it is sent.
                 raise OSError(f"the remote compile ledger took part of a line: {self.ledger}")

@@ -376,6 +376,17 @@ class TestAppendDurability:
         )
         assert [r["symbol"] for r in iter_ga_runs(project_root)] == ["_demo"]
 
+    def test_torn_tail_does_not_fuse_the_next_record(self, project_root: Path) -> None:
+        """A crash mid-append leaves no trailing newline; the retry must
+        terminate the fragment, or its record fuses onto it as one
+        undecodable line and is silently lost on every re-run."""
+        log = project_root / ".rebrew" / "ga_runs.jsonl"
+        log.write_bytes(b'{"target":"T","va":"4096","symbol":"_torn"')
+        record_ga_run(project_root, target="T", va="0x2000", symbol="_next", matched=False)
+        assert [r["symbol"] for r in iter_ga_runs(project_root)] == ["_next"]
+        record_ga_run(project_root, target="T", va="0x2000", symbol="_next", matched=False)
+        assert [r["symbol"] for r in iter_ga_runs(project_root)] == ["_next"]
+
     def test_a_later_record_does_not_resync_the_directory(
         self, project_root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
