@@ -237,9 +237,19 @@ class TestQueries:
     def test_refs_and_defines_are_exclusive(self, tmp_path: Path) -> None:
         res = CliRunner().invoke(
             app,
-            ["library", "inspect", str(_write_lib(tmp_path)), "--refs", "a", "--defines", "b"],
+            [
+                "library",
+                "inspect",
+                str(_write_lib(tmp_path)),
+                "--refs",
+                "a",
+                "--defines",
+                "b",
+                "--json",
+            ],
         )
-        assert res.exit_code != 0
+        assert res.exit_code == 2, res.output
+        assert cli_payload(res)["error"] == "--refs and --defines are separate queries; pass one"
 
 
 class TestConfiguredArchive:

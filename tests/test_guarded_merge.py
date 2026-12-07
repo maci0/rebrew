@@ -309,14 +309,27 @@ def test_guarded_interleave_rejects_conflicting_prototypes(
     assert all(p.exists() for p in paths) and not out.exists()
 
 
-@pytest.mark.parametrize("preamble", ['#include "missing.h"\n', "#define VALUE 1\n"])
+@pytest.mark.parametrize(
+    ("preamble", "message"),
+    [
+        ('#include "missing.h"\n', "include closure is incomplete or changed"),
+        (
+            "#define VALUE 1\n",
+            "preambles, storage, directives or unattached comments need review",
+        ),
+    ],
+)
 def test_guarded_interleave_refuses_unreviewed_preambles(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preamble: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preamble: str, message: str
 ) -> None:
     paths, out, _ = _project(tmp_path, monkeypatch)
     paths[1].write_text(preamble + paths[1].read_text())
     result = _invoke(paths, out, "--dry-run")
-    assert result.exit_code != 0 and not out.exists()
+    # Exact refusal reason per preamble kind: a bare nonzero check also
+    # passed on unrelated failures (bad flags, missing output dir).
+    assert result.exit_code == 2, result.output
+    assert cli_payload(result)["error"].find(message) >= 0, result.output
+    assert all(p.exists() for p in paths) and not out.exists()
 
 
 def test_guarded_interleave_refuses_function_name_macro(

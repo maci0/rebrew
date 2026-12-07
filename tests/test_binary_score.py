@@ -63,7 +63,11 @@ def test_missing_built_image_fails_loudly(tmp_path: Path, monkeypatch: pytest.Mo
     _project(tmp_path, make_pe(b"\x90" * 32))
     monkeypatch.chdir(tmp_path)
     result = CliRunner().invoke(app, ["--built", "nope.exe", "--json"])
-    assert result.exit_code != 0
+    # Typer's exists=True validation: exit 2 naming the missing --built path.
+    # A bare nonzero check also passed on usage errors from a wrong flag.
+    assert result.exit_code == 2, result.output
+    assert "nope.exe" in result.output
+    assert "does not exist" in result.output
 
 
 def test_count_window_mixed_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -201,3 +205,19 @@ def test_ratio_does_not_round_up_to_perfect_on_one_byte(monkeypatch: pytest.Monk
     assert result["file"]["same"] == n - 1
     assert result["file"]["ratio"] < 1.0
     assert result["file"]["ratio"] == 0.999999
+
+
+def test_ratio_edges() -> None:
+    """Boundaries of ``_ratio`` reached only via full images elsewhere.
+
+    Empty denominator reads 0.0; exact match 1.0; over-count clamps to 1.0.
+    """
+    import rebrew.binary.score as bs
+
+    assert bs._ratio(0, 0) == 0.0
+    assert bs._ratio(5, 0) == 0.0
+    assert bs._ratio(3, 3) == 1.0
+    assert bs._ratio(4, 3) == 1.0
+    assert bs._ratio(0, 3) == 0.0
+    assert bs._ratio(1, 3) == 0.333333
+    assert bs._ratio(2, 3) == 0.666666

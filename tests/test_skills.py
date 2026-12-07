@@ -159,7 +159,11 @@ class TestCLISkillsShow:
 
     def test_show_content_is_non_empty(self) -> None:
         result = runner.invoke(skills_app, ["show", "rebrew-intake", "--json"])
+        assert result.exit_code == 0, result.output
         data = cli_payload(result)
+        assert data["name"] == "rebrew-intake"
+        assert data["content"].startswith("---\nname: rebrew-intake\n"), data["content"][:120]
+        assert "Onboard a new binary" in data["content"]
         assert len(data["content"]) > 100  # SKILL.md is not trivially short
 
 

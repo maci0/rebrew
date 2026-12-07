@@ -5580,6 +5580,7 @@ class TestOpDeadlines:
     ) -> None:
         """The child's remote compiles retry within the op's deadline, so they must know it."""
         import rebrew.ops as ops
+        import rebrew.ops.handlers_analysis as handlers
 
         config, project = world
         seen = tmp_path / "deadline"
@@ -5591,12 +5592,20 @@ class TestOpDeadlines:
         child.chmod(0o755)
         monkeypatch.setattr(sys, "executable", str(child))
         body = json.dumps({"project_dir": str(project)}).encode()
-        before = time.time()
+        # Pin the child-deadline clock: handlers computes
+        # time.time() + budget - CHILD_REPORT_SECONDS. The old wall-clock
+        # window (before+bound-5 .. now+bound) flaked when the child spawn
+        # raced the 5s slack and hid off-by-reserve regressions.
+        fixed_now = 1_700_000_000.0
+        monkeypatch.setattr(handlers.time, "time", lambda: fixed_now, raising=False)
         status, reply = dispatch(config, "rebrew.data_list", body)
         assert status == 200, reply
         deadline = float(seen.read_text())
         bound = OPS["rebrew.data_list"].timeout_seconds - ops.CHILD_REPORT_SECONDS
-        assert before + bound - 5 <= deadline <= time.time() + bound
+        # remaining() shrinks by the real monotonic elapsed (~ms) between
+        # dispatch and the child spawn; 1s tolerance absorbs that while
+        # still catching a missing/wrong report reserve (off by 30s).
+        assert abs(deadline - (fixed_now + bound)) < 1.0
 
     def test_an_import_past_its_deadline_installs_nothing(
         self,

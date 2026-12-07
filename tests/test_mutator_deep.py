@@ -147,7 +147,12 @@ class TestMutateCode:
 
 class TestAllMutations:
     def test_list_is_populated(self) -> None:
-        assert len(ALL_MUTATIONS) > 30
+        # Exact floor + uniqueness: duplicates silently double a mutation's
+        # GA weight, and a dropped entry shrank coverage without failing >30.
+        names = [m.__name__ for m in ALL_MUTATIONS]
+        assert len(names) == 128
+        assert len(set(names)) == len(names), "ALL_MUTATIONS has duplicate entries"
+        assert all(n.startswith("mut_") for n in names)
 
     def test_all_callable(self) -> None:
         for m in ALL_MUTATIONS:

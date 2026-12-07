@@ -1063,10 +1063,35 @@ class TestUploadLedger:
         recorded = 1_700_000_000.0
         decompme.record_upload(tmp_path, digest, "abc", "tok", "https://decomp.me", now=recorded)
         stepped_back = recorded - 3600.0
-        assert (
-            decompme.recorded_upload(tmp_path, digest, "https://decomp.me", now=stepped_back)
-            is not None
+        entry = decompme.recorded_upload(tmp_path, digest, "https://decomp.me", now=stepped_back)
+        # Pin the reused entry, not just non-None: returning any other
+        # digest's entry (or a fabricated one) passed the old check.
+        assert entry is not None
+        assert entry["slug"] == "abc"
+        assert entry["claim_token"] == "tok"  # noqa: S105 - fixture token, not a credential
+        assert entry["api"] == "https://decomp.me"
+        assert entry["at"] == str(recorded)
+
+    def test_backward_step_beyond_tolerance_is_not_reused(self, tmp_path: Path) -> None:
+        """A stamp further in the future than the skew tolerance is implausible.
+
+        ``_is_recent`` clamps age to 0 only within
+        ``_UPLOADS_CLOCK_SKEW_TOLERANCE_S`` (24h); beyond it the entry must
+        read as expired, else a corrupt/tampered far-future ``at`` pins a
+        dead scratch forever. Boundary is inclusive: exactly tolerance reuses.
+        """
+        digest = decompme.scratch_digest(self._payload(), "https://decomp.me")
+        recorded = 1_700_000_000.0
+        decompme.record_upload(tmp_path, digest, "abc", "tok", "https://decomp.me", now=recorded)
+        tol = decompme._UPLOADS_CLOCK_SKEW_TOLERANCE_S
+        at_boundary = decompme.recorded_upload(
+            tmp_path, digest, "https://decomp.me", now=recorded - tol
         )
+        assert at_boundary is not None and at_boundary["slug"] == "abc"
+        beyond = decompme.recorded_upload(
+            tmp_path, digest, "https://decomp.me", now=recorded - tol - 1
+        )
+        assert beyond is None
 
 
 class TestVerifyCompiler:

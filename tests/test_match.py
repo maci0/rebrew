@@ -228,14 +228,12 @@ class TestBinaryMatchingGAInit:
         """Different RNG seeds produce different populations."""
         ga1 = _make_ga(tmp_path / "run1", rng_seed=1, pop_size=8)
         ga2 = _make_ga(tmp_path / "run2", rng_seed=2, pop_size=8)
-        # Count how many non-seed members differ between the two populations
-        differ_count = sum(
-            1 for a, b in zip(ga1.population[1:], ga2.population[1:], strict=True) if a != b
-        )
-        # At least half the non-seed members should differ
-        assert differ_count >= len(ga1.population[1:]) // 2, (
-            f"Only {differ_count}/{len(ga1.population) - 1} members differ between seeds"
-        )
+        # Seed member is shared; every drawn member differs for seeds 1 vs 2.
+        # The old ">= half" check passed with the RNG ignoring its seed for
+        # half the population.
+        assert ga1.population[0] == ga2.population[0]
+        assert ga1.population[1:] != ga2.population[1:]
+        assert all(a != b for a, b in zip(ga1.population[1:], ga2.population[1:], strict=True))
 
     def test_cache_created(self, tmp_path: Path) -> None:
         """In-memory compile memo starts empty for a fresh GA run."""

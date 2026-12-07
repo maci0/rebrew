@@ -11,13 +11,12 @@ from __future__ import annotations
 import os
 import shutil
 import struct
-import tempfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 from cli_json import cli_payload
-from hypothesis import given, settings
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from source_util import write_source
 from typer.testing import CliRunner
@@ -334,13 +333,17 @@ class TestYamlSubsetFuzz:
         assert isinstance(parsed, dict)
         assert parsed == mapping
 
-    @settings(max_examples=150, deadline=None)
+    @settings(
+        max_examples=150,
+        deadline=None,
+        suppress_health_check=[HealthCheck.function_scoped_fixture],
+    )
     @given(
         st.binary(min_size=1, max_size=64),
         st.integers(min_value=1, max_value=10),
     )
     def test_parse_splat_config_fixture_mutation_clean_rejection(
-        self, noise: bytes, n_flips: int
+        self, tmp_path: Path, noise: bytes, n_flips: int
     ) -> None:
         """Mutations of the production splat fixture must parse into SplatConfig
         or raise ValueError — never an unhandled exception."""
@@ -356,17 +359,17 @@ class TestYamlSubsetFuzz:
             mid = len(content) // 3
             del content[mid : mid + cut]
 
-        with tempfile.NamedTemporaryFile(suffix=".yaml", delete=False) as fh:
-            fh.write(bytes(content))
-            tmp_yaml = Path(fh.name)
+        # tmp_path (auto-cleaned) replaces NamedTemporaryFile(delete=False):
+        # a failure between write and unlink leaked files into /tmp with
+        # mutated splat contents. Non-ValueError still fails as before.
+        tmp_yaml = tmp_path / "mutated.yaml"
+        tmp_yaml.write_bytes(bytes(content))
         try:
             cfg = parse_splat_config(tmp_yaml)
-            assert isinstance(cfg, SplatConfig)
-            assert cfg.platform == "win32"
         except ValueError:
-            pass
-        finally:
-            tmp_yaml.unlink(missing_ok=True)
+            return
+        assert isinstance(cfg, SplatConfig)
+        assert cfg.platform == "win32"
 
 
 class TestParseSplatText:
