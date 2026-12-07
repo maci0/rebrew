@@ -2028,8 +2028,12 @@ class _Handler(BaseHTTPRequestHandler):
         # line must stay one log entry instead of wrapping into several.  The
         # stamp and level match the ``log`` records, so the access line and the
         # error line for one request sort and read as one stream.
+        # No peer address: the dashboard can bind a non-loopback host, and a
+        # client IP in an access log retained beside the operator's other
+        # logs is personal data with no investigation use the request id,
+        # route, and trace id do not already give.
         console.print(
-            _escape_log_text(_stamped("INFO", f"{self.address_string()} {fmt % args}")),
+            _escape_log_text(_stamped("INFO", fmt % args)),
             markup=False,
             soft_wrap=not console.is_terminal,
         )

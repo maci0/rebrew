@@ -34,6 +34,17 @@ _GIT_EXEC_OVERRIDES: tuple[str, ...] = (
     "gpg.program=gpg",
 )
 
+#: Commit identity every rebrew BinSync commit carries, pinned on the argv so a
+#: commit never inherits the operator's global ``user.name``/``user.email``:
+#: that name and address would ride into a state repo the analyst pushes to
+#: peers (``rebrew binsync push``) or shares as a tree, which is personal data
+#: the export has no need to disclose.  ``-c`` outranks repo-local and global
+#: config alike, so a state dir ``binsync init`` created before this pin, or one
+#: received from a peer, commits as rebrew too.
+_COMMIT_IDENTITY_OVERRIDES: tuple[str, ...] = (
+    "user.name=rebrew",
+    "user.email=rebrew@binsync.local",
+)
 
 #: Repo-local config keys a received state directory may set.  A ``-c`` pin cannot
 #: cover a driver name the sender chooses (``filter.<name>.clean``,
@@ -127,6 +138,12 @@ def git_argv(directory: Path, *args: str) -> list[str]:
     cmd = ["git"]
     for item in _GIT_EXEC_OVERRIDES:
         cmd.extend(("-c", item))
+    # ``commit`` only: reading an existing commit's author (``log``) must keep
+    # reporting who actually made it, and a pin on every call would rewrite
+    # that history in the output.
+    if args and args[0] == "commit":
+        for item in _COMMIT_IDENTITY_OVERRIDES:
+            cmd.extend(("-c", item))
     cmd.extend(("-C", str(directory)))
     cmd.extend(args)
     return cmd

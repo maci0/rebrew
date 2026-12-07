@@ -389,6 +389,30 @@ class TestGitExecOverrides:
         assert commit.returncode == 0, commit.stderr
         assert not marker.exists()
 
+    def test_commit_never_inherits_the_operator_identity(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A state dir a peer sent (or one built before the pin) carries no
+        repo-local identity; the commit must not fall back to the operator's
+        global ``user.name``/``user.email``, which ``binsync push`` then
+        publishes to every peer."""
+        state = tmp_path / "state"
+        state.mkdir()
+        subprocess.run(["git", "init", "-q", str(state)], check=True)
+        gitconfig = tmp_path / "gitconfig"
+        gitconfig.write_text(
+            "[user]\n\tname = Jane Doe\n\temail = jane.doe@real.example\n", encoding="utf-8"
+        )
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
+        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        (state / "f").write_text("x\n", encoding="utf-8")
+
+        assert run_git(state, "add", "--", "f").returncode == 0
+        assert run_git(state, "commit", "-q", "-m", "m").returncode == 0
+        author = run_git(state, "log", "-1", "--format=%an <%ae> | %ce")
+        assert author.stdout.strip() == "rebrew <rebrew@binsync.local> | rebrew@binsync.local"
+        assert "jane.doe" not in author.stdout
+
 
 class TestRunGitDecoding:
     """run_git decodes with an explicit utf-8/surrogateescape, not the

@@ -207,15 +207,16 @@ def main(
     if not (resolved / ".git").exists():
         _checked(run_git(resolved, "init", "-q"), json_mode=json_output)
 
-    existing_name = run_git(resolved, "config", "user.name").stdout.strip()
-    existing_email = run_git(resolved, "config", "user.email").stdout.strip()
-    if not existing_name:
-        _checked(run_git(resolved, "config", "user.name", user_name), json_mode=json_output)
-    if not existing_email:
-        _checked(
-            run_git(resolved, "config", "user.email", f"{user_name}@binsync.local"),
-            json_mode=json_output,
-        )
+    # Always set the repo-local identity, never keep an inherited one: a
+    # pre-existing ``user.name`` here resolves through the operator's global
+    # config, and ``run_git`` commit pins (binsync/git.py) are what keep that
+    # name and address out of the commits — this write keeps ``.git/config``
+    # itself from holding a personal email either.
+    _checked(run_git(resolved, "config", "user.name", user_name), json_mode=json_output)
+    _checked(
+        run_git(resolved, "config", "user.email", f"{user_name}@binsync.local"),
+        json_mode=json_output,
+    )
 
     _checked(
         run_git(resolved, "config", "--local", USER_CONFIG_KEY, user_name), json_mode=json_output

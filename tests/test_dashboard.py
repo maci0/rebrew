@@ -3604,7 +3604,9 @@ class TestHostValidation:
         rendered = output.getvalue()
         assert f"before\\x{ord(control):02x}after" in rendered
         assert rendered.count("\n") == 1
-        assert "127.0.0.1" in rendered
+        # No peer address: a non-loopback bind would otherwise retain every
+        # visitor's IP in the access log.
+        assert "127.0.0.1" not in rendered
         assert "200" in rendered
 
     def test_handler_log_stamps_utc_not_host_local(self, monkeypatch: pytest.MonkeyPatch) -> None:
