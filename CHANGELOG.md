@@ -86,6 +86,7 @@
 - `rebrew ops serve` gives a call's worker slot back before it writes the reply, so a caller that has its answer and calls again at once is admitted. The slot was freed only after the reply was written, so with every other slot taken (always, at `--concurrency 1`) that next call could be answered 503 `worker-busy`; main's CI failed on it. In-flight counting (`rebrew_ops_in_flight`, the drain on stop) still lasts until the reply is written.
 - `rebrew prove` quiets the `angr` logger for its own run only and restores its level when the command ends. It left `angr` at CRITICAL for the rest of the process, so a process that ran more than one command (the ops worker, a test worker) dropped every later angr log record; a pre-push run failed on it.
 - `rebrew metadata migrate sqlite` onto an existing, different SQLite destination writes only the documented `.rebrew/rebrew-metadata.sqlite3.before-transfer` database copy, staged under `.rebrew/`. It also wrote each store's TOML text to `rebrew-metadata.sqlite3.before-transfer` (and `.1`, `.2`, ...) in the project root, and staged the copy in the system temporary directory. (D-engines10-1003)
+- `rebrew skeleton --batch N` without `--max-size` offers uncovered functions of any size. The default `9999` was applied as a real bound, so every function over 9,999 bytes was left out, while `rebrew match run` already read it as no bound; `9999` or more now means no bound in both. (D-engines10-1005)
 
 ## [6.116.0] - 2026-12-07
 

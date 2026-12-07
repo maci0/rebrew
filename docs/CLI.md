@@ -647,7 +647,7 @@ skeleton warns with the real extent and suggests `rebrew binary asm show --size 
 | `--batch` | int range (≥ 0) | none | Generate N skeletons (smallest first; 0 generates none). Excludes a function VA, --name, --output, and --append (exit 2) |
 | `--skip-fragments` | flag | `False` | (batch) Exclude entries whose first bytes look like data/fragments (no common function-start prefix); don't waste skeleton slots on non-code |
 | `--min-size` | int | `10` | Minimum function size |
-| `--max-size` | int | `9999` | Maximum function size |
+| `--max-size` | int | `9999` | Maximum function size; `9999` or more means no upper bound |
 | `--force` | flag | `False` | Overwrite existing files |
 | `--append` | path | none | Append function to an existing .c file (multi-function file). Excludes --batch |
 | `--decomp` | flag | `False` | Embed decompilation in skeleton |

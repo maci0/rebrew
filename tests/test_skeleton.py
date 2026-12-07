@@ -212,6 +212,11 @@ class TestListUncovered:
         assert 0x10002000 not in vas
         assert 0x10003000 in vas
 
+    def test_default_max_size_is_no_bound(self) -> None:
+        """A function over 9,999 bytes is listed when --max-size is left unset (D-engines10-1005)."""
+        ghidra = [FunctionEntry(va=0x10001000, tool_name="huge", size=20_000)]
+        assert [va for va, _, _ in list_uncovered(ghidra, {}, self.cfg)] == [0x10001000]
+
     def test_merges_function_list_only_entries(self, tmp_path: Path) -> None:
         """Functions known only to the function list (not the Ghidra cache) appear."""
         import json as _json

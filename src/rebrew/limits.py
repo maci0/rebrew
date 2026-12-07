@@ -14,10 +14,9 @@ to one bound cannot silently move the other.
 
 from __future__ import annotations
 
-#: "No upper bound" for the ``--max-size`` family of filters.  Deliberately
-#: well above any real function extent, so ``size <= max_size`` is always true
-#: when the option is left at its default; callers that need to recognize
-#: "unset" compare against this instead of hardcoding the number.
+#: "No upper bound" for the ``--max-size`` family of filters.  Real functions
+#: can be larger, so every filter applies ``size <= max_size`` only when
+#: ``max_size < NO_MAX_SIZE``; a value at or above it means no bound.
 NO_MAX_SIZE = 9999
 
 #: "No byte delta measured" sentinel carried by a STUB, a PROVEN function, or

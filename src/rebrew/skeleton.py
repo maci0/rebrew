@@ -905,7 +905,7 @@ def list_uncovered(
     for va, (size, name) in funcs_by_va.items():
         if va in existing_vas:
             continue
-        if size < min_size or size > max_size:
+        if size < min_size or (max_size < NO_MAX_SIZE and size > max_size):
             continue
         if name in ignored_syms:
             continue
@@ -1507,7 +1507,9 @@ def main(
         help="(batch) Skip entries without a common function-start byte on x86-32",
     ),
     min_size: int = typer.Option(10, "--min-size", help="Minimum function size"),
-    max_size: int = typer.Option(NO_MAX_SIZE, "--max-size", help="Maximum function size"),
+    max_size: int = typer.Option(
+        NO_MAX_SIZE, "--max-size", help="Maximum function size (9999 or more: no bound)"
+    ),
     force: bool = typer.Option(False, "--force", help="Overwrite existing files"),
     append: str | None = typer.Option(
         None,
