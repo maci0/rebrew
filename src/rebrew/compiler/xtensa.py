@@ -159,7 +159,9 @@ def link_xtensa_function(
             refresh=True,
         )
         if assembly:
-            (directory / "anchors.S").write_text("\n".join(assembly) + "\n", encoding="utf-8", newline="")
+            (directory / "anchors.S").write_text(
+                "\n".join(assembly) + "\n", encoding="utf-8", newline=""
+            )
             assembled = run_toolchain(
                 spec,
                 ["-c", "anchors.S", "-o", "anchors.o"],

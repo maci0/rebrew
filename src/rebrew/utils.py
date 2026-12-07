@@ -1691,12 +1691,9 @@ def unlink_readonly(filepath: Path, *, missing_ok: bool = False) -> None:
     except PermissionError:
         if filepath.is_symlink() or not filepath.is_file():
             raise
-        try:
-            mode = filepath.stat().st_mode
-            if not mode & 0o200:
-                os.chmod(filepath, mode | 0o200)
-        except OSError:
-            raise
+        mode = filepath.stat().st_mode
+        if not mode & 0o200:
+            os.chmod(filepath, mode | 0o200)
         filepath.unlink(missing_ok=missing_ok)
 
 

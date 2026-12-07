@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import atheris
+import atheris  # type: ignore[import-untyped]
 
 from rebrew.formats.archives import parse_archive, stock_lib_valid
 from rebrew.formats.binary_loader import object_arch

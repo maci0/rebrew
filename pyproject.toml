@@ -194,7 +194,9 @@ preview = false
 # entries below are the zero-finding subset; codes that still fire stay off.
 # Zero-finding tail codes joined this pass (verified tree-clean):
 # DOC102/DOC202/DOC403, NPY002/NPY003 (bare `B` and `NPY` already cover
-# B027 and any future NPY codes; PGH003/PGH004/PGH005 ride bare `PGH`).
+# B027 and any future NPY codes; PGH003/PGH004/PGH005 ride bare `PGH`),
+# and the remaining C4xx codes except C402/C416 (already selected below):
+# C400/C401/C403-C406/C408-C411/C413-C415/C417-C420 pass tree-clean.
 # Preview codes are selected explicitly below (preview=true above);
 # remapped aliases are selected through their current code
 # (PLR1701->SIM101, RUF011->B035, RUF035->S704, TRY200->B904).
@@ -283,6 +285,8 @@ select = [
     "PD002", "PD003", "PD004", "PD007", "PD008", "PD009", "PD010", "PD011",
     "PD012", "PD013", "PD015", "PD101",
     "DOC102", "DOC202", "DOC403", "NPY002", "NPY003", "NPY001", "NPY201", "C402", "C416",
+    "C400", "C401", "C403", "C404", "C405", "C406", "C408", "C409", "C410", "C411",
+    "C413", "C414", "C415", "C417", "C418", "C419", "C420",
     "PLW0244", "PLW3201", "RSE102",
     "ASYNC100", "ASYNC105", "ASYNC109", "ASYNC110", "ASYNC115", "ASYNC116", "ASYNC210",
     "ASYNC212", "ASYNC220", "ASYNC221", "ASYNC222", "ASYNC230", "ASYNC240", "ASYNC250",
@@ -605,6 +609,17 @@ files = [
     "tests/test_pe_layout_cache.py",
     "tests/test_rename_batch.py",
     "tests/test_rename_targets.py",
+    "tests/pe_layout_worker.py",
+    "tests/fuzz_arch_coff.py",
+    "tests/fuzz_binary_imports.py",
+    "tests/fuzz_binsync_serial.py",
+    "tests/fuzz_discover_eh.py",
+    "tests/fuzz_flirt_pat.py",
+    "tests/fuzz_lzexe_dfm.py",
+    "tests/fuzz_mz.py",
+    "tests/fuzz_obj_symbol.py",
+    "tests/fuzz_signature_parser.py",
+    "tests/fuzz_xtensa.py",
 ]
 exclude = ["venv", ".venv"]
 # tools/gen_fixtures.py imports the COFF builders from tests/bin_util.py at

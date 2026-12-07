@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import atheris
+import atheris  # type: ignore[import-untyped]
 
 from rebrew.formats.pe_headers import (
     SECTION_ENTRY_SIZE,

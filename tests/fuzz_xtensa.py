@@ -28,7 +28,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import atheris
+import atheris  # type: ignore[import-untyped]
 
 from rebrew.formats.xtensa import apply_xtensa_relocation, xtensa_symbol_relocations
 

@@ -28,7 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import atheris
+import atheris  # type: ignore[import-untyped]
 
 from rebrew.binary.discover import _parse_eh_frame
 

@@ -6,9 +6,10 @@
 # fix-then-enable step rather than silent coverage loss:
 # - bugprone-easily-swappable-parameters/-implicit-widening-*/
 #   -multi-level-implicit-pointer-conversion/-narrowing-conversions/
-#   -signed-bitwise/-suspicious-string-compare, -reserved-identifier:
+#   -suspicious-string-compare, -reserved-identifier:
 #   idiomatic C in this file (syscall narrowing, poll flags, strcmp);
 #   fixing them is a code change, not a config change.
+# bugprone-signed-bitwise passes tree-clean and stays enabled.
 # - clang-analyzer-security.insecureAPI.*: snprintf/memcpy/fprintf are the
 #   bounded idiom here (sizes are sizeof buffers / checked returns);
 #   the analyzer's C11 _s replacements do not exist on glibc/Linux.
@@ -20,7 +21,6 @@ Checks: >
   -bugprone-multi-level-implicit-pointer-conversion,
   -bugprone-narrowing-conversions,
   -bugprone-reserved-identifier,
-  -bugprone-signed-bitwise,
   -bugprone-suspicious-string-compare,
   portability-*
 WarningsAsErrors: '*'

@@ -18,7 +18,12 @@
 				"useOptionalChain": "error"
 			},
 			"style": {
-				"useTemplate": "error"
+				"useTemplate": "error",
+				"useConst": "error"
+			},
+			"suspicious": {
+				"noVar": "error",
+				"noDoubleEquals": "error"
 			}
 		}
 	}
