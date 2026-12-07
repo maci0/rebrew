@@ -347,6 +347,21 @@ class TestRunCliFailureEnvelope:
             }
         }
 
+    def test_interrupt_in_text_mode_is_reported_once(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from rebrew.cli import EXIT_INTERRUPTED
+
+        app = typer.Typer()
+
+        @app.command()
+        def interrupted() -> None:
+            raise KeyboardInterrupt
+
+        code, _, err = self._run(app, [], monkeypatch, capsys)
+        assert code == EXIT_INTERRUPTED, err
+        assert err.count("Interrupted by user") == 1
+
 
 # ---------------------------------------------------------------------------
 # require_config()

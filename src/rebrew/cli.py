@@ -474,7 +474,7 @@ def _argv_format_choice(
                 choice = args[index + 1]
             index += 2
             continue
-        if arg in ("--json", "--json=true"):
+        if arg == "--json":
             saw_json = True
         elif arg.startswith("--output="):
             value = arg.split("=", 1)[1]
@@ -593,10 +593,17 @@ def _active_json_mode() -> bool:
 
 def _report_interrupt() -> None:
     """Report Ctrl+C in the caller's selected output format."""
+    global _error_written
     if _active_json_mode():
         _write_error("interrupted", "Interrupted by user", "")
         return
     console.print("[red]error:[/red] Interrupted by user")
+    # exit_130_on_interrupt reports, then raises SystemExit(130); run_cli's
+    # SystemExit handler checks this flag before reporting again. The JSON
+    # branch sets it via _write_error; without this the text report printed
+    # twice.
+    with _invocation_lock:
+        _error_written = True
 
 
 def _close_unreported_failure(code: Any) -> None:
@@ -1324,7 +1331,14 @@ def run_standalone(main: Any) -> None:
 
 
 def _json_requested(argv: list[str] | None = None, *, ctx: TyperContext | None = None) -> bool:
-    """True when the invocation passed the exact ``--json`` / ``--json=true`` token.
+    """True when the invocation passed the exact ``--json`` token.
+
+    ``--json=true`` is not a JSON request: the flag takes no value, so
+    click/typer rejects ``--json=<anything>`` as a usage error before the
+    command runs. Treating only the rejected ``--json=true`` spelling as
+    JSON made that one invalid spelling report its usage error as a JSON
+    envelope while ``--json=false``/``--json=1`` reported the same error
+    as text.
 
     A substring scan would match a file named ``x--json.c`` or
     ``--cflags "--json"``. Tokens consumed as option values and tokens after
@@ -1343,7 +1357,7 @@ def _json_requested(argv: list[str] | None = None, *, ctx: TyperContext | None =
         if arg in value_options:
             index += 2
             continue
-        if arg in ("--json", "--json=true"):
+        if arg == "--json":
             return True
         index += 1
     return False

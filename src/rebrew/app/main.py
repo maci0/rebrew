@@ -101,6 +101,13 @@ def _new_root() -> typer.Typer:
         rich_markup_mode="rich",
         context_settings={"help_option_names": ["--help", "-h"]},
         epilog=_ROOT_EPILOG,
+        # Typer's --install-completion/--show-completion detect the shell
+        # by walking parent processes (shellingham); under a non-shell
+        # parent they fail with exit 1, a code the root exit map reserves
+        # for mismatch outcomes. Project completion scripts come from
+        # `rebrew init --write-completions` (docs/CONFIG.md), so do not
+        # advertise flags that cannot work here.
+        add_completion=False,
     )
     root.callback()(_global_options)
     return root

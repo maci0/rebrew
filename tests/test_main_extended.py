@@ -174,7 +174,13 @@ class TestJsonRequested:
         from rebrew.cli import _json_requested
 
         assert _json_requested(["rebrew", "test", "f.c", "--json"])
-        assert _json_requested(["rebrew", "test", "--json=true"])
+        # --json takes no value: click rejects --json=<anything> before the
+        # command runs, so no spelling of it may select JSON error output.
+        # Counting only --json=true made that one rejected spelling report
+        # as JSON while --json=false/--json=1 reported the same error as text.
+        assert not _json_requested(["rebrew", "test", "--json=true"])
+        assert not _json_requested(["rebrew", "test", "--json=false"])
+        assert not _json_requested(["rebrew", "test", "--json=1"])
 
     def test_substring_does_not_match(self) -> None:
         from rebrew.cli import _json_requested
@@ -228,3 +234,34 @@ class TestJsonRequested:
         assert result.returncode == 2
         assert "No such option: --bad-flag" in result.stderr
         assert '"error"' not in result.stderr
+
+    def test_json_value_spellings_report_usage_in_text(self) -> None:
+        """Every --json=<value> spelling is the same usage error in text.
+
+        Counting only --json=true as JSON selected a JSON envelope for that
+        one rejected spelling while --json=false/=1 reported text.
+        """
+        import subprocess
+        import sys
+
+        for spelling in ("--json=true", "--json=false", "--json=1"):
+            result = subprocess.run(
+                [sys.executable, "-m", "rebrew.app.main", "status", spelling],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            assert result.returncode == 2, spelling
+            assert "does not take a value" in result.stderr, spelling
+            assert '"error"' not in result.stderr, spelling
+
+    def test_root_help_offers_no_broken_completion_flags(self) -> None:
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app
+
+        result = CliRunner().invoke(app, ["--help"])
+        assert result.exit_code == 0
+        assert "--show-completion" not in result.stdout
+        assert "--install-completion" not in result.stdout
