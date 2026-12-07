@@ -7071,6 +7071,26 @@ def test_a_stage_path_is_shown_without_its_scratch_directories(
     )
 
 
+def test_without_host_paths_cuts_windows_spellings() -> None:
+    """A Windows host's diagnostics spell roots with backslashes (or a drive).
+
+    The POSIX-only pattern left ``C:\\srv\\ws\\...`` whole, leaking the host
+    root into the refusal; a drive spelling of a POSIX root cut to ``C:proj``.
+    """
+    from rebrew.ops.core import without_host_paths
+
+    assert without_host_paths(r"failed: C:\srv\ws\proj\src\a.c", [Path(r"C:\srv\ws")]) == (
+        "failed: proj/src/a.c"
+    )
+    assert without_host_paths(
+        r"failed: C:\srv\ws\.scratch\call-1\x\src\a.c", [Path(r"C:\srv\ws")]
+    ) == ("failed: src/a.c")
+    assert without_host_paths(r"failed: \\srv\share\proj\a.c", [Path(r"\\srv\share")]) == (
+        "failed: proj/a.c"
+    )
+    assert without_host_paths(r"failed: C:\other\a.c", [Path(r"C:\srv\ws")]) == "failed: a.c"
+
+
 class TestImportArchive:
     def test_every_target_of_an_archive_is_confined_not_only_the_selected_one(
         self, analysed_project: tuple[WorkerConfig, Path, Path], tmp_path: Path

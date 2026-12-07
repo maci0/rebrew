@@ -1632,6 +1632,43 @@ class TestRunProcessGroup:
         )
         assert (r.returncode, r.stdout, r.stderr) == (3, "out\n", "err\n")
 
+    def test_new_session_only_on_posix(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """``start_new_session`` is POSIX-only; Windows CPython ignores it.
+
+        ``run_process_group`` must not pass it there (a caller-supplied one
+        still wins), and must pass it on POSIX so the group kill works.
+        """
+        seen: dict[str, Any] = {}
+
+        class _Proc:
+            def __init__(self) -> None:
+                self.args: list[str] = []
+                self.returncode = 0
+                self.stdout: Any = None
+                self.stderr: Any = None
+                self.stdin: Any = None
+
+            def communicate(
+                self, _input: Any = None, timeout: float | None = None
+            ) -> tuple[None, None]:
+                return (None, None)
+
+        def fake_popen(cmd: list[str], **kwargs: Any) -> _Proc:
+            seen.update(kwargs)
+            return _Proc()
+
+        monkeypatch.setattr(subprocess, "Popen", fake_popen)
+        monkeypatch.setattr(os, "name", "nt")
+        run_process_group(["true"], capture_output=True, timeout=10)
+        assert "start_new_session" not in seen
+        seen.clear()
+        run_process_group(["true"], capture_output=True, timeout=10, start_new_session=False)
+        assert seen["start_new_session"] is False  # caller-supplied wins even on nt
+        monkeypatch.setattr(os, "name", "posix")
+        seen.clear()
+        run_process_group(["true"], capture_output=True, timeout=10)
+        assert seen["start_new_session"] is True
+
     def test_input_reaches_stdin(self) -> None:
         r = run_process_group(
             ["sh", "-c", "cat"],

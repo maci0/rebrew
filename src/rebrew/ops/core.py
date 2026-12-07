@@ -1193,8 +1193,15 @@ def bounded_lines(text: str) -> str:
 
 #: A URL in failure text; its query string can be a presigned credential.
 _URL_TEXT = re.compile(r"https?://[^\s'\"<>]+")
-#: An absolute POSIX path in failure text, not the tail of a relative one.
-_ABSOLUTE_PATH_TEXT = re.compile(r"(?<![\w.~/-])/(?:[\w.@+~-]+/)*[\w.@+~-]+")
+#: An absolute path in failure text, not the tail of a relative one: POSIX
+#: (``/srv/...``), Windows drive (``C:\...`` / ``C:/...``) or UNC
+#: (``\\srv\...``).  On a Windows host the compiler's diagnostics spell paths
+#: with backslashes, and a POSIX-only pattern left the whole host root in the
+#: refusal instead of cutting it.
+_ABSOLUTE_PATH_TEXT = re.compile(
+    r"(?<![\w.~/-])(?:\\\\[\w.@+~-]+(?:\\[\w.@+~-]+)+|[A-Za-z]:[\\/][\w.@+~-]+(?:[\\/][\w.@+~-]+)*"
+    r"|/(?:[\w.@+~-]+/)*[\w.@+~-]+)"
+)
 
 
 def without_host_paths(text: str, roots: Iterable[Path] = ()) -> str:
@@ -1206,22 +1213,33 @@ def without_host_paths(text: str, roots: Iterable[Path] = ()) -> str:
     above it; any other absolute path is its file
     name.
     """
-    known = sorted({str(root) for root in roots}, key=len, reverse=True)
+    # Spell roots with forward slashes so a Windows root (``C:\srv\ws``)
+    # matches the same path written with either separator in diagnostics;
+    # each candidate path below is normalised the same way before slicing.
+    known = sorted(
+        {str(root).replace("\\", "/").rstrip("/") for root in roots}, key=len, reverse=True
+    )
 
     def placed(match: re.Match[str]) -> str:
-        path = match.group(0)
+        path = match.group(0).replace("\\", "/")
+        # A drive/UNC spelling of a POSIX-spelled root (a config or test
+        # naming the root without its drive) still cuts at the root.
+        variants = [path]
+        if len(path) >= 2 and path[1] == ":":
+            variants.append(path[2:])
         for root in known:
-            if path.startswith(f"{root}/"):
-                relative = path[len(root) + 1 :]
-                parts = relative.split("/")
-                if len(parts) > 1 and parts[0] == SCRATCH_DIR:
-                    # Drop the stage directory, and before it a supervised call's own.
-                    drop = 3 if parts[1].startswith(CALL_DIR_PREFIX) else 2
-                    relative = "/".join(parts[drop:])
-                return relative or "."
-            if path == root:
-                return "."
-        return Path(path).name
+            for candidate in variants:
+                if candidate.startswith(f"{root}/"):
+                    relative = candidate[len(root) + 1 :]
+                    parts = relative.split("/")
+                    if len(parts) > 1 and parts[0] == SCRATCH_DIR:
+                        # Drop the stage directory, and before it a supervised call's own.
+                        drop = 3 if parts[1].startswith(CALL_DIR_PREFIX) else 2
+                        relative = "/".join(parts[drop:])
+                    return relative or "."
+                if candidate == root:
+                    return "."
+        return path.rsplit("/", 1)[-1]
 
     return _ABSOLUTE_PATH_TEXT.sub(placed, _URL_TEXT.sub("<url>", text))
 

@@ -2337,7 +2337,13 @@ def run_process_group(
     # Not a `with`: see the docstring.  Every non-success path below calls
     # `stop_process_tree`, which kills the group and reaps with a bounded
     # wait; the success path is already reaped by `communicate`.
-    proc = subprocess.Popen(list(cmd), start_new_session=True, **popen_kwargs)
+    # ``start_new_session`` is POSIX-only (``setsid``); on Windows CPython
+    # ignores it, so pass it only where it takes effect instead of silently
+    # promising a session the kill path cannot use.  A caller-supplied
+    # ``start_new_session``/``creationflags`` still wins.
+    if os.name == "posix":
+        popen_kwargs.setdefault("start_new_session", True)
+    proc = subprocess.Popen(list(cmd), **popen_kwargs)
     try:
         stdout, stderr = proc.communicate(stdin_input, timeout=timeout)
     except subprocess.TimeoutExpired:
