@@ -33,7 +33,7 @@ lazy from rebrew.ops.core import ENGINE_STATE_DIRS
 lazy from rebrew.utils import portable_path_parts
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator, Iterator
     from pathlib import Path
 
 #: Most members (files and directories) one archive may hold.
@@ -279,7 +279,7 @@ def _members(
 
 def _close_reader_on_advance(
     members: Iterator[tuple[str, bool, int, _DecodedReader | IO[bytes] | None, str]],
-) -> Iterator[tuple[str, bool, int, _DecodedReader | IO[bytes] | None, str]]:
+) -> Generator[tuple[str, bool, int, _DecodedReader | IO[bytes] | None, str]]:
     """Close each member reader once the consumer moves past it.
 
     ``_members`` cannot close a tar reader before yielding it (the consumer

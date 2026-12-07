@@ -12,10 +12,13 @@
 			"correctness": {
 				"noUnusedVariables": "error",
 				"noUnusedImports": "error",
-				"noUnusedFunctionParameters": "error"
+				"noUnusedFunctionParameters": "error",
+				"noUndeclaredVariables": "error",
+				"noConstantCondition": "error"
 			},
 			"complexity": {
-				"useOptionalChain": "error"
+				"useOptionalChain": "error",
+				"useArrowFunction": "error"
 			},
 			"style": {
 				"useTemplate": "error",
@@ -24,6 +27,11 @@
 			"suspicious": {
 				"noVar": "error",
 				"noDoubleEquals": "error"
+			},
+			"performance": {
+				"noDelete": "error",
+				"noAccumulatingSpread": "error",
+				"noReExportAll": "error"
 			}
 		}
 	}

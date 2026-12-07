@@ -805,6 +805,7 @@ clang-tidy-check:
 # helper is built -O2 with -D_FORTIFY_SOURCE=2 in compiler/unshare.py
 # (fortify needs -O), so an error only -O0 hits — or only a compiler
 # crash at -O0 — would otherwise reach the edit loop first.
+# -Wshadow/-Wformat=2 verified clean on the shipped source (2026-12).
 # -fsyntax-only installs nothing and leaves the -O2 output untouched.
 # -U_FORTIFY_SOURCE drops the coupled define; distro specs may still
 # inject fortify, whose #warning is not -Werror here (no -Werror=cpp).
@@ -818,7 +819,7 @@ c-unoptimized-check:
 	  [ "$$#" -gt 0 ]; \
 	  for c_src in "$$@"; do \
 	    echo "cc -O0 (unoptimized): $$c_src"; \
-	    cc -O0 -Wall -Wextra -Werror -U_FORTIFY_SOURCE -std=c11 -fsyntax-only \
+	    cc -O0 -Wall -Wextra -Wshadow -Wformat=2 -Werror -U_FORTIFY_SOURCE -std=c11 -fsyntax-only \
 	      "$$c_src" $$(pkg-config --cflags json-c); \
 	  done; \
 	else \

@@ -10,6 +10,9 @@
 #   idiomatic C in this file (syscall narrowing, poll flags, strcmp);
 #   fixing them is a code change, not a config change.
 # bugprone-signed-bitwise passes tree-clean and stays enabled.
+# misc-unused-parameters/-const-correctness verified zero-finding
+# with clang-tidy --checks=<check> on this file (2026-12); other misc-*
+# / readability-* checks (braces, magic numbers) still fire and stay off.
 # - clang-analyzer-security.insecureAPI.*: snprintf/memcpy/fprintf are the
 #   bounded idiom here (sizes are sizeof buffers / checked returns);
 #   the analyzer's C11 _s replacements do not exist on glibc/Linux.
@@ -22,6 +25,8 @@ Checks: >
   -bugprone-narrowing-conversions,
   -bugprone-reserved-identifier,
   -bugprone-suspicious-string-compare,
-  portability-*
+  portability-*,
+  misc-unused-parameters,
+  misc-const-correctness
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*compiler/unshare_runner\.c$'
