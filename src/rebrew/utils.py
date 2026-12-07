@@ -421,7 +421,9 @@ def truncate_text(text: str, max_chars: int) -> str:
     (U+E0020-U+E007F, subdivision flags) and Hangul Jamo vowels/trailing
     consonants (category Lo, U+1160-U+11FF), so a cut there backs off as
     well rather than leaving a lone regional indicator or a bare base.
-    A non-positive *max_chars* yields the empty string: ``text[:max_chars]``
+    A CRLF pair is one cluster (UAX #29 GB3), so a cut between CR and LF
+    backs off too.  A non-positive *max_chars* yields the empty string:
+    ``text[:max_chars]``
     with a negative bound would silently drop the tail instead.
     """
     if max_chars <= 0:
@@ -439,10 +441,12 @@ def truncate_text(text: str, max_chars: int) -> str:
             or "\U0001f3fb" <= nxt <= "\U0001f3ff"
             or "\U000e0020" <= nxt <= "\U000e007f"
             or _hangul_continues(prev, nxt)
+            or (prev == "\r" and nxt == "\n")
+            # An odd RI run at the cut is a lone indicator (flags pair
+            # from the run's start), whether the next code point continues
+            # it or closes the cluster: back off to the last complete flag.
             or (
-                "\U0001f1e6" <= nxt <= "\U0001f1ff"
-                and "\U0001f1e6" <= prev <= "\U0001f1ff"
-                and _ri_run(cut) % 2 == 1
+                "\U0001f1e6" <= prev <= "\U0001f1ff" and _ri_run(cut) % 2 == 1
             )
         ) or prev == "\u200d":
             cut = cut[:-1]

@@ -2023,6 +2023,24 @@ class TestTruncateText:
         assert truncate_text("\uac00\u11a8x", 1) == ""
         assert truncate_text("\uac00\u11a8x", 2) == "\uac00\u11a8"
 
+    def test_crlf_pair_not_split(self) -> None:
+        from rebrew.utils import truncate_text
+
+        # CR x LF is one grapheme cluster (UAX #29 GB3); a cut after the CR
+        # would leave a lone carriage return at the end of the cell.
+        assert truncate_text("ab\r\ncd", 3) == "ab"
+        assert truncate_text("ab\r\ncd", 4) == "ab\r\n"
+
+    def test_odd_third_regional_indicator_not_left_lone(self) -> None:
+        from rebrew.utils import truncate_text
+
+        # RI pairs form from the start of the sequence: three indicators
+        # are a flag plus a lone third, so a cut at three backs off to the
+        # complete flag rather than leaving the lone indicator.
+        flag3 = "\U0001f1e6\U0001f1e7\U0001f1e8x"
+        assert truncate_text(flag3, 3) == "\U0001f1e6\U0001f1e7"
+        assert truncate_text(flag3, 4) == flag3
+
 
 class TestStripBidiFormat:
     """Invisible reordering characters must not reach a status column or DOM."""
