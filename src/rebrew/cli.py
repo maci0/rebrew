@@ -1142,10 +1142,10 @@ def _declares(cmd: TyperBaseCommand, *names: str) -> bool:
 
 
 def _option(name: str, annotation: type, declaration: Any) -> TyperOption:
-    """The option Typer builds from *declaration* (a ``typer.Option``) on a parameter *name* typed *annotation*.
+    """Build the option Typer makes from *declaration* on *name* typed *annotation*.
 
-    shortcut: This uses Typer's private option builder so injected options
-    parse like declared ones. The CLI contract tests catch builder changes.
+    Uses Typer's private option builder so injected options parse like
+    declared ones. The CLI contract tests catch builder changes.
     """
     option = typer.main._get_param(ParamMeta(name=name, default=declaration, annotation=annotation))
     if not isinstance(option, TyperOption):

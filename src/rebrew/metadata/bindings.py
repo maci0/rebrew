@@ -217,7 +217,7 @@ def kind_for_module(module: str, status: str, library_modules: set[str] | None =
         module: Module identifier from metadata (e.g. "SERVER", "MSVCRT").
         status: Status string (e.g. "EXACT", "STUB").
         library_modules: Set of module names that should use LIBRARY kind.
-                         Defaults to empty set if not provided.
+                         ``None`` (default) is treated as empty.
 
     Returns:
         ``"STUB"`` if status is STUB, ``"LIBRARY"`` if module is in

@@ -916,7 +916,7 @@ def load_config(
     Args:
         root: Project root directory.  Auto-detected if ``None``.
         target: Name of the target to load (key under ``[targets]``).
-                Defaults to ``project.default_target``.
+                ``None`` (default) uses ``project.default_target``.
 
     """
     root = find_root(root)

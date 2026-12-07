@@ -132,11 +132,11 @@ def _build_lookup(
 ) -> tuple[dict[int, SourceBinding], dict[int, str], list[tuple[int, int, str]]]:
     """Build VA lookups from source annotations and the function list.
 
-    Returns:
-        annotations: VA -> SourceBinding, for the probe function's own metadata.
-        names: VA -> display name for every known function.
-        ranges: sorted ``(start, end, name)`` tuples for resolving which known
-            function contains an arbitrary address (e.g. a call site).
+    Returns a ``(annotations, names, ranges)`` tuple: *annotations* maps
+    VA to ``SourceBinding`` for the probe function's own metadata, *names*
+    maps VA to display name for every known function, and *ranges* is a
+    sorted list of ``(start, end, name)`` tuples for resolving which known
+    function contains an arbitrary address (e.g. a call site).
     """
     annotations: dict[int, SourceBinding] = {}
     names: dict[int, str] = {}

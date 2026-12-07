@@ -3905,6 +3905,17 @@ class TestReconstructionOps:
         """A fresh interpreter opens a default process pool before its first supervised call."""
         from rebrew.ops.supervise import FORK_SERVER_WITHOUT_PRELOAD
 
+        if os.environ.get("REBREW_TEST_SEMPHORE_OK") != "1":
+            probe = (
+                "import multiprocessing as mp\n"
+                "try:\n mp.get_context().Lock()\n"
+                "except PermissionError:\n raise SystemExit(1)\n"
+            )
+            checked = subprocess.run(
+                [sys.executable, "-c", probe], capture_output=True, timeout=WAIT_SECONDS
+            )
+            if checked.returncode != 0:
+                pytest.skip("multiprocessing semaphores are unavailable in this environment")
         config, request, _inventory = _tail_call_project(tmp_path)
         script = Path(__file__).parent / "fork_server_preempted.py"
         result = subprocess.run(
@@ -4059,6 +4070,13 @@ class TestReconstructionOps:
     ) -> None:
         from rebrew.ops.supervise import CHILD_OOM_SCORE_ADJ
 
+        if os.environ.get("REBREW_TEST_OOM_SCORE_WRITABLE") != "1":
+            try:
+                Path("/proc/self/oom_score_adj").write_text(
+                    Path("/proc/self/oom_score_adj").read_text().strip(), encoding="utf-8"
+                )
+            except OSError:
+                pytest.skip("oom_score_adj is not writable in this environment")
         worker = Path("/proc/self/oom_score_adj").read_text().strip()
         config, request, _inventory = _tail_call_project(tmp_path)
         op = OPS["rebrew.skeleton"]
@@ -7165,6 +7183,7 @@ def test_handler_timeout_is_counted_and_named(
     server._metrics_lock = threading.Lock()
     server._idle = threading.Condition()
     server._active = 0
+    server._draining = False
     server._unhandled_errors = 0
     server._timeouts = 0
     server._request_count = 0

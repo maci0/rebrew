@@ -42,6 +42,7 @@ class TrustedCoverage:
         object.__setattr__(self, "_by_va", MappingProxyType(records))
 
     def verdict(self, root: Path, source: Path, va: int) -> TrustedVerification | None:
+        """Return the trusted verdict for *va* only when *source* under *root* is its bound source."""
         record = self._by_va.get(va)
         if record is None:
             return None
@@ -56,6 +57,7 @@ class TrustedCoverage:
         return record if record.source == name else None
 
     def bind(self, cfg: Any, entries: list[Any], funcs: Sequence[Mapping[str, Any]]) -> list[Any]:
+        """Return *entries* with trusted statuses/sizes bound, or raise if binding is ambiguous or unbound."""
         inventory = {int(item["va"]): int(item["size"]) for item in funcs}
         records = self._by_va
         counts = Counter(entry.va for entry in entries if not entry.is_data and entry.va in records)

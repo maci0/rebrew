@@ -1662,6 +1662,7 @@ CACHE_IMMUTABLE = "private, max-age=31536000, immutable"
 #: serves an asset instead; the server is the only caller.
 @cache
 def index_html_zstd() -> bytes:
+    """Zstd-compressed dashboard index, built lazily on first request."""
     return precompress(INDEX_HTML_BYTES, "zstd") or INDEX_HTML_BYTES
 
 

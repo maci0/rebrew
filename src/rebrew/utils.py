@@ -1671,7 +1671,7 @@ def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
 
 
 def strip_generated_timestamp(text: str) -> str:
-    """*text* without its ``Generated:`` line.
+    """Return *text* without its ``* Generated:`` stamp line.
 
     Header regenerators rewrite that line on every run; comparing the rest is
     what makes a rewrite idempotent and free of git churn.

@@ -441,7 +441,8 @@ def gen_globals_header(
     Args:
         cfg: Project configuration.
         src_dir: Reversed sources directory (used for annotation scanning).
-        out_path: Output file path.  Defaults to ``src_dir/rebrew_globals.h``.
+        out_path: Output file path.  ``None`` (default) writes
+            ``src_dir/rebrew_globals.h``.
         force: When False (default), refuses to overwrite an existing file with
             differing content. Pass True to allow overwriting.
         dry_run: When True, report what would be written without touching disk.

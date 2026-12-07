@@ -2005,14 +2005,17 @@ def compile_cache_key(
     - **source_ext** — file extension (``.c``, ``.cpp``)
     - **source_dir** — directory of the real source file (quote-include
       search anchor; may be ``None`` when compiling a bare source string)
-    - **source_date_epoch**: read from the environment here, because the
-      validated build epoch is passed into the compiler environment and can
-      change the bytes it emits.
+    - **source_date_epoch** (read here from the environment via
+      :func:`rebrew.config.source_date_epoch`, not a parameter):
+      the validated build epoch is passed into the compiler environment and
+      can change the bytes it emits, so it is hashed here.
 
     Returns a 64-char hex digest string.
 
-    .. note:: Callers must include ``base_cflags`` in the *cflags* list —
+    .. note:: Callers must include any ``base_cflags`` in the *cflags* list —
        this function does not automatically prepend them.
+       :func:`rebrew.compiler.compile.effective_compile_flags` is the
+       helper that prepends the project ``base_cflags`` for callers.
     """
     h = hashlib.sha256()
     h.update(f"v{CACHE_SCHEMA_VERSION}\0".encode())

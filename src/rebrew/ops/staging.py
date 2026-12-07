@@ -51,12 +51,14 @@ lazy from rebrew.utils import declared_length_over_limit, path_is_relative_to, s
 
 
 def sha256_hex(text: str) -> str:
+    """Return *text* if it is 64 lowercase hex digits, else refuse the request."""
     if SHA256_RE.match(text) is None:
         raise invalid_request("sha256 must be 64 lowercase hex digits")
     return text
 
 
 def address_va(va: int) -> int:
+    """Return *va* if non-negative, else refuse the request."""
     if va < 0:
         raise invalid_request(f"va must not be negative, got {va}")
     return va

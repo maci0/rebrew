@@ -263,11 +263,12 @@ def build_graph(
             ``dispatch_0x<VA>`` node is created per table and connected to each
             entry function target via dispatch edges.
 
-    Returns:
-        nodes: {node_key: NodeInfo} (``status``, ``va`` (``None`` when
-            unknown), ``size``, ``file``, ``symbol``)
-        edges: [(caller_key, callee_key)]  — direct extern-call edges
-        dispatch_edges: [(dispatch_node_key, callee_key)]  — indirect dispatch edges
+    Returns a ``(nodes, edges, dispatch_edges)`` tuple: *nodes* maps
+    node keys to ``NodeInfo`` (``status``, ``va`` — ``None`` when unknown —
+    ``size``, ``file``, ``symbol``), *edges* lists
+    ``(caller_key, callee_key)`` direct extern-call edges, and
+    *dispatch_edges* lists ``(dispatch_node_key, callee_key)`` indirect
+    dispatch edges.
 
     """
     nodes: dict[str, NodeInfo] = {}

@@ -1446,7 +1446,8 @@ def find_dispatch_tables(
             and falls back to 4 for NE far pointers or when *info* is absent.
         min_entries: Minimum entries to qualify as a dispatch table.
         max_stride: Maximum byte distance between consecutive pointer-sized slots to still
-            be considered part of the same table.  Defaults to ``ptr_size`` (contiguous).
+            be considered part of the same table.  ``None`` (default) uses the
+            resolved *ptr_size* (contiguous).
         info: Optional BinaryInfo; enables NE-aware section selection, sets the
             pointer width, and decodes pointers in the image's byte order
             (``info.endian``), falling back to the architecture's default when
