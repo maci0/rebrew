@@ -1325,7 +1325,7 @@ cycles-check: ensure-uv
 layering-check: ensure-uv
 	uv run --frozen python tools/check_layering.py
 
-# Idempotency sweep: every --json command, run twice (CI test job).
+# Idempotency sweep: run fixture commands twice (CI test job).
 idempotency-check: ensure-uv
 	uv run --frozen python tools/check_idempotency.py --fixture-dir .scratch/rebrew-idem
 

@@ -3071,7 +3071,7 @@ the icon and the pages precompressed.
 
 ## Idempotency
 
-`tools/check_idempotency.py` runs 18 commands twice in its read-only phase,
+`tools/check_idempotency.py` runs 16 commands twice in its read-only phase,
 comparing exit codes and parsed JSON after recursively removing
 `timestamp` keys. JSON formatting and object-key order do not affect the
 comparison; non-JSON output is compared verbatim. This check does not establish

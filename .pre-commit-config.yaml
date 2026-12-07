@@ -131,9 +131,7 @@ repos:
         always_run: true
         stages: [pre-push]
 
-      # The idempotency sweep runs every --json command twice against a
-      # fixture project: too slow for the suite, so it is its own pre-push
-      # gate, as it is its own CI step (`make idempotency-check`).
+      # Run the fixture sweep twice as a separate gate, as in CI.
       - id: idempotency-check
         name: idempotency sweep (make idempotency-check)
         entry: >-

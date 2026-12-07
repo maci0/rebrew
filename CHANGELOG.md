@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+### Fixed
+
+- Limit the idempotency sweep to commands that can succeed on the fixture.
+  JSON contract tests still cover a missing PDB and failed doctor checks.
+
 ## [6.115.0] - 2026-12-07
 
 ### Added

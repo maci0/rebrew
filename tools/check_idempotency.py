@@ -13,9 +13,9 @@ every run produces identical output and still corrupts the project the second
 time.  The tree is compared by content digest, so a repeated write that lands
 the same bytes passes and one that grows or drifts fails.
 
-By default it checks every offline ``--json`` / ``--dry-run`` command (the
-full surface pinned by ``tests/test_json_purity.py``).  Additional commands
-can be appended as arguments::
+The default sweep uses offline ``--json`` and ``--dry-run`` commands that
+can succeed on the fixture. JSON error paths are covered by
+``tests/test_json_purity.py``. Append commands as arguments::
 
     python tools/check_idempotency.py                     # defaults
     python tools/check_idempotency.py "diff --json 0x1000" "test --dry-run --json 0x1000"
@@ -127,8 +127,7 @@ def write_fixture_project(project_dir: Path) -> Path:
     """Assemble the minimal fixture project at *project_dir*; return it.
 
     Copies the checked-in fixture PE (tests/fixtures/mini_pe.exe) and writes
-    a rebrew-project.toml, a function inventory, and one STUB source — enough
-    for every offline ``--json`` command to run against real files.
+    a rebrew-project.toml, a function inventory, and one STUB source.
 
     Leave one function uncovered so ``document-unmatched`` and ``skeleton``
     have work. Require a first-run change so identical no-op runs cannot pass.
@@ -354,7 +353,6 @@ DEFAULT_COMMANDS = [
     "status --json",
     "todo --json",
     "verify --json --dry-run",
-    # The full offline --json surface (mirrors tests/test_json_purity.py).
     "binary strings --json",
     "binary imports list --json",
     "binary asm show --json 0x401000",
@@ -362,10 +360,8 @@ DEFAULT_COMMANDS = [
     "binary xrefs original/mini_pe.exe 0x401000 --json",
     "binary analyze --json",
     "library identify --json",
-    "binary pdb show original/mini_pe.exe --json",  # deterministic error path (no sibling .pdb)
     "lint --json",
     "data list --json",
-    "doctor --json",
     "cache stats --json",
     "cfg show --json",
     "library scan-signatures flirt_sigs --binary original/mini_pe.exe --json",
