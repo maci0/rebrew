@@ -2309,6 +2309,44 @@ class TestCountedOnlyWhenStored:
         totals = remote.totals()
         assert (totals["count"], totals["billed_undelivered"], totals["unsettled"]) == (0, 1, 0)
 
+    def test_a_failed_record_still_releases_the_shared_client(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A ledger record failure must not strand the client's in-flight slot."""
+        from rebrew.compiler.compile import RemoteCompiles, counting_remote_compiles
+
+        monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
+        monkeypatch.delenv("REBREW_JOB_COMPILE_SOCKET", raising=False)
+        monkeypatch.setattr(compile_mod, "_recompile_clients", {})
+        monkeypatch.setattr(compile_mod, "_service_gates", {})
+        _sequence_client(
+            monkeypatch,
+            [_Resp(200, json_body=_COMPILED)],
+            [_Resp(200, content=b"OBJ")],
+        )
+        released: list[Any] = []
+        monkeypatch.setattr(
+            compile_mod, "_recompile_release", lambda client: released.append(client)
+        )
+
+        class _FailingRemote(RemoteCompiles):
+            def record(self, *args: Any, **kwargs: Any) -> None:
+                raise OSError("ledger unavailable")
+
+        ledger = tmp_path / "ledger"
+        ledger.touch()
+        src = tmp_path / "f.c"
+        src.write_text("int f(void) { return 0; }")
+        cfg = SimpleNamespace(
+            recompile_url="http://svc", compile_timeout=60, recompile_emit_assembly=True
+        )
+        with (
+            counting_remote_compiles(_FailingRemote(ledger)),
+            pytest.raises(OSError, match="ledger unavailable"),
+        ):
+            _compile_via_recompile(cfg, src, ["/c"], tmp_path, "f.obj", "msvc-6.0", False)
+        assert len(released) == 1
+
     def test_close_replay_returns_same_totals(self, tmp_path: Path) -> None:
         from rebrew.compiler.compile import RemoteCompiles
 

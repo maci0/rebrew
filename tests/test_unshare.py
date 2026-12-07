@@ -668,6 +668,7 @@ class TestUnshareNative:
                     "unshare: Operation not permitted",
                     "rootless overlay mount (requires user-namespace overlayfs): Operation not permitted",
                     "Function not implemented",
+                    "Permission denied",
                 )
             ):
                 pytest.skip(f"host disables rootless namespace/overlay support: {exc}")
@@ -945,7 +946,14 @@ class TestUnshareParentDeath:
                 if not heartbeat.exists():
                     diagnostic.seek(0)
                     detail = diagnostic.read()
-                    if "Operation not permitted" in detail or "Function not implemented" in detail:
+                    if any(
+                        text in detail
+                        for text in (
+                            "Operation not permitted",
+                            "Function not implemented",
+                            "Permission denied",
+                        )
+                    ):
                         pytest.skip(f"host disables namespace/overlay support: {detail}")
                     pytest.fail(f"native fixture did not start: {detail}")
                 os.kill(
@@ -1119,16 +1127,28 @@ class TestUnshareCMakePaths:
         build.mkdir(parents=True)
         source = project / "input.c"
         source.write_text("input")
-        result = unshare.run_unshare(
-            _IMAGE_ID,
-            ["cmake", str(build), str(source)],
-            entrypoint=None,
-            workdir=project,
-            mounts=[],
-            env={},
-            timeout=_NATIVE_RUN_TIMEOUT,
-            project_cwd=build,
-        )
+        try:
+            result = unshare.run_unshare(
+                _IMAGE_ID,
+                ["cmake", str(build), str(source)],
+                entrypoint=None,
+                workdir=project,
+                mounts=[],
+                env={},
+                timeout=_NATIVE_RUN_TIMEOUT,
+                project_cwd=build,
+            )
+        except unshare.UnshareError as exc:
+            if any(
+                text in str(exc)
+                for text in (
+                    "Operation not permitted",
+                    "Function not implemented",
+                    "Permission denied",
+                )
+            ):
+                pytest.skip(f"host disables rootless namespace/overlay support: {exc}")
+            raise
         assert result.returncode == 0, result.stderr
         assert (build / "output").read_text() == "CMAKE"
 
@@ -1896,3 +1916,32 @@ class TestAnswerReceiveTimeout:
         client.close()
         assert not thread.is_alive()
         assert done == [True]
+
+
+class TestMemfdFile:
+    @pytest.mark.skipif(not hasattr(os, "memfd_create"), reason="memfd_create unavailable")
+    def test_a_failed_open_closes_the_memfd(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """open(memfd) owns the fd only on success; a failed wrap must close it."""
+        import builtins
+
+        real_open = builtins.open
+        closed: list[int] = []
+        real_close = os.close
+
+        def failing_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+            if isinstance(file, int):
+                raise OSError("simulated fdopen failure")
+            return real_open(file, *args, **kwargs)
+
+        def recording_close(fd: int) -> None:
+            closed.append(fd)
+            real_close(fd)
+
+        monkeypatch.setattr(builtins, "open", failing_open)
+        monkeypatch.setattr(os, "close", recording_close)
+        with (
+            pytest.raises(OSError, match="simulated fdopen failure"),
+            unshare._memfd_file("rebrew-stdout"),
+        ):
+            pass
+        assert len(closed) == 1

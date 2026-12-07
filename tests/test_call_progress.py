@@ -128,6 +128,39 @@ class TestPipe:
 
 
 class TestPipeClose:
+    def test_a_failed_set_blocking_closes_both_ends(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        closed: list[int] = []
+        real_pipe = os.pipe
+        fds = real_pipe()
+
+        def failing_set_blocking(fd: int, _blocking: object) -> None:
+            raise OSError("simulated set_blocking failure")
+
+        monkeypatch.setattr(os, "pipe", lambda: fds)
+        monkeypatch.setattr(os, "set_blocking", failing_set_blocking)
+        monkeypatch.setattr(os, "close", lambda fd: closed.append(fd))
+        with pytest.raises(OSError, match="simulated set_blocking failure"):
+            ProgressPipe()
+        assert closed == list(fds)
+
+    def test_a_failed_write_close_still_closes_the_read_end(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        opened = ProgressPipe()
+        read_fd = opened._read
+        real_close = os.close
+
+        def failing_close(fd: int) -> None:
+            if fd == opened.write_fd:
+                raise OSError("simulated write close failure")
+            real_close(fd)
+
+        monkeypatch.setattr(os, "close", failing_close)
+        with pytest.raises(OSError, match="simulated write close failure"):
+            opened.close()
+        with pytest.raises(OSError):
+            os.fstat(read_fd)
+
     def test_close_is_idempotent_and_releases_both_ends(self) -> None:
         opened = ProgressPipe()
         write_fd, read_fd = opened.write_fd, opened._read

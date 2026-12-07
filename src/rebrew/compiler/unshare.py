@@ -821,6 +821,19 @@ def _short_path(address: str) -> Generator[str]:
         os.close(directory)
 
 
+@contextlib.contextmanager
+def _memfd_file(name: str) -> Generator[Any]:  # type: ignore[misc]
+    """A writable memfd as a file object; a failed ``open`` still closes the fd."""
+    fd = os.memfd_create(name, os.MFD_CLOEXEC)
+    try:
+        stream = open(fd, "w+b")  # noqa: SIM115 -- closed on the failure path below
+    except BaseException:
+        os.close(fd)
+        raise
+    with stream:
+        yield stream
+
+
 def _universal_newlines(data: bytes) -> str:
     """*data* decoded as UTF-8 with replacement, newlines universalized."""
     return data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
@@ -844,8 +857,8 @@ def _run_in_session(
             return None
         connection.settimeout(request.timeout + _SESSION_ANSWER_GRACE_S)
         with (
-            open(os.memfd_create("rebrew-stdout", os.MFD_CLOEXEC), "w+b") as out,
-            open(os.memfd_create("rebrew-stderr", os.MFD_CLOEXEC), "w+b") as err,
+            _memfd_file("rebrew-stdout") as out,
+            _memfd_file("rebrew-stderr") as err,
         ):
             try:
                 socket.send_fds(connection, [message], [out.fileno(), err.fileno()])

@@ -82,7 +82,13 @@ class ProgressPipe:
 
     def __init__(self) -> None:
         self._read, self.write_fd = os.pipe()
-        os.set_blocking(self._read, False)
+        try:
+            os.set_blocking(self._read, False)
+        except BaseException:
+            # No object exists for a caller to close, so both ends go here.
+            os.close(self._read)
+            os.close(self.write_fd)
+            raise
         self._write_open = True
         self._pending = b""
         self._forwarded: tuple[int, int] | None = None
@@ -96,10 +102,14 @@ class ProgressPipe:
     def close(self) -> None:
         """Close both ends.  A second close is a no-op: the read number may
         already name another owner's descriptor by then."""
-        self.close_write()
-        if self._read >= 0:
-            read, self._read = self._read, -1
-            os.close(read)
+        # Each end closes even when the other fails: a failed write-end
+        # close must not strand the read fd in a long-lived worker.
+        try:
+            self.close_write()
+        finally:
+            if self._read >= 0:
+                read, self._read = self._read, -1
+                os.close(read)
 
     def poll(self) -> tuple[int, int] | None:
         """The newest valid ``(done, total)`` written since the last poll, or ``None`` when it did not change."""

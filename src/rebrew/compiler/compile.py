@@ -1850,16 +1850,21 @@ def _compile_via_recompile(
             backend_errors.append(exc)
         return None, f"recompile service error: {exc}"
     finally:
-        if remote is not None and call is not None:
-            remote.record(
-                call,
-                outcome=outcome,
-                wait_ms=round((time.monotonic() - waited_from) * 1000),
-            )
-        if job_socket:
-            client.close()
-        else:
-            _recompile_release(client)
+        # Release the client first: a failed ledger record (closed/full
+        # ledger) must not strand a job client or a shared client's
+        # in-flight slot in a long-lived worker.
+        try:
+            if job_socket:
+                client.close()
+            else:
+                _recompile_release(client)
+        finally:
+            if remote is not None and call is not None:
+                remote.record(
+                    call,
+                    outcome=outcome,
+                    wait_ms=round((time.monotonic() - waited_from) * 1000),
+                )
     record: dict[str, Any] = {"flags": list(all_flags), "execution": res.execution}
     if bundle is not None:
         record["source_dir"] = bundle.source_dir
