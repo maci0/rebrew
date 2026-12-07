@@ -450,7 +450,9 @@ backup never restored is a hypothesis, not a backup: run
 the newest bundle (manifest + every pre-write restore check, installs
 nothing; nonzero exit / JSON error is the alertable signal). The drill
 needs only the bundle path — run it from any directory, including a
-fresh host with no project config — and run
+fresh host with no project config (a bundle whose config selects
+PostgreSQL is refused, never verified: it never held the documents) —
+and run
 the full restore procedure against a scratch copy of the latest bundle
 (not the live tree) whenever the backup job, the backend, or the
 restore command changes, and after any incident in which the live
@@ -512,7 +514,10 @@ read, since it could not preserve it; move that file aside first.
 
 The PostgreSQL backend keeps its documents in the database, so there
 is no rebrew-side backup command: `rebrew metadata backup` and
-`restore` reject it rather than copying inactive local files. Back up
+`restore` reject it rather than copying inactive local files, the
+library backup functions refuse a pgsql-selected config (a bundle
+would claim stores it never held), and `verify-backup` refuses a
+bundle whose config selects PostgreSQL. Back up
 the database and the project files as separate pieces, in this order:
 
 ```bash

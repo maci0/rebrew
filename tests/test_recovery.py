@@ -1812,6 +1812,46 @@ class TestTomlBackup:
 class TestRestoreDrill:
     """A backup never restored is a hypothesis; pin the drill."""
 
+    def test_pgsql_project_backup_and_drill_refused(self, tmp_path: Path) -> None:
+        # A pgsql project's documents live in the database; the local
+        # TOML files are inactive. Publishing a TOML bundle for such a
+        # project would manifest+receipt a backup that never held the
+        # documents, and the drill would report it restorable while a
+        # restore installs files the restored config never reads. Both
+        # the backup and the drill must refuse, naming pg_dump.
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "game"\n'
+            '[targets.game]\nbinary = "game.exe"\n'
+            'reversed_dir = "src"\nmodule = "GAME"\n'
+            '[metadata]\nbackend = "pgsql"\n',
+            encoding="utf-8",
+        )
+        (tmp_path / "game.exe").write_bytes(b"MZ")
+        with pytest.raises(MetadataStorageError, match="pg_dump"):
+            backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        with pytest.raises(MetadataStorageError, match="pg_dump"):
+            backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree-db"))
+        assert backup_receipt_age(tmp_path) is None
+        # A hand-assembled old-shape bundle (taken before the refusal)
+        # carrying a pgsql config fails the drill, not green.
+        bundle = _off_tree(tmp_path, "off-tree") / "rebrew-metadata.backup.toml"
+        bundle.mkdir(parents=True)
+        files = []
+        for name in ("rebrew-project.toml", "rebrew-functions.toml", "game.exe"):
+            payload = (tmp_path / name).read_bytes()
+            (bundle / name).write_bytes(payload)
+            import hashlib as _hashlib
+
+            files.append(
+                {"path": name, "size": len(payload), "sha256": _hashlib.sha256(payload).hexdigest()}
+            )
+        (bundle / "rebrew-backup.manifest.json").write_text(
+            json.dumps({"version": 1, "files": files}), encoding="utf-8"
+        )
+        with pytest.raises(MetadataStorageError, match="pg_dump"):
+            verify_backup_bundle(bundle)
+
     def test_full_round_trip_covers_snapshots_and_extras(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         (tmp_path / "rebrew-project.toml").write_text("[project]\nname='x'\n", encoding="utf-8")

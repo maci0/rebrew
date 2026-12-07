@@ -1815,6 +1815,10 @@ def verify_backup_bundle(bundle: Path) -> dict[str, Any]:
             _lt(config)
         except (ValueError, OSError) as exc:
             raise MetadataStorageError(f"{config}: corrupt backup: {exc}") from exc
+        # A bundle whose config selects PostgreSQL can never restore
+        # the documents (they live in the database, not in these
+        # files): fail the drill here instead of reporting it green.
+        _refuse_pgsql_config(root_dir)
         # The drill promises "restorable", not merely "what is here
         # parses": a configured project-relative target binary absent
         # from the manifest (a backup taken while it was missing from
@@ -2681,6 +2685,41 @@ class _StagedBackup:
             self._guard = None
 
 
+def _refuse_pgsql_config(root: Path) -> None:
+    """Refuse a bundle for a project whose config selects PostgreSQL.
+
+    A pgsql project's documents live in the database, not in the TOML
+    files this command copies, so a bundle published for it would carry
+    stale or inactive local files while claiming (manifest, receipt,
+    doctor) that the stores are backed up — restore would install files
+    the restored config never reads. The CLI refuses pgsql too; this
+    guards the library path, which snapshot callers and tools use
+    directly. Raises ``MetadataStorageError`` naming ``pg_dump``.
+    """
+    config = root / _PROJECT_CONFIG_NAME
+    if not config.is_file():
+        return
+    try:
+        raw = _read_project_config(config)
+    except ValueError, OSError:
+        return
+    metadata = raw.get("metadata") if isinstance(raw, dict) else None
+    if not isinstance(metadata, dict):
+        return
+    names = (
+        metadata.get("read_backends"),
+        metadata.get("write_backends"),
+        [metadata["backend"]] if isinstance(metadata.get("backend"), str) else None,
+    )
+    if any(isinstance(route, list) and "pgsql" in route for route in names):
+        raise MetadataStorageError(
+            f"{config}: PostgreSQL metadata is not backed up by this command "
+            "(its documents live in the database, not these files); "
+            "back up with pg_dump and copy the project files separately "
+            "(see docs/METADATA.md#postgresql-backup-and-restore)"
+        )
+
+
 def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
     """Copy every present managed TOML store tree to *backup_dir*.
 
@@ -2693,6 +2732,7 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
     """
     from rebrew.utils import atomic_write_bytes
 
+    _refuse_pgsql_config(root)
     backup_dir = _require_off_tree(root, backup_dir)
     trees = toml_store_trees(root)
     config = _project_config(root)
@@ -3009,6 +3049,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
     """
     from rebrew.utils import atomic_write_bytes
 
+    _refuse_pgsql_config(root)
     backup_dir = _require_off_tree(root, backup_dir)
     with _StagedBackup(backup_dir, nested=True) as (bundle, staged):
         dest = snapshot_metadata_database(root, bundle / METADATA_BACKUP_FILENAME)
