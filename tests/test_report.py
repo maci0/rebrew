@@ -361,6 +361,14 @@ class TestAdjacencyListLabels:
             " 0x00001005, 0x00001006</details>" in row
         )
 
+    def test_string_rows_scrub_bidi_and_controls(self) -> None:
+        """Binary string text must not reorder its label for AT (WCAG 1.3.1)."""
+        from rebrew.coverage.report import _string_rows_html
+
+        row = _string_rows_html([(_ascii_string(0x2000, "x\u202e\x07y"), [])])
+        assert "\u202e" not in row and "\x07" not in row
+        assert r"x\x07y" in row
+
     def test_short_string_cells_stay_plain(self) -> None:
         from rebrew.coverage.report import _string_rows_html
 

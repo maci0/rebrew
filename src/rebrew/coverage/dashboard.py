@@ -123,9 +123,9 @@ lazy from rebrew.utils import (
     escape_log_text,
     floor_pct,
     fold_host,
+    html_safe_text,
     preset_module_key,
     remove_identity,
-    strip_bidi_format,
 )
 lazy from rebrew.workspace import VA_MAX
 lazy from rebrew.workspace.status import COVERAGE_DB_STATUSES
@@ -1163,13 +1163,14 @@ class Dashboard:
 
 
 def _scrub_invisible(value: Any) -> Any:
-    """*value* with invisible bidi and zero-width formatting characters removed.
+    """*value* with invisible bidi, zero-width and control characters removed.
 
     Row text reaches a response from a target binary, BinSync state, or an
     import table.  Those characters render as nothing while reordering or
     hiding the text around them, so a name or status cell can be made to read
-    as something else.  Scrubbed once on the way out rather than in the
-    client, which keeps the entry assets inside the cold-load wire budget.
+    as something else, and a screen reader announces control characters
+    wrongly (WCAG 1.3.1, 4.1.2).  Scrubbed once on the way out rather than in
+    the client, which keeps the entry assets inside the cold-load wire budget.
 
     Keys are scrubbed too, not just values: ``/api/summary`` returns
     ``function_stats`` from the target's document, so a key is as
@@ -1184,12 +1185,12 @@ def _scrub_invisible(value: Any) -> Any:
     scrubbed, which a proxy cannot do in place.
     """
     if isinstance(value, str):
-        return strip_bidi_format(value)
+        return html_safe_text(value)
     if isinstance(value, list):
         return [_scrub_invisible(item) for item in value]
     if isinstance(value, Mapping):
         return {
-            (strip_bidi_format(key) if isinstance(key, str) else key): _scrub_invisible(item)
+            (html_safe_text(key) if isinstance(key, str) else key): _scrub_invisible(item)
             for key, item in value.items()
         }
     if isinstance(value, tuple):
@@ -2065,7 +2066,7 @@ class _Handler(BaseHTTPRequestHandler):
         # otherwise reach the client as unscrubbed formatting text.
         body = json.dumps(
             {
-                "error": strip_bidi_format(message) if message else status.phrase,
+                "error": html_safe_text(message) if message else status.phrase,
                 "code": _HTTP_ERROR_CODES.get(code, "request_error"),
             },
             separators=(",", ":"),

@@ -12,7 +12,13 @@ import typer
 from rebrew.cli import error_exit, stdin_is_tty
 from rebrew.status_style import STATUS_HEX, THUNK_HEX
 from rebrew.theme import TOKENS
-lazy from rebrew.utils import atomic_write_text
+lazy from rebrew.utils import atomic_write_text, html_safe_text
+
+
+def _svg_text(value: str) -> str:
+    """Target/date text safe for an SVG text or desc node (WCAG 1.1.1)."""
+    return escape(html_safe_text(value))
+
 
 #: This graphic ships beside the report and dashboard, so it paints from the
 #: same chrome tokens (``rebrew.theme``) and status marks (``STATUS_HEX``)
@@ -116,19 +122,19 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         f'height="{height}" viewBox="0 0 715 {height}" role="img" '
         'aria-labelledby="title description">',
         '<title id="title">Address-ordered function map</title>',
-        f'<desc id="description">{escape(map_description)}</desc>',
+        f'<desc id="description">{_svg_text(map_description)}</desc>',
         f'<rect width="715" height="{height}" rx="{_RADIUS}" fill="{_GROUND}"/>',
         f'<g font-family="{_FONT}">',
         f'<rect x="24" y="16" width="26" height="18" rx="{_RADIUS}" fill="{_TEXT}"/>',
         f'<text x="37" y="32" font-size="13" font-weight="bold" text-anchor="middle" letter-spacing="-0.6" fill="{_MARK}">0x</text>',
         f'<text x="58" y="32" font-size="18" fill="{_TEXT}">FUNCTION MAP</text>',
-        f'<text x="691" y="32" text-anchor="end" font-size="12" fill="{_MUTED}">{escape(date)}</text>',
+        f'<text x="691" y="32" text-anchor="end" font-size="12" fill="{_MUTED}">{_svg_text(date)}</text>',
         f'<text x="24" y="55" font-size="12" fill="{_MUTED}">One block per function · left to right, in address order</text>',
     ]
     y = 76
     for name, items in rows.items():
         parts.append(
-            f'<text x="24" y="{y + 16}" font-size="15" fill="{_TEXT}">{escape(name)}</text>'
+            f'<text x="24" y="{y + 16}" font-size="15" fill="{_TEXT}">{_svg_text(name)}</text>'
         )
         parts.append(
             f'<text x="691" y="{y + 16}" text-anchor="end" font-size="12" '
@@ -197,7 +203,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
     ) -> None:
         parts.append(
             f'<text x="{x}" y="{y}" font-size="{size}" fill="{color}" '
-            f'text-anchor="{anchor}">{escape(value)}</text>'
+            f'text-anchor="{anchor}">{_svg_text(value)}</text>'
         )
 
     # role="img" hides every <text> child from assistive tech, so each printed
@@ -393,7 +399,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             "Placement: map/COFF symbols, bounded aliases and section-relative layout spans.",
             11,
         )
-    parts[2] = f'<desc id="description">{escape(description + " " + " ".join(alt))}</desc>'
+    parts[2] = f'<desc id="description">{_svg_text(description + " " + " ".join(alt))}</desc>'
     parts.extend(["</g>", "</svg>"])
     return "\n".join(parts) + "\n"
 

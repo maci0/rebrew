@@ -3,7 +3,7 @@
 This module depends only on ``rebrew.errors`` within Rebrew. The map below
 groups its commonly used helpers by purpose.
 
-- **Text and identifiers**: ``strip_bidi_format``, ``escape_log_text``, ``strip_body``,
+- **Text and identifiers**: ``strip_bidi_format``, ``html_safe_text``, ``escape_log_text``, ``strip_body``,
   ``strip_comment_blocks``, ``strip_generated_timestamp``, ``filename_component``,
   ``is_safe_c_ident``, ``c_comment_safe``, ``pe_name_token``, ``fold_ident``,
   ``ascii_slug``, ``preset_module_key``, ``toml_safe``,
@@ -188,6 +188,27 @@ def strip_bidi_format(value: str) -> str:
     if str.isascii(value) or _BIDI_FORMAT_SEARCH.search(value) is None:
         return value
     return value.translate(_BIDI_FORMAT_TABLE)
+
+
+#: C0/C1 controls except tab/newline/CR, as escapes for HTML text: a
+#: symbol carrying BEL or a bidi override renders as something else and
+#: is misread aloud (WCAG 1.3.1, 4.1.2). Tab/newline are collapsible
+#: whitespace in HTML, unlike every other control.
+_HTML_CONTROL_CHARS = {
+    code: f"\\x{code:02x}"
+    for code in (*range(0x20), *range(0x7F, 0xA0))
+    if code not in (ord("\t"), ord("\n"), ord("\r"))
+}
+
+
+def html_safe_text(value: str) -> str:
+    """*value* safe to embed as HTML text or attribute value.
+
+    Bidi-format and zero-width characters are dropped; C0/C1 controls
+    other than tab/newline render as ``\\xNN``. Markup escaping stays
+    with the template engine / ``html.escape`` caller.
+    """
+    return strip_bidi_format(value).translate(_HTML_CONTROL_CHARS)
 
 
 #: Control characters escaped in log text, plus backslash.

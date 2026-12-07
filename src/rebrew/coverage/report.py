@@ -85,6 +85,7 @@ lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
     floor_pct,
+    html_safe_text,
     parse_int_literal,
     rel_display_path,
     truncate_text,
@@ -155,8 +156,34 @@ def _template_env() -> Environment:
 
 
 def _render_template(name: str, **context: Any) -> str:
-    """Render one Jinja2 template from ``rebrew/templates/report/``."""
-    return _template_env().get_template(name).render(**context)
+    """Render one Jinja2 template from ``rebrew/templates/report/``.
+
+    Every string context value is scrubbed first: binary-derived names,
+    symbols and string literals reach the page through many templates, and
+    a bidi or control character in any of them reorders or hides the label
+    a screen reader announces (WCAG 1.3.1, 4.1.2). Markup fragments are
+    ``Markup`` values, passed through untouched: their own templates were
+    already scrubbed when they rendered, and double-escaping would break
+    them. Lists, tuples and dicts are walked for the same reason: row
+    tuples and card pairs carry the text.
+    """
+    return _template_env().get_template(name).render(
+        **{key: _scrub_html_context(value) for key, value in context.items()}
+    )
+
+
+def _scrub_html_context(value: Any) -> Any:
+    """``html_safe_text`` over every plain string in *value*."""
+    if isinstance(value, Markup):
+        return value
+    if isinstance(value, str):
+        return html_safe_text(value)
+    if isinstance(value, dict):
+        return {key: _scrub_html_context(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        scrubbed = [_scrub_html_context(item) for item in value]
+        return type(value)(scrubbed) if isinstance(value, tuple) else scrubbed
+    return value
 
 
 #: CSS comments in the report template. Browsers never read them, but the
@@ -429,7 +456,7 @@ def _no_functions_note(reversed_dir: Path | None) -> Markup:
     return Markup(
         "No reversed functions found. Add annotated sources under "
         "<code>{}</code>, then regenerate this report."
-    ).format(str(reversed_dir))
+    ).format(html_safe_text(str(reversed_dir)))
 
 
 def _status_legend(statuses: set[str]) -> str:
@@ -926,7 +953,7 @@ def _render_strings(cfg: ProjectConfig) -> list[tuple[str, str]]:
 def _string_rows_html(rows: Iterable[tuple[StringEntry, list[Xref] | None]]) -> str:
     """Render one page of string rows in a shared template context."""
     return _render_template(
-        "string_rows.html.j2", rows=(_string_cells(s, refs) for s, refs in rows)
+        "string_rows.html.j2", rows=[_string_cells(s, refs) for s, refs in rows]
     )
 
 

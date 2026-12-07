@@ -28,6 +28,7 @@ from rebrew.utils import (
     encode_source_text,
     filename_component,
     floor_pct,
+    html_safe_text,
     is_safe_c_ident,
     library_header_name,
     load_tomllib,
@@ -2078,6 +2079,19 @@ class TestStripBidiFormat:
         """Tag characters are invisible (Cf) like the zero-width set."""
         assert strip_bidi_format("sub_\U000e0061txt") == "sub_txt"
         assert strip_bidi_format("a\U000e0001b") == "ab"
+
+
+class TestHtmlSafeText:
+    """HTML surfaces must not hand bidi or control characters to AT."""
+
+    def test_drops_bidi_and_escapes_controls(self) -> None:
+        assert html_safe_text("evil\u202e\x07\x1b[31m") == r"evil\x07\x1b[31m"
+        assert html_safe_text("a\u200bb") == "ab"
+
+    def test_keeps_collapsible_whitespace_and_unicode(self) -> None:
+        assert html_safe_text("café\tname\nline") == "café\tname\nline"
+        assert html_safe_text("clean_name") == "clean_name"
+        assert html_safe_text("") == ""
 
 
 class TestInterruptiblePool:
