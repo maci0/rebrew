@@ -313,7 +313,7 @@ def check_ghidra_sync(cfg: ProjectConfig) -> CheckResult:
     )
 
 
-def check_binsync_state(cfg: ProjectConfig) -> CheckResult:
+def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> CheckResult:
     """Check the BinSync field-sync state dir (the Ghidra relay health).
 
     Field sync goes through the shared BinSync state dir; the BinSync
@@ -321,6 +321,11 @@ def check_binsync_state(cfg: ProjectConfig) -> CheckResult:
     exported but Ghidra never sees it" failure mode: a missing dir, a
     non-git dir (the plugin workflow expects a git-versioned state), or a
     stale dir (nothing committed recently — the plugin is not relaying).
+
+    *now* is the instant the staleness age is measured from (default: the
+    wall clock, honoring ``SOURCE_DATE_EPOCH`` like every other stamp
+    writer), so a replayed run judges the same last commit the same way.
+    A zone-less *now* is read as UTC.
     """
     state = getattr(cfg, "binsync_state_dir", "") or ""
     if not state:
@@ -414,7 +419,16 @@ def check_binsync_state(cfg: ProjectConfig) -> CheckResult:
     if last is not None:
         # Absolute elapsed time between UTC instants: DST on the host cannot
         # shrink or stretch the threshold.
-        age = datetime.now(UTC) - last
+        if now is None:
+            from rebrew.config import source_date_epoch
+
+            epoch = source_date_epoch()
+            present = (
+                datetime.fromtimestamp(int(epoch), UTC) if epoch is not None else datetime.now(UTC)
+            )
+        else:
+            present = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+        age = present - last
         if age < -_BINSYNC_FUTURE_TOLERANCE:
             return CheckResult(
                 name="BinSync sync",

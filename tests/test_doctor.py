@@ -1285,6 +1285,67 @@ class TestCheckBinsyncState:
         assert result.status == status
         assert message in result.message
 
+    def test_staleness_now_seam_replays(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The staleness verdict is a function of its *now*, not the wall clock.
+
+        The same last commit is fresh one day on and stale thirty days on;
+        an explicit *now* (and, by default, ``SOURCE_DATE_EPOCH``) must
+        decide that, so a replayed run judges the commit as the first run did.
+        """
+        import datetime as dt
+        import subprocess
+
+        pytest.importorskip("declib")
+        from rebrew.doctor import check_binsync_state
+
+        state = tmp_path / "state"
+        state.mkdir()
+        subprocess.run(["git", "init", "-q", str(state)], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(state),
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "user.name=t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+            check=True,
+        )
+        last = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+        env = {
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@t",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@t",
+            "GIT_AUTHOR_DATE": f"@{int(last.timestamp())}",
+            "GIT_COMMITTER_DATE": f"@{int(last.timestamp())}",
+        }
+        subprocess.run(
+            ["git", "-C", str(state), "commit", "-q", "--amend", "--no-edit", "--allow-empty"],
+            check=True,
+            env={**__import__("os").environ, **env},
+        )
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+        cfg = _make_cfg(tmp_path, binsync_state_dir=str(state))
+        fresh = check_binsync_state(cfg, now=last + dt.timedelta(days=1))
+        stale = check_binsync_state(cfg, now=last + dt.timedelta(days=30))
+        assert fresh.status == OK
+        assert stale.status == WARN
+        assert "not been committed" in stale.message
+        # The epoch pins the default the same way the other stamp writers do.
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", str(int(last.timestamp())))
+        pinned = check_binsync_state(cfg)
+        assert pinned.status == OK
+
     def test_git_no_commits_warns_never_pass(self, tmp_path: Path) -> None:
         """A git state dir with no commits has an unchecked relay state —
         the check must warn, never report ready."""
