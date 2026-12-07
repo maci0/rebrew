@@ -116,6 +116,12 @@ assert.equal(
 assert.equal(el("q").value, "", "stale function search is not applied");
 assert.equal(el("gq").value, "", "stale globals search is not applied");
 assert.equal(el("view-globals").hidden, false, "the saved view still opens");
+assert.match(
+	el("boot-status").textContent,
+	/^Target removed is no longer in the coverage documents; showing a instead/,
+	"a removed target is named, not silently swapped",
+);
+assert.equal(el("boot-status").hidden, false, "the fallback notice is shown");
 assert.ok(
 	paths.some((p) => p.startsWith("/api/globals") && !p.includes("q=")),
 	"globals load without the stale target's search",

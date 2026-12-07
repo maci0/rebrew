@@ -1074,6 +1074,17 @@ async function init() {
   const savedTarget = saved.get("target");
   const targetRestored = targets.includes(savedTarget);
   $("target").value = targetRestored ? savedTarget : targets[0];
+  // A shared or bookmarked link naming a removed target must not silently
+  // open the first target as if it were the one asked for: say so, and that
+  // its filters were dropped, where the boot failures and no-targets note
+  // already speak. Reuse boot-status (role=status) so the notice is announced
+  // once, and clear it when a later boot restores cleanly.
+  if (savedTarget && !targetRestored) {
+    $("boot-status").textContent = "Target " + savedTarget + " is no longer in the coverage documents; showing " + targets[0] + " instead, without the saved filters. Pick another target above.";
+    $("boot-status").hidden = false;
+  } else {
+    $("boot-status").textContent = "";
+  }
   // The hash is the whole navigation state, so a hash without a view names the
   // first one: Back to an entry written before the reader switched views
   // returns to Functions rather than keeping the view they left.

@@ -888,7 +888,9 @@ def _render_strings(cfg: ProjectConfig) -> list[tuple[str, str]]:
         data_sections = [n for n in (".rdata", ".data", ".rodata") if n in info.sections]
         if not data_sections:
             note = (
-                "The target binary has no data sections (.rdata/.data/.rodata); nothing to report."
+                "The target binary has no data sections (.rdata/.data/.rodata); "
+                "nothing to report. Check the target binary path in "
+                "rebrew-project.toml, then regenerate this report."
             )
         else:
             note = f"No printable strings (min length 4) found in {', '.join(data_sections)}."
@@ -1078,7 +1080,9 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
     if not imports and not stubs:
         return _imports_note(
             target,
-            "No import table found in the target binary; nothing to report.",
+            "No import table found in the target binary; nothing to report. "
+            "Confirm the target binary path in rebrew-project.toml points at "
+            "the intended PE binary, then regenerate this report.",
         )
 
     import_rows = [(int(rec["iat_va"]), str(rec["dll"]), str(rec["name"])) for rec in imports]
