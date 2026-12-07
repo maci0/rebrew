@@ -976,6 +976,12 @@ class TestCiPins:
         # every tracked file, so editing it changes the bytes in both archives
         # while no file in the tree is touched.
         assert ".gitattributes" in build_inputs
+        # The SBOM ships beside the archives (build-repro compares it)
+        # and its bytes come from generate_sbom.py + the license table,
+        # so an edit there must refresh dist/ instead of leaving a stale
+        # BOM beside a fresh buildinfo.
+        assert "tools/generate_sbom.py" in build_inputs
+        assert "tools/licenses.py" in build_inputs
 
     def test_buildinfo_rule_rebuilds_on_a_source_add_or_delete(self) -> None:
         """`BUILD_INPUTS` alone cannot see a file appearing or disappearing.

@@ -95,7 +95,9 @@ if [[ -n "${snapshot}" ]]; then
   echo "apt snapshot: ${snapshot} (floating; package versions may drift between runs)"
 fi
 retry "apt-get update" run_root apt-get update -qq
-retry "apt-get install ${missing[*]}" run_root env DEBIAN_FRONTEND=noninteractive \
+# LC_ALL=C so the dpkg-query report below sorts identically on every runner
+# locale; package selection itself is by exact name, so nothing else moves.
+retry "apt-get install ${missing[*]}" run_root env DEBIAN_FRONTEND=noninteractive LC_ALL=C \
   apt-get install -y --no-install-recommends "${missing[@]}"
 
 # Record installed versions with dpkg-query to distinguish rebuilds. Fail if apt

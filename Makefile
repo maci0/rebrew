@@ -113,7 +113,7 @@ BUILD_REPRO_DIR ?= .scratch/rebuild
 BUILD_INPUT_DIRS := $(shell find src -type d \
 	-not -path '*/__pycache__*' -not -path '*.egg-info*')
 BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.lock \
-	.python-version tools/normalize_sdist.py \
+	.python-version tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py \
 	.gitattributes \
 	README.md CHANGELOG.md SECURITY.md LICENSE LICENSE.containerd NOTICE \
 	$(shell find src -type f -not -path '*/__pycache__/*' -not -path '*.egg-info/*')

@@ -97,6 +97,13 @@ def normalize(path: Path, epoch: int) -> None:
                 with fileobj:
                     data = fileobj.read()
             entries.append((member, data))
+    # Duplicate names would sort adjacent and both survive into the output;
+    # refuse them as the wheel path does (same-name payload divergence).
+    seen_names: set[str] = set()
+    for member, _data in entries:
+        if member.name in seen_names:
+            raise SystemExit(f"duplicate sdist entry: {member.name!r} in {path}")
+        seen_names.add(member.name)
     entries.sort(key=lambda entry: entry[0].name)
 
     def _write(tmp: Path) -> None:
@@ -144,11 +151,22 @@ def _zip_date(epoch: int) -> tuple[int, int, int, int, int, int]:
 
 
 def normalize_wheel(path: Path, epoch: int) -> None:
-    """Rewrite the wheel at *path* with sorted entries, fixed mtimes, and modes 0644/0755."""
+    """Rewrite the wheel at *path* with sorted entries, fixed mtimes, and modes 0644/0755.
+
+    Duplicate member names are refused: ``src.read(name)`` resolves to the
+    last entry, so a wheel carrying the same name twice would silently
+    rewrite both entries to that payload and hide the corruption.
+    """
     with zipfile.ZipFile(path) as src:
+        infos = src.infolist()
+        seen: set[str] = set()
+        for info in infos:
+            if info.filename in seen:
+                raise SystemExit(f"duplicate wheel entry: {info.filename!r} in {path}")
+            seen.add(info.filename)
         entries = [
             (info.filename, src.read(info.filename), (info.external_attr >> 16) & 0o7777)
-            for info in src.infolist()
+            for info in infos
         ]
     entries.sort(key=lambda entry: entry[0])
     date_time = _zip_date(epoch)

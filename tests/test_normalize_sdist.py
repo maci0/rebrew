@@ -241,6 +241,19 @@ class TestNormalizeWheel:
         assert "SOURCE_DATE_EPOCH" in result.stderr
         assert wheel.read_bytes() == before
 
+    def test_duplicate_wheel_entry_fails_loud(self, tmp_path: Path) -> None:
+        wheel = tmp_path / "dup.whl"
+        with zipfile.ZipFile(wheel, "w") as zf:
+            zf.writestr("pkg/a.py", b"one\n")
+            zf.writestr("pkg/a.py", b"two\n")
+        before = wheel.read_bytes()
+
+        result = _run(wheel)
+
+        assert result.returncode != 0
+        assert "duplicate wheel entry" in result.stderr
+        assert wheel.read_bytes() == before
+
     def test_unknown_suffix_fails_loud(self, tmp_path: Path) -> None:
         other = tmp_path / "pkg.zip"
         other.write_bytes(b"not a wheel")
