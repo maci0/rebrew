@@ -1052,7 +1052,15 @@ _PGSQL_SNAPSHOT_DIR_REL = Path(".rebrew") / "pgsql-before-transfer"
 #: Like the PostgreSQL snapshots they ride in every bundle, or a lost tree
 #: loses the only copy of what the transfer replaced.
 _BEFORE_TRANSFER_GLOB = DATABASE_FILENAME + ".before-transfer*"
+#: Pre-prune SQLite snapshots (``orphans prune`` / ``verify --prune-orphans``):
+#: beside the live database like the transfer snapshots, rotated on re-run.
+_BEFORE_PRUNE_GLOB = DATABASE_FILENAME + ".before-prune*"
 _SNAPSHOTS_DIR_REL = Path("snapshots")
+#: GA search resume state: per-run ``<output>/ga_runs/<symbol>/checkpoints/*.json``
+#: plus the champion sources beside them (``best.c``, ``<symbol>.best.c``).
+#: ``output_dir`` is configurable, so discovery reads ``rebrew-project.toml``
+#: rather than assuming ``output/``; see :func:`_ga_output_dirs`.
+_GA_RUNS_DIR_REL = Path("ga_runs")
 _SOURCE_BACKUP_DIR_REL = Path(".rebrew") / "source-backups"
 #: FLIRT signature install record (``flirt_sigs/.rebrew-installed.json``):
 #: sha256 per stock copy, so withdrawal handling can tell a stock copy
@@ -1121,17 +1129,23 @@ def _validate_extra(source: Path) -> None:
                 raise MetadataStorageError(f"{source}: corrupt backup line {lineno}") from exc
             if not isinstance(parsed, dict):
                 raise MetadataStorageError(f"{source}: corrupt backup line {lineno}")
-    elif source.suffix == ".orig" or source.name.startswith(DATABASE_FILENAME + ".before-transfer"):
-        # A kept source pre-image is opaque bytes (any encoding the source
-        # used).  A transfer snapshot is a SQLite database; check its schema
-        # and integrity like a database backup so a corrupt snapshot cannot
-        # be installed as the preserved destination copy.  Nothing else to
-        # parse; an unreadable copy is still corrupt.
+    elif (
+        source.suffix == ".orig"
+        or source.name == "best.c"
+        or source.name.endswith(".best.c")
+        or source.name.startswith(DATABASE_FILENAME + ".before-transfer")
+    ):
+        # A kept source pre-image and a GA champion source are opaque bytes
+        # (any encoding the source used).  A transfer snapshot is a SQLite
+        # database; check its schema and integrity like a database backup
+        # so a corrupt snapshot cannot be installed as the preserved
+        # destination copy.  Nothing else to parse for the opaque forms; an
+        # unreadable copy is still corrupt.
         try:
             raw = source.read_bytes()
         except OSError as exc:
             raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
-        if source.suffix == ".orig":
+        if source.suffix == ".orig" or source.name == "best.c" or source.name.endswith(".best.c"):
             return
         check = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)
         try:
@@ -1370,6 +1384,10 @@ def extra_durable_sources(root: Path) -> list[Path]:
     - The FLIRT install record (``flirt_sigs/.rebrew-installed.json``)
       preserves which signature copies are stock, so withdrawal handling
       on a restored tree still distinguishes them from local edits.
+    - GA resume state under ``<output_dir>/ga_runs/``: per-symbol
+      checkpoints (``checkpoints/*.json``) and champion sources
+      (``best.c``, ``<symbol>.best.c``). Losing them restarts a hours-long
+      search from scratch on the restored tree.
     """
     sources = []
     ga_runs = root / _GA_RUNS_REL
@@ -1446,7 +1464,12 @@ def extra_durable_sources(root: Path) -> list[Path]:
     rebrew_dir = root / ".rebrew"
     if rebrew_dir.is_dir():
         sources.extend(
-            sorted(p for p in rebrew_dir.glob(_BEFORE_TRANSFER_GLOB) if p.is_file() and _kept(p))
+            sorted(
+                p
+                for pattern in (_BEFORE_TRANSFER_GLOB, _BEFORE_PRUNE_GLOB)
+                for p in rebrew_dir.glob(pattern)
+                if p.is_file() and _kept(p)
+            )
         )
     source_backups = root / _SOURCE_BACKUP_DIR_REL
     if source_backups.is_dir():
@@ -1472,6 +1495,19 @@ def extra_durable_sources(root: Path) -> list[Path]:
     flirt_ledger = root / _FLIRT_LEDGER_REL
     if _kept(flirt_ledger):
         sources.append(flirt_ledger)
+    for rel in _ga_output_dirs(root):
+        ga_root = root / rel
+        sources.extend(
+            sorted(
+                p
+                for p in ga_root.rglob("*")
+                if _kept(p)
+                and (
+                    (p.name == "best.c" or p.name.endswith(".best.c"))
+                    or (p.parent.name == "checkpoints" and p.suffix == ".json")
+                )
+            )
+        )
     return sources
 
 
@@ -1572,6 +1608,34 @@ def binsync_state_relpaths(root: Path) -> list[Path]:
     return _config_relpaths(root, "binsync_state_dir", want_dir=True)
 
 
+def _ga_output_dirs(root: Path) -> tuple[Path, ...]:
+    """Project-relative GA run dirs (``<output_dir>/ga_runs``) present at *root*.
+
+    Mirrors ``rebrew.matching.ga.ga_runs_dir`` placement without importing
+    the matching layer: ``[project].output_dir`` defaults to ``output``.
+    An absolute or parent-relative ``output_dir`` cannot ride in a bundle
+    (same rule as target binaries); ``rebrew doctor`` names it via
+    :func:`uncarried_backup_references`.
+    """
+    config = root / _PROJECT_CONFIG_NAME
+    raw: Any = {}
+    if config.is_file():
+        try:
+            raw = tomllib.loads(config.read_text(encoding="utf-8-sig"))
+        except ValueError, OSError:
+            return ()
+    project = raw.get("project") if isinstance(raw, dict) else None
+    entry = project.get("output_dir") if isinstance(project, dict) else None
+    if not isinstance(entry, str) or not entry.strip():
+        rel = Path("output") / _GA_RUNS_DIR_REL
+    else:
+        base = Path(entry.strip())
+        if base.is_absolute() or ".." in base.parts:
+            return ()
+        rel = base / _GA_RUNS_DIR_REL
+    return (rel,) if (root / rel).is_dir() else ()
+
+
 def uncarried_backup_references(root: Path) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     """Configured reference paths a metadata backup bundle does not carry.
 
@@ -1579,7 +1643,9 @@ def uncarried_backup_references(root: Path) -> tuple[tuple[Path, ...], tuple[Pat
     (:func:`_config_relpaths`); an absolute or parent-relative target
     binary or BinSync state dir is skipped silently. ``rebrew doctor``
     names those here so the gap is visible before the tree is lost.
-    Returns ``(binaries, binsync_dirs)`` as configured.
+    Returns ``(binaries, binsync_dirs)`` as configured; an uncarried
+    ``[project].output_dir`` (GA checkpoints under it) rides in the
+    second tuple so doctor names it too.
     """
     config = root / _PROJECT_CONFIG_NAME
     if not config.is_file():
@@ -1588,9 +1654,19 @@ def uncarried_backup_references(root: Path) -> tuple[tuple[Path, ...], tuple[Pat
         raw = tomllib.loads(config.read_text(encoding="utf-8-sig"))
     except ValueError, OSError:
         return (), ()
+    # An absolute/parent-relative [project].output_dir puts GA checkpoints
+    # outside the bundle; name it in the sync slot (second tuple) only when
+    # a ga_runs tree actually exists there. Default ``output`` is carried.
+    ga_skipped: list[Path] = []
+    project_table = raw.get("project")
+    output_entry = project_table.get("output_dir") if isinstance(project_table, dict) else None
+    if isinstance(output_entry, str) and output_entry.strip():
+        base = Path(output_entry.strip())
+        if (base.is_absolute() or ".." in base.parts) and (base / _GA_RUNS_DIR_REL).is_dir():
+            ga_skipped.append(Path(output_entry.strip()))
     targets = raw.get("targets")
     if not isinstance(targets, dict):
-        return (), ()
+        return (), tuple(ga_skipped)
     carried_binary = set(_config_relpaths(root, "binary", want_dir=False))
     carried_sync = set(_config_relpaths(root, "binsync_state_dir", want_dir=True))
     binaries: list[Path] = []
@@ -1608,7 +1684,7 @@ def uncarried_backup_references(root: Path) -> tuple[tuple[Path, ...], tuple[Pat
             rel = Path(entry.strip())
             if rel not in carried and (root / rel).exists() and rel not in found:
                 found.append(rel)
-    return tuple(binaries), tuple(sync_dirs)
+    return tuple(binaries), (*sync_dirs, *ga_skipped)
 
 
 def target_binary_relpaths(root: Path) -> list[Path]:

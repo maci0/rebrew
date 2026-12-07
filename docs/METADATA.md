@@ -311,6 +311,11 @@ save managed state and `rebrew-project.toml` in a verified bundle. Preserve:
   backup taken mid-run can capture it.
 - Coverage snapshots with historical verdicts. Import their history before
   retiring them. See [coverage history](COVERAGE_DOCUMENT.md).
+- GA resume state under `<output_dir>/ga_runs/` (default `output/`):
+  per-symbol `checkpoints/*.json` and champion sources (`best.c`,
+  `<symbol>.best.c`). Losing them restarts a hours-long search from
+  scratch; an absolute or parent-relative `output_dir` is not carried
+  and `rebrew doctor` names it — copy it separately.
 
 The bundle also includes regenerable caches such as `verify_cache.toml`,
 the root and per-target `verify_cache.json` sidecars, name maps, scan roles, extern names,
@@ -322,8 +327,8 @@ nested `metadata_dir` ride along at their nested paths too. Use the manual
 copy procedure below for the equivalent recovery set.
 
 Compile caches, `.rebrew/include-closures.json`, build outputs, and toolchain
-images can be regenerated. Copy the GA run directory separately if you need
-to resume a search or keep its candidates.
+images can be regenerated. Other GA run-directory contents (candidate
+populations beyond the checkpoint/champion files above) are not carried.
 The include-closure sidecar lets `rebrew status` reuse header search results
 across processes for absolute search paths. It checks the source and search
 configuration, re-reads reached headers, and rechecks missing includes and

@@ -50,6 +50,58 @@ app = typer.Typer(
 )
 
 
+def snapshot_prune_targets(cfg: Any, store_names: Sequence[str]) -> list[Path]:
+    """Preserve pre-prune bytes of each named store; return snapshot paths.
+
+    Prune is mass deletion: on the TOML backend git can recover it, but on
+    SQLite/PGSQL the deleted rows exist nowhere else. Snapshot first,
+    mirroring ``metadata_transfer``: non-SQLite documents ride in
+    ``<file>.before-restore`` sidecars via :func:`preserve_displaced`;
+    SQLite rides as ``<db>.before-prune`` beside the live database
+    (rotated on a differing re-run), so a mistaken prune is recoverable
+    and the copies ride in backup bundles. A snapshot failure raises
+    before any delete runs.
+    """
+    if not store_names:
+        return []
+    from rebrew.metadata.sqlite import (
+        DATABASE_FILENAME,
+        preserve_displaced,
+        rotate_preserved_copy,
+        snapshot_metadata_database,
+    )
+    from rebrew.metadata.storage import metadata_store
+    from rebrew.utils import atomic_write_bytes
+
+    metadata_dir = Path(cfg.metadata_dir)
+    root = Path(cfg.root)
+    taken: list[Path] = []
+    seen_db: set[Path] = set()
+    for name in dict.fromkeys(store_names):
+        store = metadata_store(metadata_dir / name, root=root)
+        location = getattr(store, "location", None)
+        if isinstance(location, Path) and location.name == DATABASE_FILENAME:
+            if not location.is_file() or location in seen_db:
+                continue
+            seen_db.add(location)
+            dest = location.with_name(location.name + ".before-prune")
+            previous = dest.read_bytes() if dest.is_file() else None
+            fresh = snapshot_metadata_database(location.parent, dest)
+            if previous is not None and previous != fresh.read_bytes():
+                rotate_preserved_copy(dest, previous)
+                atomic_write_bytes(dest, fresh.read_bytes(), mode=0o444)
+            taken.append(dest)
+            continue
+        data = store.snapshot()
+        if data is None:
+            continue
+        physical = Path(location) if isinstance(location, Path) else metadata_dir / name
+        mode = physical.stat().st_mode & 0o777 if physical.exists() else 0o444
+        preserve_displaced(physical, data, mode=mode)
+        taken.append(physical.with_name(physical.name + ".before-restore"))
+    return taken
+
+
 def find_orphans(
     cfg: Any, *, scanned: Sequence[Path] | None = None
 ) -> tuple[list[tuple[str, int, str]], list[tuple[str, int, str]]]:
@@ -299,6 +351,10 @@ def manage_orphans(
     from rebrew.metadata.functions import delete_entries_batch
     from rebrew.metadata.source_provenance import remove_source_files
 
+    # Snapshot before any delete: a mistaken prune must be recoverable
+    # even where git cannot help (SQLite/PGSQL backends).
+    if doomed or support:
+        snapshot_prune_targets(cfg, [o["store"] for o in doomed] + ["rebrew-functions.toml"])
     pruned = delete_entries_batch(
         cfg.metadata_dir,
         [(o["module"], int(o["va"], 16)) for o in doomed if o["store"] == "rebrew-functions.toml"],

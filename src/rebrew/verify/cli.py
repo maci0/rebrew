@@ -1248,7 +1248,9 @@ def main(
         elif orphans:
             from rebrew.metadata.data import delete_data_entries_batch
             from rebrew.metadata.functions import delete_entries_batch
+            from rebrew.orphans import snapshot_prune_targets
 
+            snapshot_prune_targets(cfg, [o["store"] for o in orphans])
             orphans_pruned = delete_entries_batch(
                 cfg.metadata_dir,
                 [

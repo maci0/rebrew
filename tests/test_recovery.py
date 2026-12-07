@@ -352,6 +352,50 @@ class TestSqliteBackup:
         assert restored_ledger.stat().st_mode & 0o777 == 0o600
         assert restored / "rebrew-project.toml" in installed
 
+    def test_ga_checkpoint_and_champion_survive_toml_backup_restore(self, tmp_path: Path) -> None:
+        # GA resume state (checkpoints + champion sources) is hours of
+        # search with no other copy; a bundle that drops it restarts the
+        # search from scratch on the restored tree.
+        _project(tmp_path, backend="toml")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        run_dir = tmp_path / "output" / "ga_runs" / "SYM"
+        (run_dir / "checkpoints").mkdir(parents=True)
+        (run_dir / "checkpoints" / "SYM.json").write_text('{"population": []}\n', encoding="utf-8")
+        (run_dir / "best.c").write_text("best-source\n", encoding="utf-8")
+        (run_dir / "SYM.best.c").write_text("stub-champion\n", encoding="utf-8")
+        (run_dir / "scratch.txt").write_text("not carried\n", encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "ga-off-tree"))
+        assert "output/ga_runs/SYM/checkpoints/SYM.json" in verify_backup_manifest(bundle)
+        restored = tmp_path / "restored-ga"
+        restore_metadata_toml(bundle, restored)
+        rel = run_dir.relative_to(tmp_path)
+        assert (restored / rel / "checkpoints" / "SYM.json").read_text(
+            encoding="utf-8"
+        ) == '{"population": []}\n'
+        assert (restored / rel / "best.c").read_text(encoding="utf-8") == "best-source\n"
+        assert (restored / rel / "SYM.best.c").read_text(encoding="utf-8") == "stub-champion\n"
+        assert not (restored / rel / "scratch.txt").exists()
+
+    def test_ga_checkpoint_under_custom_output_dir_is_carried(self, tmp_path: Path) -> None:
+        _project(tmp_path, backend="toml")
+        config = tmp_path / "rebrew-project.toml"
+        config.write_text(
+            config.read_text(encoding="utf-8").replace(
+                "[project]", '[project]\noutput_dir = "runs"', 1
+            ),
+            encoding="utf-8",
+        )
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        ckpt = tmp_path / "runs" / "ga_runs" / "SYM" / "checkpoints" / "SYM.json"
+        ckpt.parent.mkdir(parents=True)
+        ckpt.write_text('{"population": [1]}\n', encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "ga-custom"))
+        restored = tmp_path / "restored-ga-custom"
+        restore_metadata_toml(bundle, restored)
+        assert (restored / "runs" / "ga_runs" / "SYM" / "checkpoints" / "SYM.json").read_text(
+            encoding="utf-8"
+        ) == '{"population": [1]}\n'
+
     def test_corrupt_bundle_config_is_rejected_before_restore(self, tmp_path: Path) -> None:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)

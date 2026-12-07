@@ -159,6 +159,23 @@ class TestOrphansPrune:
         assert get_entry(tmp_path, 0x2000, "SERVER") == {}
         assert get_entry(tmp_path, 0x1000, "SERVER").get("status") == "STUB"
 
+    def test_prune_leaves_before_restore_sidecar(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Mass deletion must be recoverable: prune snapshots the store
+        # before deleting (TOML sidecar here; SQLite gets .before-prune).
+        from rebrew.metadata.functions import get_entry
+        from rebrew.orphans import app
+
+        _mock_cfg(tmp_path, monkeypatch)
+        _write_project(tmp_path)
+        res = CliRunner().invoke(app, ["prune"])
+        assert res.exit_code == 0, res.output
+        assert get_entry(tmp_path, 0x2000, "SERVER") == {}
+        sidecar = tmp_path / "rebrew-functions.toml.before-restore"
+        assert sidecar.is_file()
+        assert "0x2000" in sidecar.read_text(encoding="utf-8")
+
     def test_prune_dry_run_writes_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
