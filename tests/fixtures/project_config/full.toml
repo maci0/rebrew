@@ -1,0 +1,16 @@
+[project]
+default_target = "game"
+jobs = 4
+
+[targets.game]
+binary = "game.exe"
+reversed_dir = "src/game"
+format = "pe"
+arch = "x86_32"
+defines = ["DEBUG", "WIN32"]
+check_known_bindings = true
+
+[targets.game.compiler]
+profile = "msvc-6.0"
+cflags = "/nologo /O2"
+execution_backend = "docker"

@@ -1,0 +1,8 @@
+[project]
+default_target = "game"
+
+[targets.game]
+binary = "game.exe"
+reversed_dir = "src/game"
+format = "pe"
+arch = "x86_32"

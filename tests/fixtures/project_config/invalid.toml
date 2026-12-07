@@ -1,0 +1,6 @@
+[project]
+default_target = 1
+
+[targets.game]
+binary = 2
+format = "bogus"
