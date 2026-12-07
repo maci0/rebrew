@@ -63,10 +63,13 @@ def avoid_windows_reserved(name: str) -> str:
     """Append ``_`` when *name* is a Windows reserved device basename.
 
     Applied to generated *filenames* (:func:`make_filename`, binsync.importer);
-    symbol names keep their binary fidelity for byte matching.
+    symbol names keep their binary fidelity for byte matching. Win32 reads
+    only the part before the first dot (``nul.best.c`` is the null device),
+    so the check is on that stem, matching :data:`RESERVED_WINDOWS_STEMS`.
     """
-    if name.upper() in RESERVED_WINDOWS_STEMS:
-        return name + "_"
+    stem, dot, rest = name.partition(".")
+    if stem.upper() in RESERVED_WINDOWS_STEMS:
+        return f"{stem}_{dot}{rest}" if dot else name + "_"
     return name
 
 

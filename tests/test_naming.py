@@ -209,6 +209,15 @@ class TestMakeFilenameWindowsReserved:
     def test_custom_name_guarded(self) -> None:
         assert make_filename("FUN_10001000", custom_name="nul") == "nul_.c"
 
+    def test_dotted_reserved_stem_guarded(self) -> None:
+        # Win32 reads only the stem before the first dot: ``nul.best.c``
+        # is the null device, so the underscore lands before the dot.
+        from rebrew.naming import avoid_windows_reserved
+
+        assert avoid_windows_reserved("CON.txt") == "CON_.txt"
+        assert avoid_windows_reserved("nul.best.c") == "nul_.best.c"
+        assert avoid_windows_reserved("com10.txt") == "com10.txt"
+
     def test_symbol_sanitization_not_guarded(self) -> None:
         assert sanitize_name("aux") == "aux"
 

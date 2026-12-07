@@ -423,7 +423,7 @@ def _shutdown_xvfb(proc: subprocess.Popen[bytes]) -> None:
     A server that ignores SIGTERM must not survive this process holding
     its display socket, nor linger as an unreaped child for the rest of
     the batch — escalate to SIGKILL when the graceful wait times out.
-    The child leads its own session (``start_new_session=True``), so the
+    On POSIX the child leads its own session (``start_new_session=True``), so the
     whole group is signalled rather than only the direct child.
     """
     # Build the group kill lazily so the test stub (no pid) still exercises
@@ -636,7 +636,10 @@ def _ensure_xvfb_locked() -> str | None:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 env=child_env,
-                start_new_session=True,
+                # POSIX setsid only; Windows raises ValueError (see
+                # utils.run_process_group). _shutdown_xvfb falls back to
+                # terminate/kill there.
+                start_new_session=os.name == "posix",
             )
         except OSError as exc:
             _drop_cookie(cookie)

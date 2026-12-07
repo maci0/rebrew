@@ -1058,7 +1058,10 @@ def run_rebrew_child(
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                start_new_session=True,
+                # POSIX setsid only; Windows raises ValueError (see
+                # utils.run_process_group). stop_process_tree handles the
+                # Windows tree via proc.kill().
+                start_new_session=os.name == "posix",
             )
     except BaseException:
         if pipe is not None:
