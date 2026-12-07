@@ -61,6 +61,14 @@ assert.match(
 	"status reference failure is visible",
 );
 
+// The note's Reload is a control, not prose: it rides the same empty-r-
+// delegation as every sibling empty state, so clicking it reloads.
+assert.match(
+	document.getElementById("status-reference-list").innerHTML,
+	/<button type='button' id='empty-r-ref' class='link-button'>Reload dashboard<\/button>/,
+	"status reference failure offers a working Reload",
+);
+
 // Switching to Globals surfaces the chunk failure instead of a blank view.
 setView("globals");
 await new Promise((resolve) => setTimeout(resolve, 50));

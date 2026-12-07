@@ -349,6 +349,30 @@ class TestWizardInterrupt:
         assert "--binary mini_pe.exe --toolchain msvc-6.0-sp6" in " ".join(result.stderr.split())
         assert not (tmp_path / "rebrew-project.toml").exists()
 
+    def test_eof_at_prompt_echoes_answers_and_exits_130(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Ctrl+D at a prompt is the same abort as Ctrl+C: recovery line, 130.
+
+        Without the EOF arm Rich's EOFError reached click, which printed a
+        bare ``Aborted.`` and exited 1 — the mismatch code — with no next step.
+        """
+        from rebrew.init import Prompt
+
+        _place_mini_pe(tmp_path)
+        _force_wizard(monkeypatch)
+        monkeypatch.chdir(tmp_path)
+
+        def eof_at_first(prompt: str = "", **kwargs: Any) -> Any:
+            raise EOFError
+
+        monkeypatch.setattr(Prompt, "ask", staticmethod(eof_at_first))
+        result = CliRunner().invoke(app, [])
+        assert result.exit_code == 130, result.output + result.stderr
+        assert "Aborted — nothing was written" in result.stderr
+        assert "--no-wizard" in result.stderr
+        assert not (tmp_path / "rebrew-project.toml").exists()
+
 
 class TestWizardFullyFlagged:
     """A fully-flagged run with the gate forced on produces zero prompts."""

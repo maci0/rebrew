@@ -22,6 +22,7 @@ lazy from rich.markup import escape as markup_escape
 lazy from rich.prompt import Confirm, Prompt
 
 lazy from rebrew.cli import (
+    EXIT_INTERRUPTED,
     EXIT_MISMATCH,
     EXIT_OK,
     error_exit,
@@ -775,11 +776,11 @@ def _run_wizard(
     }
     try:
         return _wizard_questions(ctx, cwd, needed, answers)
-    except KeyboardInterrupt:
-        # Ctrl+C at a prompt is the same abort as declining the summary:
-        # nothing was written, and the collected answers would let a re-run
-        # reproduce the same project. Say so before re-raising to the shared
-        # interrupted report, which names no next step of its own.
+    except (KeyboardInterrupt, EOFError) as exc:
+        # Ctrl+C (or Ctrl+D) at a prompt is the same abort as declining the
+        # summary: nothing was written, and the collected answers would let a
+        # re-run reproduce the same project. Say so before re-raising to the
+        # shared interrupted report, which names no next step of its own.
         console.print(
             "Aborted — nothing was written. Re-run with flags to skip the wizard:\n  "
             + shlex.join(
@@ -797,6 +798,11 @@ def _run_wizard(
                 + (["--write-completions"] if answers["write_completion_scripts"] else [])
             )
         )
+        # EOF arrives as EOFError from Rich; click converts it to Abort and
+        # exits 1, the mismatch code. SystemExit bypasses that handler, so
+        # Ctrl+D reports 130 like Ctrl+C.
+        if isinstance(exc, EOFError):
+            raise SystemExit(EXIT_INTERRUPTED) from None
         raise
 
 

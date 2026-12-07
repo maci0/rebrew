@@ -306,7 +306,7 @@ function renderStatusReference(byStatus) {
         if (statusReferenceByStatus !== byStatus) return;
         if (globalThis.STATUS_REFERENCE) renderStatusReference(byStatus);
         else $("status-reference-list").innerHTML =
-          "<dd>Status meanings failed to load. Reload dashboard to try again.</dd>";
+          "<dd>Status meanings failed to load. <button type='button' id='empty-r-ref' class='link-button'>Reload dashboard</button> to try again.</dd>";
       });
     }
     return;
