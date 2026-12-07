@@ -2309,7 +2309,7 @@ including a file-local inline helper with no standalone target VA. For example:
 
 ```bash
 rebrew source document-assembly src/game.c --symbol fill0 --target client \
-  --evidence 'Original fill macro at 0x401123; disassembly and archive exclusions in docs/asm.md'
+  --evidence 'Original fill macro at 0x401123; disassembly and archive exclusions recorded with the definition'
 rebrew source document-assembly src/game.c --symbol fill0 --target client --clear
 ```
 

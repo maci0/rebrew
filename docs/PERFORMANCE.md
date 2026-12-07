@@ -223,7 +223,9 @@ tests and telemetry were retained.
 
 ## Whole-repository review of 6.95.0
 
-Baseline `65485d66`. The CLI schema at that revision listed 211 leaf commands. The
+Baseline `65485d66` (6.95.0, before the Go jobs service moved to the
+Relumea repository in 6.98.0; jobs measurements below describe that
+baseline, not this tree). The CLI schema at that revision listed 211 leaf commands. The
 [Guild command ledger](PERFORMANCE_GUILD_COMMANDS.tsv) covers the leaf and
 group routes, including previews, refusals, and dependencies that prevented
 execution. This pass used its disposable Guild project at `3505929c0`, with
@@ -1004,7 +1006,9 @@ the full parse cost.
 
 ## Whole-repository review (2026-11-29)
 
-Baseline `ce6d26a5` (6.93.2). The host was a Ryzen 9 9950X with 16 cores,
+Baseline `ce6d26a5` (6.93.2, before the Go jobs service moved to the
+Relumea repository in 6.98.0; its `make jobs-check` and `services/jobs/`
+references below describe that baseline, not this tree). The host was a Ryzen 9 9950X with 16 cores,
 32 logical CPUs, 123 GiB RAM, Btrfs on NVMe and Linux 7.3.6-2-cachyos.
 The Python floor is 3.15. Tests used CPython 3.15.2 built with Clang 23.1.3,
 pytest 9.2.0, xdist 3.8.0, Bun 1.4.5, SQLite 3.53.1, Capstone 5.0.9 and
