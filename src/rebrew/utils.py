@@ -2671,14 +2671,26 @@ def read_capped_body(resp: httpx.Response, limit: int) -> bytes | None:
     Memory stays bounded by *limit* only for a reply opened as a stream
     (``httpx.stream``, ``Client.stream``): a plain ``get`` has read the whole
     body before it returns.
+
+    The response is closed on every exit path. Callers that open a stream
+    with ``with httpx.stream(...)`` get a second, idempotent close from
+    their context manager; callers that pass a response from a plain
+    ``get``/``post`` on a reused client rely on this close to return the
+    connection to the pool instead of pinning it until GC. Closing (rather
+    than draining) an over-limit body is enough: httpx discards the
+    unread remainder when the connection is released.
     """
     if declared_length_over_limit(resp.headers.get("content-length", ""), limit):
+        close_response(resp)
         return None
     body = bytearray()
-    for chunk in resp.iter_bytes():
-        body += chunk
-        if len(body) > limit:
-            return None
+    try:
+        for chunk in resp.iter_bytes():
+            body += chunk
+            if len(body) > limit:
+                return None
+    finally:
+        close_response(resp)
     return bytes(body)
 
 

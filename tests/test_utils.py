@@ -36,6 +36,7 @@ from rebrew.utils import (
     path_is_relative_to,
     portable_path_parts,
     preset_module_key,
+    read_capped_body,
     read_compile_source,
     read_source_text,
     read_toml_text,
@@ -1897,6 +1898,51 @@ class TestFloorPct:
         # the division, not in isfinite): the share is far above 100%, so
         # saturate like the float-overflow path instead of crashing.
         assert floor_pct(10**500, 10**100) == 1000000.0
+
+
+class TestReadCappedBody:
+    def test_closes_response_on_declared_over_limit(self) -> None:
+        closed: list[bool] = []
+
+        class _Resp:
+            def __init__(self) -> None:
+                self.headers = {"content-length": "999999"}
+
+            def iter_bytes(self):  # type: ignore[no-untyped-def]
+                yield b"x" * 100
+
+            def close(self) -> None:
+                closed.append(True)
+
+        assert read_capped_body(_Resp(), 200) is None  # type: ignore[arg-type]
+        assert closed == [True]
+
+    def test_closes_response_on_midstream_over_limit(self) -> None:
+        closed: list[bool] = []
+
+        class _Resp:
+            def __init__(self) -> None:
+                self.headers: dict[str, str] = {}
+
+            def iter_bytes(self):  # type: ignore[no-untyped-def]
+                yield b"x" * 100
+                yield b"x" * 150
+
+            def close(self) -> None:
+                closed.append(True)
+
+        assert read_capped_body(_Resp(), 200) is None  # type: ignore[arg-type]
+        assert closed == [True]
+
+    def test_tolerates_response_without_close(self) -> None:
+        class _Resp:
+            def __init__(self) -> None:
+                self.headers: dict[str, str] = {}
+
+            def iter_bytes(self):  # type: ignore[no-untyped-def]
+                yield b"ok"
+
+        assert read_capped_body(_Resp(), 200) == b"ok"  # type: ignore[arg-type]
 
 
 class TestClipSpan:
