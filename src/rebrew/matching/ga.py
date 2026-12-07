@@ -485,6 +485,7 @@ class BinaryMatchingGA:
         # One-shot flag: _save_checkpoint warns once per run on failure
         # (per-generation repetition would flood a long batch's log).
         self._checkpoint_warned = False
+        self._pairs_warned = False
 
         self.population: list[str] = []
         self.best_source: str | None = None
@@ -932,6 +933,22 @@ class BinaryMatchingGA:
         pollute the training corpus.
         """
         assert self.collect_pairs_path is not None  # caller guards it
+        try:
+            self._write_pair_locked(src, obj_bytes, score)
+        except (OSError, ValueError) as exc:
+            # The corpus is a side record; an unwritable path (read-only
+            # dir, disk full) must not discard the scored candidate or
+            # surface as a compile failure in the worker path. Warn once.
+            if not getattr(self, "_pairs_warned", False):
+                self._pairs_warned = True
+                log.warning(
+                    "collect-pairs write to %s failed (%s); pairs for this run are lost",
+                    self.collect_pairs_path,
+                    exc,
+                )
+
+    def _write_pair_locked(self, src: str, obj_bytes: bytes, score: float) -> None:
+        assert self.collect_pairs_path is not None
         key = _pair_fingerprint(src, obj_bytes, self.cflags, self.symbol)
         pairs_lock = Path(str(self.collect_pairs_path) + ".lock")
         with (

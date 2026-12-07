@@ -478,12 +478,36 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
                     [runner_token, str(cl_path)],
                     {**os.environ, "WINEDEBUG": "-all"},
                 )
-                run_process_group(
+                smoke = run_process_group(
                     smoke_cmd,
                     capture_output=True,
                     timeout=10,
                     env=smoke_env,
                 )
+                if smoke.returncode != 0:
+                    # A wine/wibo that exits nonzero on a bare CL.EXE proved
+                    # nothing reachable; reporting OK hid a broken runner
+                    # until the first real compile failed elsewhere.
+                    from rebrew.utils import untrusted_literal
+
+                    raw_detail = smoke.stderr or smoke.stdout or b""
+                    detail = (
+                        untrusted_literal(raw_detail)[-400:]
+                        if isinstance(raw_detail, str)
+                        else untrusted_literal(raw_detail.decode("utf-8", errors="replace"))[-400:]
+                    ).strip()
+                    return CheckResult(
+                        name="Compiler",
+                        status=FAIL,
+                        message=(
+                            f"{display_runner} + {cl_path.name} "
+                            f"(smoke test exited {smoke.returncode})"
+                        ),
+                        fix=(
+                            f"Check the {display_runner} installation and CL.EXE path."
+                            + (f" {detail}" if detail else "")
+                        ),
+                    )
                 note = ""
                 if exe == "wine":
                     if shutil.which("Xvfb") is not None:

@@ -762,7 +762,13 @@ def binary_id(cfg: ProjectConfig) -> str:
         try:
             token += ":" + sha256_file(Path(cfg.target_binary))
         except OSError:
-            token += ":" + hashlib.sha256(b"").hexdigest()
+            # Fail closed: an empty-string hash here made two different
+            # images with the same stat collide on one id, so verdicts
+            # earned against the old bytes were served for the new ones.
+            # A fresh token never matches a stored id, forcing a re-verify.
+            import secrets
+
+            token += ":unreadable:" + secrets.token_hex(16)
     return hashlib.sha256(token.encode()).hexdigest()
 
 
