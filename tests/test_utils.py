@@ -109,6 +109,31 @@ def test_load_tomllib_reparses_inside_racy_window(tmp_path: Path) -> None:
     assert load_tomllib(path) == {"name": "v9"}
 
 
+def test_is_racy_stat_forward_wall_step_keeps_fresh_files_racy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A forward wall-clock step must not age a same-tick file past the window.
+
+    ``is_racy_stat`` compares wall ``now - mtime``; a +1h NTP/manual step
+    inflates that difference and would certify a just-written file as
+    stable, serving stale memo bytes.  The monotonic anchor detects the
+    divergence and keeps post-step files racy.  Old files stay non-racy.
+    """
+    from rebrew import utils
+
+    base_wall = time.time_ns()
+    base_mono = time.monotonic_ns()
+    monkeypatch.setattr(utils, "_RACY_ANCHOR_WALL_NS", base_wall)
+    monkeypatch.setattr(utils, "_RACY_ANCHOR_MONO_NS", base_mono)
+    # Prime with a genuinely old file: not racy, anchor unchanged.
+    assert not utils.is_racy_stat(base_wall - 3600 * 10**9)
+    jumped = base_wall + 3600 * 10**9
+    monkeypatch.setattr(time, "time_ns", lambda: jumped)
+    assert utils.is_racy_stat(base_wall)
+    # The re-anchor makes subsequent old-file checks stable again.
+    assert not utils.is_racy_stat(base_wall - 3600 * 10**9)
+
+
 def test_container_runtime_empty_treated_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", "   ")
     assert container_runtime() == "docker"

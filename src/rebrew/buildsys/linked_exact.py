@@ -18,14 +18,13 @@ Otherwise ordinary STATUS promotion rules apply.
 from __future__ import annotations
 
 import threading
-import time
 lazy import hashlib
 lazy import json
 lazy import stat
 lazy from pathlib import Path
 lazy from typing import Any
 
-lazy from rebrew.utils import last_change_ns, portable_path_parts
+lazy from rebrew.utils import is_racy_stat, last_change_ns, portable_path_parts
 
 __all__ = [
     "LINKED_MESSAGE",
@@ -83,7 +82,7 @@ def image_sha256(path: Path) -> str:
     if not stat.S_ISREG(st.st_mode):  # a FIFO blocks the read, a device never ends
         raise OSError(f"{resolved} is not a regular file")
     key = (str(resolved), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
-    if time.time_ns() - st.st_ctime_ns >= _HASH_RACY_NS:
+    if not is_racy_stat(st.st_ctime_ns):
         with _hash_lock:
             cached = _hash_memo.get(key)
         if cached is not None:

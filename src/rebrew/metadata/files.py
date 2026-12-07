@@ -3,7 +3,6 @@
 import contextlib
 lazy import hashlib
 lazy import os
-lazy import time
 lazy import tomllib
 lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
@@ -23,6 +22,7 @@ lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_locked,
     clone_plain,
+    is_racy_stat,
     load_toml_for_write_strict,
     read_toml_text,
     unlink_readonly,
@@ -77,7 +77,7 @@ def metadata_fingerprint(
             stat.st_size,
             stat.st_ino,
         )
-        if time.time_ns() - stat.st_mtime_ns < 2_000_000_000:
+        if is_racy_stat(stat.st_mtime_ns):
             try:
                 main_entry = (*main_entry, hashlib.sha256(path.read_bytes()).hexdigest())
             except OSError:
@@ -101,7 +101,7 @@ def metadata_fingerprint(
                     stat.st_size,
                     stat.st_ino,
                 )
-                if time.time_ns() - stat.st_mtime_ns < 2_000_000_000:
+                if is_racy_stat(stat.st_mtime_ns):
                     try:
                         member = (
                             *member,
@@ -186,7 +186,7 @@ def _parsed_member(path: Path, fingerprint: tuple[int, int, int, int]) -> dict[s
     # Same-size rewrite inside one stat tick shares this fingerprint; the
     # content hash (only inside the racy window) tells the bytes apart.
     content = ""
-    if time.time_ns() - fingerprint[0] < 2_000_000_000:
+    if is_racy_stat(fingerprint[0]):
         try:
             content = hashlib.sha256(path.read_bytes()).hexdigest()
         except OSError:

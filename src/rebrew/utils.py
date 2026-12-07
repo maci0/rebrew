@@ -667,16 +667,46 @@ _SOURCE_TEXT_MEMO_BY_PATH: dict[str, set[_SourceMemoKey]] = {}
 #: ``utils`` is the leaf layer.
 _RACY_NS = 2_000_000_000
 
+#: (wall, monotonic) pair from the first :func:`is_racy_stat` call (or the
+#: last detected step).  Benign racy re-anchor under threads: both values
+#: come from one call, and a lost update only re-detects the step.
+_RACY_ANCHOR_WALL_NS: int | None = None
+_RACY_ANCHOR_MONO_NS: int | None = None
+
 
 def is_racy_stat(mtime_ns: int) -> bool:
     """True when *mtime_ns* is fresh enough that a same-stat rewrite hides.
 
     A future mtime (clock skew, restored timestamps) also counts: the
-    difference goes negative, which is inside every window.
+    difference goes negative, which is inside every window.  A forward
+    wall-clock step (NTP/manual) is the dangerous direction: it inflates
+    ``now - mtime`` past the window and would certify a file written in
+    the same tick as stable.  ``time.time_ns`` cannot distinguish a real
+    hour of age from a stepped clock, so a monotonic anchor bounds it:
+    the process records its wall/monotonic pair at import and re-anchors
+    whenever the two diverge beyond the window, counting every
+    post-anchor file as racy until monotonic time passes the window.
     """
     try:
         now_ns = time.time_ns()
     except Exception:  # a broken clock must not serve stale bytes
+        return True
+    global _RACY_ANCHOR_WALL_NS, _RACY_ANCHOR_MONO_NS
+    try:
+        mono_ns = time.monotonic_ns()
+    except Exception:
+        return True
+    wall0, mono0 = _RACY_ANCHOR_WALL_NS, _RACY_ANCHOR_MONO_NS
+    if wall0 is None or mono0 is None:
+        _RACY_ANCHOR_WALL_NS, _RACY_ANCHOR_MONO_NS = now_ns, mono_ns
+        return now_ns - mtime_ns < _RACY_NS
+    # Wall advanced more/less than monotonic since the anchor by more
+    # than the window: a step happened.  Re-anchor; files stamped
+    # after the old anchor may be same-tick rewrites a step hid.
+    if abs((now_ns - wall0) - (mono_ns - mono0)) > _RACY_NS:
+        _RACY_ANCHOR_WALL_NS, _RACY_ANCHOR_MONO_NS = now_ns, mono_ns
+        return True
+    if mono_ns - mono0 < _RACY_NS and mtime_ns >= wall0:
         return True
     return now_ns - mtime_ns < _RACY_NS
 

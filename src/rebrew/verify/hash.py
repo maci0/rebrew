@@ -19,7 +19,7 @@ lazy from collections.abc import Iterable
 lazy from pathlib import Path
 lazy from typing import Any
 
-from rebrew.utils import BYTES_PER_MIB, path_is_relative_to, resolved_path
+from rebrew.utils import BYTES_PER_MIB, is_racy_stat, path_is_relative_to, resolved_path
 lazy from rebrew.config import ProjectConfig, compiler_dir, source_date_epoch
 
 #: mtime within this window of now may sit on a coarse stat tick: an
@@ -29,8 +29,9 @@ _RACY_NS = 2_000_000_000
 
 
 def _is_racy(mtime_ns: int) -> bool:
-    time_ns = getattr(time, "time_ns", None)
-    return time_ns is None or time_ns() - mtime_ns < _RACY_NS
+    # Delegate to the shared anchor: a forward wall step must not age a
+    # same-tick file past the window (see utils.is_racy_stat).
+    return getattr(time, "time_ns", None) is None or is_racy_stat(mtime_ns)
 
 
 #: Sentinel stored in VerifyCacheEntry.toolchain when no override names a

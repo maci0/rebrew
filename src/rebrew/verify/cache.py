@@ -23,7 +23,6 @@ lazy import json
 lazy import logging
 lazy import math
 lazy import os
-lazy import time
 lazy import tomllib
 lazy from collections.abc import Generator
 lazy from pathlib import Path
@@ -36,7 +35,13 @@ from rebrew.verify.hash import (
     fresh_entry_fingerprint,
     headers_hash,
 )
-lazy from rebrew.utils import atomic_write_text, file_lock, read_toml_text, sha256_file
+lazy from rebrew.utils import (
+    atomic_write_text,
+    file_lock,
+    is_racy_stat,
+    read_toml_text,
+    sha256_file,
+)
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 if TYPE_CHECKING:
@@ -423,7 +428,7 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
     # unchanged (mtime/ctime steps of 4ms+ on some filesystems).  Inside a
     # 2s racy window after mtime, validate by content hash instead of stat;
     # older files keep the stat-only fast path.
-    racy = time.time_ns() - st.st_mtime_ns < _VERIFY_CACHE_RACY_NS
+    racy = is_racy_stat(st.st_mtime_ns)
     content_hash: str | None = None
     if racy:
         content_hash = _content_hash(cache_path)
@@ -764,7 +769,7 @@ def binary_id(cfg: ProjectConfig) -> str:
     except OSError, TypeError, AttributeError:
         return ""
     token = f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_ctime_ns}"
-    if time.time_ns() - st.st_mtime_ns < _VERIFY_CACHE_RACY_NS:
+    if is_racy_stat(st.st_mtime_ns):
         try:
             token += ":" + sha256_file(Path(cfg.target_binary))
         except OSError:
