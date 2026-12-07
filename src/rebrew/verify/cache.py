@@ -160,18 +160,8 @@ def toml_document(payload: Any) -> Any:
     return payload
 
 
-def _dump_toml(document: dict[str, Any]) -> str:
-    """Serialize a TOML-safe *document* to TOML text via ``rtoml``."""
-    return rtoml.dumps(document)
-
-
-def _dump_verify_cache(document: dict[str, Any]) -> str:
-    """Serialize a verify cache document to TOML text via ``rtoml``."""
-    return rtoml.dumps(toml_document(document))
-
-
-def _dump_verify_baseline(document: dict[str, Any]) -> str:
-    """Serialize a verify baseline document to TOML text via ``rtoml``."""
+def _dump(document: dict[str, Any]) -> str:
+    """Serialize *document* to TOML text, TOML-sanitizing every value first."""
     return rtoml.dumps(toml_document(document))
 
 
@@ -1036,7 +1026,7 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
         raw["entries"] = entries
 
         try:
-            atomic_write_text(cache_path, _dump_toml(toml_document(raw)), encoding="utf-8")
+            atomic_write_text(cache_path, _dump(raw), encoding="utf-8")
             _invalidate_verify_cache_memo(cache_path)
         except (OSError, TypeError) as exc:
             logger.warning(
@@ -1288,7 +1278,7 @@ def save_verify_cache(
             binary_id=binary_id(cfg),
             entries={str(k): VerifyCacheEntry.from_dict(v) for k, v in cache_entries.items()},
         )
-        atomic_write_text(cache_path, _dump_verify_cache(cache_data.to_dict()), encoding="utf-8")
+        atomic_write_text(cache_path, _dump(cache_data.to_dict()), encoding="utf-8")
         # Status uses this mtime as the full verification instant. The atomic
         # writer preserves it for identical bytes; a completed full run must
         # still advance it. A filtered run cannot refresh unmeasured rows.
@@ -1364,4 +1354,4 @@ def save_baseline(
                 "Keeping the verify baseline because the reference changed before publication"
             )
             return
-        atomic_write_text(path, _dump_verify_baseline(baseline), encoding="utf-8")
+        atomic_write_text(path, _dump(baseline), encoding="utf-8")

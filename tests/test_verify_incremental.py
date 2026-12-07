@@ -2164,7 +2164,7 @@ class TestVerifyCacheDump:
     """The cache rewrite round-trips through ``rtoml`` and ``tomllib``."""
 
     def test_scalar_rows_round_trip(self) -> None:
-        from rebrew.verify.cache import _dump_toml, _dump_verify_cache, toml_document
+        from rebrew.verify.cache import _dump
 
         document = {
             "version": 2,
@@ -2184,28 +2184,28 @@ class TestVerifyCacheDump:
             "headers_hash": "cd",
             "binary_id": "ef",
         }
-        generic = tomllib.loads(_dump_toml(toml_document(document)))
-        flat = tomllib.loads(_dump_verify_cache(document))
+        generic = tomllib.loads(_dump(document))
+        flat = tomllib.loads(_dump(document))
         assert flat == generic
         assert flat["entries"]["0x10000000"]["context_hash"] == ""
         assert flat["entries"]["0x10000000"]["match_percent"] == 100.0
 
     def test_nested_row_round_trips(self) -> None:
-        from rebrew.verify.cache import _dump_toml, _dump_verify_cache, toml_document
+        from rebrew.verify.cache import _dump
 
         document = {
             "version": 2,
             "entries": {"0x10000000": {"status": "EXACT", "files": ["a.c"]}},
         }
-        generic = tomllib.loads(_dump_toml(toml_document(document)))
-        assert tomllib.loads(_dump_verify_cache(document)) == generic
+        generic = tomllib.loads(_dump(document))
+        assert tomllib.loads(_dump(document)) == generic
 
 
 class TestVerifyBaselineDump:
     """The baseline rewrite round-trips through ``rtoml`` and ``tomllib``."""
 
     def test_summary_and_rows_round_trip(self) -> None:
-        from rebrew.verify.cache import _dump_toml, _dump_verify_baseline, toml_document
+        from rebrew.verify.cache import _dump
 
         document = {
             "schema_version": 2,
@@ -2230,19 +2230,19 @@ class TestVerifyBaselineDump:
                 }
             ],
         }
-        generic = tomllib.loads(_dump_toml(toml_document(document)))
-        flat = tomllib.loads(_dump_verify_baseline(document))
+        generic = tomllib.loads(_dump(document))
+        flat = tomllib.loads(_dump(document))
         assert flat == generic
         assert flat["context_hash"] == ""
         assert flat["results"][0]["match_percent"] == 100.0
         assert flat["size_divergences"] == []
 
     def test_mixed_result_list_round_trips(self) -> None:
-        from rebrew.verify.cache import _dump_toml, _dump_verify_baseline, toml_document
+        from rebrew.verify.cache import _dump
 
         document = {"results": [{"status": "EXACT"}, "nope"]}
-        generic = tomllib.loads(_dump_toml(toml_document(document)))
-        assert tomllib.loads(_dump_verify_baseline(document)) == generic
+        generic = tomllib.loads(_dump(document))
+        assert tomllib.loads(_dump(document)) == generic
 
 
 @pytest.mark.usefixtures("compiler_image")

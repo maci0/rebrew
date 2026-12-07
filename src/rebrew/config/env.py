@@ -295,15 +295,14 @@ def _check_env_absolute_path(raw: str, *, name: str) -> None:
         raise ConfigError(f"{name}={value!r} must be an absolute path")
 
 
-def check_env_file_path(raw: str, *, name: str) -> None:
-    """Raise when the named env value is present but not an absolute file path.
+check_env_file_path = _check_env_absolute_path
+check_env_file_path.__doc__ = """Raise when present *raw* is not an absolute file path.
 
-    The parent directory need not exist yet: the consumer writes the file
-    at exit, creating it.  A relative value would resolve against whatever
-    cwd the child happens to run in, which is never the cwd the parent
-    meant, so it is refused here instead of failing the write at exit.
-    """
-    _check_env_absolute_path(raw, name=name)
+The parent need not exist yet: the consumer writes the file at exit,
+creating it. A relative value would resolve against whatever cwd the
+child happens to run in, so it is refused here instead of failing the
+write at exit.
+"""
 
 
 def check_env_display(raw: str) -> None:
@@ -511,13 +510,12 @@ def check_env_managed_compilers(raw: str) -> None:
         raise ConfigError(f"REBREW_MANAGED_COMPILERS={value!r} must list at least one compiler")
 
 
-def check_env_absolute_executable(raw: str, *, name: str) -> None:
-    """Require an absolute executable path after expanding ``~``.
+check_env_absolute_executable = _check_env_absolute_path
+check_env_absolute_executable.__doc__ = """Require an absolute executable path after expanding ``~``.
 
-    Blank input is valid. The Go owner's executable settings are checked here
-    so ``rebrew cfg effective`` can flag a relative path before a job spawns.
-    """
-    _check_env_absolute_path(raw, name=name)
+Blank input is valid. The Go owner's executable settings are checked here
+so ``rebrew cfg effective`` can flag a relative path before a job spawns.
+"""
 
 
 def check_env_job_docker_image(raw: str) -> None:

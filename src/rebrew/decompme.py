@@ -330,16 +330,11 @@ class DecompmeError(RebrewError, RuntimeError):
         self.retryable = retryable
 
 
-def _never_delivered(exc: BaseException) -> bool:
-    """True when *exc* proves the create request never reached decomp.me.
-
-    ``POST /api/scratch`` has no idempotency key: every accepted request makes
-    a new public scratch.  A read timeout or a connection dropped mid-response
-    can follow a create the service already committed, so re-POSTing it leaves
-    an orphaned public scratch nobody can claim.  Only the connect-stage
-    failures (the connection was never established) are safe to re-send.
-    """
-    return never_sent(exc)
+# ``POST /api/scratch`` has no idempotency key: every accepted request makes
+# a new public scratch.  A read timeout or a connection dropped mid-response
+# can follow a create the service already committed, so re-POSTing it leaves
+# an orphaned public scratch nobody can claim.  Only connect-stage failures
+# (``never_sent``) are safe to re-send.
 
 
 #: HTTP statuses that prove the create never ran: the service rejected the
@@ -443,7 +438,7 @@ def _post_scratch(
         raise DecompmeError(
             f"decomp.me request failed: {exc}",
             kind="network",
-            retryable=_never_delivered(exc),
+            retryable=never_sent(exc),
         ) from exc
     if not isinstance(data, dict):
         raise DecompmeError(

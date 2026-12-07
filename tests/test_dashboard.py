@@ -6574,7 +6574,6 @@ def test_targets_and_failures_come_from_one_project_view(
         failures={},
         refused=frozenset(),
         versions=(),
-        input_stats=(),
     )
     after = replace(before, snapshots={}, failures={"game": "unreadable"})
     views = iter([before])

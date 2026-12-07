@@ -343,14 +343,6 @@ def _bind_stored_data_rows(
                 mark(name, type_str)
 
 
-def _scan_fact_key(path: Path) -> str:
-    """Stable cache key for one source. A path that cannot be resolved stays spelled as given."""
-    try:
-        return str(path.resolve())
-    except OSError:
-        return str(path)
-
-
 def _usable_scan_fact(facts: object) -> bool:
     """True when *facts* is a per-file parse record this scan can apply."""
     if not isinstance(facts, dict) or not isinstance(facts.get("apply"), bool):
@@ -1123,7 +1115,7 @@ def scan_globals(
             and _name_cover_hit(name_cover, cfile)
         ):
             continue
-        fact_key = _scan_fact_key(cfile)
+        fact_key = _path_key(cfile)
         facts = _role_cache_facts(role_cache, cfile) if role_cache is not None else None
         if facts is not None and not _restore_roles(facts, file_roles):
             facts = None

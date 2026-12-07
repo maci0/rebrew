@@ -173,7 +173,7 @@ _PROMPT_VERSION = "llm-seed-v1"
 # Provider overload / rate-limit statuses: never retry (retry storms = spend).
 _NO_RETRY_HTTP = frozenset({429, 503, 529})
 #: Attempts for one seed request.  Only a connect-stage failure is retried (see
-#: :func:`_never_billed`), and such a failure returns in milliseconds, so the
+#: ``never_sent``), and such a failure returns in milliseconds, so the
 #: count costs no wall clock on the happy path and no money at all when it does
 #: fire: the request never reached the provider.
 _CONNECT_ATTEMPTS = 3
@@ -1453,24 +1453,13 @@ def _request(
     return seeds
 
 
-def _never_billed(exc: BaseException) -> bool:
-    """True when *exc* proves the request never reached the provider.
-
-    A seed request is billed on the far side of the connection, so a retry is
-    free only while the connection was never established: DNS resolution, a
-    refused connection, a TLS handshake failure, an unreachable proxy, or a
-    connect/pool timeout.  Each returns in milliseconds and each sent no
-    prompt, so re-sending costs no tokens and consumes no extra request slot.
-
-    Everything else stays single-shot.  A response arrived, or generation may
-    have started, so a second attempt is real spend: a read timeout, a
-    connection dropped mid-body, a 5xx after generation, the provider overload
-    statuses of :data:`_NO_RETRY_HTTP`, and a malformed body are all billed or
-    may be.  The same rule and the same reasoning as
-    :func:`rebrew.decompme._never_delivered`, which keeps a re-POST from
-    minting a second orphan there.
-    """
-    return never_sent(exc)
+# A seed request is billed on the far side of the connection, so a retry is
+# free only while it never left the client (``never_sent``): DNS, refused
+# connection, TLS failure, unreachable proxy, or connect/pool timeout.  Each
+# sent no prompt, so re-sending costs no tokens.  Everything else stays
+# single-shot: a response arrived or generation may have started, so a second
+# attempt is real spend — a read timeout, a dropped body, a 5xx after
+# generation, the overload statuses of ``_NO_RETRY_HTTP``, a malformed body.
 
 
 def _send_seeds(
@@ -1515,7 +1504,7 @@ def _send_seeds(
             )
 
     def _should_retry(exc: BaseException) -> bool:
-        return _never_billed(exc) and (now() - started < _CONNECT_RETRY_WINDOW_S)
+        return never_sent(exc) and (now() - started < _CONNECT_RETRY_WINDOW_S)
 
     def _log_retry(rs: tenacity.RetryCallState) -> None:
         exc = rs.outcome.exception() if rs.outcome is not None else None
@@ -1667,7 +1656,7 @@ def _request_seed_answer(
     try:
         seeds = _send_seeds(client, conf, source, count, expect, model, billed_ceiling)
     except Exception as exc:  # LLM availability must never break the GA
-        if _never_billed(exc):
+        if never_sent(exc):
             # Every connect-stage attempt failed before the prompt left the
             # process.  Release the token reservation and leave the key
             # uncached so a later logical request can try again for free.

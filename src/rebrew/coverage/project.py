@@ -68,7 +68,6 @@ class ProjectCoverageView:
     #: targets whose failure is a source the person can correct (:class:`SourceRefusal`)
     refused: frozenset[str]
     versions: tuple[tuple[str, str, int], ...]
-    input_stats: tuple[tuple[str, int, int], ...]
 
 
 @dataclass
@@ -356,15 +355,6 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                 MappingProxyType(dict(failures)),
                 frozenset(refused),
                 versions,
-                tuple(
-                    sorted(
-                        {
-                            (path, mtime, size)
-                            for item in state.targets.values()
-                            for path, mtime, _ctime, size, _ino, *_digest in item.fingerprint
-                        }
-                    )
-                ),
             )
         state.checked_at = time.monotonic()
         assert state.view is not None
