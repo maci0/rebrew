@@ -102,6 +102,7 @@ rebrew diff 0x10009310
 - `~~` relocation-only difference (acceptable)
 - `**` structural difference (needs fixing)
 - `XX` invalid relocation
+- `RR` register-only difference under `diff --register-aware` (normalized register encodings)
 
 ### 7. If bytes still differ: sweep flags or run the GA
 
