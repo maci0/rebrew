@@ -36,6 +36,7 @@ from rebrew.cli import (
     VersionedGroup,
     configure_logging,
     console,
+    honor_force_color_off,
     run_cli,
 )
 lazy from rebrew import telemetry
@@ -456,6 +457,8 @@ def _traced_command() -> Generator[None]:
 
 def main() -> None:
     """Run the selected command or compose the full CLI when needed."""
+    honor_force_color_off()
+    _stdout_console._color_system = _stdout_console._detect_color_system()
     component = _invoked_builtin(sys.argv[1:])
     domain_sub = _invoked_domain_subcommand(sys.argv[1:], component) if component else None
     # _fiber holds the single command's scope until the command returns. The

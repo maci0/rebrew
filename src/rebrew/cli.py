@@ -1349,6 +1349,23 @@ def exit_130_on_interrupt(cmd: TyperBaseCommand) -> TyperBaseCommand:
     return cmd
 
 
+def honor_force_color_off() -> None:
+    """Un-force color for ``FORCE_COLOR=0`` (and friends), once per process.
+
+    Rich/Typer treat any non-empty ``FORCE_COLOR`` as force-on, and Typer
+    caches that verdict at import; a shared console may already have cached
+    its color system. Honor the conventional off spellings so a pipe never
+    gains ANSI from ``FORCE_COLOR=0``.
+    """
+    if os.environ.get("FORCE_COLOR", "").lower() not in {"0", "false", "no", "off"}:
+        return
+    del os.environ["FORCE_COLOR"]
+    rich_utils.FORCE_TERMINAL = False
+    # Rich detects the color system at construction; redetect the shared
+    # console (owners of other prebuilt consoles redetect their own).
+    console._color_system = console._detect_color_system()
+
+
 def run_cli(app: Callable[[], Any]) -> None:
     """Run a Typer *app* as a process entry point with rebrew's exit contract.
 
@@ -1368,6 +1385,7 @@ def run_cli(app: Callable[[], Any]) -> None:
     :func:`add_global_options`.
     """
     global _error_written, _invocation_json_mode, _invocation_value_options
+    honor_force_color_off()
     warnings.simplefilter("ignore", ConfigWarning)
     reset_verbosity()
     with _invocation_lock:
