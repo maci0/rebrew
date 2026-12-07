@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+
+import { installStubDom, loadApp } from "./dashboard_dom.mjs";
+
+// Core-only source (no /views.js chunk concatenated): the dynamic import
+// of the chunk must fail visibly, with a Retry, and Functions must keep
+// working. bun/node resolve import("/views.js?...") against the filesystem
+// root and reject, which is exactly the download-failure path.
+installStubDom({ hidden: false, title: "Rebrew coverage dashboard" });
+
+const summary = {
+	function_stats: {
+		total: 1,
+		by_status: { EXACT: 1 },
+		by_module_counts: { game: 1 },
+	},
+	coverage_pct: 100,
+	identified_pct: 100,
+};
+const functionPage = {
+	count: 1,
+	total: 1,
+	functions: [
+		["0x00401000", "WinMain", "WinMain", 16, "EXACT", "game", "game/foo.c"],
+	],
+};
+
+globalThis.fetch = async (path) => {
+	const url = new URL(path, "http://127.0.0.1:8000");
+	const body =
+		url.pathname === "/api/bootstrap"
+			? { targets: ["a.exe"], summary, functions: functionPage }
+			: url.pathname === "/api/summary"
+				? summary
+				: url.pathname === "/api/functions"
+					? functionPage
+					: {};
+	return { ok: true, json: async () => body };
+};
+
+document.getElementById("target").value = "a.exe";
+
+const { start, setView } = await loadApp(["start", "setView"]);
+await start();
+
+// Functions painted from bootstrap without the chunk.
+assert.match(document.getElementById("rows").innerHTML, /WinMain/);
+
+// Switching to Globals surfaces the chunk failure instead of a blank view.
+setView("globals");
+await new Promise((resolve) => setTimeout(resolve, 50));
+const error = document.getElementById("dashboard-error");
+assert.equal(error.hidden, false, "chunk failure is announced");
+assert.match(error.textContent, /Globals could not be loaded/);
+assert.match(error.textContent, /script failed to download/);
+assert.equal(
+	document.getElementById("retry-view").hidden,
+	false,
+	"Retry globals is offered",
+);
+
+// Back on Functions, the view error clears and the table still works.
+setView("functions");
+await new Promise((resolve) => setTimeout(resolve, 20));
+assert.match(document.getElementById("rows").innerHTML, /WinMain/);
+console.log("lazy chunk failure path ok");

@@ -2951,7 +2951,7 @@ Shell HTML (zstd-19): 3873 bytes on the wire (was ~8.2 KB with inlined JS).
 shell's inline stylesheet is squeezed to one line (dead space around
 `;,{}>` removed, quoted strings and descendant combinators kept; they stay
 readable in source; the bun harness runs the commented copy). At this
-checkpoint, both entry assets totaled 12659 bytes zstd / 13220 gzip, inside
+checkpoint, both entry assets totaled 11922 bytes zstd / 12407 gzip (the Sections/Globals/History loaders ride a lazy `/views.js` chunk, 1912 bytes zstd, imported on first use; excluded from the entry total), inside
 the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before
@@ -3077,7 +3077,7 @@ Measured on synthetic payloads (raw HTML / gzip-9, `mtime=0`):
 
 | Page | before | entry page after |
 |---|---|---|
-| 2000 imports | 187344 / 13220 | 28614 / 3593 (8 pages) |
+| 2000 imports | 187344 / 12352 | 28614 / 3593 (8 pages) |
 | 900-node call graph | 119060 / 16025 | 8026 / 2585 (`callgraph.mmd` is 101956 bytes, gzip 13064) |
 
 `graph.html` inlines a trimmed stylesheet (2,407 B raw / 908 B gzip, against

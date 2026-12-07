@@ -40,6 +40,7 @@
 
 ### Performance
 
+- The dashboard Sections/Globals/History loaders now ride a lazy content-hashed `/views.js` chunk (1912 B zstd) imported on first use and warmed on idle, instead of every cold load. The entry flight drops from 12609 to 11872 B zstd (13220 to 12352 B gzip); a chunk download failure announces in the error line with a Retry, and Functions keeps working.
 - **Fixed:** the metadata root-level listing (`documents()` at the project root, non-recursive) no longer scans every nested row: SQLite schema v7 adds the partial index `metadata_documents_path_root` (`WHERE instr(path, '/') = 0`, v6 databases upgrade in place by `CREATE INDEX` with rows preserved), and PostgreSQL gains the matching partial index (verified and rebuilt alongside the prefix index). The root listing drops from a full covering-index scan to the root rows only.
 - **Changed:** the dev-group ceilings for `mypy` (`<2.5` to `<3`) and `skills-ref` (`<0.2` to `<1`) now follow the same major-ceiling rule `make add-dep --bounds major` writes for every other dependency; lock versions unchanged.
 - **Fixed:** `make add-dep` now passes `--bounds major` to `uv add`, so a new floor is written with its major ceiling; the previous uncapped floor was rejected by the package-metadata gate on the next test run.

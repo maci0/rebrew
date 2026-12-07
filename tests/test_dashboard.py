@@ -38,12 +38,20 @@ from rebrew.coverage.dashboard import (
     _BOOTSTRAP_FUNCTION_LIMIT,
     _DEFAULT_LIMIT,
     _FAVICON_VERSION,
+    _VIEWS_JS_VERSION,
+    _VIEWS_JS_WIRE,
     Dashboard,
     _DashboardServer,
     _files_display,
     _Handler,
 )
-from rebrew.coverage.dashboard_assets import APP_JS, APP_JS_URL, BOOT_GUARD_JS, ENTRY_PATHS
+from rebrew.coverage.dashboard_assets import (
+    APP_JS,
+    APP_JS_URL,
+    BOOT_GUARD_JS,
+    ENTRY_PATHS,
+    VIEWS_JS_URL,
+)
 from rebrew.coverage.db import write_coverage
 from rebrew.coverage.toml import (
     CoverageSnapshot,
@@ -118,7 +126,7 @@ def collector() -> Any:
     sink.server.server_close()
 
 
-def _run_script(script: str, **env: str) -> None:
+def _run_script(script: str, *, core_only: bool = False, **env: str) -> None:
     """Run a tests/dashboard_*.mjs interaction script against the dashboard JS.
 
     The scripts use only ``node:`` built-ins, so any stock Node.js runs
@@ -136,7 +144,7 @@ def _run_script(script: str, **env: str) -> None:
     environ.update(env)
     result = subprocess.run(
         [bun, str(Path(__file__).with_name(script))],
-        input=_APP_JS_WIRE,
+        input=_APP_JS_WIRE if core_only else _VIEWS_JS_WIRE + "\n" + _APP_JS_WIRE,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -1003,6 +1011,9 @@ class TestReload:
     def test_no_targets_offers_reload(self) -> None:
         _run_script("dashboard_no_targets.mjs")
 
+    def test_lazy_chunk_failure_is_visible_and_retryable(self) -> None:
+        _run_script("dashboard_lazy_chunk_failure.mjs", core_only=True)
+
 
 class TestHandle:
     def test_index_html(self, dashboard: Dashboard) -> None:
@@ -1028,7 +1039,8 @@ class TestHandle:
     def test_index_html_has_accessible_structure(self, dashboard: Dashboard) -> None:
         _, _, html = dashboard.handle("GET", "/", {})
         _, _, js = dashboard.handle("GET", "/app.js", {})
-        body = html + js
+        _, _, views_js = dashboard.handle("GET", VIEWS_JS_URL, {})
+        body = html + js + views_js
         assert (
             f'<script src="/app.js?v={_APP_JS_VERSION}" defer fetchpriority="high"></script>'
             in html
@@ -1182,8 +1194,8 @@ class TestHandle:
         assert "/api/sections" in body
         assert "/api/globals" in body
         assert "/api/history" in body
-        assert "loadGlobals({ append: true })" in body
-        assert "loadHistory({ append: true })" in body
+        assert "loadGlobalsWhenReady({ append: true })" in body
+        assert "loadHistoryWhenReady({ append: true })" in body
         assert "loadedGlobalsCount" in body
         assert "Retry summary" in body
         # Errors announce via role=alert only (avoid double-speaking with status).
@@ -2872,7 +2884,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12659), ("gzip", None)],
+        [("zstd", 11922), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
@@ -3043,10 +3055,10 @@ class TestEncodingNegotiation:
         renderer used to unpack is a branch no response can reach, and it ships
         on the cold path.
         """
-        from rebrew.coverage.dashboard import _APP_JS_WIRE
+        from rebrew.coverage.dashboard import _VIEWS_JS_WIRE
 
-        assert "const historyRowHtml = (r) =>" in _APP_JS_WIRE
-        assert "Array.isArray(h)" not in _APP_JS_WIRE
+        assert "const historyRowHtml = (r) =>" in _VIEWS_JS_WIRE
+        assert "Array.isArray(h)" not in _VIEWS_JS_WIRE
 
     def test_bootstrap_json_compresses_at_max_effort(self) -> None:
         """The preloaded cold-start body pays max effort, later routes do not.
@@ -3707,9 +3719,14 @@ class TestHostValidation:
         assert "loadCurrentView(true)" in js
         assert "renderSummary" in js
         assert "renderFunctions" in js
-        assert "renderSections" in js
-        assert "renderGlobals" in js
-        assert "renderHistory" in js
+        # The lazy-view renderers ride /views.js, imported on first use; the
+        # entry script must not carry them (they cost the cold flight).
+        _, _, views_js = dashboard.handle("GET", VIEWS_JS_URL, {})
+        assert "renderSections" in views_js
+        assert "renderGlobals" in views_js
+        assert "renderHistory" in views_js
+        assert "renderSections" not in js
+        assert f'import("{VIEWS_JS_URL}")' in js
 
     @pytest.mark.parametrize(
         ("path", "accept", "encoding", "prefix", "raw_attr"),
@@ -6418,7 +6435,11 @@ class TestHumanReadableContract:
         from rebrew.coverage.dashboard import _CACHE_IMMUTABLE, _success_cache_control
 
         sentence = _sentence_containing(_coverage_note_block(), "`Cache-Control` is")
-        for path, version in (("/app.js", _APP_JS_VERSION), ("/favicon.svg", _FAVICON_VERSION)):
+        for path, version in (
+            ("/app.js", _APP_JS_VERSION),
+            ("/views.js", _VIEWS_JS_VERSION),
+            ("/favicon.svg", _FAVICON_VERSION),
+        ):
             assert _success_cache_control(path, {"v": [version]}) == _CACHE_IMMUTABLE, path
             assert path in sentence, path
 

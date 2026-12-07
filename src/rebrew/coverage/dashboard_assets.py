@@ -104,27 +104,6 @@ const ESCAPE_RE = /[&<>"']/g;
 function esc(s) {
   return String(s).replace(ESCAPE_RE, (c) => ESCAPES[c]);
 }
-function formatWhen(value) {
-  if (!value) return "";
-  // Zone-less date-times are stored in UTC.
-  let raw = String(value).trim();
-  if (__ZONELESS_INSTANT_RE__.test(raw)) {
-    raw += "Z";
-  }
-  const parsed = Date.parse(raw);
-  if (Number.isNaN(parsed)) return String(value);
-  try {
-    // Reuse the formatter and distinguish repeated daylight-saving hours.
-    whenFormat ??= new Intl.DateTimeFormat(undefined, {
-      year: "numeric", month: "short", day: "numeric",
-      hour: "numeric", minute: "2-digit",
-      timeZoneName: "short",
-    });
-    return whenFormat.format(parsed);
-  } catch {
-    return String(value);
-  }
-}
 function announceEmpty(el) {
   // An empty result replaces the table, so a reader still needs the spoken
   // sentence and its action (WCAG 4.1.3). role=status speaks the unhide;
@@ -586,7 +565,7 @@ function scheduleHistorySearch() {
   updateFilterActions();
   historySearchTimer = setTimeout(() => {
     resetHistoryPaging();
-    loadHistory();
+    loadHistoryWhenReady();
   }, 200);
 }
 function scheduleGlobalsSearch() {
@@ -596,7 +575,7 @@ function scheduleGlobalsSearch() {
   updateFilterActions();
   globalsSearchTimer = setTimeout(() => {
     resetGlobalsPaging();
-    loadGlobals();
+    loadGlobalsWhenReady();
   }, 200);
 }
 function onStatusChange() {
@@ -610,242 +589,50 @@ function onModuleChange() {
   updateFilterActions();
   loadFunctions();
 }
-const sectionRowHtml = (r) => {
-  return "<tr><td>" + esc(r[0] || "") + "</td><td>"
-    + esc(r[1] ?? "") + "</td><td>" + esc(r[2] ?? "") + "</td><td>"
-    + esc(r[3] ?? 0) + "</td><td>" + esc(r[4] ?? 0) + "</td><td>"
-    + esc(r[5] ?? 0) + "</td><td>" + esc(r[6] ?? 0) + "</td><td>"
-    + esc(r[7] ?? 0) + "</td><td>" + esc(r[8] ?? 0) + "</td><td>"
-    + esc(r[9] ?? 0) + "</td><td>" + esc(r[10] ?? 0) + "</td><td>"
-    + esc(r[11] ?? 0) + "</td><td>" + esc(r[12] ?? 0) + "</td><td>"
-    + esc(r[13] ?? 0) + "</td></tr>";
-};
-function renderSections(data) {
-  const rows = data.sections || [];
-  const body = $("sections-rows").querySelector("tbody");
-  body.innerHTML = rows.map(sectionRowHtml).join("");
-  if (!rows.length) announceEmpty($("sections-empty"));
-  else $("sections-empty").hidden = true;
-  $("sections-results").hidden = rows.length === 0;
-  syncError();
-  // Unpaged, so the shared message counts the rows as the whole list.
-  setListPageMessage({
-    count: rows.length,
-    total: rows.length,
-    noun: "sections",
-    nounOne: "section",
-    hintId: "sections-hint",
-    moreWrapId: null,
-    filtered: false,
-  });
+// The Sections, Globals and History loaders ride a second content-hashed
+// chunk (/views.js) fetched on first use, so the Functions first paint does
+// not pay their bytes in the initial congestion window. A failed chunk is a
+// visible error with a Retry (loadCurrentView re-imports), never a silent
+// missing view; loaded once, the immutable URL serves every later visit.
+let lazyViewsPromise = null;
+function viewsChunkReady() {
+  return typeof loadSections === "function";
 }
-const globalRowHtml = (r) => {
-  return "<tr><td class=va>" + esc(r[0] ?? "") + "</td><td>" + esc(r[1] || "")
-    + "</td><td>" + esc(r[2] || "") + "</td><td>" + esc(r[3] ?? "")
-    + "</td><td>" + esc(r[4] || "") + "</td></tr>";
-};
-function renderGlobals(data, options) {
-  const append = !!(options && options.append);
-  const body = $("globals-rows").querySelector("tbody");
-  const rows = data.globals || [];
-  if (append) {
-    body.insertAdjacentHTML("beforeend", rows.map(globalRowHtml).join(""));
-    loadedGlobalsCount += rows.length;
-  } else {
-    loadedGlobalsCount = rows.length;
-    body.innerHTML = rows.map(globalRowHtml).join("");
-  }
-  const total = data.total ?? loadedGlobalsCount;
-  setGlobalsEmptyMessage();
-  if (!loadedGlobalsCount) announceEmpty($("globals-empty"));
-  else $("globals-empty").hidden = true;
-  $("globals-results").hidden = loadedGlobalsCount === 0;
-  setListPageMessage({
-    count: loadedGlobalsCount,
-    total,
-    noun: "globals",
-    nounOne: "global",
-    hintId: "globals-hint",
-    moreWrapId: "globals-show-more-wrap",
-    moreBtnId: "show-more-globals",
-    tip: "Use Show more below, or narrow the search.",
-    tipCapped: "Narrow the search: display stops at " + PAGE_MAX + " rows.",
-    filtered: filtersActive("globals"),
-  });
-  viewLoaded.globals = true;
-  updateFilterActions();
-  syncError();
-}
-const historyRowHtml = (r) => {
-  // A blank old status is the first recorded change, not a missing value.
-  return "<tr><td class=va>" + esc(r[0] ?? "") + "</td><td>" + esc(r[1] || "")
-    + "</td>" + statusCell(r[2] || "(first change)") + statusCell(r[3] || "")
-    + "<td>" + esc(formatWhen(r[4])) + "</td></tr>";
-};
-function renderHistory(data, options) {
-  const append = !!(options && options.append);
-  const body = $("history-rows").querySelector("tbody");
-  const rows = data.history || [];
-  if (append) {
-    body.insertAdjacentHTML("beforeend", rows.map(historyRowHtml).join(""));
-    loadedHistoryCount += rows.length;
-  } else {
-    loadedHistoryCount = rows.length;
-    body.innerHTML = rows.map(historyRowHtml).join("");
-  }
-  setHistoryEmptyMessage();
-  if (!loadedHistoryCount) announceEmpty($("history-empty"));
-  else $("history-empty").hidden = true;
-  $("history-results").hidden = loadedHistoryCount === 0;
-  syncError();
-  viewLoaded.history = true;
-  updateFilterActions();
-  const total = data.total ?? loadedHistoryCount;
-  setListPageMessage({
-    count: loadedHistoryCount,
-    total,
-    noun: "history entries",
-    nounOne: "history entry",
-    hintId: "history-hint",
-    moreWrapId: "history-show-more-wrap",
-    moreBtnId: "show-more-history",
-    tip: "Use Show more below to load older entries, or narrow the search.",
-    tipCapped: "Narrow the search: display stops at " + PAGE_MAX + " rows.",
-    filtered: filtersActive("history"),
-  });
-}
-async function loadSections() {
-  const t = $("target").value; if (!t) return;
-  const seq = ++viewSeq;
-  if (viewController) viewController.abort();
-  viewController = new AbortController();
-  const { signal } = viewController;
-  $("sections-empty").hidden = true;
-  viewLoaded.sections = false;
-  resetList("sections-rows", "sections-hint");
-  $("sections-results").hidden = false;
+async function ensureLazyViews() {
+  if (viewsChunkReady()) return true;
+  lazyViewsPromise ??= import("__VIEWS_JS_URL__").then(() => viewsChunkReady());
   try {
-    setLoadError("view", "");
-    const data = await whileBusy("sections-results", () =>
-      get("/api/sections?target=" + encodeURIComponent(t), signal));
-    if (seq !== viewSeq || signal.aborted) return;
-    viewLoaded.sections = true;
-    renderSections(data);
-  } catch (error) {
-    if (seq !== viewSeq || signal.aborted) return;
-    $("sections-results").hidden = true;
-    $("sections-empty").hidden = true;
-    $("sections-hint").hidden = true;
-    setLoadError("view", "Sections could not be loaded" + reason(error) + ". Use Retry sections to try again.");
+    return await lazyViewsPromise;
+  } catch {
+    lazyViewsPromise = null;
+    return false;
   }
 }
-async function loadGlobals(options) {
-  const grow = !!(options && options.append && viewLoaded.globals);
-  clearTimeout(globalsSearchTimer);
-  const t = $("target").value; if (!t) return;
-  const seq = ++viewSeq;
-  if (viewController) viewController.abort();
-  viewController = new AbortController();
-  const { signal } = viewController;
-  const offset = grow ? loadedGlobalsCount : 0;
-  const params = new URLSearchParams({
-    target: t,
-    limit: String(grow ? PAGE_STEP : PAGE_LIMIT),
-    offset: String(offset),
-  });
-  if ($("gq").value.trim()) params.set("q", $("gq").value.trim());
-  updateFilterActions();
-  $("globals-empty").hidden = true;
-  if (!grow) {
-    resetGlobalsPaging();
-    viewLoaded.globals = false;
-    resetList("globals-rows", "globals-hint", "globals-show-more-wrap");
-  }
-  $("globals-results").hidden = false;
-  try {
-    setLoadError("view", "");
-    const data = await whileBusy("globals-results", () =>
-      get("/api/globals?" + params, signal));
-    if (seq !== viewSeq || signal.aborted) return;
-    renderGlobals(data, { append: grow });
-  } catch (error) {
-    if (seq !== viewSeq || signal.aborted) return;
-    retryGlobalsAppend = grow;
-    if (!grow) {
-      loadedGlobalsCount = 0;
-      $("globals-rows").querySelector("tbody").innerHTML = "";
-    }
-    $("globals-results").hidden = loadedGlobalsCount === 0;
-    $("globals-empty").hidden = true;
-    // Loaded rows keep the count that hints at them.
-    if (!loadedGlobalsCount) {
-      $("globals-show-more-wrap").hidden = true;
-      $("globals-hint").hidden = true;
-    }
-    setLoadError("view", grow && loadedGlobalsCount > 0
-      ? "Could not load more globals" + reason(error) + ". The rows already shown are unchanged; use Retry globals to fetch the next page again."
-      : "Globals could not be loaded" + reason(error) + ". Use Retry globals to try again.");
-  }
+async function loadGlobalsWhenReady(options) {
+  if (viewsChunkReady()) return loadGlobals(options);
+  if (await ensureLazyViews()) return loadGlobals(options);
 }
-async function loadHistory(options) {
-  const grow = !!(options && options.append);
-  clearTimeout(historySearchTimer);
-  const t = $("target").value; if (!t) return;
-  const seq = ++viewSeq;
-  if (viewController) viewController.abort();
-  viewController = new AbortController();
-  const { signal } = viewController;
-  const offset = grow ? loadedHistoryCount : 0;
-  const params = new URLSearchParams({
-    target: t,
-    limit: String(grow ? PAGE_STEP : PAGE_LIMIT),
-    offset: String(offset),
-  });
-  if ($("hq").value.trim()) params.set("q", $("hq").value.trim());
-  updateFilterActions();
-  $("history-empty").hidden = true;
-  if (!grow) {
-    viewLoaded.history = false;
-    resetList("history-rows", "history-hint", "history-show-more-wrap");
-  }
-  $("history-results").hidden = false;
-  try {
-    setLoadError("view", "");
-    const data = await whileBusy("history-results", () =>
-      get("/api/history?" + params, signal));
-    if (seq !== viewSeq || signal.aborted) return;
-    viewLoaded.history = true;
-    renderHistory(data, { append: grow });
-  } catch (error) {
-    if (seq !== viewSeq || signal.aborted) return;
-    retryHistoryAppend = grow;
-    if (!grow) {
-      loadedHistoryCount = 0;
-      $("history-rows").querySelector("tbody").innerHTML = "";
-    }
-    $("history-results").hidden = loadedHistoryCount === 0;
-    $("history-empty").hidden = true;
-    // Loaded rows keep the count that hints at them.
-    if (!loadedHistoryCount) {
-      $("history-show-more-wrap").hidden = true;
-      $("history-hint").hidden = true;
-    }
-    setLoadError("view", grow && loadedHistoryCount > 0
-      ? "Could not load more history" + reason(error) + ". The rows already shown are unchanged; use Retry history to fetch the next page again."
-      : "History could not be loaded" + reason(error) + ". Use Retry history to try again.");
-  }
+async function loadHistoryWhenReady(options) {
+  if (viewsChunkReady()) return loadHistory(options);
+  if (await ensureLazyViews()) return loadHistory(options);
 }
-function loadCurrentView(force) {
+async function loadCurrentView(force) {
   if (currentView === "functions") {
     if (force || !viewLoaded.functions) { resetPaging(); return loadFunctions(); }
     return;
   }
-  if (currentView === "sections" && (force || !viewLoaded.sections)) return loadSections();
-  if (currentView === "globals" && (force || !viewLoaded.globals)) {
+  if (!force && viewLoaded[currentView]) return;
+  if (!viewsChunkReady() && !(await ensureLazyViews())) {
+    const label = currentView[0].toUpperCase() + currentView.slice(1);
+    setLoadError("view", label + " could not be loaded because its script failed to download. Use Retry " + currentView + " to try again, or Reload dashboard.");
+    return;
+  }
+  if (currentView === "sections") return loadSections();
+  if (currentView === "globals") {
     if (force) resetGlobalsPaging();
     return loadGlobals();
   }
-  if (currentView === "history" && (force || !viewLoaded.history)) {
+  if (currentView === "history") {
     if (force) resetHistoryPaging();
     return loadHistory();
   }
@@ -918,13 +705,13 @@ function bindControls() {
     if (ev.key === "Enter") {
       clearTimeout(globalsSearchTimer);
       resetGlobalsPaging();
-      loadGlobals();
+      loadGlobalsWhenReady();
     } else if (ev.key === "Escape" && $("gq").value) {
       if (ev.preventDefault) ev.preventDefault();
       $("gq").value = "";
       clearTimeout(globalsSearchTimer);
       resetGlobalsPaging();
-      loadGlobals();
+      loadGlobalsWhenReady();
       setListPageMessage({ count: 0, total: 0, noun: "globals", nounOne: "global", hintId: "globals-hint", moreWrapId: "globals-show-more-wrap", moreBtnId: "show-more-globals", tip: "Use Show more below, or narrow the search.", tipCapped: "", filtered: false });
       $("gq").focus();
       updateFilterActions();
@@ -935,13 +722,13 @@ function bindControls() {
     if (ev.key === "Enter") {
       clearTimeout(historySearchTimer);
       resetHistoryPaging();
-      loadHistory();
+      loadHistoryWhenReady();
     } else if (ev.key === "Escape" && $("hq").value) {
       if (ev.preventDefault) ev.preventDefault();
       $("hq").value = "";
       clearTimeout(historySearchTimer);
       resetHistoryPaging();
-      loadHistory();
+      loadHistoryWhenReady();
       setListPageMessage({ count: 0, total: 0, noun: "history entries", nounOne: "history entry", hintId: "history-hint", moreWrapId: "history-show-more-wrap", moreBtnId: "show-more-history", tip: "Use Show more below to load older entries, or narrow the search.", tipCapped: "", filtered: false });
       $("hq").focus();
       updateFilterActions();
@@ -952,7 +739,7 @@ function bindControls() {
       $("gq").value = "";
       clearTimeout(globalsSearchTimer);
       resetGlobalsPaging();
-      loadGlobals();
+      loadGlobalsWhenReady();
       updateFilterActions();
       restoreFocus(["gq", "main"]);
       return;
@@ -961,7 +748,7 @@ function bindControls() {
       $("hq").value = "";
       clearTimeout(historySearchTimer);
       resetHistoryPaging();
-      loadHistory();
+      loadHistoryWhenReady();
       updateFilterActions();
       restoreFocus(["hq", "main"]);
       return;
@@ -1019,9 +806,9 @@ function bindControls() {
     $("retry-view").disabled = true;
     try {
       if (currentView === "globals" && retryGlobalsAppend && loadedGlobalsCount > 0) {
-        await loadGlobals({ append: true });
+        await loadGlobalsWhenReady({ append: true });
       } else if (currentView === "history" && retryHistoryAppend && loadedHistoryCount > 0) {
-        await loadHistory({ append: true });
+        await loadHistoryWhenReady({ append: true });
       } else {
         await loadCurrentView(true);
       }
@@ -1044,7 +831,7 @@ function bindControls() {
     retryGlobalsAppend = true;
     $("show-more-globals").disabled = true;
     try {
-      await loadGlobals({ append: true });
+      await loadGlobalsWhenReady({ append: true });
     } finally {
       $("show-more-globals").disabled = false;
     }
@@ -1054,7 +841,7 @@ function bindControls() {
     retryHistoryAppend = true;
     $("show-more-history").disabled = true;
     try {
-      await loadHistory({ append: true });
+      await loadHistoryWhenReady({ append: true });
     } finally {
       $("show-more-history").disabled = false;
     }
@@ -1233,6 +1020,10 @@ async function init() {
   }
   const viewLoad = currentView === "functions" ? null : loadCurrentView(false);
   await Promise.all([summaryLoad, functionsLoad, viewLoad]);
+  // Warm the lazy chunk on idle so a first tab switch does not wait on it;
+  // off the cold flight either way, and a failure here only costs that
+  // later switch its retryable error.
+  globalThis.requestIdleCallback?.(() => { void ensureLazyViews(); }, { timeout: 2000 });
 }
 function start() {
   return init().catch(error => {
@@ -1595,9 +1386,272 @@ def script_for_wire(source: str) -> str:
     return "\n".join(kept)
 
 
+VIEWS_JS = """
+function formatWhen(value) {
+  if (!value) return "";
+  // Zone-less date-times are stored in UTC.
+  let raw = String(value).trim();
+  if (__ZONELESS_INSTANT_RE__.test(raw)) {
+    raw += "Z";
+  }
+  const parsed = Date.parse(raw);
+  if (Number.isNaN(parsed)) return String(value);
+  try {
+    // Reuse the formatter and distinguish repeated daylight-saving hours.
+    whenFormat ??= new Intl.DateTimeFormat(undefined, {
+      year: "numeric", month: "short", day: "numeric",
+      hour: "numeric", minute: "2-digit",
+      timeZoneName: "short",
+    });
+    return whenFormat.format(parsed);
+  } catch {
+    return String(value);
+  }
+}
+const sectionRowHtml = (r) => {
+  return "<tr><td>" + esc(r[0] || "") + "</td><td>"
+    + esc(r[1] ?? "") + "</td><td>" + esc(r[2] ?? "") + "</td><td>"
+    + esc(r[3] ?? 0) + "</td><td>" + esc(r[4] ?? 0) + "</td><td>"
+    + esc(r[5] ?? 0) + "</td><td>" + esc(r[6] ?? 0) + "</td><td>"
+    + esc(r[7] ?? 0) + "</td><td>" + esc(r[8] ?? 0) + "</td><td>"
+    + esc(r[9] ?? 0) + "</td><td>" + esc(r[10] ?? 0) + "</td><td>"
+    + esc(r[11] ?? 0) + "</td><td>" + esc(r[12] ?? 0) + "</td><td>"
+    + esc(r[13] ?? 0) + "</td></tr>";
+};
+function renderSections(data) {
+  const rows = data.sections || [];
+  const body = $("sections-rows").querySelector("tbody");
+  body.innerHTML = rows.map(sectionRowHtml).join("");
+  if (!rows.length) announceEmpty($("sections-empty"));
+  else $("sections-empty").hidden = true;
+  $("sections-results").hidden = rows.length === 0;
+  syncError();
+  // Unpaged, so the shared message counts the rows as the whole list.
+  setListPageMessage({
+    count: rows.length,
+    total: rows.length,
+    noun: "sections",
+    nounOne: "section",
+    hintId: "sections-hint",
+    moreWrapId: null,
+    filtered: false,
+  });
+}
+const globalRowHtml = (r) => {
+  return "<tr><td class=va>" + esc(r[0] ?? "") + "</td><td>" + esc(r[1] || "")
+    + "</td><td>" + esc(r[2] || "") + "</td><td>" + esc(r[3] ?? "")
+    + "</td><td>" + esc(r[4] || "") + "</td></tr>";
+};
+function renderGlobals(data, options) {
+  const append = !!(options && options.append);
+  const body = $("globals-rows").querySelector("tbody");
+  const rows = data.globals || [];
+  if (append) {
+    body.insertAdjacentHTML("beforeend", rows.map(globalRowHtml).join(""));
+    loadedGlobalsCount += rows.length;
+  } else {
+    loadedGlobalsCount = rows.length;
+    body.innerHTML = rows.map(globalRowHtml).join("");
+  }
+  const total = data.total ?? loadedGlobalsCount;
+  setGlobalsEmptyMessage();
+  if (!loadedGlobalsCount) announceEmpty($("globals-empty"));
+  else $("globals-empty").hidden = true;
+  $("globals-results").hidden = loadedGlobalsCount === 0;
+  setListPageMessage({
+    count: loadedGlobalsCount,
+    total,
+    noun: "globals",
+    nounOne: "global",
+    hintId: "globals-hint",
+    moreWrapId: "globals-show-more-wrap",
+    moreBtnId: "show-more-globals",
+    tip: "Use Show more below, or narrow the search.",
+    tipCapped: "Narrow the search: display stops at " + PAGE_MAX + " rows.",
+    filtered: filtersActive("globals"),
+  });
+  viewLoaded.globals = true;
+  updateFilterActions();
+  syncError();
+}
+const historyRowHtml = (r) => {
+  // A blank old status is the first recorded change, not a missing value.
+  return "<tr><td class=va>" + esc(r[0] ?? "") + "</td><td>" + esc(r[1] || "")
+    + "</td>" + statusCell(r[2] || "(first change)") + statusCell(r[3] || "")
+    + "<td>" + esc(formatWhen(r[4])) + "</td></tr>";
+};
+function renderHistory(data, options) {
+  const append = !!(options && options.append);
+  const body = $("history-rows").querySelector("tbody");
+  const rows = data.history || [];
+  if (append) {
+    body.insertAdjacentHTML("beforeend", rows.map(historyRowHtml).join(""));
+    loadedHistoryCount += rows.length;
+  } else {
+    loadedHistoryCount = rows.length;
+    body.innerHTML = rows.map(historyRowHtml).join("");
+  }
+  setHistoryEmptyMessage();
+  if (!loadedHistoryCount) announceEmpty($("history-empty"));
+  else $("history-empty").hidden = true;
+  $("history-results").hidden = loadedHistoryCount === 0;
+  syncError();
+  viewLoaded.history = true;
+  updateFilterActions();
+  const total = data.total ?? loadedHistoryCount;
+  setListPageMessage({
+    count: loadedHistoryCount,
+    total,
+    noun: "history entries",
+    nounOne: "history entry",
+    hintId: "history-hint",
+    moreWrapId: "history-show-more-wrap",
+    moreBtnId: "show-more-history",
+    tip: "Use Show more below to load older entries, or narrow the search.",
+    tipCapped: "Narrow the search: display stops at " + PAGE_MAX + " rows.",
+    filtered: filtersActive("history"),
+  });
+}
+async function loadSections() {
+  const t = $("target").value; if (!t) return;
+  const seq = ++viewSeq;
+  if (viewController) viewController.abort();
+  viewController = new AbortController();
+  const { signal } = viewController;
+  $("sections-empty").hidden = true;
+  viewLoaded.sections = false;
+  resetList("sections-rows", "sections-hint");
+  $("sections-results").hidden = false;
+  try {
+    setLoadError("view", "");
+    const data = await whileBusy("sections-results", () =>
+      get("/api/sections?target=" + encodeURIComponent(t), signal));
+    if (seq !== viewSeq || signal.aborted) return;
+    viewLoaded.sections = true;
+    renderSections(data);
+  } catch (error) {
+    if (seq !== viewSeq || signal.aborted) return;
+    $("sections-results").hidden = true;
+    $("sections-empty").hidden = true;
+    $("sections-hint").hidden = true;
+    setLoadError("view", "Sections could not be loaded" + reason(error) + ". Use Retry sections to try again.");
+  }
+}
+async function loadGlobals(options) {
+  const grow = !!(options && options.append && viewLoaded.globals);
+  clearTimeout(globalsSearchTimer);
+  const t = $("target").value; if (!t) return;
+  const seq = ++viewSeq;
+  if (viewController) viewController.abort();
+  viewController = new AbortController();
+  const { signal } = viewController;
+  const offset = grow ? loadedGlobalsCount : 0;
+  const params = new URLSearchParams({
+    target: t,
+    limit: String(grow ? PAGE_STEP : PAGE_LIMIT),
+    offset: String(offset),
+  });
+  if ($("gq").value.trim()) params.set("q", $("gq").value.trim());
+  updateFilterActions();
+  $("globals-empty").hidden = true;
+  if (!grow) {
+    resetGlobalsPaging();
+    viewLoaded.globals = false;
+    resetList("globals-rows", "globals-hint", "globals-show-more-wrap");
+  }
+  $("globals-results").hidden = false;
+  try {
+    setLoadError("view", "");
+    const data = await whileBusy("globals-results", () =>
+      get("/api/globals?" + params, signal));
+    if (seq !== viewSeq || signal.aborted) return;
+    renderGlobals(data, { append: grow });
+  } catch (error) {
+    if (seq !== viewSeq || signal.aborted) return;
+    retryGlobalsAppend = grow;
+    if (!grow) {
+      loadedGlobalsCount = 0;
+      $("globals-rows").querySelector("tbody").innerHTML = "";
+    }
+    $("globals-results").hidden = loadedGlobalsCount === 0;
+    $("globals-empty").hidden = true;
+    // Loaded rows keep the count that hints at them.
+    if (!loadedGlobalsCount) {
+      $("globals-show-more-wrap").hidden = true;
+      $("globals-hint").hidden = true;
+    }
+    setLoadError("view", grow && loadedGlobalsCount > 0
+      ? "Could not load more globals" + reason(error) + ". The rows already shown are unchanged; use Retry globals to fetch the next page again."
+      : "Globals could not be loaded" + reason(error) + ". Use Retry globals to try again.");
+  }
+}
+async function loadHistory(options) {
+  const grow = !!(options && options.append);
+  clearTimeout(historySearchTimer);
+  const t = $("target").value; if (!t) return;
+  const seq = ++viewSeq;
+  if (viewController) viewController.abort();
+  viewController = new AbortController();
+  const { signal } = viewController;
+  const offset = grow ? loadedHistoryCount : 0;
+  const params = new URLSearchParams({
+    target: t,
+    limit: String(grow ? PAGE_STEP : PAGE_LIMIT),
+    offset: String(offset),
+  });
+  if ($("hq").value.trim()) params.set("q", $("hq").value.trim());
+  updateFilterActions();
+  $("history-empty").hidden = true;
+  if (!grow) {
+    viewLoaded.history = false;
+    resetList("history-rows", "history-hint", "history-show-more-wrap");
+  }
+  $("history-results").hidden = false;
+  try {
+    setLoadError("view", "");
+    const data = await whileBusy("history-results", () =>
+      get("/api/history?" + params, signal));
+    if (seq !== viewSeq || signal.aborted) return;
+    viewLoaded.history = true;
+    renderHistory(data, { append: grow });
+  } catch (error) {
+    if (seq !== viewSeq || signal.aborted) return;
+    retryHistoryAppend = grow;
+    if (!grow) {
+      loadedHistoryCount = 0;
+      $("history-rows").querySelector("tbody").innerHTML = "";
+    }
+    $("history-results").hidden = loadedHistoryCount === 0;
+    $("history-empty").hidden = true;
+    // Loaded rows keep the count that hints at them.
+    if (!loadedHistoryCount) {
+      $("history-show-more-wrap").hidden = true;
+      $("history-hint").hidden = true;
+    }
+    setLoadError("view", grow && loadedHistoryCount > 0
+      ? "Could not load more history" + reason(error) + ". The rows already shown are unchanged; use Retry history to fetch the next page again."
+      : "History could not be loaded" + reason(error) + ". Use Retry history to try again.");
+  }
+}
+Object.assign(globalThis, { loadSections, loadGlobals, loadHistory });
+"""
+
+
+#: The Sections/Globals/History chunk ``/views.js`` sends: the loaders the
+#: Functions first paint never calls, split out so their bytes stay out of
+#: the initial congestion window. Imported on first use; its loaders assign
+#: themselves onto ``globalThis`` for the classic core script to call.
+VIEWS_JS = VIEWS_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
+VIEWS_JS_WIRE = script_for_wire(VIEWS_JS)
+VIEWS_JS_BYTES = VIEWS_JS_WIRE.encode("utf-8")
+VIEWS_JS_VERSION = hashlib.sha256(VIEWS_JS_BYTES).hexdigest()[:16]
+VIEWS_JS_ETAG = f'"{VIEWS_JS_VERSION}"'
+VIEWS_JS_URL = f"/views.js?v={VIEWS_JS_VERSION}"
+
 #: What ``/app.js`` sends. ``APP_JS`` keeps the comments the tests and the
 #: bun harness execute against; the wire copy is the same program without
 #: the lines a browser cannot use.
+APP_JS = APP_JS.replace("__VIEWS_JS_URL__", VIEWS_JS_URL)
 APP_JS_WIRE = script_for_wire(APP_JS)
 APP_JS_BYTES = APP_JS_WIRE.encode("utf-8")
 APP_JS_VERSION = hashlib.sha256(APP_JS_BYTES).hexdigest()[:16]
@@ -1692,6 +1746,16 @@ def app_js_gzip() -> bytes:
 
 
 @cache
+def views_js_zstd() -> bytes:
+    return precompress(VIEWS_JS_BYTES, "zstd") or VIEWS_JS_BYTES
+
+
+@cache
+def views_js_gzip() -> bytes:
+    return precompress(VIEWS_JS_BYTES, "gzip") or VIEWS_JS_BYTES
+
+
+@cache
 def favicon_zstd() -> bytes:
     return precompress(FAVICON_SVG_BYTES, "zstd") or FAVICON_SVG_BYTES
 
@@ -1724,6 +1788,12 @@ __all__ = [
     "INDEX_HTML",
     "INDEX_HTML_BYTES",
     "STATUS_REFERENCE_JS",
+    "VIEWS_JS",
+    "VIEWS_JS_BYTES",
+    "VIEWS_JS_ETAG",
+    "VIEWS_JS_URL",
+    "VIEWS_JS_VERSION",
+    "VIEWS_JS_WIRE",
     "ZONELESS_INSTANT_RE",
     "app_js_gzip",
     "app_js_zstd",
@@ -1732,4 +1802,6 @@ __all__ = [
     "index_html_gzip",
     "index_html_zstd",
     "script_for_wire",
+    "views_js_gzip",
+    "views_js_zstd",
 ]

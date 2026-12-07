@@ -10,6 +10,7 @@ Endpoints
 ---------
 ``GET /``                       → accessible HTML shell
 ``GET /app.js``                 → deferred dashboard client
+``GET /views.js``               → lazy Sections/Globals/History chunk, imported on first use
 ``GET /favicon.svg``            → content-hashed favicon
 ``GET /api/bootstrap``          → targets, failures and first target summary/functions
 ``GET /api/health``             → uncached liveness, readable target count and server totals
@@ -99,12 +100,18 @@ from rebrew.coverage.dashboard_assets import (
     INDEX_ETAG,
     INDEX_HTML,
     INDEX_HTML_BYTES,
+    VIEWS_JS_BYTES,
+    VIEWS_JS_ETAG,
+    VIEWS_JS_VERSION,
+    VIEWS_JS_WIRE,
     app_js_gzip,
     app_js_zstd,
     favicon_gzip,
     favicon_zstd,
     index_html_gzip,
     index_html_zstd,
+    views_js_gzip,
+    views_js_zstd,
 )
 lazy from rebrew.compression import WireEncoding, precompress
 lazy from rebrew.coverage.project import (
@@ -148,12 +155,18 @@ _FAVICON_VERSION = FAVICON_VERSION
 _INDEX_ETAG = INDEX_ETAG
 _INDEX_HTML = INDEX_HTML
 _INDEX_HTML_BYTES = INDEX_HTML_BYTES
+_VIEWS_JS_BYTES = VIEWS_JS_BYTES
+_VIEWS_JS_ETAG = VIEWS_JS_ETAG
+_VIEWS_JS_VERSION = VIEWS_JS_VERSION
+_VIEWS_JS_WIRE = VIEWS_JS_WIRE
 _app_js_gzip = app_js_gzip
 _app_js_zstd = app_js_zstd
 _favicon_gzip = favicon_gzip
 _favicon_zstd = favicon_zstd
 _index_html_gzip = index_html_gzip
 _index_html_zstd = index_html_zstd
+_views_js_gzip = views_js_gzip
+_views_js_zstd = views_js_zstd
 _REQUEST_ID_VALUE = 0
 _DEFAULT_LIMIT = 100
 _MAX_LIMIT = 5000
@@ -317,7 +330,8 @@ _TARGET_ROUTES = frozenset(
 _FAVICON_PATH = "/favicon.svg"
 #: Paths ``Dashboard.handle`` serves; only these may short-circuit to 304.
 _ROUTES = (
-    frozenset({"/", "/app.js", _FAVICON_PATH, "/api/bootstrap", "/api/targets"}) | _TARGET_ROUTES
+    frozenset({"/", "/app.js", "/views.js", _FAVICON_PATH, "/api/bootstrap", "/api/targets"})
+    | _TARGET_ROUTES
 )
 #: Routes that answer 200 but must carry no validator and no cache directive.
 #: ``/api/health`` reads the documents, so a revalidated body would keep
@@ -1043,6 +1057,8 @@ class Dashboard:
             return _INDEX_ETAG
         if parsed.path == "/app.js":
             return _APP_JS_ETAG
+        if parsed.path == "/views.js":
+            return _VIEWS_JS_ETAG
         if parsed.path == _FAVICON_PATH:
             return _FAVICON_ETAG
         scope = _query_scope(f"{parsed.path}?{parsed.query}" if parsed.query else "")
@@ -1073,6 +1089,8 @@ class Dashboard:
             return 200, "text/html; charset=utf-8", _INDEX_HTML
         if parsed.path == "/app.js":
             return 200, "application/javascript; charset=utf-8", _APP_JS_WIRE
+        if parsed.path == "/views.js":
+            return 200, "application/javascript; charset=utf-8", _VIEWS_JS_WIRE
         if parsed.path == _FAVICON_PATH:
             return 200, "image/svg+xml", _FAVICON_SVG
         if parsed.path == "/api/bootstrap":
@@ -1506,6 +1524,8 @@ def _success_cache_control(path: str, query: dict[str, list[str]]) -> str:
     # mark or client is a new URL, not a revalidation.  An unhashed request
     # for the same path revalidates, which is what a hand-typed URL gets.
     if path == "/app.js" and _opt_query(query, "v") == _APP_JS_VERSION:
+        return _CACHE_IMMUTABLE
+    if path == "/views.js" and _opt_query(query, "v") == _VIEWS_JS_VERSION:
         return _CACHE_IMMUTABLE
     if path == _FAVICON_PATH and _opt_query(query, "v") == _FAVICON_VERSION:
         return _CACHE_IMMUTABLE
@@ -1987,6 +2007,13 @@ class _Handler(BaseHTTPRequestHandler):
                     zstd_blob=_app_js_zstd,
                     gzip_blob=_app_js_gzip,
                     raw=_APP_JS_BYTES,
+                )
+            elif body is _VIEWS_JS_WIRE:
+                body_bytes, encoding = _precompressed_static(
+                    accept,
+                    zstd_blob=_views_js_zstd,
+                    gzip_blob=_views_js_gzip,
+                    raw=_VIEWS_JS_BYTES,
                 )
             elif body is _FAVICON_SVG:
                 body_bytes, encoding = _precompressed_static(
@@ -2685,6 +2712,7 @@ app = typer.Typer(
         "[bold]Endpoints:[/bold]\n\n"
         "  / · · · · · · · · · · · · · HTML shell (targets, summary, function search)\n\n"
         "  /app.js · · · · · · · · · · Deferred dashboard client\n\n"
+        "  /views.js · · · · · · · · · Lazy Sections/Globals/History chunk (imported on first use)\n\n"
         "  /favicon.svg · · · · · · ·  The rebrew mark\n\n"
         "  /api/bootstrap · · · · · ·  Targets + first target summary/functions\n\n"
         "  /api/health · · · · · · · · Liveness: server up + coverage readable\n\n"

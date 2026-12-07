@@ -5698,7 +5698,7 @@ Failed live targets appear in `failures` beside healthy targets, and health says
 `{"url", "coverage_source"}`. JSON without `--print-url` is rejected before
 project loading. The full contract is [dashboard-api.yaml](dashboard-api.yaml).
 
-The dashboard serves `/`, `/app.js`, and `/favicon.svg`. Its read-only
+The dashboard serves `/`, `/app.js`, `/views.js`, and `/favicon.svg`. Its read-only
 API exposes `/api/bootstrap`, `/api/targets`, `/api/health`, `/api/metrics`,
 `/api/summary`, `/api/functions`, `/api/sections`, `/api/globals`, and
 `/api/history`.
