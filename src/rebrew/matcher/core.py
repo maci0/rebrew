@@ -48,13 +48,18 @@ class Score:
     @property
     def total(self) -> float:
         """Weighted sum of the five components; lower is better."""
-        total = (
-            (self.length_diff * WEIGHT_LEN_DIFF)
-            + (self.byte_score * WEIGHT_BYTE)
-            + (self.reloc_score * WEIGHT_RELOC)
-            + (self.mnemonic_score * WEIGHT_MNEMONIC)
-            + self.prologue_bonus
-        )
+        try:
+            total = (
+                (self.length_diff * WEIGHT_LEN_DIFF)
+                + (self.byte_score * WEIGHT_BYTE)
+                + (self.reloc_score * WEIGHT_RELOC)
+                + (self.mnemonic_score * WEIGHT_MNEMONIC)
+                + self.prologue_bonus
+            )
+        except OverflowError:
+            # A huge int length_diff (past float range) overflows the
+            # int*float term instead of saturating like an inf total.
+            return sys.float_info.max if self.length_diff >= 0 else -sys.float_info.max
         # A component at float max overflows its weighted term to inf even
         # though every component is finite; callers round a finite total and
         # store None for inf, silently dropping a real (terrible) candidate
@@ -163,9 +168,25 @@ class GACheckpoint:
         raw_mutations = d.get("applied_mutations", [])
         seed = d.get("rng_seed")
         raw_population = d.get("population", [])
+        # A NaN/inf or huge-int best_score (hand-edited checkpoint) must
+        # not resume as a score every comparison reads as unbeatable:
+        # NaN < candidate is always False, so best.c would never update.
+        # Saturate non-finite/huge to float max, like Score.total.
+        raw_best = d["best_score"]
+        if isinstance(raw_best, bool) or not isinstance(raw_best, (int, float)):
+            best_score = sys.float_info.max
+        elif isinstance(raw_best, float) and not math.isfinite(raw_best):
+            best_score = (
+                sys.float_info.max if raw_best > 0 or math.isnan(raw_best) else -sys.float_info.max
+            )
+        else:
+            try:
+                best_score = float(raw_best)
+            except OverflowError:
+                best_score = sys.float_info.max if raw_best >= 0 else -sys.float_info.max
         return cls(
             generation=int(d["generation"]),
-            best_score=float(d["best_score"]),
+            best_score=best_score,
             best_source=d.get("best_source"),
             # A non-list population (a hand-edited string would split into
             # characters) and a non-list rng_state (setstate would raise mid

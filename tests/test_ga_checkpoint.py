@@ -49,6 +49,26 @@ class TestGACheckpointData:
         assert restored.population == ["a", "b"]
         assert restored.rng_state == (3, (1, 2, 3), None)
 
+    def test_from_dict_saturates_nonfinite_best_score(self) -> None:
+        """NaN/inf/huge best_score resumes as float max, not unbeatable."""
+        import sys
+
+        base = GACheckpoint(
+            generation=3,
+            best_score=1.5,
+            best_source="x",
+            population=["a"],
+            rng_state=(3, (1,), None),
+            args_hash="h",
+        ).to_dict()
+        for raw in (float("nan"), float("inf"), 10**400):
+            data = dict(base)
+            data["best_score"] = raw
+            assert GACheckpoint.from_dict(data).best_score == sys.float_info.max
+        data = dict(base)
+        data["best_score"] = float("-inf")
+        assert GACheckpoint.from_dict(data).best_score == -sys.float_info.max
+
     def test_args_hash_stable(self) -> None:
         h1 = _ga_args_hash(_SOURCE, _TARGET, "_f", "/O2", 4, 5, 1)
         h2 = _ga_args_hash(_SOURCE, _TARGET, "_f", "/O2", 4, 5, 1)

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import math
+import sys
 import threading
 from typing import TYPE_CHECKING, Any, cast
 lazy import hashlib
@@ -816,9 +817,22 @@ class BinaryMatchingGA:
             return cast("float", memoized)
         cached_fitness = res.fitness
         if res.ok and cached_fitness is not None:
+            # A corrupt cached fitness (NaN sorts first and wins best.c;
+            # a huge int raises OverflowError in float()) saturates to
+            # the worst score instead of poisoning selection.
+            try:
+                fitness = float(cached_fitness)
+            except OverflowError:
+                fitness = sys.float_info.max if cached_fitness >= 0 else -sys.float_info.max
+            if not math.isfinite(fitness):
+                fitness = (
+                    sys.float_info.max
+                    if fitness > 0 or math.isnan(fitness)
+                    else -sys.float_info.max
+                )
             with self._memo_lock:
-                self._lru_put(self._fitness_memo, src_hash, float(cached_fitness))
-            return float(cached_fitness)
+                self._lru_put(self._fitness_memo, src_hash, fitness)
+            return fitness
 
         if not res.ok or res.obj_bytes is None:
             _log(f"[{src_hash[:8]}] Error during compilation/parsing: {res.error_msg}")
@@ -869,6 +883,13 @@ class BinaryMatchingGA:
         )
         excess_penalty = excess * 1500.0  # per-byte penalty comparable to byte_score weight
         total = sc.total + excess_penalty
+        # Score.total saturates non-finite components, but a saturated
+        # float-max total plus a positive excess penalty overflows to
+        # inf; keep the memo/checkpoint fitness finite for JSON.
+        if math.isnan(total):
+            total = sys.float_info.max
+        elif math.isinf(total):
+            total = math.copysign(sys.float_info.max, total)
         if not mips_match:
             total = max(total, EXACT_SCORE_THRESHOLD)
         # Memoize the fitness on the BuildResult so a warm-cache rerun (same

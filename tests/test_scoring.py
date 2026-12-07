@@ -820,6 +820,16 @@ class TestScoreFastPaths:
         assert s.prologue_bonus == 0.0
         assert s.total == 0.0
 
+    def test_total_saturates_huge_length_diff(self) -> None:
+        """A length_diff past float range saturates instead of raising."""
+        import sys
+
+        from rebrew.matcher.scoring import Score
+
+        huge = 10**400
+        assert Score(huge, 0.0, 0.0, 0.0, 0.0).total == sys.float_info.max
+        assert Score(-huge, 0.0, 0.0, 0.0, 0.0).total == -sys.float_info.max
+
     def test_mnemonic_equal_immediates_only(self) -> None:
         """Different immediates → same mnemonics → mnemonic_score must be 0.0,
         exactly what the SequenceMatcher walk yields on equal sequences."""

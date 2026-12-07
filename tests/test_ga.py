@@ -2473,6 +2473,32 @@ class TestScoringArchitecture:
         )
         assert fitness == self._expected()
 
+    def test_compute_fitness_saturates_corrupt_cached_fitness(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """NaN/huge cached fitness saturates to float max, not sort-first/crash."""
+        import sys
+
+        from rebrew.matcher.core import BuildResult
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        ga = BinaryMatchingGA(
+            seed_source="int f(void) { return 0; }",
+            target_bytes=self._TARGET,
+            cl_cmd="cl",
+            inc_dir="",
+            cflags="/O2",
+            symbol="_f",
+            out_dir=tmp_path,
+            num_generations=1,
+            pop_size=2,
+            num_jobs=1,
+            cfg=self._cfg(monkeypatch),
+        )
+        for bad in (float("nan"), 10**400):
+            res = BuildResult(ok=True, obj_bytes=self._CAND, reloc_offsets={}, fitness=bad)  # type: ignore[arg-type]
+            assert ga._compute_fitness(res, f"h-{type(bad).__name__}", "") == sys.float_info.max
+
     def test_flag_sweep(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.matcher.compiler import flag_sweep
 
