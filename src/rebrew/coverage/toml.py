@@ -83,6 +83,10 @@ __all__ = [
 #: Current document schema version. Only this version supplies retained history
 #: and verification rows.
 _TOML_VERSION = 1
+#: Same (va, old, new, updated_by) triple inside this window is one logical
+#: coverage transition replayed by a retry, not two events. Mirrors the
+#: metadata status-history replay window.
+HISTORY_REPLAY_WINDOW_SECONDS = 300
 #: Byte-size fallback for a global with no usable size.
 _GLOBAL_DEFAULT_SIZE = 4
 
@@ -495,7 +499,9 @@ def _merge_history(
         else []
     )
 
-    now_iso = _utc_now(now).isoformat()
+    now_instant = _utc_now(now)
+    now_iso = now_instant.isoformat()
+    fresh: list[dict[str, Any]] = []
     for row in fn_rows:
         new_va, new_status, updated_by = row[1], row[6], row[24]
         old_status = old_statuses.get(new_va)
@@ -506,7 +512,7 @@ def _merge_history(
             new_s = canonical_status(str(new_status or "UNKNOWN"))
             if new_s not in FUNCTION_DB_STATUSES:
                 new_s = "UNKNOWN"
-            carried.append(
+            fresh.append(
                 {
                     "va": max(0, parse_int(new_va, 0)),
                     "old_status": old_s,
@@ -521,6 +527,37 @@ def _merge_history(
     # Dedup identical events first: a retry after a partial write (history
     # row present but functions snapshot still old) would otherwise append
     # the same transition again, duplicating it on every replay.
+    carried_unique: dict[tuple[tuple[str, Any], ...], dict[str, Any]] = {}
+    for history_row in carried:
+        carried_unique.setdefault(tuple(sorted(history_row.items())), history_row)
+    carried_sorted = sorted(carried_unique.values(), key=_changed_at_instant)
+    # Exact-row dedup misses a retry stamped at its own instant.  Drop only
+    # a fresh delta that repeats a carried triple inside the replay window
+    # before it (mirrors metadata status history); carried rows themselves
+    # are already-recorded facts and stay even when close together, and a
+    # genuine return to an earlier status after the window is a new event.
+    for delta in fresh:
+        triple = (delta["va"], delta["old_status"], delta["new_status"], delta["updated_by"])
+        replay = False
+        for history_row in carried_sorted:
+            sort_key = _changed_at_instant(history_row)
+            if sort_key[0] == 1:
+                continue
+            if (
+                (
+                    history_row.get("va"),
+                    history_row.get("old_status"),
+                    history_row.get("new_status"),
+                    history_row.get("updated_by"),
+                )
+                == triple
+                and 0 <= (now_instant - sort_key[1]).total_seconds()
+                <= HISTORY_REPLAY_WINDOW_SECONDS
+            ):
+                replay = True
+                break
+        if not replay:
+            carried.append(delta)
     seen: set[tuple[tuple[str, Any], ...]] = set()
     unique: list[dict[str, Any]] = []
     for history_row in carried:

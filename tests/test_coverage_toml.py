@@ -475,6 +475,47 @@ class TestHistory:
         stamps = [row["changed_at"] for row in doc["history"]]
         assert stamps == ["2026-01-01T02:00:00+02:00", "2026-01-01T01:00:00+00:00"]
 
+    def test_retry_replay_within_window_dedupes(self, data: dict[str, Any]) -> None:
+        # Partial-write retry: history already holds STUB->EXACT for a VA
+        # whose previous functions snapshot still says STUB. The retry stamps
+        # its copy minutes later (new wall clock), so exact-row dedup misses
+        # it; the replay window keeps the transition once, earliest stamp.
+        previous = {
+            "version": _TOML_VERSION,
+            "functions": [{"va": 0x10001000, "status": "STUB"}],
+            "history": [
+                {
+                    "va": 0x10001000,
+                    "old_status": "STUB",
+                    "new_status": "EXACT",
+                    "changed_at": "2026-01-01T00:00:00+00:00",
+                    "updated_by": "tester",
+                }
+            ],
+        }
+        doc = tomllib.loads(
+            render_coverage_toml(
+                TARGET,
+                copy.deepcopy(data),
+                previous=previous,
+                now=datetime(2026, 1, 1, 0, 4, tzinfo=UTC),
+            )
+        )
+        assert doc["history"] == previous["history"]
+
+        # Outside the window the same delta is a genuine return to EXACT
+        # (flap), so a fresh event is recorded.
+        doc = tomllib.loads(
+            render_coverage_toml(
+                TARGET,
+                copy.deepcopy(data),
+                previous=previous,
+                now=datetime(2026, 1, 1, 1, 0, tzinfo=UTC),
+            )
+        )
+        assert len(doc["history"]) == 2
+        assert doc["history"][1]["changed_at"] == "2026-01-01T01:00:00+00:00"
+
     def test_older_version_file_starts_history_empty(self, data: dict[str, Any]) -> None:
         previous = {
             "version": _TOML_VERSION - 1,
