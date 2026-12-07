@@ -191,6 +191,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", choices=CASES)
     args = parser.parse_args()
+    if sys.flags.optimize:
+        parser.error(
+            "refusing to benchmark under -O: asserts are stripped, so figures "
+            "cannot stand in for the shipped (standard) interpreter; re-run without -O"
+        )
     with tempfile.TemporaryDirectory() as directory:
         run = workload(args.case, Path(directory))
         first = run()

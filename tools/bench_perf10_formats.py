@@ -303,6 +303,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="Machine-readable output")
     args = parser.parse_args()
+    if BUILD_MODE != "standard":
+        parser.error(
+            "refusing to benchmark under -O: asserts are stripped, so figures "
+            "cannot stand in for the shipped (standard) interpreter; re-run without -O"
+        )
     scratch = _REPO_ROOT / ".scratch"
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch, prefix="bench-perf10-formats-") as tmp:

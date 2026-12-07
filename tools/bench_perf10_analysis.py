@@ -276,6 +276,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
     args = parser.parse_args()
+    if BUILD_MODE != "standard":
+        parser.error(
+            "refusing to benchmark under -O: asserts are stripped, so figures "
+            "cannot stand in for the shipped (standard) interpreter; re-run without -O"
+        )
     results = {name: fn() for name, fn in WORKLOADS.items()}
     doc = {
         "seed": SEED,

@@ -349,6 +349,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
     args = parser.parse_args()
+    if BUILD_MODE != "standard":
+        parser.error(
+            "refusing to benchmark under -O: asserts are stripped, so figures "
+            "cannot stand in for the shipped (standard) interpreter; re-run without -O"
+        )
     report: dict[str, Any] = {
         "clock": "process_time_ns",
         "wall_clock": "perf_counter_ns",

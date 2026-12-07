@@ -13,6 +13,18 @@ from rebrew.todo.collectors import collect_active_functions
 from tools import bench_perf10_workflow as bench
 
 
+def test_main_refuses_optimized_mode(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # ``-O`` strips asserts, so timings there cannot stand in for the
+    # shipped (standard) interpreter; the runner must refuse.
+    monkeypatch.setattr(bench, "BUILD_MODE", "optimized")
+    with pytest.raises(SystemExit) as exc:
+        bench.main([])
+    assert exc.value.code == 2
+    assert "refusing to benchmark under -O" in capsys.readouterr().err
+
+
 def _fns(probe: Any) -> dict[str, Any]:
     """The overlay and prover probe ``rebrew todo`` injects into the lane."""
     return {"effective_status_fn": effective_status, "prover_available_fn": probe}

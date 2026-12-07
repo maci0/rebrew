@@ -143,10 +143,13 @@ def _version_callback(value: bool) -> None:
         from rebrew import __version__
         from rebrew.cli import json_mode_active, json_print
 
+        # ``-O`` strips asserts repo-wide; name the build mode beside
+        # the version so shipped (standard) output is distinguishable.
+        build_mode = "optimized" if sys.flags.optimize else "standard"
         if json_mode_active():
-            json_print({"name": "rebrew", "version": __version__})
+            json_print({"name": "rebrew", "version": __version__, "build_mode": build_mode})
         else:
-            _stdout_console.print(f"rebrew {__version__}")
+            _stdout_console.print(f"rebrew {__version__} \\[{build_mode}]")
         raise typer.Exit
 
 

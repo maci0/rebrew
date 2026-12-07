@@ -901,10 +901,14 @@ def _print_version(ctx: TyperContext, param: TyperParameter, value: bool) -> Non
         return
     from rebrew import __version__
 
+    # ``-O`` strips asserts repo-wide, so the build mode belongs beside
+    # the version: a reader must be able to tell shipped (standard)
+    # figures from optimized-mode ones without guessing the invocation.
+    build_mode = "optimized" if sys.flags.optimize else "standard"
     if json_mode_active():
-        json_print({"name": "rebrew", "version": __version__})
+        json_print({"name": "rebrew", "version": __version__, "build_mode": build_mode})
     else:
-        Console().print(f"rebrew {__version__}")
+        Console().print(f"rebrew {__version__} \\[{build_mode}]")
     ctx.exit(EXIT_OK)
 
 

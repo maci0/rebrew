@@ -757,6 +757,11 @@ def main() -> int:
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     parser.add_argument("--bench", action="append", choices=sorted(_BENCHES))
     args = parser.parse_args()
+    if BUILD_MODE != "standard":
+        parser.error(
+            "refusing to benchmark under -O: asserts are stripped, so figures "
+            "cannot stand in for the shipped (standard) interpreter; re-run without -O"
+        )
     for variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[variable] = "1"
     fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()

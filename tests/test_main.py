@@ -23,6 +23,21 @@ class TestUmbrellaCli:
         assert r.exit_code == 0
         assert __version__ in r.output
 
+    def test_version_names_build_mode(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The version line names the build mode (-O strips asserts repo-wide)."""
+        import json
+        import sys
+
+        expected = "optimized" if sys.flags.optimize else "standard"
+        r = runner.invoke(app, ["--version"])
+        assert r.exit_code == 0
+        assert f"[{expected}]" in r.output
+        # JSON mode keys off sys.argv, which CliRunner does not rewrite.
+        monkeypatch.setattr(sys, "argv", ["rebrew", "-o", "json", "--version"])
+        r = runner.invoke(app, ["-o", "json", "--version"])
+        assert r.exit_code == 0
+        assert json.loads(r.stdout)["build_mode"] == expected
+
     def test_help_lists_command_panels(self) -> None:
         r = runner.invoke(app, ["--help"])
         assert r.exit_code == 0

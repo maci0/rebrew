@@ -7,6 +7,7 @@ rather than pass as a spurious speedup. Repeats must reproduce the first
 result by value.
 """
 
+import sys
 lazy from pathlib import Path
 
 import pytest
@@ -57,6 +58,19 @@ class TestParseCache:
             # require 10 distinct prefixes per block, not 20 overall.
             assert len({variant[:12] for variant in stdcall}) == 10, case
             assert len({variant[:12] for variant in plain}) == 10, case
+
+
+def test_main_refuses_optimized_mode(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # ``-O`` strips asserts, so profiles taken there cannot stand in for
+    # the shipped (standard) interpreter; the runner must refuse.
+    monkeypatch.setattr(scans.sys, "flags", sys.flags.__replace__(optimize=1), raising=False)
+    monkeypatch.setattr(sys, "argv", ["bench", "struct_scan"])
+    with pytest.raises(SystemExit) as exc:
+        scans.main()
+    assert exc.value.code == 2
+    assert "refusing to benchmark under -O" in capsys.readouterr().err
 
 
 def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
