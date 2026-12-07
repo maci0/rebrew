@@ -64,13 +64,13 @@ def metadata_fingerprint(
     ``metadata_paths`` would stat the main file again and stat every fragment
     once just to answer ``is_file``, and this runs on every cached metadata read.
     """
-    result: list[tuple[str, int, int, int, int]] = []
+    result: list[tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str]] = []
     try:
         stat = path.stat()
     except FileNotFoundError:
         pass
     else:
-        entry: tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str] = (
+        main_entry: tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str] = (
             str(path),
             stat.st_mtime_ns,
             stat.st_ctime_ns,
@@ -79,10 +79,10 @@ def metadata_fingerprint(
         )
         if time.time_ns() - stat.st_mtime_ns < 2_000_000_000:
             try:
-                entry = (*entry, hashlib.sha256(path.read_bytes()).hexdigest())
+                main_entry = (*main_entry, hashlib.sha256(path.read_bytes()).hexdigest())
             except OSError:
-                entry = (*entry, "unreadable")
-        result.append(entry)
+                main_entry = (*main_entry, "unreadable")
+        result.append(main_entry)
     try:
         with os.scandir(path.with_suffix(".d")) as entries:
             members = sorted(
@@ -713,7 +713,9 @@ class TomlStore:
             dict.fromkeys((self.path, self.path.with_suffix(".d"), *metadata_paths(self.path)))
         )
 
-    def fingerprint(self) -> tuple[tuple[str, int, int, int, int], ...]:
+    def fingerprint(
+        self,
+    ) -> tuple[tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str], ...]:
         """Stat every input without parsing its contents."""
         return metadata_fingerprint(self.path)
 

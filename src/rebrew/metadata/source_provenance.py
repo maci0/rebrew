@@ -36,7 +36,12 @@ lazy from rebrew.metadata.source_schema import (
     validate_source_files,
     validate_source_metadata,
 )
-lazy from rebrew.metadata.storage import MetadataStore, metadata_store, metadata_write_lock
+lazy from rebrew.metadata.storage import (
+    Fingerprint,
+    MetadataStore,
+    metadata_store,
+    metadata_write_lock,
+)
 lazy from rebrew.utils import (
     preset_module_key,
     read_source_text,
@@ -103,7 +108,7 @@ def function_definition_hashes(source: str) -> dict[str, str]:
 
 
 _READ_CACHE: dict[
-    tuple[Path, str, Path, tuple[tuple[str, int, int, int, int], ...]],
+    tuple[Path, str, Path, Fingerprint],
     tuple[tuple[AssemblyProvenance, ...], tuple[SourceFilePurpose, ...]],
 ] = {}
 _READ_CACHE_LOCK = threading.Lock()
@@ -116,7 +121,7 @@ def clear_source_read_cache() -> None:
 
 
 def _read(
-    store: MetadataStore, fingerprint: tuple[tuple[str, int, int, int, int], ...]
+    store: MetadataStore, fingerprint: Fingerprint
 ) -> tuple[tuple[AssemblyProvenance, ...], tuple[SourceFilePurpose, ...]]:
     key = (store.path, store.name, store.root, fingerprint)
     with _READ_CACHE_LOCK:
@@ -211,7 +216,7 @@ def document_assembly(
 #: Definition and support-file paths of a validated ``source`` table by store
 #: fingerprint: a rename checks them before its transaction and again inside it.
 _PATHS_CACHE: dict[
-    tuple[Path, str, Path, tuple[tuple[str, int, int, int, int], ...]],
+    tuple[Path, str, Path, Fingerprint],
     tuple[frozenset[str], frozenset[str]],
 ] = {}
 _PATHS_CACHE_MAX = 16

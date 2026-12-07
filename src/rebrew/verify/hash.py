@@ -268,23 +268,23 @@ def fresh_entry_fingerprint(
                 return fingerprint
         if require_same_stat:
             return None
-    fingerprint = entry_fingerprint(cfg, entry)
-    if fingerprint is not None and _is_racy(fingerprint.mtime_ns):
+    fresh_fingerprint = entry_fingerprint(cfg, entry)
+    if fresh_fingerprint is not None and _is_racy(fresh_fingerprint.mtime_ns):
         try:
-            now = hashlib.sha256(Path(fingerprint.path).read_bytes()).hexdigest()
+            now = hashlib.sha256(Path(fresh_fingerprint.path).read_bytes()).hexdigest()
         except OSError:
             now = None
-        if now is not None and now != fingerprint.source_hash:
+        if now is not None and now != fresh_fingerprint.source_hash:
             # No stash (unweakrefable entry): the stat-keyed body memo just
             # served bytes the file no longer holds.
             if require_same_stat:
                 return None
             try:
-                st = Path(fingerprint.path).stat()
+                st = Path(fresh_fingerprint.path).stat()
             except OSError:
-                return fingerprint
+                return fresh_fingerprint
             key = (
-                str(resolved_path(Path(fingerprint.path))),
+                str(resolved_path(Path(fresh_fingerprint.path))),
                 st.st_mtime_ns,
                 st.st_size,
                 st.st_ino,
@@ -295,7 +295,7 @@ def fresh_entry_fingerprint(
                 if gone is not None:
                     globals()["_SOURCE_MEMO_BYTES"] -= len(gone[0])
             return entry_fingerprint(cfg, entry)
-    return fingerprint
+    return fresh_fingerprint
 
 
 def cflags_equivalent(stored: str, current: str) -> bool:

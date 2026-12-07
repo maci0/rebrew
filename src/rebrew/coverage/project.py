@@ -34,6 +34,7 @@ lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.bindings import SourceRefusal
 lazy from rebrew.metadata.functions import load_status_history
 lazy from rebrew.metadata.storage import (
+    Fingerprint,
     metadata_inputs,
     metadata_store,
     project_metadata_stores,
@@ -72,7 +73,7 @@ class ProjectCoverageView:
 
 @dataclass
 class _Target:
-    fingerprint: tuple[tuple[str, int, int, int, int], ...]
+    fingerprint: Fingerprint
     baseline: dict[str, Any]
     snapshot: CoverageSnapshot
 
@@ -98,7 +99,7 @@ _POLL_INTERVAL = 0.25
 
 def coverage_inputs(
     cfg: ProjectConfig, scans: dict[Path, tuple[Path, ...]] | None = None
-) -> tuple[tuple[str, int, int, int, int], ...]:
+) -> Fingerprint:
     """Stat-identity tuples for every file the coverage frame reads.
 
     Covers config, target binary, reversed/shared sources, metadata stores,
@@ -356,7 +357,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                         {
                             (path, mtime, size)
                             for item in state.targets.values()
-                            for path, mtime, _ctime, size, _ino in item.fingerprint
+                            for path, mtime, _ctime, size, _ino, *_digest in item.fingerprint
                         }
                     )
                 ),

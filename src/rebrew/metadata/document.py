@@ -23,7 +23,7 @@ lazy from tomlkit import TOMLDocument
 lazy from rebrew.metadata.replication import RoutedStore
 lazy from rebrew.metadata.source_schema import validate_source_metadata
 lazy from rebrew.metadata.sqlite import SqliteStore
-lazy from rebrew.metadata.storage import metadata_store
+lazy from rebrew.metadata.storage import Fingerprint, metadata_store
 lazy from rebrew.utils import atomic_write_text, clone_plain
 
 FORMAT_KEY = "format"
@@ -134,7 +134,7 @@ _DOC_CACHE_VERSION = 1
 #: another process's rewrite inside one timestamp tick (coarse filesystems,
 #: ``cp -p``); the atomic-rename writers always produce a new inode, and change
 #: time catches an in-place rewrite that restores the old mtime.
-MetadataDocFingerprint = tuple[tuple[str, int, int, int, int], ...]
+MetadataDocFingerprint = Fingerprint
 MetadataDocCache = dict[Path, tuple[MetadataDocFingerprint, dict[tuple[str, int], dict[str, Any]]]]
 
 
@@ -161,7 +161,7 @@ def _doc_cache_file(path: Path) -> Path:
 
 
 def _fingerprint_token(
-    fingerprint: tuple[tuple[str, int, int, int, int], ...],
+    fingerprint: Fingerprint,
     known_fields: frozenset[str] | None,
 ) -> list[Any]:
     return [
@@ -187,7 +187,7 @@ def _sidecar_identity(path: Path) -> tuple[int, int, int, int] | None:
 
 def _read_doc_cache(
     path: Path,
-    fingerprint: tuple[tuple[str, int, int, int, int], ...],
+    fingerprint: Fingerprint,
     known_fields: frozenset[str] | None,
 ) -> dict[tuple[str, int], dict[str, Any]] | None:
     """Return a previously parsed document, or None when the cache is absent or stale.
@@ -232,7 +232,7 @@ def _read_doc_cache(
 
 def _write_doc_cache(
     path: Path,
-    fingerprint: tuple[tuple[str, int, int, int, int], ...],
+    fingerprint: Fingerprint,
     known_fields: frozenset[str] | None,
     result: dict[tuple[str, int], dict[str, Any]],
 ) -> None:

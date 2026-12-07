@@ -26,7 +26,7 @@ lazy from rebrew.registry import iter_optional_provider_dicts
 lazy from rebrew.utils import load_tomllib
 lazy from rebrew.workspace.config import CONFIG_NAME, walk_up_to_root
 
-Fingerprint = tuple[tuple[str, int, int, int, int], ...]
+Fingerprint = tuple[tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str], ...]
 Validator = Callable[[Any], Any]
 _ConfigIdentity = tuple[int, int, int, int, int]
 _ProjectRoute = tuple[Path, Path, _ConfigIdentity | None]
