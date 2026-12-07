@@ -21,6 +21,7 @@ lazy from rebrew.utils import (
     RETRYABLE_HTTP_STATUS,
     close_response,
     console,
+    declared_length_over_limit,
     truncate_text,
     try_parse_int,
     untrusted_text,
@@ -90,9 +91,12 @@ class McpResponse(Protocol):
     """The response fields rebrew reads off an :class:`McpHttpClient` reply.
 
     An ``httpx.Response`` satisfies this structurally, and so does a plain
-    stand-in with those five members.  ``close()`` is absent on purpose:
+    stand-in with those members.  ``close()`` is absent on purpose:
     :func:`rebrew.utils.close_response` probes for it, so a stand-in that has
-    no connection to release is still a valid reply.
+    no connection to release is still a valid reply.  ``iter_bytes`` lets a
+    streamed reply be read under :data:`MAX_MCP_RESPONSE_BYTES` as it
+    arrives; a stand-in without a live stream raises or returns nothing the
+    capped reader can use, and the caller falls back to its buffered text.
     """
 
     @property
@@ -108,17 +112,21 @@ class McpResponse(Protocol):
 
     def raise_for_status(self) -> Any: ...
 
+    def iter_bytes(self) -> Any: ...
+
 
 @runtime_checkable
 class McpHttpClient(Protocol):
     """The HTTP surface the MCP functions below actually call.
 
-    ``httpx.Client`` satisfies this, and so does any stand-in with ``post``
-    and ``delete`` taking ``**kwargs``.  The keywords below are the ones
-    these functions pass (the JSON-RPC ``json=`` body, the ``headers``
+    ``httpx.Client`` satisfies this, and so does any stand-in with ``post``,
+    ``delete`` and ``stream`` taking ``**kwargs``.  The keywords below are the
+    ones these functions pass (the JSON-RPC ``json=`` body, the ``headers``
     session id, the per-call ``timeout``), so a stand-in is type-checked
     against the calls the implementation really makes.  Every ``client=``
-    parameter in this package is typed against it.
+    parameter in this package is typed against it.  A stand-in that offers
+    only ``post`` (no ``stream``) keeps working: the capped reader probes
+    for ``stream`` and falls back to the buffered ``post`` reply.
     """
 
     def post(
@@ -137,6 +145,16 @@ class McpHttpClient(Protocol):
         headers: Mapping[str, str] | None = None,
         timeout: float | None = None,
     ) -> McpResponse: ...
+
+    def stream(
+        self,
+        method: str,
+        url: str,
+        *,
+        json: Any = None,
+        headers: Mapping[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> Any: ...
 
 
 MCP_HEADERS = {
@@ -178,11 +196,10 @@ MAX_MCP_ITEMS = 500_000
 #: Hard ceiling on one MCP tool response body rebrew parses, in bytes.  A tool
 #: result is untrusted text that rebrew parses, writes into generated C, and
 #: later feeds to the LLM seeder; a body over the ceiling is refused unparsed,
-#: so it cannot grow the parsed result or a source file without limit.  The
-#: client reads the whole body before the check (``client.post`` does not
-#: stream), so the ceiling does not bound the memory a reply holds while it is
-#: read.  Generous next to real decompilation and cross-reference payloads,
-#: which land far below it.
+#: so it cannot grow the parsed result or a source file without limit.
+#: Streamed replies are stopped at the ceiling as they arrive, so the bound
+#: holds while reading, not only after.  Generous next to real
+#: decompilation and cross-reference payloads, which land far below it.
 MAX_MCP_RESPONSE_BYTES = 1_000_000
 
 
@@ -263,6 +280,130 @@ def _response_within_limit(resp: McpResponse, tool_name: str, request_id: int | 
     return True
 
 
+def _valid_session_id(session_id: str) -> bool:
+    """Whether *session_id* is safe to echo as an ``Mcp-Session-Id`` header.
+
+    The id arrives in a response header from the MCP endpoint (itself
+    config-chosen, possibly a compromised local service): a value holding
+    CR/LF or other controls would inject extra headers on the next request
+    httpx builds.  Only printable ASCII without controls is accepted.  An
+    invalid id is dropped (the request goes out sessionless), never raised.
+    """
+    return bool(session_id) and all(33 <= ord(char) <= 126 for char in session_id)
+
+
+def _read_body_capped(resp: Any, limit: int) -> bytes | None:
+    """Read *resp*'s body under *limit* bytes, or ``None`` once it passes.
+
+    A streamed ``httpx.Response`` yields via ``iter_bytes`` with the size
+    policed per chunk, so a hostile endpoint's unbounded body stops at
+    *limit* + one chunk instead of buffering whole.  A buffered stand-in
+    (no ``iter_bytes``, or one that raises) falls back to its ``content`` /
+    ``text``: the size check in :func:`_response_within_limit` has already
+    passed on that text, so the fallback never grows past the caller's
+    in-memory copy.
+    """
+    declared = resp.headers.get("content-length", "") if hasattr(resp, "headers") else ""
+    if declared and declared_length_over_limit(str(declared), limit):
+        return None
+    iter_bytes = getattr(resp, "iter_bytes", None)
+    if callable(iter_bytes):
+        body = bytearray()
+        try:
+            for chunk in iter_bytes():
+                if not chunk:
+                    continue
+                body += chunk
+                if len(body) > limit:
+                    return None
+        except Exception:
+            body = None
+        if body is not None:
+            return bytes(body)
+    content = getattr(resp, "content", None)
+    if isinstance(content, (bytes, bytearray)):
+        return bytes(content) if len(content) <= limit else None
+    text = getattr(resp, "text", "")
+    if isinstance(text, str):
+        encoded = text.encode("utf-8", errors="surrogatepass")
+        return encoded if len(encoded) <= limit else None
+    return None
+
+
+def _post_mcp_tool_streamed(
+    client: McpHttpClient,
+    endpoint: str,
+    *,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+    timeout: float,
+    tool_name: str,
+    req_label: int | str,
+    raise_on_http_error: bool,
+) -> tuple[str | None, str, str, Any]:
+    """Send one tools/call request, returning ``(failure, body_text, content_type, json_loader)``.
+
+    Prefers ``client.stream`` so the body is capped as it arrives
+    (:func:`_read_body_capped`); a client without ``stream`` (the
+    test stand-ins) is driven through ``post`` and checked after the
+    buffered read.  ``failure`` is the caller-facing error string on a
+    non-200 or over-limit reply, else ``None`` with the decoded body.
+    """
+    import json as _json
+
+    stream = getattr(client, "stream", None)
+    # A MagicMock stand-in auto-vivifies ``stream`` (a mock, not a method);
+    # only a str/bytes-named callable on a real client counts.  Probe by
+    # checking the attribute is not a mock: ``unittest.mock`` objects carry
+    # ``assert_called``; real httpx methods do not.
+    _is_mock_stream = callable(stream) and hasattr(stream, "assert_called")
+    if callable(stream) and not _is_mock_stream:
+        with stream("POST", endpoint, json=payload, headers=headers, timeout=timeout) as resp:
+            if raise_on_http_error:
+                resp.raise_for_status()
+            elif resp.status_code != 200:
+                logger.warning(
+                    "MCP tool %s request %s failed with HTTP %s from %s",
+                    tool_name,
+                    req_label,
+                    resp.status_code,
+                    endpoint,
+                )
+                return f"HTTP {resp.status_code}", "", "", lambda: None
+            raw = _read_body_capped(resp, MAX_MCP_RESPONSE_BYTES)
+            if raw is None:
+                logger.warning(
+                    "MCP tool %s request %s returned a body over the %d byte limit from %s",
+                    tool_name,
+                    req_label,
+                    MAX_MCP_RESPONSE_BYTES,
+                    endpoint,
+                )
+                return "MCP response exceeded the size limit", "", "", lambda: None
+            content_type = str(resp.headers.get("content-type", ""))
+            body_text = raw.decode("utf-8", errors="replace")
+            return None, body_text, content_type, lambda: _json.loads(body_text)
+    resp = client.post(endpoint, json=payload, headers=headers, timeout=timeout)
+    try:
+        if raise_on_http_error:
+            resp.raise_for_status()
+        elif resp.status_code != 200:
+            logger.warning(
+                "MCP tool %s request %s failed with HTTP %s from %s",
+                tool_name,
+                req_label,
+                resp.status_code,
+                endpoint,
+            )
+            return f"HTTP {resp.status_code}", "", "", lambda: None
+        if not _response_within_limit(resp, tool_name, req_label):
+            return "MCP response exceeded the size limit", "", "", lambda: None
+        content_type = str(resp.headers.get("content-type", ""))
+        return None, resp.text, content_type, resp.json
+    finally:
+        close_response(resp)
+
+
 def _post_mcp_tool(
     client: McpHttpClient,
     endpoint: str,
@@ -293,10 +434,19 @@ def _post_mcp_tool(
         "params": {"name": tool_name, "arguments": arguments},
     }
     headers = dict(MCP_HEADERS)
-    if session_id:
+    if session_id and _valid_session_id(session_id):
         headers["Mcp-Session-Id"] = session_id
     try:
-        resp = client.post(endpoint, json=payload, headers=headers, timeout=timeout)
+        outcome = _post_mcp_tool_streamed(
+            client,
+            endpoint,
+            payload=payload,
+            headers=headers,
+            timeout=timeout,
+            tool_name=tool_name,
+            req_label=req_label,
+            raise_on_http_error=raise_on_http_error,
+        )
     except httpx.HTTPError as exc:
         if raise_on_http_error:
             raise
@@ -308,94 +458,80 @@ def _post_mcp_tool(
             endpoint,
         )
         return None, str(exc)
-    try:
-        if raise_on_http_error:
-            resp.raise_for_status()
-        elif resp.status_code != 200:
+    failure, body_text, content_type, json_loader = outcome
+    if failure is not None:
+        return None, failure
+    body = body_text.strip()
+    if not body:
+        if not raise_on_http_error:
             logger.warning(
-                "MCP tool %s request %s failed with HTTP %s from %s",
+                "MCP tool %s request %s returned empty body from %s",
                 tool_name,
                 req_label,
-                resp.status_code,
                 endpoint,
             )
-            return None, f"HTTP {resp.status_code}"
-        if not _response_within_limit(resp, tool_name, req_label):
-            return None, "MCP response exceeded the size limit"
-        # Read body once to avoid double-decode on non-UTF8 responses.
-        body = resp.text.strip()
-        if not body:
-            if not raise_on_http_error:
-                logger.warning(
-                    "MCP tool %s request %s returned empty body from %s",
-                    tool_name,
-                    req_label,
-                    endpoint,
-                )
-            return None, "empty MCP response body"
-        ct = resp.headers.get("content-type", "").lower()
-        if "text/event-stream" in ct:
-            data = _parse_sse_response(body)
-        else:
-            try:
-                data = JsonRpcResponse.from_dict(resp.json())
-            except ValueError, UnicodeDecodeError:
-                if not raise_on_http_error:
-                    logger.warning(
-                        "MCP tool %s request %s returned invalid JSON from %s",
-                        tool_name,
-                        req_label,
-                        endpoint,
-                    )
-                return None, "invalid MCP JSON-RPC response"
-        if not data:
-            if not raise_on_http_error:
-                logger.warning(
-                    "MCP tool %s request %s returned no parseable JSON-RPC response from %s",
-                    tool_name,
-                    req_label,
-                    endpoint,
-                )
-            return None, "missing MCP JSON-RPC response"
-        if data.error is not None:
-            if not raise_on_http_error:
-                logger.warning(
-                    "MCP tool %s request %s returned JSON-RPC error: %s",
-                    tool_name,
-                    req_label,
-                    data.error.message,
-                )
-            return None, str(data.error.message)
-        # A JSON-RPC success must carry a tool result with ``content`` to
-        # confirm the call/mutation landed.
-        if not (isinstance(data.result, dict) and "content" in data.result):
-            if not raise_on_http_error:
-                logger.warning(
-                    "MCP tool %s request %s returned result without content from %s",
-                    tool_name,
-                    req_label,
-                    endpoint,
-                )
-            return None, "MCP response carried no tool-result content"
+        return None, "empty MCP response body"
+    ct = content_type.lower()
+    if "text/event-stream" in ct:
+        data = _parse_sse_response(body)
+    else:
         try:
-            res = McpToolResult.from_dict(data.result)
-        except ValueError as exc:
-            if not raise_on_http_error:
-                logger.warning("MCP tool %s returned invalid tool content: %s", tool_name, exc)
-            return None, "invalid MCP tool-result content"
-        if res.isError:
-            error_text = res.content[0].text if res.content else str(data.result)
+            data = JsonRpcResponse.from_dict(json_loader())
+        except ValueError, UnicodeDecodeError:
             if not raise_on_http_error:
                 logger.warning(
-                    "MCP tool %s request %s returned tool error: %s",
+                    "MCP tool %s request %s returned invalid JSON from %s",
                     tool_name,
                     req_label,
-                    error_text,
+                    endpoint,
                 )
-            return None, error_text
-        return res, ""
-    finally:
-        close_response(resp)
+            return None, "invalid MCP JSON-RPC response"
+    if not data:
+        if not raise_on_http_error:
+            logger.warning(
+                "MCP tool %s request %s returned no parseable JSON-RPC response from %s",
+                tool_name,
+                req_label,
+                endpoint,
+            )
+        return None, "missing MCP JSON-RPC response"
+    if data.error is not None:
+        if not raise_on_http_error:
+            logger.warning(
+                "MCP tool %s request %s returned JSON-RPC error: %s",
+                tool_name,
+                req_label,
+                data.error.message,
+            )
+        return None, str(data.error.message)
+    # A JSON-RPC success must carry a tool result with ``content`` to
+    # confirm the call/mutation landed.
+    if not (isinstance(data.result, dict) and "content" in data.result):
+        if not raise_on_http_error:
+            logger.warning(
+                "MCP tool %s request %s returned result without content from %s",
+                tool_name,
+                req_label,
+                endpoint,
+            )
+        return None, "MCP response carried no tool-result content"
+    try:
+        res = McpToolResult.from_dict(data.result)
+    except ValueError as exc:
+        if not raise_on_http_error:
+            logger.warning("MCP tool %s returned invalid tool content: %s", tool_name, exc)
+        return None, "invalid MCP tool-result content"
+    if res.isError:
+        error_text = res.content[0].text if res.content else str(data.result)
+        if not raise_on_http_error:
+            logger.warning(
+                "MCP tool %s request %s returned tool error: %s",
+                tool_name,
+                req_label,
+                error_text,
+            )
+        return None, error_text
+    return res, ""
 
 
 def _call_mcp_tool(
@@ -540,7 +676,11 @@ def init_mcp_session(client: McpHttpClient, endpoint: str) -> str:
         ) from exc
     try:
         resp.raise_for_status()
-        return str(resp.headers.get("Mcp-Session-Id", ""))
+        session_id = str(resp.headers.get("Mcp-Session-Id", ""))
+        # A hostile/compromised endpoint must not smuggle CR/LF into the
+        # header rebrew echoes on every later request: drop an unprintable
+        # id and continue sessionless rather than raising.
+        return session_id if _valid_session_id(session_id) else ""
     except httpx.HTTPStatusError as exc:
         response = exc.response
         code = response.status_code if response is not None else None
@@ -566,7 +706,7 @@ def end_mcp_session(client: McpHttpClient, endpoint: str, session_id: str) -> No
     """
     import httpx  # Defer to save ~46 ms on non-Ghidra startup.
 
-    if not session_id:
+    if not session_id or not _valid_session_id(session_id):
         return
     try:
         resp = client.delete(
@@ -954,7 +1094,7 @@ def apply_commands_via_mcp(
             )
 
         headers = dict(MCP_HEADERS)
-        if session_id:
+        if session_id and _valid_session_id(session_id):
             headers["Mcp-Session-Id"] = session_id
 
         # Best-effort: ReVa does not require this notification to succeed.

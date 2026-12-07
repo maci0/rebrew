@@ -128,7 +128,16 @@ def safe_extract_tar(archive: Path, dest: Path, *, strip_components: int = 0) ->
             tf.extractall(dest, filter="data")
             return
         for member in tf.getmembers():
-            name = member.name.lstrip("/")
+            # ``filter='data'`` below already refuses absolute members, but
+            # ``lstrip('/')`` here would silently re-root ``/abs`` under
+            # *dest* instead of refusing the archive.  Refuse outright.
+            if member.name.startswith(("/", "\\")) or (
+                len(member.name) > 1 and member.name[1] == ":"
+            ):
+                raise ToolchainError(
+                    f"refusing absolute tar member: {member.name!r}", kind="validation"
+                )
+            name = member.name
             parts = Path(name).parts
             if ".." in parts:
                 raise ToolchainError(

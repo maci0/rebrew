@@ -199,6 +199,79 @@ class TestCallMcpToolBranches:
         assert result is not None
         assert captured["headers"]["Mcp-Session-Id"] == "abc123"
 
+    @pytest.mark.parametrize("bad_id", ["a\r\nX-Injected: 1", "a\nb", "a b", "é", "a\x7fb"])
+    def test_crlf_session_id_is_never_emitted(self, bad_id: str) -> None:
+        """A server-supplied id with controls must not become a header."""
+        payload = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"content": [{"type": "text", "text": "ok"}]},
+        }
+        captured: dict[str, Any] = {}
+
+        def _post(*a: object, **kw: object) -> object:
+            captured["headers"] = kw.get("headers", {})
+            return SimpleNamespace(
+                status_code=200,
+                text=json.dumps(payload),
+                headers={"content-type": "application/json"},
+                json=lambda: json.loads(json.dumps(payload)),
+            )
+
+        client = SimpleNamespace(post=_post)
+        result = _call_mcp_tool(client, "http://x", "t", {}, 1, bad_id)
+        assert result is not None
+        assert "Mcp-Session-Id" not in captured["headers"]
+
+    def test_streamed_oversize_body_is_refused_without_full_read(self) -> None:
+        """A streamed reply past the cap stops early, not after buffering."""
+        import contextlib
+
+        from rebrew.ghidra.client import MAX_MCP_RESPONSE_BYTES
+
+        pulled = 0
+
+        def _gen() -> Any:
+            nonlocal pulled
+            chunk = b"x" * 65536
+            for _ in range(64):  # 4 MiB offered, cap is 1 MiB
+                pulled += 1
+                yield chunk
+
+        from typing import ClassVar
+
+        class _StreamResp:
+            status_code = 200
+            headers: ClassVar[dict[str, str]] = {"content-type": "application/json"}
+
+            def raise_for_status(self) -> None:
+                return None
+
+            def iter_bytes(self) -> Any:
+                return _gen()
+
+            def close(self) -> None:
+                return None
+
+        @contextlib.contextmanager
+        def _stream(*a: object, **kw: object) -> Any:
+            yield _StreamResp()
+
+        client = SimpleNamespace(stream=_stream, post=lambda *a, **k: None)
+        assert _call_mcp_tool(client, "http://x", "t", {}, 1, "") is None
+        # 1 MiB cap at 64 KiB chunks: at most 17 pulls, never all 64.
+        assert pulled <= MAX_MCP_RESPONSE_BYTES // 65536 + 1
+
+    def test_init_session_drops_crlf_id(self) -> None:
+        from rebrew.ghidra.client import init_mcp_session
+
+        resp = SimpleNamespace(
+            headers={"Mcp-Session-Id": "ok\r\nX-Injected: 1"},
+            raise_for_status=lambda: None,
+        )
+        client = SimpleNamespace(post=lambda *a, **k: resp)
+        assert init_mcp_session(client, "http://x") == ""  # type: ignore[arg-type]
+
     def test_sse_unparseable_returns_none(self) -> None:
         client, _ = _mock_client(
             text="event: message\ndata: {not json\n\n", content_type="text/event-stream"

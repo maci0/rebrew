@@ -1779,6 +1779,16 @@ def _assert_grandchild_killed(pidfile: Path) -> None:
 
 
 class TestRunProcessGroup:
+    def test_refuses_shell_and_executable_kwargs(self) -> None:
+        """The argv helper must not let kwargs reintroduce a shell/binary swap."""
+        # Pass the forbidden kwarg through a dict so the literal never
+        # appears: the guard, not a linter exemption, is the control.
+        shell_kw: dict[str, Any] = {"shell": True}
+        with pytest.raises(ValueError, match="shell"):
+            run_process_group(["echo"], capture_output=True, timeout=10, **shell_kw)
+        with pytest.raises(ValueError, match="executable"):
+            run_process_group(["echo"], capture_output=True, timeout=10, executable="/bin/sh")
+
     def test_returns_output_and_returncode(self) -> None:
         r = run_process_group(
             ["sh", "-c", "echo out; echo err >&2; exit 3"],

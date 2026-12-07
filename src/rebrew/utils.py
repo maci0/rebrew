@@ -2692,7 +2692,9 @@ def run_process_group(
     snapshot, and the child is reaped before :class:`subprocess.TimeoutExpired`
     is raised.  A writer that still holds a captured pipe cannot pin the
     caller: the read ends are closed instead of waiting for its EOF.
-    ``popen_kwargs`` take ``subprocess.run``'s keywords except ``check``;
+    ``popen_kwargs`` take ``subprocess.run``'s keywords except ``check`` and
+    the shell-switching ``shell``/``executable`` (either raises
+    ``ValueError``: this helper's contract is argv execution);
     ``input`` is written to the child's stdin.  Pass ``capture_output=True``
     to collect output.
 
@@ -2700,6 +2702,15 @@ def run_process_group(
     which calls ``wait()`` with no timeout: on the wedged-writer case the
     timeout path exists to survive, that ``wait()`` re-blocks forever.
     """
+    # The point of this helper is argv execution without a shell; refuse
+    # the kwargs that would reintroduce one (or silently swap the binary)
+    # through a merged caller/config dict, instead of executing them.
+    if popen_kwargs.pop("shell", False):
+        msg = "run_process_group refuses shell=True; pass an argv list"
+        raise ValueError(msg)
+    if "executable" in popen_kwargs:
+        msg = "run_process_group refuses an executable override; pass it as argv[0]"
+        raise ValueError(msg)
     stdin_input = popen_kwargs.pop("input", None)
     if popen_kwargs.pop("capture_output", False):
         popen_kwargs["stdout"] = subprocess.PIPE

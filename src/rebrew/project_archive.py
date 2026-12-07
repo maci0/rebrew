@@ -354,7 +354,11 @@ def _unpack(archive: Path, into: Path) -> int:
         if refusal:
             raise ProjectArchiveError(f"archive member {shown!r} {refusal}")
         parts = portable_path_parts(unicodedata.normalize("NFC", name))
-        if not parts or raw.startswith("/"):
+        # portable_path_parts already refuses "", ".", ".." parts; the raw
+        # leading-slash check covers "/abs", while a backslash drive or
+        # UNC head ("C:\..", "\\srv\..") loses its separators to the split
+        # and must not pass as a relative project path either.
+        if not parts or raw.startswith(("/", "\\")):
             raise ProjectArchiveError(
                 f"archive member {shown!r} is not a relative path inside the project"
             )

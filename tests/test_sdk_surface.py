@@ -138,6 +138,7 @@ class TestErrorsLazyExports:
             "ConfigNotFoundError",
             "CoverageInputError",
             "CoverageTomlError",
+            "DeclibUnavailable",
             "DecompmeContextChanged",
             "DecompmeError",
             "Delphi16Error",
@@ -216,6 +217,7 @@ class TestErrorsLazyExports:
             "ConfigNotFoundError",
             "CoverageInputError",
             "CoverageTomlError",
+            "DeclibUnavailable",
             "DecompmeContextChanged",
             "DecompmeError",
             "DecompmeErrorKind",
@@ -1231,11 +1233,15 @@ class TestDocumentedTransportInjection:
                     text='{"jsonrpc": "2.0", "result": {"content": []}}',
                     json=lambda: {"jsonrpc": "2.0", "result": {"content": []}},
                     raise_for_status=lambda: None,
+                    iter_bytes=lambda: iter(()),
                     close=lambda: None,
                 )
 
             def delete(self, url: str, **kwargs: object) -> object:
                 return SimpleNamespace(status_code=200, close=lambda: None)
+
+            def stream(self, *args: object, **kwargs: object) -> object:
+                raise NotImplementedError
 
         assert isinstance(_McpFake(), McpHttpClient)
 
