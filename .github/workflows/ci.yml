@@ -286,11 +286,14 @@ jobs:
         # The binary is ~92 MB and the helper is idempotent, so a warm cache
         # turns the install step into a no-op.  Keyed on the helper rather
         # than the workflow: the pin lives in the script, and a key that
-        # missed it would serve a linter the step never checked.
+        # missed it would serve a linter the step never checked.  biome.json
+        # is in the key too: it pins the schema version the binary must
+        # match (Makefile BIOME_VERSION checks it), so a schema bump alone
+        # must miss the cache instead of serving the old binary.
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/rebrew/biome
-          key: biome-${{ runner.os }}-${{ hashFiles('tools/ci_install_biome.sh') }}
+          key: biome-${{ runner.os }}-${{ hashFiles('tools/ci_install_biome.sh', 'biome.json') }}
       - name: Install biome
         # Same reason as shellcheck/yamllint: the biome hook skips itself
         # when the binary is missing, so the dashboard-JS gate exists only

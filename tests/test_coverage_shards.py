@@ -4,6 +4,8 @@ from __future__ import annotations
 
 lazy from pathlib import Path
 
+import pytest
+
 from tools.coverage_shards import discover_test_files, partition, recorded_weights
 
 
@@ -125,6 +127,29 @@ def test_recorded_weights_resolve_nested_and_class_classnames(tmp_path: Path) ->
         tmp_path / "tests" / "sub" / "test_nested.py": 3.0,
         tmp_path / "tests" / "test_top.py": 1.0,
     }
+
+
+def test_recorded_weights_name_dropped_cases(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A case whose classname resolves to no file (stale record for a
+    # deleted file) or whose time does not parse contributes nothing,
+    # but the drop is named: silently demoting those files to the
+    # median load would unbalance the next run without a trace.
+    (tmp_path / "tests").mkdir(exist_ok=True)
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "junit-0.xml").write_text(
+        "<testsuites><testsuite>"
+        '<testcase classname="tests.test_alpha" name="test_a" time="3"/>'
+        '<testcase classname="tests.test_deleted" name="test_b" time="9"/>'
+        '<testcase classname="tests.test_alpha" name="test_c" time="bogus"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    weights = recorded_weights(tmp_path, tmp_path)
+    assert weights == {tmp_path / "tests" / "test_alpha.py": 3.0}
+    err = capsys.readouterr().err
+    assert "dropped 2 testcase(s) in junit-0.xml" in err
 
 
 def test_recorded_weights_ignore_unreadable_record(tmp_path: Path) -> None:

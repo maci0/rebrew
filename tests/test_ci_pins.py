@@ -779,7 +779,7 @@ class TestCiPins:
         assert '>> "$GITHUB_PATH"' in ci
         assert ci.index("- name: Cache biome") < ci.index("- name: Install biome")
         cache = ci.split("- name: Cache biome", 1)[1].split("- name:", 1)[0]
-        assert "hashFiles('tools/ci_install_biome.sh')" in cache
+        assert "hashFiles('tools/ci_install_biome.sh', 'biome.json')" in cache
         assert "npm install" not in ci
         # The Makefile contributor path wraps the same helper.
         assert "tools/ci_install_biome.sh" in MAKEFILE.read_text(encoding="utf-8")

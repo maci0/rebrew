@@ -155,7 +155,11 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     nothing: its files then fall back to the median recorded load, not
     zero.  Classnames resolve through :func:`_resolve_classname`; a case
     whose file cannot be found contributes nothing rather than a guessed
-    path, so stale records for deleted files never invent a load.
+    path, so stale records for deleted files never invent a load.  Cases
+    dropped for an unresolvable classname or an unparseable ``time``
+    are counted and named once per record on stderr: a stale record
+    (deleted file, renamed module, corrupt time) must not silently
+    demote its files to the median load.
     """
     weights: dict[Path, float] = {}
     for record in sorted(out_dir.glob("junit-*.xml")):
@@ -164,15 +168,25 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
         except (OSError, ET.ParseError) as error:
             print(f"coverage_shards.py: unreadable {record.name}: {error}", file=sys.stderr)
             continue
+        dropped = 0
         for case in tree.iter("testcase"):
             path = _resolve_classname(root, case.get("classname") or "")
             if path is None:
+                dropped += 1
                 continue
             try:
                 seconds = float(case.get("time") or 0)
             except ValueError:
+                dropped += 1
                 continue
             weights[path] = weights.get(path, 0.0) + seconds
+        if dropped:
+            print(
+                f"coverage_shards.py: dropped {dropped} testcase(s) in {record.name}"
+                " (unresolvable classname or unparseable time);"
+                " their files fall back to the median load",
+                file=sys.stderr,
+            )
     return weights
 
 
