@@ -13,7 +13,7 @@ import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from types import SimpleNamespace
 lazy from collections.abc import Generator, Iterator
 lazy from pathlib import Path
@@ -2416,6 +2416,33 @@ class TestLoadResponseJson:
         payload = {"choices": [{"message": {"content": "ok"}}]}
         resp = _FakeResponse(payload)
         assert _load_response_json(resp, deadline_s=time.monotonic() + 60.0) == payload
+
+    def test_underlying_response_closed_on_every_path(self) -> None:
+        """read_capped_body closes the adapter; it must forward to the real response."""
+
+        class _Closable(_FakeResponse):
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+                self.closed = False
+
+            def close(self) -> None:
+                self.closed = True
+
+        cases: list[tuple[_Closable, dict[str, float]]] = [
+            (_Closable({"choices": []}), {}),
+            (
+                _Closable(
+                    {"choices": []},
+                    headers={"content-length": str(_MAX_HTTP_BODY_BYTES + 1)},
+                ),
+                {},
+            ),
+            (_Closable({"choices": []}, body=b"{}"), {"deadline_s": time.monotonic() - 1.0}),
+        ]
+        for resp, kwargs in cases:
+            with suppress(ValueError, TimeoutError):
+                _load_response_json(resp, **kwargs)
+            assert resp.closed
 
 
 class TestRequestDeadline:

@@ -83,6 +83,7 @@ worker does not report a sibling stub's spend.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import threading
 from dataclasses import dataclass
@@ -1290,6 +1291,16 @@ class _CappedStreamAdapter:
             if self._deadline_s is not None and time.monotonic() > self._deadline_s:
                 raise TimeoutError("LLM response body exceeded the per-request time budget")
             yield chunk
+
+    def close(self) -> None:
+        # read_capped_body closes its argument on every exit path; forward
+        # that close to the wrapped response or its pooled connection stays
+        # pinned. Stand-ins may omit close(), and a close failure must not
+        # mask the request's own result or exception.
+        close = getattr(self._resp, "close", None)
+        if callable(close):
+            with contextlib.suppress(Exception):
+                close()
 
 
 def _load_response_json(resp: Any, *, deadline_s: float | None = None) -> Any:
