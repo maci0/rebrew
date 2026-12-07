@@ -457,6 +457,70 @@ class TestPgsqlConfig:
                 root_row,
             )
 
+    def test_ensure_prefix_index_rebuilds_wrong_shape_tail_indexes(self) -> None:
+        # A same-name tail index that merely mentions ``right(path, N)``
+        # -- on ``path`` instead of ``project``, with the wrong opclass,
+        # or as the only key -- cannot serve the ``project = %s AND
+        # right(path, N) = %s`` lookup, so it must be rebuilt like the
+        # invalid and wrong-column plain indexes above.
+        from rebrew.metadata import pgsql
+
+        valid = (True, "project,path", "text_ops,text_pattern_ops", None, "")
+        valid_root = (
+            True,
+            "project,path",
+            "text_ops,text_pattern_ops",
+            "position('/'::text IN path) = 0",
+            "",
+        )
+        modes = (
+            # (columns, opclasses, definition template, drops, creates)
+            ("project,", "text_ops,", "CREATE INDEX x ON t (project, (right(path, %d)))", 0, 0),
+            ("path,", "text_ops,", "CREATE INDEX x ON t (path, (right(path, %d)))", 3, 3),
+            (
+                "project,",
+                "text_pattern_ops,",
+                "CREATE INDEX x ON t (project, (right(path, %d)))",
+                3,
+                3,
+            ),
+            (",", ",", "CREATE INDEX x ON t ((right(path, %d)))", 3, 3),
+        )
+        for columns, opclasses, template, drops, creates in modes:
+            seen: list[str] = []
+
+            class _Cursor:
+                def __init__(self, value: Any) -> None:
+                    self._value = value
+
+                def fetchone(self) -> Any:
+                    return self._value
+
+            class _Connection:
+                def execute(
+                    self,
+                    sql: str,
+                    params: Any = None,
+                    _seen: Any = seen,
+                    _columns: str = columns,
+                    _opclasses: str = opclasses,
+                    _template: str = template,
+                ) -> Any:
+                    _seen.append(sql)
+                    if "pg_index" in sql:
+                        qualified = str(params[1]) if params else ""
+                        if "path_root" in qualified:
+                            return _Cursor(valid_root)
+                        if "path_tail" in qualified:
+                            length = int(qualified.rsplit("tail", 1)[1])
+                            return _Cursor((True, _columns, _opclasses, None, _template % length))
+                        return _Cursor(valid)
+                    return _Cursor(None)
+
+            pgsql._ensure_prefix_index(_Connection())  # type: ignore[arg-type]
+            assert len([sql for sql in seen if "DROP INDEX" in sql]) == drops, template
+            assert len([sql for sql in seen if sql.startswith("CREATE INDEX")]) == creates, template
+
     def test_fresh_transaction_creates_root_index(self, tmp_path: Path) -> None:
         # A first-use transaction (no table yet) must create every index
         # ``_ensure_prefix_index`` maintains (prefix, root-partial and the

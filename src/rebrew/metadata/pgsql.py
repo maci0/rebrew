@@ -109,13 +109,23 @@ def _index_row_ok(row: Any, want_predicate: str | None, want_expr: str | None) -
     if predicate != want_predicate:
         return False
     if want_expr is not None:
-        # Expression index: ``indkey`` holds a zero for the expression and
-        # ``_TAIL_LENGTHS`` is pinned by test, so the index definition
-        # (``pg_get_indexdef``, a full ``CREATE INDEX`` string) carrying
-        # ``right(path, N)`` is the discriminator, not column names.  The
-        # parenthesised length keeps N=1 from matching N=17/18 substrings.
+        # Expression index on ``(project, (right(path, N)))``: ``indkey``
+        # holds ``project`` then a zero for the expression, and the
+        # definition (``pg_get_indexdef``, a full ``CREATE INDEX`` string)
+        # must carry the expression with the leading ``project`` column,
+        # so a same-name index on ``path`` alone or on the expression
+        # alone — neither of which the ``project = %s AND right(...) = %s``
+        # lookup can use — is rebuilt instead of trusted.  Checking the
+        # comma-separated column/opclass lists pins the same shape the
+        # plain indexes below require.  The parenthesised length keeps
+        # N=1 from matching N=17/18 substrings.
         definition = str(row[4]) if len(row) > 4 and row[4] is not None else ""
-        return bool(want_expr in definition)
+        return bool(
+            want_expr in definition
+            and f"(project, ({want_expr}))" in definition
+            and row[1] == "project,"
+            and row[2] == "text_ops,"
+        )
     return bool(row[1] == "project,path" and row[2] == "text_ops,text_pattern_ops")
 
 
@@ -131,9 +141,11 @@ def _ensure_prefix_index(connection: Any) -> None:
     ``(project, path)`` with ``text_pattern_ops`` on ``path`` — and, for the
     root partial index, exactly the ``position('/' in path) = 0`` predicate
     (``pg_get_expr`` deparse, whitespace-normalized).  The path-tail indexes
-    are expression indexes on ``right(path, N)``; the same catalog check
-    runs with the deparsed expression as the discriminator (an index whose
-    ``indkey`` carries a zero for the expression has no usable column list).
+    are expression indexes on ``(project, (right(path, N)))``; the catalog
+    check pins both the deparsed expression and the ``project,`` column and
+    opclass lists (the zero ``indkey`` entry for the expression leaves the
+    column list ending in a comma), so a same-name index that merely
+    mentions ``right(path, N)`` elsewhere is rebuilt too.
     """
     specs: list[tuple[str, str, str | None, str | None]] = [
         (_INDEX, _INDEX_QUALIFIED, None, None),
