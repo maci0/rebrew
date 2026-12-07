@@ -2251,6 +2251,28 @@ class TestCountedOnlyWhenStored:
         with pytest.raises(FileNotFoundError):
             remote.begin()
 
+    def test_duplicate_record_counts_the_call_once(self, tmp_path: Path) -> None:
+        from rebrew.compiler.compile import RemoteCompiles, _ledger_totals
+
+        ledger = tmp_path / "ledger"
+        ledger.touch()
+        remote = RemoteCompiles(ledger)
+        call = remote.begin()
+        remote.record(call, outcome="verdict", wait_ms=5)
+        remote.record(call, outcome="verdict", wait_ms=5)
+        assert ledger.read_text(encoding="ascii").count("\n") == 2
+        totals = remote.totals()
+        assert (totals["count"], totals["billed_undelivered"], totals["unsettled"]) == (1, 0, 0)
+        assert totals["wait_ms"] == 5
+        # A ledger that already carries a duplicated end line (a crash before
+        # the dedup, a replayed write) still counts the call once.
+        text = f"+ {call}\n1 5 {call}\n1 5 {call}\n"
+        assert _ledger_totals(text)["count"] == 1
+        assert _ledger_totals(text)["wait_ms"] == 5
+        # An end line with no begin still counts once, never as unsettled too.
+        orphan = _ledger_totals(f"1 5 {call}\n1 5 {call}\n")
+        assert (orphan["count"], orphan["unsettled"], orphan["wait_ms"]) == (1, 0, 5)
+
 
 class TestBundleServiceCache:
     def test_positive_feature_memo_is_bounded(self) -> None:

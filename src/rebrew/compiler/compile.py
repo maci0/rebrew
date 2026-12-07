@@ -928,6 +928,36 @@ def call_deadline() -> float | None:
 REMOTE_COMPILES_ENV = "REBREW_REMOTE_COMPILES"
 ATTRIBUTION_ENV = "REBREW_RECOMPILE_ATTRIBUTION"
 
+#: Serializes in-process ledger appends so two threads recording the same
+#: call cannot both pass the already-ended check.
+_REMOTE_LEDGER_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _ledger_append_lock(path: Path) -> Generator[None]:
+    """Cross-process lock (`<ledger>.lock`) around one ledger check+append.
+
+    Same discipline as the GA run log's append lock: the thread lock covers
+    in-process workers; an advisory flock covers child processes sharing
+    the ledger via :data:`REMOTE_COMPILES_ENV`.
+    """
+    from rebrew.utils import file_lock
+
+    with file_lock(Path(str(path) + ".lock")):
+        yield
+
+
+def _ledger_has_end(path: Path, call: str) -> bool:
+    """Whether *path*'s ledger already holds an end line for *call*."""
+    try:
+        text = path.read_text(encoding="ascii")
+    except OSError:
+        return False
+    return any(
+        (end := _END_LINE.fullmatch(line)) is not None and end[3] == call
+        for line in text.splitlines()
+    )
+
 
 #: What one recompile call came to: ``verdict`` (billed, and the call got the
 #: object or the compiler's rejection), ``billed`` (billed, and no verdict
@@ -981,8 +1011,18 @@ class RemoteCompiles:
         return call
 
     def record(self, call: str, *, outcome: RemoteOutcome, wait_ms: int) -> None:
-        """Append the end of the recompile call :meth:`begin` named *call*."""
-        self._append(f"{_OUTCOME_MARKS[outcome]} {wait_ms} {call}\n")
+        """Append the end of the recompile call :meth:`begin` named *call*.
+
+        A second record for the same call (a replayed ``finally``, a retried
+        error path) is a no-op: the call id is the dedup key, checked against
+        the ledger under the same append lock the GA log uses, so one remote
+        compile can never be counted twice in :meth:`totals`.
+        """
+        line = f"{_OUTCOME_MARKS[outcome]} {wait_ms} {call}\n"
+        with _REMOTE_LEDGER_LOCK, _ledger_append_lock(self.ledger):
+            if _ledger_has_end(self.ledger, call):
+                return
+            self._append(line)
 
     def _append(self, line: str) -> None:
         # No O_CREAT: once the ledger is closed (:meth:`close`), a late writer fails.
@@ -1036,19 +1076,23 @@ def _ledger_totals(text: str) -> dict[str, int]:
     totals = dict.fromkeys(("count", "billed_undelivered", "unsettled", "wait_ms"), 0)
     member = {"1": "count", "b": "billed_undelivered", "?": "unsettled"}
     begun: set[str] = set()
-    ended: set[str] = set()
+    ended: dict[str, tuple[str, int]] = {}
     for line in text.splitlines():
         if begin := _BEGIN_LINE.fullmatch(line):
             begun.add(begin[1])
         elif end := _END_LINE.fullmatch(line):
             mark, waited, call = end.groups()
-            ended.add(call)
-            if mark in member:
-                totals[member[mark]] += 1
-            totals["wait_ms"] += int(waited)
+            # First end wins: a duplicated end line (a replayed finally, a
+            # retry after a partial write) describes the same call, so it
+            # must not double-count the call or its wait.
+            ended.setdefault(call, (mark, int(waited)))
         elif line.startswith("+"):
             totals["unsettled"] += 1
-    totals["unsettled"] += len(begun - ended)
+    for mark, waited in ended.values():
+        if mark in member:
+            totals[member[mark]] += 1
+        totals["wait_ms"] += waited
+    totals["unsettled"] += len(begun - ended.keys())
     return totals
 
 
