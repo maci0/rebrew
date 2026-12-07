@@ -229,7 +229,7 @@ def repair_inventory_extents(
                 raise ValueError("native inventory has duplicate addresses or negative extents")
             rows[va] = row
             row_vas.append(va)
-        retired = []
+        retired: list[dict[str, Any]] = []
         for va in sorted(retire_list):
             if va not in rows:
                 # Replayed retirement (retry after lost response, crash-
@@ -243,7 +243,11 @@ def repair_inventory_extents(
                     for rva, r in rows.items()
                     if rva < va
                     and rva
-                    + (r["size"] if isinstance(r["size"], int) else parse_int_literal(str(r["size"])))
+                    + (
+                        r["size"]
+                        if isinstance(r["size"], int)
+                        else parse_int_literal(str(r["size"]))
+                    )
                     > va
                 ]
                 if covering:

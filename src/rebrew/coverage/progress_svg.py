@@ -438,7 +438,10 @@ def main(
         else:
             from rebrew.metadata.document import stamp_now
 
-            stamp = stamp_now(None, timespec="seconds").removesuffix("+00:00").replace("T", " ") + " UTC"
+            stamp = (
+                stamp_now(None, timespec="seconds").removesuffix("+00:00").replace("T", " ")
+                + " UTC"
+            )
         svg = (
             render_map(collect_map(report), stamp)
             if mode == "map"

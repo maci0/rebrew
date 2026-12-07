@@ -109,9 +109,9 @@ class TestTypeTokens:
     def test_sans_token_names_a_sans_stack(self) -> None:
         sans = TOKENS["sans"]
         assert sans.endswith("sans-serif"), sans
-        assert "ui-monospace" not in sans and "monospace" not in sans.replace(
-            "sans-serif", ""
-        ), sans
+        assert "ui-monospace" not in sans and "monospace" not in sans.replace("sans-serif", ""), (
+            sans
+        )
 
     def test_mono_token_names_a_mono_stack(self) -> None:
         mono = TOKENS["mono"]

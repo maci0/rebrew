@@ -4,11 +4,13 @@
 # still fire on the current tree stay off and are listed in Checks'
 # disabled tail, each with its reason, so enabling one is a deliberate
 # fix-then-enable step rather than silent coverage loss:
-# - bugprone-easily-swappable-parameters/-implicit-widening-*/
-#   -multi-level-implicit-pointer-conversion/-narrowing-conversions/
-#   -suspicious-string-compare, -reserved-identifier:
+# - bugprone-easily-swappable-parameters/-multi-level-implicit-pointer-conversion/
+#   -narrowing-conversions/-suspicious-string-compare, -reserved-identifier:
 #   idiomatic C in this file (syscall narrowing, poll flags, strcmp);
 #   fixing them is a code change, not a config change.
+# bugprone-implicit-widening-of-multiplication-result passes tree-clean
+# (REQUEST_MAX and the clone stack size are size_t/ptrdiff_t-explicit) and
+# stays enabled.
 # bugprone-signed-bitwise passes tree-clean and stays enabled.
 # misc-unused-parameters/-const-correctness and the misc-*/readability-*
 # tail below verified zero-finding with clang-tidy --checks=<check> on
@@ -21,7 +23,6 @@ Checks: >
   clang-analyzer-*,-clang-analyzer-security.insecureAPI.*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
-  -bugprone-implicit-widening-of-multiplication-result,
   -bugprone-multi-level-implicit-pointer-conversion,
   -bugprone-narrowing-conversions,
   -bugprone-reserved-identifier,

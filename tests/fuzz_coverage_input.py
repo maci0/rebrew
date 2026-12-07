@@ -79,7 +79,7 @@ def TestOneInput(data: bytes) -> None:
     body = data[1:] if len(data) > 1 else data
     try:
         value: Any = json.loads(body)
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         return
     if selector % 2 == 0:
         try:

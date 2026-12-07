@@ -1222,9 +1222,7 @@ def _resolve_escaping_include(
     return None
 
 
-def _search_dir_mtimes(
-    source_dir: str | None, include_dirs: tuple[str, ...]
-) -> tuple[int, ...]:
+def _search_dir_mtimes(source_dir: str | None, include_dirs: tuple[str, ...]) -> tuple[int, ...]:
     """Directory mtimes for include-resolution cache identity.
 
     Creating/deleting a header bumps the parent directory's mtime, so a

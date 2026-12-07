@@ -533,7 +533,7 @@ static void exec_process(json_object *cfg) {
   fail("execve");
 }
 /* Serve request limit. Keep in sync with _SESSION_REQUEST_MAX in unshare.py. */
-#define REQUEST_MAX (128 * 1024)
+#define REQUEST_MAX ((size_t)128 * 1024)
 static void child_fail(const char *s) {
   dprintf(2, "rebrew-unshare: %s: %s\n", s, strerror(errno));
   _exit(125);
@@ -756,10 +756,11 @@ static int run(json_object *cfg, const char *config_path, int channel) {
   struct child_context context = {cfg,          rootfs,   lower,  upper,
                                   overlay_work, go[0],    go[1],  ready[0],
                                   ready[1],     parentfd, channel};
-  void *stack = malloc(1024 * 1024);
+  enum { STACK_BYTES = 1024 * 1024 };
+  void *stack = malloc(STACK_BYTES);
   if (!stack)
     fail("stack allocation");
-  child_pid = clone(init_child, (char *)stack + 1024 * 1024,
+  child_pid = clone(init_child, (char *)stack + STACK_BYTES,
                     CLONE_NEWUSER | CLONE_NEWPID | SIGCHLD, &context);
   if (child_pid < 0)
     fail("clone user/pid");

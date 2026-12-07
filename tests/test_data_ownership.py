@@ -607,9 +607,7 @@ class TestStoreSnapshot:
                     "g_shared": "extern int g_shared;",
                 }.get(
                     name,
-                    f"int {name}[4];"
-                    if size == 16
-                    else f"int {name} = 1;",
+                    f"int {name}[4];" if size == 16 else f"int {name} = 1;",
                 ),
             }
 

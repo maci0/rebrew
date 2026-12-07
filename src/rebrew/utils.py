@@ -466,9 +466,7 @@ def truncate_text(text: str, max_chars: int) -> str:
             # An odd RI run at the cut is a lone indicator (flags pair
             # from the run's start), whether the next code point continues
             # it or closes the cluster: back off to the last complete flag.
-            or (
-                "\U0001f1e6" <= prev <= "\U0001f1ff" and _ri_run(cut) % 2 == 1
-            )
+            or ("\U0001f1e6" <= prev <= "\U0001f1ff" and _ri_run(cut) % 2 == 1)
         ) or prev == "\u200d":
             cut = cut[:-1]
         else:
@@ -1290,9 +1288,7 @@ def read_compile_source(filepath: Path) -> str:
     Windows (where the default would collapse them to LF and a later
     write-back would silently change line endings).
     """
-    return filepath.read_text(
-        encoding="utf-8", errors="surrogateescape", newline=""
-    )
+    return filepath.read_text(encoding="utf-8", errors="surrogateescape", newline="")
 
 
 def source_newline(text: str) -> str:

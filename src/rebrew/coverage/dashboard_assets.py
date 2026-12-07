@@ -1536,7 +1536,9 @@ INDEX_HTML = (
     INDEX_HTML[:_style_start]
     + squeeze_css(
         " ".join(
-            line.strip() for line in INDEX_HTML[_style_start:_style_end].splitlines() if line.strip()
+            line.strip()
+            for line in INDEX_HTML[_style_start:_style_end].splitlines()
+            if line.strip()
         )
     )
     + INDEX_HTML[_style_end:]

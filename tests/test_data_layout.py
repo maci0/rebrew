@@ -1087,13 +1087,13 @@ def test_obj_table_same_tick_rewrite_reparses(
     monkeypatch.setattr(
         layout,
         "_parse_obj_sections_and_symbols",
-        lambda p: ({"v": p.read_text(encoding="utf-8")}, {}, ()),
+        lambda p: ({1: p.read_text(encoding="utf-8")}, {}, ()),
     )
     obj = tmp_path / "x.obj"
     obj.write_text("AAAA", encoding="utf-8")
-    assert layout._obj_table(obj)[0]["v"] == "AAAA"
+    assert layout._obj_table(obj)[0][1] == "AAAA"
     obj.write_text("BBBB", encoding="utf-8")
-    assert layout._obj_table(obj)[0]["v"] == "BBBB"
+    assert layout._obj_table(obj)[0][1] == "BBBB"
 
 
 def test_obj_section_symbols_raises_on_bad_object(tmp_path: Path) -> None:

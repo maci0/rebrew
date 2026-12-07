@@ -203,9 +203,10 @@ preview = false
 #
 # D100/D104/D106 enforce the module-docstring rule; TID252 gives the layering
 # rule teeth. B904 is enforced, not ignored. ANN204/ANN205/ANN206 cover the
-# self/cls-only signature shapes; ANN001/ANN002/ANN003 stay off because
-# --strict mypy verifies the same annotations with better errors (ruff ANN
-# reports no useful message on a strict-mypy tree).
+# self/cls-only signature shapes; ANN001/ANN002/ANN003/ANN201/ANN202 are
+# selected globally but per-file-ignored under tests/ (see below): --strict
+# mypy verifies the same annotations on the src/+tools/ tree it covers,
+# while tests/ is only partially mypy-checked.
 #
 # Deliberately off: D203/D213 (conflict with D211), D300 (formatter),
 # ISC001/ISC002 (ruff format), PT004/PT005 (deprecated upstream), and RET504
@@ -220,7 +221,7 @@ select = [
     "T100", "T203",
     "PLW0120", "PLW0127", "PLW0128", "PLW0129", "PLW0131", "PLW0133", "PLW0177",
     "PLW0211", "PLW0245", "PLW0406", "PLW0602", "PLW0604", "PLW0642", "PLW0711",
-    "PLW1501", "PLW1507", "PLW1508", "PLW1509", "PLW1641", "PLW2101", "PLW3301",
+    "PLW1501", "PLW1507", "PLW1508", "PLW1509", "PLW1510", "PLW1514", "PLW1641", "PLW2101", "PLW3301",
     "PLC0105", "PLC0131", "PLC0132", "PLC0205", "PLC0206", "PLC0207", "PLC0208",
     "PLC1802", "PLC2401", "PLC2403", "PLC3002",
     "A001", "A002", "A003", "A004", "A005", "A006",
@@ -243,9 +244,9 @@ select = [
     "S501", "S502", "S503", "S504", "S505", "S506", "S507", "S508", "S509",
     "S601", "S602", "S604", "S605", "S606", "S608", "S609", "S610", "S611", "S612",
     "S701", "S702", "S704", "S401", "S402", "S403", "S406", "S407", "S408", "S409",
-    "S411", "S412", "S413", "S415", "S405", "B043", "B909", "TC008", "PT029", "SIM113", "RUF065",
+    "S411", "S412", "S413", "S415", "S405", "B043", "B909", "TC008", "PT029", "SIM113", "RUF043", "RUF065",
     "TRY002", "TRY201", "TRY203", "TRY400", "TRY401",
-    "FURB105", "FURB116", "FURB122", "FURB129", "FURB132",
+    "FURB105", "FURB148", "FURB152", "FURB116", "FURB122", "FURB129", "FURB132",
     "FURB136", "FURB157", "FURB103", "FURB131", "FURB145", "FURB180",
     "FURB161", "FURB162", "FURB163", "FURB164", "FURB166", "FURB168", "FURB169",
     "FURB154", "FURB171", "FURB177", "FURB181", "FURB187", "FURB192", "FLY002",
@@ -253,14 +254,14 @@ select = [
     "RET501", "RET502", "RET503", "RET505", "RET506",
     "RET507", "RET508",
     "PIE790", "PIE794", "PIE796", "PIE800", "PIE804", "PIE807", "PIE808", "PIE810",
-    "ANN204", "ANN205", "ANN206",
+    "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ANN204", "ANN205", "ANN206",
     "LOG001", "LOG002", "LOG004", "LOG007", "LOG009", "LOG014",
-    "ARG003", "ARG004",
+    "ARG003", "ARG004", "ARG005",
     "TC001", "TC003", "TC004", "TC005", "TC006", "TC007", "TC010",
     "INT001", "INT002", "INT003", "ISC003", "EM103", "COM819",
     "PTH100", "PTH102", "PTH103", "PTH104", "PTH106", "PTH107", "PTH109",
     "PTH111", "PTH112", "PTH113", "PTH114", "PTH115", "PTH116", "PTH117", "PTH118",
-    "PTH119", "PTH120", "PTH121", "PTH122", "PTH124", "PTH203", "PTH204", "PTH205",
+    "PTH119", "PTH120", "PTH121", "PTH122", "PTH124", "PTH108", "PTH203", "PTH204", "PTH205",
     "PTH206", "PTH207", "PTH208", "PTH210", "PTH211", "PTH110", "PTH202",
     "PT002", "PT003", "PT007", "PT008", "PT009", "PT010", "PT015", "PT016",
     "PT020", "PT021", "PT022", "PT023", "PT024", "PT025", "PT026", "PT027",
@@ -277,7 +278,7 @@ select = [
     "PYI029", "PYI030", "PYI032", "PYI033", "PYI035", "PYI041", "PYI042", "PYI043",
     "PYI044", "PYI045", "PYI046", "PYI047", "PYI048", "PYI049", "PYI050", "PYI051",
     "PYI052", "PYI053", "PYI054", "PYI055", "PYI056", "PYI057", "PYI058", "PYI059", "PYI061",
-    "PYI062", "PYI063", "PYI064", "PYI066",
+    "PYI036", "PYI062", "PYI063", "PYI064", "PYI066",
     "AIR001", "AIR002", "AIR301", "AIR302", "AIR303", "AIR311", "AIR312",
     "FAST001", "FAST002", "FAST003",
     "DJ001", "DJ003", "DJ006", "DJ007", "DJ008", "DJ012", "DJ013",
@@ -291,7 +292,7 @@ select = [
     "DTZ005", "DTZ011", "RUF018", "SIM108", "SIM110",
     "ASYNC100", "ASYNC105", "ASYNC109", "ASYNC110", "ASYNC115", "ASYNC116", "ASYNC210",
     "ASYNC212", "ASYNC220", "ASYNC221", "ASYNC222", "ASYNC230", "ASYNC240", "ASYNC250",
-    "ASYNC251", "ASYNC119", "D420",
+    "ASYNC251", "ASYNC119", "D415", "D420",
     "AIR003", "AIR004", "AIR201", "AIR202", "AIR304", "AIR321",
     "PLE0100", "PLE0101", "PLE0115", "PLE0116", "PLE0117", "PLE0118", "PLE0211",
     "PLE0237", "PLE0241", "PLE0302", "PLE0303", "PLE0304", "PLE0305", "PLE0307",
@@ -310,6 +311,16 @@ select = [
 ignore = ["E501", "B008", "B901", "B903", "ASYNC401"]
 
 [tool.ruff.lint.per-file-ignores]
+# The codes below are selected globally but waived under tests/: each is
+# zero-finding on src/+tools/ (verified with `ruff check --select <code>
+# src/rebrew tools`) but still fires on test helpers/fixtures, which are
+# only partially mypy-checked (see [tool.mypy] files). Waiving per-code
+# instead of leaving the code unselected keeps the shipped tree gated;
+# drop an entry as tests/ comes clean, mirroring the mypy allowlist ratchet.
+"tests/**" = [
+    "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ARG005", "D415",
+    "FURB148", "FURB152", "PLW1510", "PLW1514", "PTH108", "PYI036", "RUF043",
+]
 # archives.py matches raw NUL bytes (`b"\0|/\n"`); `rb"\0|/\n"` would match a
 # literal backslash-zero instead, so the unraw form is the correct one there.
 "src/rebrew/formats/archives.py" = ["RUF039"]

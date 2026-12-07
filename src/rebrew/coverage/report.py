@@ -167,8 +167,10 @@ def _render_template(name: str, **context: Any) -> str:
     them. Lists, tuples and dicts are walked for the same reason: row
     tuples and card pairs carry the text.
     """
-    return _template_env().get_template(name).render(
-        **{key: _scrub_html_context(value) for key, value in context.items()}
+    return (
+        _template_env()
+        .get_template(name)
+        .render(**{key: _scrub_html_context(value) for key, value in context.items()})
     )
 
 

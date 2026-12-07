@@ -88,7 +88,7 @@ def main(argv: list[str]) -> None:
     scratch, output = Path(argv[0]), Path(argv[1])
     binaries = [render(scratch, Path(name)) for name in argv[2:]]
     doc = {"renderer": listing_renderer(), "binaries": binaries}
-    output.write_text(json.dumps(doc, indent=1) + "\n")
+    output.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
     for b in binaries:
         print(f"{b['path']}: {b.get('arch', b.get('refused'))}, {len(b['functions'])} functions")
 

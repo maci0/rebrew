@@ -238,9 +238,7 @@ class TestRunForEachTarget:
         assert seen == ["alpha", "beta"]
         assert code == 2  # infrastructure error, sweep still finished
 
-    def test_markup_in_target_name_is_literal(
-        self, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+    def test_markup_in_target_name_is_literal(self, capsys: pytest.CaptureFixture[str]) -> None:
         # A target name from project config is untrusted terminal text:
         # unbalanced Rich markup must not abort the sweep, and balanced
         # markup must not restyle the banner or swallow following output.

@@ -746,7 +746,7 @@ def _run_wizard(
     console.print("[bold]rebrew init — onboarding wizard[/] (pass --no-wizard to skip)")
     # Answers sync into this dict as each prompt returns, so a Ctrl+C mid-flow
     # echoes what was collected rather than the entry defaults.
-    answers = {
+    answers: dict[str, Any] = {
         "target_name": target_name,
         "binary_name": binary_name,
         "compiler_profile": compiler_profile,
