@@ -2951,7 +2951,7 @@ Shell HTML (zstd-19): 3873 bytes on the wire (was ~8.2 KB with inlined JS).
 shell's inline stylesheet is squeezed to one line (dead space around
 `;,{}>` removed, quoted strings and descendant combinators kept; they stay
 readable in source; the bun harness runs the commented copy). At this
-checkpoint, both entry assets totaled 12285 bytes zstd / 12841 gzip, inside
+checkpoint, both entry assets totaled 12300 bytes zstd / 12855 gzip, inside
 the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before
@@ -2961,10 +2961,10 @@ the RFC 6928
 Gzip size also depends on the host's zlib version. These byte counts are a
 measurement checkpoint; tests enforce the 13600-byte budget on every host.
 
-In the November 24 measured-header replay, gzip used 12841 of 13600 budgeted body
-bytes, leaving 759
-(zstd has 1315). With the measured response headers (560 shell, 592 `/app.js`)
-the two entry responses total 13993 bytes, 607 under the 14600-byte window,
+In the November 24 measured-header replay, gzip used 12855 of 13600 budgeted body
+bytes, leaving 745
+(zstd has 1300). With the measured response headers (560 shell, 592 `/app.js`)
+the two entry responses total 14007 bytes, 593 under the 14600-byte window,
 the preloaded bootstrap rides past it, as below. Any shell or client growth
 has to come out of that remaining space, so trim copy before adding an asset.
 `test_cold_flight_fits_the_window_against_measured_headers` is the check that

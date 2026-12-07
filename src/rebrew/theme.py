@@ -6,7 +6,11 @@ link/focus blue, one 2px radius.
 Deliberately not a component-library palette, and small on purpose: these
 surfaces are read for addresses and bytes, so nothing here competes with the
 data. A role named here is rendered the same way by every surface that uses it,
-so the report and the dashboard read as one tool.
+so the report and the dashboard read as one tool. Display sizes step at
+1.5625 above the 16px body step (25 / 18.75 / 15px): the title band holds
+``0x`` at mono size one step above the heading it rides in, headings sit a
+step above card values, and name cells carry body size, so no level reads
+as a framework default.
 
 The chrome keeps its warm neutrals. Status marks follow the approved
 Relumea palette in ``status_colors.LIGHT``; terminal roles use
@@ -49,7 +53,7 @@ TOKENS: dict[str, str] = {
     "sunken": "#f7f4ef",
     "hover": "#faf8f4",
     "pressed": "#efeae2",
-    "veil": "rgba(255,255,255,.7)",
+    "veil": "rgba(42,32,26,.55)",
     "note-bg": "#fff7ed",
     # lines
     "line": "#767676",
@@ -67,12 +71,12 @@ TOKENS: dict[str, str] = {
     # every surface rendered body text in mono whatever the token said.
     "sans": 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
     "mono": '"JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace',
-    # One tighter step scale for display (24/20/18) and text (15/14/13),
-    # so the "0x mug" mark in the title band reads as the tool's own
-    # voice instead of a framework default.
-    "size-title": "1.5rem",
-    "size-value": "1.25rem",
-    "size-heading": "1.125rem",
+    # One scale, ratio 1.5625 above the 16px body step, for display
+    # (25/18.75) and text (15/14/13): the "0x mug" mark in the title band
+    # reads as the tool's own voice instead of a framework default.
+    "size-title": "1.5625rem",
+    "size-value": "0.9375rem",
+    "size-heading": "1.171875rem",
     "size-note": "0.9375rem",
     "size-cell": "0.875rem",
     "size-caption": "0.8125rem",

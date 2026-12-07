@@ -1264,7 +1264,7 @@ INDEX_HTML = """<!doctype html>
   h1 { font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display);
     margin: -1.5rem -1.5rem 1rem; padding: .75rem 1.5rem;
     background: var(--rb-ink); color: var(--rb-surface); }
-  h1 .mark { font-family: var(--rb-mono); color: var(--rb-mark); }
+  h1 .mark { font-family: var(--rb-mono); font-size: var(--rb-size-heading); color: var(--rb-mark); }
   h2 { font-size: var(--rb-size-heading); letter-spacing: var(--rb-track-display); margin: 1.5rem 0 .5rem; }
   .cards { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1rem 0;
     min-height: 4.3rem; }
@@ -1291,7 +1291,7 @@ __STATUS_CSS__
   .table-scroll[aria-busy="true"]::after {
     content: "Loading…"; position: absolute; inset: 0; display: flex; align-items: center;
     justify-content: center; background: var(--rb-veil);
-    font-size: var(--rb-size-note); color: var(--rb-muted);
+    font-size: var(--rb-size-note); color: var(--rb-surface); font-weight: 600;
   }
   .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
