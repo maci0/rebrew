@@ -8,6 +8,8 @@
 - **Fixed:** `docs/dashboard-api.yaml` described dashboard search as ASCII-only folding (the server applies Unicode `casefold`), said unpaged routes reject `limit`/`offset` (it ignores them), and allowed extra `function_stats` keys beside its exactly-six-keys prose (`additionalProperties` is now `false`). No response field changed; only the published contract caught up with the wire.
 
 
+- **Fixed:** `rebrew todo` granted the prover ROI bonus by float percent, so a cached ratio just below 3/5 whose float percent rounds to 60.0 (the classifier's `59999999999999997/10**17` case) won the bonus meant for near matches. The bonus now follows the exact cached `match_count`/`total` counts when present, as classification does; rows without counts keep the float compare.
+
 ### Changed
 
 - **Breaking:** `rebrew.source.merge_sweep.search_partitions` returns a fifth value, `exhausted`: `(partition, score, moves, compile_count, exhausted)`, where 6.116.0 returned four. A caller unpacking `final, best, moves, compiles` now raises `ValueError`; unpack five values, or index `[0]` to `[3]` when the flag is not needed. (D-engines12-004)

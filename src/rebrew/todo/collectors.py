@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from rebrew.verify.cache import VerifyCacheEntry
 
 lazy from rebrew.compiler.compile import NEAR_MATCH_THRESHOLD
+lazy from rebrew.compiler.result import NEAR_MATCH_DEN, NEAR_MATCH_NUM
 lazy from rebrew.config import inventory_path_for
 lazy from rebrew.metadata.functions import GA_CEILING_PREFIX
 lazy from rebrew.naming import (
@@ -522,13 +523,28 @@ def collect_prover_candidates(
             if est_diff > PROVE_MAX_DIFF_BYTES:
                 continue
 
+        # Exact integer threshold when the cached counts survive: the float
+        # percent rounds a just-below-3/5 ratio up to 60.0 (the classifier's
+        # 59999999999999997/10**17 case), which would grant the bonus to a
+        # sub-threshold row. Fall back to the float compare without counts.
+        _mc = getattr(cached, "match_count", None) if cached else None
+        _tot = getattr(cached, "total", None) if cached else None
+        if (
+            isinstance(_mc, int)
+            and not isinstance(_mc, bool)
+            and isinstance(_tot, int)
+            and not isinstance(_tot, bool)
+            and _tot > 0
+        ):
+            _near = _mc * NEAR_MATCH_DEN >= _tot * NEAR_MATCH_NUM
+        else:
+            _near = bool(match_pct and match_pct >= NEAR_MATCH_THRESHOLD * 100)
         items.append(
             TodoItem(
                 category=CAT_RUN_PROVER,
                 # Prover is most useful at high match% (few diffs to prove).
                 # Give it a bonus so it wins dedup over improve-match/fix-delta.
-                roi_score=calculate_roi(size, match_pct, None)
-                + (10.0 if match_pct and match_pct >= NEAR_MATCH_THRESHOLD * 100 else -10.0),
+                roi_score=calculate_roi(size, match_pct, None) + (10.0 if _near else -10.0),
                 va=va,
                 name=info.get("symbol", ""),
                 size=size,

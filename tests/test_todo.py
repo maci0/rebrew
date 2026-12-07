@@ -2569,6 +2569,41 @@ class TestProverCandidateFiltering:
         items = _collect_prover_candidates(existing, {0x1000: 50}, {})
         assert len(items) == 1
 
+    def test_bonus_uses_exact_counts_below_threshold(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Float percent rounds a just-below-3/5 ratio up to 60.0; the prover
+        bonus must follow the exact counts, as classification does."""
+        from types import SimpleNamespace as SN
+
+        monkeypatch.setitem(sys.modules, "angr", SN())  # fake: treat as available
+        total = 100_000_000_000_000_000
+        below = total * 3 // 5 - 3
+        pct = below / total * 100
+        assert pct == 60.0
+        existing = self._existing("10")
+        verify = {
+            "0x00001000": SN(
+                status="NEAR_MATCHING",
+                match_percent=pct,
+                match_count=below,
+                total=total,
+                delta=1,
+            )
+        }
+        items = _collect_prover_candidates(existing, {0x1000: 10}, verify)
+        assert len(items) == 1
+        assert items[0].roi_score == calculate_roi(10, 60.0, None) - 10.0
+        verify["0x00001000"] = SN(
+            status="NEAR_MATCHING",
+            match_percent=pct,
+            match_count=total * 3 // 5,
+            total=total,
+            delta=1,
+        )
+        items = _collect_prover_candidates(existing, {0x1000: 10}, verify)
+        assert items[0].roi_score == calculate_roi(10, 60.0, None) + 10.0
+
 
 class TestGaCeilingRouting:
     """GA ceilings use the prover when available, otherwise near-diag, never flag sweeps."""
