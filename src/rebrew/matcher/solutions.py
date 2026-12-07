@@ -512,7 +512,6 @@ def find_similar(
     all_entries = list(load_solutions(project_root) if entries is None else entries)
     if not all_entries:
         return []
-    # Normalize cflags for comparison
     cflags_norm = _normalize_cflags(cflags)
 
     def _sort_key(e: SolutionEntry) -> tuple[Any, ...]:

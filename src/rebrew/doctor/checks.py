@@ -864,7 +864,6 @@ def check_includes(cfg: ProjectConfig) -> CheckResult:
             message=f"Not found: {inc_path}",
             fix="Set compiler.includes in rebrew-project.toml to the MSVC include directory.",
         )
-    # Count header files
     headers = list(inc_path.glob("*.h")) + list(inc_path.glob("*.H"))
     return CheckResult(
         name="Include path",

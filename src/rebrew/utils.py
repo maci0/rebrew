@@ -252,8 +252,7 @@ def _home_repl(match: re.Match[str]) -> str:
     return match.group(1) or match.group(2) or match.group(3) or match.group(4) or "[redacted-home]"
 
 
-def _redact_home_in_url(match: re.Match[str]) -> str:
-    url = match.group(0)
+def _redact_home_in_url(url: str) -> str:
     # ``file:///home/<user>/...`` and ``https://h/home/<user>/...``: the
     # lookbehind path rules miss a home segment preceded by ``/``.
     url = re.sub(r"/(?:home|Users)/[^/\s'\"\\]+", "", url)
@@ -271,21 +270,11 @@ def redact_log_personal_data(text: str) -> str:
     """
     text = _LOG_URL_RE.sub(_bare_url, text)
     text = _LOG_EMAIL_RE.sub("[redacted-email]", text)
-    text = _LOG_URL_RE.sub(_redact_home_in_url, text)
+    text = _LOG_URL_RE.sub(lambda m: _redact_home_in_url(m.group(0)), text)
     # Any non-http(s) URL-ish token (``file:///...``) keeps its home segment
     # only through the same substitution.
-    text = re.sub(r"(?<=://)[^\s'\"<>]*", lambda m: _redact_home_in_url(_FakeMatch(m.group(0))), text)
+    text = re.sub(r"(?<=://)[^\s'\"<>]*", lambda m: _redact_home_in_url(m.group(0)), text)
     return _LOG_HOME_PATH_RE.sub(_home_repl, text)
-
-
-class _FakeMatch:
-    """Minimal ``re.Match`` stand-in for :func:`_redact_home_in_url`."""
-
-    def __init__(self, text: str) -> None:
-        self._text = text
-
-    def group(self, index: int = 0) -> str:
-        return self._text
 
 
 def escape_log_text(text: str) -> str:

@@ -531,7 +531,6 @@ def build_coverage_data(
             "s" if layout_omitted != 1 else "",
         )
 
-    # Generate cells for each section
     for sec_name, sec_data in sections.items():
         sec_va = sec_data["va"]
         # The walk bound, not the claimed size: sec_data["size"] keeps the claim.

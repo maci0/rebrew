@@ -555,7 +555,6 @@ def gen_globals_header(
 
     rows.sort(key=lambda x: int(x["va"]))
 
-    # Group by section
     by_section: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         by_section.setdefault(row["section"] or "", []).append(row)

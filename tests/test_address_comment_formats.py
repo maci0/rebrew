@@ -197,7 +197,7 @@ class TestCommentConfiguration:
             parses.append(path)
             return load_tomllib(path)
 
-        monkeypatch.setattr("rebrew.config.schema.load_tomllib", counting)
+        monkeypatch.setattr("rebrew.config.address_comments.load_tomllib", counting)
         for name in ("a.c", "b.c", "c.c"):
             assert address_comments_for_file(tmp_path / "src/shared" / name).style == "cpp"
         assert len(parses) == 1

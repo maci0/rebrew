@@ -10,6 +10,7 @@ lazy from collections.abc import Iterator
 import pytest
 from cli_json import cli_payload
 
+from rebrew.binary.analysis import x86_multibyte_nop_len
 from rebrew.binary.discover import _is_padding, discover_functions
 
 
@@ -44,20 +45,16 @@ class TestIsPadding:
 
 class TestMultibyteNopLen:
     def test_sib_disp_forms(self) -> None:
-        from rebrew.binary.discover import _multibyte_nop_len
-
         # 0F 1F 44 00 00 — ModRM mod=01 rm=100 (SIB) disp8
-        assert _multibyte_nop_len(bytes([0x0F, 0x1F, 0x44, 0x00, 0x00]), 0) == 5
+        assert x86_multibyte_nop_len(bytes([0x0F, 0x1F, 0x44, 0x00, 0x00]), 0) == 5
         # 0F 1F 84 00 + disp32 — ModRM mod=10 rm=100 (SIB) disp32
-        assert _multibyte_nop_len(bytes([0x0F, 0x1F, 0x84, 0x00, 0, 0, 0, 0]), 0) == 8
+        assert x86_multibyte_nop_len(bytes([0x0F, 0x1F, 0x84, 0x00, 0, 0, 0, 0]), 0) == 8
         # 0F 1F 05 + disp32 — ModRM mod=00 rm=101 (disp32, no base)
-        assert _multibyte_nop_len(bytes([0x0F, 0x1F, 0x05, 0, 0, 0, 0]), 0) == 7
+        assert x86_multibyte_nop_len(bytes([0x0F, 0x1F, 0x05, 0, 0, 0, 0]), 0) == 7
 
     def test_truncated_returns_zero(self) -> None:
-        from rebrew.binary.discover import _multibyte_nop_len
-
-        assert _multibyte_nop_len(bytes([0x0F, 0x1F]), 0) == 0
-        assert _multibyte_nop_len(bytes([0x0F, 0x1F, 0x44]), 0) == 0
+        assert x86_multibyte_nop_len(bytes([0x0F, 0x1F]), 0) == 0
+        assert x86_multibyte_nop_len(bytes([0x0F, 0x1F, 0x44]), 0) == 0
 
 
 def _mk_info(raw: bytes):

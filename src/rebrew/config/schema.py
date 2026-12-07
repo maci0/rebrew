@@ -29,12 +29,6 @@ lazy from rebrew.utils import (
 )
 lazy from rebrew.workspace.config import config_path
 
-
-def read_toml_doc(path: Path) -> dict[str, Any]:
-    """Read a TOML document at *path*."""
-    return load_tomllib(path)
-
-
 #: Characters stripped from a target name when deriving its module:
 #: ``server.dll`` yields ``SERVERDLL``, an identifier-shaped module name.
 #: Set ``module`` explicitly when the annotations use another module
@@ -483,7 +477,7 @@ def read_project_toml(path: Path) -> dict[str, Any]:
     and ``OSError`` when it cannot be read.
     """
     try:
-        raw = read_toml_doc(path)
+        raw = load_tomllib(path)
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         raise ConfigError(f"{path}: {exc}") from exc
     check_project_document(raw)

@@ -658,7 +658,6 @@ def collect_new_functions(
             return []
         return list(match_bytes_fn(lib_index, data))
 
-    # Load binary for unmatchable detection
     binary_info = load_target_binary(cfg)
 
     items: list[TodoItem] = []

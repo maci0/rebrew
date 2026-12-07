@@ -1564,7 +1564,6 @@ def find_dispatch_tables(
             # the next pointer's gap check decides whether the run continues.
             i += ptr_size  # always advance by ptr_size; stride only bounds gaps
 
-        # Flush trailing run
         _flush_run()
 
     tables.sort(key=lambda t: t.va)

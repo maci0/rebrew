@@ -574,11 +574,6 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     return funcs
 
 
-def _multibyte_nop_len(raw: bytes | bytearray, i: int) -> int:
-    """Length of the multi-byte NOP at ``raw[i:]`` via Capstone, or 0."""
-    return x86_multibyte_nop_len(raw, i)
-
-
 def _is_padding(info: Any, va: int, end: int) -> bool:
     """True when [va, end) disassembles to nothing but padding bytes."""
     from rebrew.binary.analysis import extract_bytes

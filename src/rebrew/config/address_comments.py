@@ -22,7 +22,6 @@ from rebrew.config.env import parse_env_bool
 from rebrew.config.schema import (
     as_table,
     normalized_targets,
-    read_toml_doc,
     required_path,
     target_module_value,
 )
@@ -32,6 +31,7 @@ from rebrew.errors import (
 )
 lazy from rebrew.utils import (
     is_racy_stat,
+    load_tomllib,
     path_is_relative_to,
     preset_module_key,
     resolved_path,
@@ -224,7 +224,7 @@ def project_toml(path: Path) -> dict[str, Any]:
     raw = _touch_project_cache(PROJECT_TOML, path, stamp)
     if raw is not None:
         return raw
-    raw = read_toml_doc(path)
+    raw = load_tomllib(path)
     remember_project_cache(PROJECT_TOML, path, (stamp, raw))
     return raw
 

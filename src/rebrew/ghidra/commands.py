@@ -159,11 +159,6 @@ def validate_program_path(
     return ghidra_path
 
 
-def parse_ghidra_va(va_raw: str | int | None) -> int | None:
-    """Normalize a VA from hex string, decimal string, or int to int.  Returns None if invalid."""
-    return try_parse_int(va_raw)
-
-
 def build_new_function_commands(
     registry: dict[int, RegistryEntry],
     program_path: str,
@@ -501,7 +496,7 @@ def pull_data(
                 continue
 
             address = str(data_info.get("address") or sym_addr)
-            va = parse_ghidra_va(address)
+            va = try_parse_int(address)
             if va is None:
                 failed += 1
                 console.print(
