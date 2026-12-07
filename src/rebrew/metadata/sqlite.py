@@ -1567,19 +1567,29 @@ def _project_config(root: Path) -> Path | None:
     return candidate if candidate.is_file() else None
 
 
-def _config_relpaths(root: Path, key: str, *, want_dir: bool) -> list[Path]:
+def _config_relpaths(
+    root: Path, key: str, *, want_dir: bool, required: bool = False
+) -> list[Path]:
     """Project-relative paths named by *key* under ``[targets.*]`` at *root*.
 
     Only relative, in-tree entries that exist as the requested kind are
     returned (directory for BinSync state dirs, file for target binaries).
-    A missing or unparseable config yields no paths.
+    A missing config yields no paths. An unparseable config yields no paths
+    only for probe callers (doctor listing); a *required* caller (backup,
+    restore) raises, because returning ``[]`` there would publish a bundle
+    silently missing the target binary and BinSync state the manifest
+    claims to carry.
     """
     config = root / _PROJECT_CONFIG_NAME
     if not config.is_file():
         return []
     try:
         raw = tomllib.loads(config.read_text(encoding="utf-8-sig"))
-    except ValueError, OSError:
+    except (ValueError, OSError) as exc:
+        if required:
+            raise MetadataStorageError(
+                f"{config}: cannot read target paths for backup/restore: {exc}"
+            ) from exc
         return []
     targets = raw.get("targets")
     if not isinstance(targets, dict):
@@ -1603,9 +1613,9 @@ def _config_relpaths(root: Path, key: str, *, want_dir: bool) -> list[Path]:
     return sorted(set(rels))
 
 
-def binsync_state_relpaths(root: Path) -> list[Path]:
+def binsync_state_relpaths(root: Path, *, required: bool = False) -> list[Path]:
     """Project-relative BinSync state-dir paths named by the project config."""
-    return _config_relpaths(root, "binsync_state_dir", want_dir=True)
+    return _config_relpaths(root, "binsync_state_dir", want_dir=True, required=required)
 
 
 def _ga_output_dirs(root: Path) -> tuple[Path, ...]:
@@ -1687,9 +1697,9 @@ def uncarried_backup_references(root: Path) -> tuple[tuple[Path, ...], tuple[Pat
     return tuple(binaries), (*sync_dirs, *ga_skipped)
 
 
-def target_binary_relpaths(root: Path) -> list[Path]:
+def target_binary_relpaths(root: Path, *, required: bool = False) -> list[Path]:
     """Project-relative target binaries named by the project config."""
-    return _config_relpaths(root, "binary", want_dir=False)
+    return _config_relpaths(root, "binary", want_dir=False, required=required)
 
 
 def _require_off_tree(root: Path, backup_dir: Path) -> Path:
@@ -1780,9 +1790,9 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
         sources = [path for store in sorted(collections) for path in metadata_paths(store)]
         if config is not None:
             sources.append(config)
-        for rel in target_binary_relpaths(root):
+        for rel in target_binary_relpaths(root, required=True):
             sources.append(root / rel)
-        for rel in binsync_state_relpaths(root):
+        for rel in binsync_state_relpaths(root, required=True):
             sources.extend(sorted(p for p in (root / rel).rglob("*") if p.is_file()))
         sources.extend(extras)
         with _staged_backup(backup_dir / TOML_BACKUP_DIRNAME) as (bundle, published):
@@ -1836,10 +1846,10 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
             collections.add(
                 relative if source.parent == directory else relative.parent.with_suffix(".toml")
             )
-    for rel in target_binary_relpaths(bundle) if has_config else ():
+    for rel in target_binary_relpaths(bundle, required=True) if has_config else ():
         if rel in verified and rel not in planned:
             planned.append(rel)
-    for rel in binsync_state_relpaths(bundle) if has_config else ():
+    for rel in binsync_state_relpaths(bundle, required=True) if has_config else ():
         planned.extend(
             entry
             for entry in sorted(verified)
@@ -2040,7 +2050,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
     with _staged_backup(backup_dir, nested=True) as (bundle, published):
         dest = snapshot_metadata_database(root, bundle / METADATA_BACKUP_FILENAME)
         written: list[tuple[str, bytes]] = [(METADATA_BACKUP_FILENAME, dest.read_bytes())]
-        for rel in target_binary_relpaths(root):
+        for rel in target_binary_relpaths(root, required=True):
             payload = (root / rel).read_bytes()
             copied = bundle / rel
             atomic_write_bytes(copied, payload, mode=0o444)
@@ -2062,7 +2072,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
             if copied_extra.read_bytes() != payload:
                 raise MetadataStorageError(f"{copied_extra}: backup verification failed")
             written.append((str(extra.relative_to(root)), payload))
-        for rel in binsync_state_relpaths(root):
+        for rel in binsync_state_relpaths(root, required=True):
             for source in sorted(p for p in (root / rel).rglob("*") if p.is_file()):
                 payload = source.read_bytes()
                 copied_file = bundle / source.relative_to(root)
@@ -2115,10 +2125,10 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         # uploads ledger / Ghidra JSON as JSON objects, rest as TOML.
         _validate_extra(_src)
         _siblings.append((_src, root / _src.relative_to(_backup_root)))
-    for rel in target_binary_relpaths(_backup_root) if config is not None else ():
+    for rel in target_binary_relpaths(_backup_root, required=True) if config is not None else ():
         if rel in verified and (_backup_root / rel, root / rel) not in _siblings:
             _siblings.append((_backup_root / rel, root / rel))
-    for rel in binsync_state_relpaths(_backup_root) if config is not None else ():
+    for rel in binsync_state_relpaths(_backup_root, required=True) if config is not None else ():
         for entry in sorted(verified):
             pair = (_backup_root / entry, root / entry)
             if entry.is_relative_to(rel) and pair not in _siblings:

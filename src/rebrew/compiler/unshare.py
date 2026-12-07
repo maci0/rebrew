@@ -763,6 +763,13 @@ _SESSION_STOP_TIMEOUT_S = 10
 #: without bound; past the cap the socket is closed unanswered, like the
 #: dashboard and ops servers refuse over-cap connections.
 _SESSION_MAX_CONNECTIONS = 64
+#: Seconds the server waits for a client's request packet before giving up.
+#: A client that connects and sends nothing must not pin an answer thread
+#: (and its slot under the connection cap) forever; the client side already
+#: bounds its answer wait by its run timeout plus grace. The receive is
+#: bounded by the same grace scale so a slow-but-legit sender (local socket,
+#: 128KiB packet) is never cut off in practice.
+_SESSION_RECEIVE_TIMEOUT_S = _SESSION_ANSWER_GRACE_S
 #: Characters of a stopped sandbox's log kept in an error message.
 _LOG_TAIL_CHARS = 2000
 
@@ -1103,9 +1110,11 @@ def _answer(connection: socket.socket, pool: _SessionPool) -> None:
     answer: dict[str, int | str] = {"error": "warm session request failed"}
     with connection:
         try:
+            connection.settimeout(_SESSION_RECEIVE_TIMEOUT_S)
             message, fds, flags, _ = socket.recv_fds(
                 connection, _SESSION_REQUEST_MAX, 2, socket.MSG_CMSG_CLOEXEC
             )
+            connection.settimeout(None)
             if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC) or len(fds) != 2:
                 raise UnshareError("malformed warm session request")
             request = _decode_request(message)

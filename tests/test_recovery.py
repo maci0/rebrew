@@ -1279,6 +1279,19 @@ class TestBackupManifest:
 
 
 class TestTomlBackup:
+    def test_backup_refuses_unparseable_config_instead_of_dropping_binary(
+        self, tmp_path: Path
+    ) -> None:
+        # A corrupt rebrew-project.toml must fail the backup loudly: an
+        # empty relpath list would publish a bundle silently missing the
+        # target binary and BinSync state it claims to carry.
+        _project(tmp_path, "toml")
+        (tmp_path / "rebrew-project.toml").write_text("not valid [[[toml\n", encoding="utf-8")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        (tmp_path / "game.exe").write_bytes(b"MZ-reference")
+        with pytest.raises(MetadataStorageError, match="rebrew-project.toml"):
+            backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+
     def test_round_trip_covers_all_stores_and_dropins(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         dropins = tmp_path / "rebrew-functions.d"

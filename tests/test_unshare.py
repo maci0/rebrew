@@ -1782,3 +1782,28 @@ class TestServeSessionsAcceptThread:
             unshare.serve_sessions([str(Path("wrapped"))], workers=1)
         assert waits == [None, 7, 7]
         assert killed == [True]
+
+
+class TestAnswerReceiveTimeout:
+    def test_idle_client_times_out_instead_of_pinning_thread(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A client that connects and sends nothing must not hold the answer slot."""
+        import socket as _socket
+        import threading
+
+        monkeypatch.setattr(unshare, "_SESSION_RECEIVE_TIMEOUT_S", 0.3)
+        client, server = _socket.socketpair(_socket.AF_UNIX, _socket.SOCK_SEQPACKET)
+        done: list[bool] = []
+
+        def _run() -> None:
+            with contextlib.suppress(Exception):
+                unshare._answer(server, object())  # type: ignore[arg-type]
+            done.append(True)
+
+        thread = threading.Thread(target=_run, daemon=True)
+        thread.start()
+        thread.join(timeout=5)
+        client.close()
+        assert not thread.is_alive()
+        assert done == [True]
