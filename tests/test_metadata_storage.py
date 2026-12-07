@@ -61,6 +61,20 @@ def _increment(root: str, count: int) -> None:
 
 
 class TestBackendContract:
+    def test_corrupt_schema_probe_warns(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A corrupt database is a failed probe, not a silent schema miss."""
+        import logging
+
+        from rebrew.metadata.sqlite import _is_upgradable_v5
+
+        location = tmp_path / DATABASE_FILENAME
+        location.write_bytes(b"not a sqlite database")
+        with caplog.at_level(logging.WARNING, logger="rebrew.metadata.sqlite"):
+            assert _is_upgradable_v5(location) is False
+        assert "metadata schema probe failed" in caplog.text
+
     @pytest.mark.parametrize("backend", ["toml", "sqlite"])
     def test_writable_reads_preserve_document_comments(self, tmp_path: Path, backend: str) -> None:
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend=backend, root=tmp_path)

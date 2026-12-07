@@ -450,7 +450,11 @@ def _has_upgradable_schema(location: Path, version: int, ddl: str) -> bool:
                 "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
             ).fetchall()
             return not [obj for obj in objects if obj not in _allowed_schema_objects()]
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        # A present-but-unreadable database is not "no upgrade path": the
+        # caller re-raises its schema error, so name the probe failure here
+        # instead of letting it read as a plain schema mismatch.
+        logger.warning("metadata schema probe failed for %s (v%s): %s", location, version, exc)
         return False
 
 
@@ -482,7 +486,8 @@ def _is_migratable_legacy(location: Path) -> bool:
                 "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
             ).fetchone()
             return row is not None and " ".join(str(row[0]).split()) == _LEGACY_DDL
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        logger.warning("metadata schema probe failed for %s (legacy): %s", location, exc)
         return False
 
 
@@ -506,7 +511,8 @@ def _is_upgradable_v2(location: Path) -> bool:
                 "AND NOT (type='index' AND name='sqlite_autoindex_metadata_documents_1')"
             ).fetchall()
             return not extra
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        logger.warning("metadata schema probe failed for %s (v2): %s", location, exc)
         return False
 
 

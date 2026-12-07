@@ -1136,8 +1136,13 @@ def include_closure_cache(path: Path) -> Generator[None]:
                 decoded = msgspec.json.decode(body)
                 if isinstance(decoded, dict):
                     entries = decoded
-    except OSError, ValueError, RecursionError:
+    except FileNotFoundError:
         pass
+    except (OSError, ValueError, RecursionError) as exc:
+        # A present-but-unreadable memo must not look like a cold cache on
+        # every run (the same discipline as the metadata doc sidecar).
+        logger.warning("ignoring unreadable include-closure cache %s: %s", path, exc)
+        entries = {}
 
     used: dict[str, _Closure] = {}
     token = _INCLUDE_CLOSURE_DISK.set((entries, used))

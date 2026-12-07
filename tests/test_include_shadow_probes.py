@@ -72,6 +72,26 @@ class TestIncludeShadowProbes:
 
 
 class TestPersistentIncludeClosures:
+    def test_unreadable_memo_warns(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A corrupt memo is named once per run, not silently cold forever."""
+        import hashlib
+        import logging
+
+        monkeypatch.setattr(cache, "_include_closure_disk_version", lambda: b"test-version")
+        path = tmp_path / "closures.json"
+        body = b"not json"
+        path.write_bytes(
+            b"test-version\n" + hashlib.sha256(body).hexdigest().encode() + b"\n" + body
+        )
+        with (
+            caplog.at_level(logging.WARNING, logger="rebrew.compiler.cache"),
+            cache.include_closure_cache(path),
+        ):
+            pass
+        assert "ignoring unreadable include-closure cache" in caplog.text
+
     @pytest.mark.parametrize("change", ["version", "resolver", "truncated", "corrupt", "config"])
     def test_cache_misses_for_foreign_inputs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
