@@ -2076,6 +2076,27 @@ unshare() {
             .startswith("#!/usr/bin/env bash")
         )
 
+    def test_git_and_curl_are_preflighted(self) -> None:
+        """git/curl are bootstrap prerequisites doctor must name up front.
+
+        ``make clone-resembl`` shells out to git and ``make biome``/``make
+        vnu`` download with curl, but neither appeared in ``make doctor``
+        or the CONTRIBUTING table: a minimal host learned about git from
+        the clone retry loop and about curl only after ``make setup``
+        succeeded. Same shape as the bash/JDK preflights.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "command -v git" in text
+        assert "command -v curl" in text
+        assert "ensure-git" in _makefile_prereqs("clone-resembl")
+        assert "ensure-git" in _makefile_prereqs("setup")
+        assert "warn-curl" in _makefile_prereqs("biome")
+        assert "warn-curl" in _makefile_prereqs("vnu")
+        assert "warn-curl" in _makefile_prereqs("setup")
+        doctor_line = next(line for line in text.splitlines() if "for check in" in line)
+        assert "ensure-git" in doctor_line
+        assert "warn-curl" in doctor_line
+
     def test_doctor_covers_every_preflight(self) -> None:
         """``make doctor`` is the one-shot version of the per-target preflights.
 

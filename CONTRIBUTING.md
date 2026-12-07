@@ -10,7 +10,11 @@ and [Architecture](docs/ARCHITECTURE.md) for modules and data flow.
 Missing required host tools cause a nonzero exit. If only the sibling checkout
 or venv extras are missing, it exits zero and suggests `make clone-resembl` and
 `make setup`. Rerun after setup. Make targets check their own prerequisites.
-uv selects Python from `.python-version`.
+uv selects Python from `.python-version`. The bootstrap below is a Linux
+x86_64 host (or WSL2 on Windows); the Makefile, bash helpers, and
+apt/pacman/dnf hints assume it. Native Windows/macOS contributors run only
+the CI `platforms` probe (`uv run --frozen python -m pytest
+tests/test_platforms.py -p no:xdist`); the full gates run in CI.
 
 | Prerequisite | Pin | Needed by | Without it |
 |--------------|-----|-----------|------------|
@@ -18,6 +22,8 @@ uv selects Python from `.python-version`.
 | **Python 3.15+** | `.python-version` | Python commands | uv can install the pinned interpreter online. Offline tool targets require it locally. |
 | sibling [`resembl`](https://github.com/maci0/resembl) at `../resembl` | `RESEMBL_REF` (tag `v5.4.2`, CI's `resembl-ref`) and `RESEMBL_SHA` | `uv sync` (path pin in `pyproject.toml` / `uv.lock`) | `make setup` rejects a package version different from `RESEMBL_REF` without its leading `v`, or Git HEAD different from `RESEMBL_SHA` even if the version matches. A non-Git checkout warns. Without the sibling, bare `uv sync` fails with "Distribution not found". |
 | **bash** | | `make clone-resembl`, `make setup`, `make smoke-wheel`, `make biome`, and `make vnu` | fails, naming bash |
+| **git** | | `make clone-resembl`, `make build`, `make pr-check` (HEAD/`git archive`) | fails, naming git |
+| **curl** | | `make biome`, `make vnu` (pinned validator downloads) | warns in `make doctor`/`make setup`; the installers fail naming curl |
 | **nasm** | | asm round-trip tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
 | **bun** | `BUN_VERSION` (`1.4.5`, CI's `bun-version` in `.github/workflows/ci.yml`) | `tests/dashboard_*.mjs` interaction tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn; a different version warns |
 | **cc**, **pkg-config**, **json-c** development files | | native runner tests (`build-essential pkg-config libjson-c-dev` on Debian/Ubuntu) | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |

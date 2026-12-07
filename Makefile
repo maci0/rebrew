@@ -3,7 +3,7 @@
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
 	warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check \
-	warn-vnu warn-java \
+	warn-vnu warn-java warn-curl ensure-git \
 	vnu biome \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
 	smoke-wheel \
@@ -195,7 +195,8 @@ help:
 		'' \
 		'Bootstrap (clean clone):' \
 		'  0. make doctor          # reports which of the steps below this host is missing' \
-		'  1. Install uv $(UV_VERSION)+ (CI pin), Python 3.15+ (.python-version), nasm + bun on PATH,' \
+		'  1. Linux x86_64 host (or WSL2 on Windows); native Windows/macOS use the CI platforms pytest only (no make).' \
+		'     Install uv $(UV_VERSION)+ (CI pin), Python 3.15+ (.python-version), nasm + bun on PATH,' \
 		'     Rust toolchain (cargo + rustc; python-flirt sdist build for make setup),' \
 		'     Bash, GNU patch (vendor tests), cc, pkg-config, and json-c headers (native runner tests).' \
 		'     Local shellcheck, yamllint, clang-format, clang-tidy, Biome, and Nu checks skip without those tools.' \
@@ -433,7 +434,7 @@ warn-biome:
 	fi
 
 # Install the same verified Biome binary as CI and print its PATH setup.
-biome: ensure-bash
+biome: ensure-bash warn-curl
 	@set -eu; \
 	dir=$$(bash tools/ci_install_biome.sh); \
 	echo "biome installed; add this to your shell to run the dashboard-JS gate:"; \
@@ -467,7 +468,7 @@ warn-java:
 # sha256 pins are asserted there, and a second copy of them here is the drift
 # the pin exists to prevent.  Nothing is installed implicitly — a contributor
 # opts in by running the target.
-vnu: ensure-bash warn-java
+vnu: ensure-bash warn-java warn-curl
 	@set -eu; \
 	dir=$$(bash tools/ci_install_vnu.sh); \
 	echo "vnu installed; add this to your shell to run the HTML gate:"; \
@@ -484,13 +485,33 @@ ensure-bash:
 	  exit 1; \
 	fi
 
+# git clones the sibling resembl pin and reads HEAD in build/release gates;
+# without it the failure surfaces inside the clone retry loop or git archive.
+ensure-git:
+	@set -eu; \
+	if ! command -v git >/dev/null 2>&1; then \
+	  echo "ERROR: git not on PATH (make clone-resembl clones the sibling resembl pin with it; make build and make pr-check read HEAD)."; \
+	  echo "Install it, then re-run: e.g. apt install git / pacman -S git / dnf install git"; \
+	  exit 1; \
+	fi
+
+# curl downloads the pinned biome/vnu validators (make biome / make vnu).
+# Warn only: the installers hard-fail naming curl themselves; this
+# preflight moves the message to the first documented step (doctor/setup).
+warn-curl:
+	@set -eu; \
+	if ! command -v curl >/dev/null 2>&1; then \
+	  echo "WARNING: curl not on PATH; 'make biome' and 'make vnu' download the pinned validators with it."; \
+	  echo "Install it before those targets: e.g. apt install curl / pacman -S curl / dnf install curl"; \
+	fi
+
 # Clone sibling resembl pin matching CI and uv.lock into ../resembl
-clone-resembl: ensure-bash
+clone-resembl: ensure-bash ensure-git
 	@set -eu; \
 	RESEMBL_REF=$(RESEMBL_REF) RESEMBL_SHA=$(RESEMBL_SHA) bash tools/ci_clone_resembl.sh "$(RESEMBL_DIR)"
 
 # Setup the development environment
-setup: ensure-resembl ensure-bash warn-nasm warn-bun warn-patch warn-unshare-build ensure-rust warn-java warn-uv-version
+setup: ensure-resembl ensure-bash ensure-git warn-nasm warn-bun warn-patch warn-unshare-build ensure-rust warn-java warn-curl warn-uv-version
 	bash tools/ci_uv_sync.sh $(UV_SYNC_FLAGS)
 	uv run --frozen pre-commit install
 
@@ -581,12 +602,13 @@ warn-test-extras: ensure-uv
 doctor:
 	@set -u; \
 	rc=0; setup_rc=0; uv_rc=0; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy warn-vnu warn-java ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy warn-vnu warn-java warn-curl ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv >= $(UV_VERSION) (CI pin)" ;; \
 	    ensure-resembl) label="sibling resembl at $(RESEMBL_DIR)" ;; \
 	    ensure-bash) label='bash on PATH (clone-resembl, setup, smoke-wheel, biome, vnu)' ;; \
+	    ensure-git) label='git on PATH (clone-resembl, build, pr-check)' ;; \
 	    ensure-nasm) label='nasm on PATH (make test; optional for test-one)' ;; \
 	    ensure-bun) label="bun $(BUN_VERSION) on PATH (CI pin; dashboard interaction tests; optional for test-one)" ;; \
 	    ensure-unshare-build) label='cc, pkg-config and json-c (native runner tests)' ;; \
@@ -599,6 +621,7 @@ doctor:
 	    warn-clang-tidy) label='clang-tidy on PATH (C analysis check, CI lint job; make check)' ;; \
 	    warn-vnu) label='vnu on PATH (W3C validation of the HTML surfaces)' ;; \
 	    warn-java) label='java on PATH (JDK for make vnu)' ;; \
+	    warn-curl) label='curl on PATH (make biome, make vnu downloads)' ;; \
 	    ensure-extras) label="venv extras (angr with bundled Claripy, rapidfuzz/resembl)" ;; \
 	  esac; \
 	  case $$check in \
