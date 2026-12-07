@@ -2474,6 +2474,48 @@ class TestBundleServiceCache:
         assert results == [True] * 4
         assert calls == 1
 
+    def test_failed_probe_is_negative_cached_for_one_window(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import threading
+
+        from thread_util import join_all
+
+        import rebrew.compiler.recompile_client as rc
+
+        monkeypatch.setattr(rc, "_feature_services", rc._new_feature_services_cache())
+        monkeypatch.setattr(rc, "_feature_failures", rc._new_feature_failures_cache())
+        monkeypatch.setattr(rc, "_feature_inflight", {})
+        calls = 0
+        calls_lock = threading.Lock()
+
+        class Client:
+            def get(self, url: str, **_kwargs: Any) -> _Resp:
+                nonlocal calls
+                with calls_lock:
+                    calls += 1
+                raise OSError("service down")
+
+        client = Client()
+        failures: list[rc.RecompileError] = []
+
+        def probe() -> None:
+            try:
+                rc.accepts_include_bundles("http://svc", client=client)
+            except rc.RecompileError as exc:
+                failures.append(exc)
+
+        threads = [threading.Thread(target=probe) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        join_all(threads)
+        assert len(failures) == 4
+        assert all(exc.retryable for exc in failures)
+        assert calls == 1
+        with pytest.raises(rc.RecompileError, match="unreachable"):
+            rc.accepts_include_bundles("http://svc", client=client)
+        assert calls == 1
+
 
 @pytest.mark.parametrize(
     "features, confirmed", [([], None), (["pe-runner"], "wine"), (["pe-runner"], "zine")]

@@ -2408,7 +2408,7 @@ class TestCacheDegradation:
         """Each test sees its own warn-once budget (the flag is module-global)."""
         import rebrew.compiler.cache as cc_mod
 
-        monkeypatch.setattr(cc_mod, "_degraded_logged", set())
+        monkeypatch.setattr(cc_mod, "_degraded_logged", {})
 
     def test_corrupt_store_disables_cache(self, tmp_path: Path) -> None:
         cache_dir = tmp_path / "cc"

@@ -50,9 +50,12 @@ _SKILLS_DIR = Path(__file__).parent / "agent-skills"
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 
-#: Warn once per process when REBREW_SKILLS_DIR points at a missing dir (a
-#: typo'd env var otherwise silently yields packaged-only skills).
-_missing_dir_warned = False
+#: Warn once per distinct bad value when REBREW_SKILLS_DIR points at a
+#: missing dir (a typo'd env var otherwise silently yields packaged-only
+#: skills).  Keyed on the value: a long-lived process whose env is repointed
+#: at a second bad directory must warn for that one too, not stay silent
+#: behind the first.  Holds one value, so it cannot grow.
+_missing_dir_warned: str | None = None
 _missing_dir_warned_lock = threading.Lock()
 
 
@@ -159,8 +162,8 @@ def user_skills_dir() -> Path | None:
         return env_dir_path(REBREW_SKILLS_DIR_ENV, env)
     except ConfigError:
         with _missing_dir_warned_lock:
-            if not _missing_dir_warned:
-                _missing_dir_warned = True
+            if _missing_dir_warned != env:
+                _missing_dir_warned = env
                 logger.warning(
                     "%s=%s is not a directory — community skills are disabled until it exists",
                     REBREW_SKILLS_DIR_ENV,

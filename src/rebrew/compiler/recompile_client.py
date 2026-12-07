@@ -101,7 +101,10 @@ _FEATURES_WINDOW_SECONDS = 30.0
 
 #: Base URL -> advertised feature names (bounded TTL cache).  The full set —
 #: including the empty set — is cached, so probing an old service costs one
-#: request per window, not one per compile; errors are never cached.
+#: request per window, not one per compile.  A failed probe is kept for the
+#: same window (see :data:`_feature_failures`), so a down service costs one
+#: request per window, not one per caller: without it every follower of a
+#: failed leader became the next leader and re-probed in turn.
 _FEATURE_SERVICES_MAX = 8
 
 
@@ -119,6 +122,12 @@ def _new_feature_services_cache() -> TTLCache[str, frozenset[str]]:
 
 
 _feature_services: TTLCache[str, frozenset[str]] = _new_feature_services_cache()
+#: Base URL -> failed probe, kept for one window (built by
+#: :func:`_new_feature_failures_cache` below, past :class:`RecompileError`).
+#: Followers of a failed leader raise the same error instead of each
+#: re-probing a down service; sequential compiles inside the window fail
+#: fast on the cached error (retryable failures only — see
+#: :func:`_accepts_feature`).  Same bound and window as the positive cache.
 _feature_services_lock = threading.Lock()
 #: One features refresh per base URL, so parallel compile workers expiring
 #: together send one request, not one each.
@@ -621,6 +630,22 @@ class RecompileError(RebrewError, RuntimeError):
         self.retry_after = retry_after
 
 
+#: One failed probe's fields, replayed as a fresh error per follower: raising
+#: the leader's instance from many threads would share one traceback.
+_FeatureFailure = tuple[str, RecompileErrorKind, int | None, bool, str | None, float | None]
+
+
+def _new_feature_failures_cache() -> TTLCache[str, _FeatureFailure]:
+    """Build the bounded TTL cache of failed feature probes, per base URL."""
+    return TTLCache(
+        maxsize=_FEATURE_SERVICES_MAX,
+        ttl=_FEATURES_WINDOW_SECONDS,
+        timer=lambda: time.monotonic(),
+    )
+
+
+_feature_failures: TTLCache[str, _FeatureFailure] = _new_feature_failures_cache()
+
 _JSON_UNSET = object()
 
 
@@ -1076,6 +1101,17 @@ def _accepts_feature(base_url: str, feature: str, client: HttpClient) -> bool:
                 return feature in _feature_services[url]
             except KeyError:
                 pass
+            failed = _feature_failures.get(url)
+            if failed is not None:
+                message, kind, status_code, retryable, error_code, retry_after = failed
+                raise RecompileError(
+                    message,
+                    kind=kind,
+                    status_code=status_code,
+                    retryable=retryable,
+                    error_code=error_code,
+                    retry_after=retry_after,
+                ) from None
             event = _feature_inflight.get(url)
             if event is None:
                 event = threading.Event()
@@ -1085,9 +1121,33 @@ def _accepts_feature(base_url: str, feature: str, client: HttpClient) -> bool:
         # than sending a duplicate probe when the leader is merely slow.
         event.wait(timeout=_FEATURES_WAIT_TIMEOUT_S)
     try:
-        supported = _read_supported_features(url, client)
+        try:
+            supported = _read_supported_features(url, client)
+        except RecompileError as exc:
+            # Negative-cache a retryable failure for one window, as the
+            # compilers listing does: followers (and sequential callers)
+            # fail on this error instead of each re-probing a down service.
+            # A non-retryable answer (a 4xx, a malformed reply) is not kept:
+            # it names this probe, not the service's health, and the next
+            # caller retries against a fixed service without a window's wait.
+            if exc.retryable:
+                # ``exc.kind`` reads through the base class's ``str | None``;
+                # a retryable probe failure always carries a real kind.
+                failure_kind: RecompileErrorKind = exc.kind or "network"  # type: ignore[assignment]
+                failure: _FeatureFailure = (
+                    str(exc),
+                    failure_kind,
+                    exc.status_code,
+                    True,
+                    exc.error_code,
+                    exc.retry_after,
+                )
+                with _feature_services_lock:
+                    _feature_failures[url] = failure
+            raise
         with _feature_services_lock:
             _feature_services[url] = supported
+            _feature_failures.pop(url, None)
         return feature in supported
     finally:
         with _feature_services_lock:

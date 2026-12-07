@@ -96,7 +96,12 @@ CACHE_SCHEMA_VERSION = 19
 # hitting the same store, so the latch is a check-then-act and needs the
 # lock to admit exactly one of them.
 _degraded_lock = threading.Lock()
-_degraded_logged: set[str] = set()
+#: Bounded like the other process memos: the ``open (<dir>)`` op carries a
+#: path, so a long-lived worker handed many project roots would otherwise
+#: retain one string per root for the process life.  FIFO eviction: an
+#: evicted op may warn once more, which costs a line, never correctness.
+_DEGRADED_LOGGED_MAX = 32
+_degraded_logged: dict[str, None] = {}
 
 
 def _warn_cache_failure(op: str, exc: Exception) -> None:
@@ -109,7 +114,9 @@ def _warn_cache_failure(op: str, exc: Exception) -> None:
     with _degraded_lock:
         if op in _degraded_logged:
             return
-        _degraded_logged.add(op)
+        _degraded_logged[op] = None
+        while len(_degraded_logged) > _DEGRADED_LOGGED_MAX:
+            del _degraded_logged[next(iter(_degraded_logged))]
     logger.warning(
         "Compile cache %s failed (%s: %s) — continuing with degraded/no cache; "
         "delete .rebrew/compile_cache/ to reset a corrupted store",
