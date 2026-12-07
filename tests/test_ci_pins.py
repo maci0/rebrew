@@ -1590,6 +1590,15 @@ class TestCiPins:
         # BOM beside a fresh buildinfo.
         assert "tools/generate_sbom.py" in build_inputs
         assert "tools/licenses.py" in build_inputs
+        # check_sdist_wheel.py is the sdist-check comparator: an edit there
+        # changes what that gate accepts although no shipped byte moves, so
+        # a stale buildinfo would let `make sdist-check` re-verify the
+        # previous artifacts under the new comparator without rebuilding.
+        assert "tools/check_sdist_wheel.py" in build_inputs
+        # LICENSE.containerd ships in both archives (see the comment above
+        # BUILD_INPUTS) but the doc loop above names only LICENSE; an edit
+        # there changes the wheel/sdist bytes exactly as a LICENSE edit does.
+        assert "LICENSE.containerd" in build_inputs
 
     def test_buildinfo_rule_rebuilds_on_a_source_add_or_delete(self) -> None:
         """`BUILD_INPUTS` alone cannot see a file appearing or disappearing.
