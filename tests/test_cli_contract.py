@@ -415,6 +415,30 @@ class TestVersionFlag:
         assert "Missing argument" not in result.output
         assert __version__ in result.stdout
 
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["-o", "bogus", "--version"],
+            ["--version", "-o", "bogus"],
+            ["--output=bogus", "-V"],
+            ["-V", "--output=bogus"],
+            ["-obogus", "--version"],
+        ],
+    )
+    def test_invalid_output_format_rejected_before_version(self, argv: list[str]) -> None:
+        """An invalid root ``--output`` exits 2 in either order around ``--version``.
+
+        The eager version callback must not swallow a bad format value:
+        ``-o bogus status`` already exits 2, so the version route must too.
+        """
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+
+        result = CliRunner().invoke(umbrella, argv)
+        assert result.exit_code == 2, result.output
+        assert "must be auto, text, or json" in result.output
+
 
 class TestVerbosityFlags:
     def test_every_command_offers_verbosity_flags(self) -> None:

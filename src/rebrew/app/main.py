@@ -70,6 +70,7 @@ class _RootGroup(VersionedGroup):
     def parse_args(self, ctx: TyperContext, args: list[str]) -> list[str]:
         capture_invocation_args(ctx, args)
         if not ctx.resilient_parsing:
+            _validate_root_output(args, ctx)
             if not args or (_root_command_index(args) is None and _only_root_options(args)):
                 # Bare root (``rebrew`` or only global options) shows help on
                 # stdout, exit 0, in every format: help is not a command
@@ -94,6 +95,30 @@ def _accept_output_format(value: str) -> str:
     if value not in _OUTPUT_FORMATS:
         raise typer.BadParameter("must be auto, text, or json")
     return value
+
+
+def _validate_root_output(args: list[str], ctx: TyperContext) -> None:
+    """Reject an invalid root ``--output`` before eager ``--version`` runs.
+
+    Click runs eager callbacks in command-line order, so ``--version -o
+    bogus`` exited 0 while ``-o bogus status`` exits 2. Scan only the root
+    prefix (before the subcommand word); the eager callback on the option
+    still validates the normal path.
+    """
+    tokens = iter(args)
+    for token in tokens:
+        if token in ("--output", "-o"):
+            value = next(tokens, None)
+            if value is not None and value not in _OUTPUT_FORMATS:
+                raise typer.BadParameter("must be auto, text, or json", ctx=ctx)
+        elif token.startswith("--output="):
+            if token.removeprefix("--output=") not in _OUTPUT_FORMATS:
+                raise typer.BadParameter("must be auto, text, or json", ctx=ctx)
+        elif token.startswith("-o") and len(token) > 2 and not token.startswith("--"):
+            if token[2:].removeprefix("=") not in _OUTPUT_FORMATS:
+                raise typer.BadParameter("must be auto, text, or json", ctx=ctx)
+        elif not token.startswith("-"):
+            break
 
 
 def _new_root() -> typer.Typer:
@@ -171,6 +196,21 @@ def _version_callback(value: bool) -> None:
 
 
 def _global_options(
+    # --output first and eager: its value must be validated before the eager
+    # --version callback fires, or `-o bogus --version` would exit 0 and
+    # silently ignore the invalid format (every other route exits 2).
+    output_format: str = typer.Option(
+        "auto",
+        "--output",
+        "-o",
+        callback=_accept_output_format,
+        is_eager=True,
+        help=(
+            "Format before the subcommand: auto, text, or json. auto stays text."
+            " A command's own -o is a path."
+        ),
+        rich_help_panel="Global options",
+    ),
     version: bool = typer.Option(
         False,
         "--version",
@@ -197,17 +237,6 @@ def _global_options(
         "--quiet",
         "-q",
         help=QUIET_HELP,
-        rich_help_panel="Global options",
-    ),
-    output_format: str = typer.Option(
-        "auto",
-        "--output",
-        "-o",
-        callback=_accept_output_format,
-        help=(
-            "Format before the subcommand: auto, text, or json. auto stays text."
-            " A command's own -o is a path."
-        ),
         rich_help_panel="Global options",
     ),
     no_input: bool = typer.Option(
