@@ -2174,6 +2174,38 @@ class TestReleaseCheck:
         text = "## [1.2.2] - 2026-01-01\n\n### Changed\n- **Breaking:** gone.\n"
         assert release_check._bump_problems("1.2.2", "v1.2.2", text) == []
 
+    def test_patch_cut_from_unreleased_breaking_entries_fails(
+        self, tmp_path: Path, monkeypatch: Any, capsys: Any
+    ) -> None:
+        """A break left under ``[Unreleased]`` still fails a patch cut.
+
+        The release flow dates the block as part of the cut, so a patch
+        bumped straight from ``[Unreleased]`` would otherwise score zero
+        breaking entries in a dated section that does not exist yet and
+        ship the break as a patch.
+        """
+        changelog = (
+            "## [Unreleased]\n\n### Changed\n- **Breaking:** `rebrew.thing` is gone.\n"
+            "\n## [1.2.2] - 2026-01-01\n\n### Fixed\n- a thing\n"
+        )
+        assert self._check(tmp_path, monkeypatch, changelog, version="1.2.3") == 1
+        out = capsys.readouterr().out
+        assert "must not be a patch" in out
+        assert "entries for [1.2.3]" in out
+
+    def test_minor_cut_from_unreleased_breaking_entries_fails_only_on_unmoved_notes(
+        self, tmp_path: Path, monkeypatch: Any, capsys: Any
+    ) -> None:
+        """A minor bump may carry the break; only the unmoved notes fail it."""
+        changelog = (
+            "## [Unreleased]\n\n### Changed\n- **Breaking:** `rebrew.thing` is gone.\n"
+            "\n## [1.2.2] - 2026-01-01\n\n### Fixed\n- a thing\n"
+        )
+        assert self._check(tmp_path, monkeypatch, changelog, version="1.3.0") == 1
+        out = capsys.readouterr().out
+        assert "must not be a patch" not in out
+        assert "move them into the dated section" in out
+
 
 class TestInstalledWheelAssetRuntime:
     """Proves the built wheel provides working runtime behaviors for packaged assets.

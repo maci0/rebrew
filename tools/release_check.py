@@ -130,6 +130,13 @@ def _problems(version: str, text: str) -> list[str]:
             f"CHANGELOG.md [Unreleased] still has {len(unreleased)} entries;"
             f" move them into [{version}]"
         )
+    staged_breaking = [line for line in unreleased if line.startswith("- **Breaking:**")]
+    if staged_breaking:
+        problems.append(
+            f"CHANGELOG.md [Unreleased] still carries {len(staged_breaking)} '**Breaking:**'"
+            f" entries for [{version}]; move them into the dated section so the bump gate"
+            " can score them"
+        )
 
     if not [line for line in _section_body(text, section) if line.startswith("- ")]:
         problems.append(f"CHANGELOG.md [{version}] section has no entries")
@@ -153,6 +160,14 @@ def _bump_problems(version: str, last: str, text: str) -> list[str]:
         return problems
     segment = re.compile(r"^## \[" + re.escape(version) + r"\] - ")
     breaking = [line for line in _section_body(text, segment) if line.startswith("- **Breaking:**")]
+    # A break staged under [Unreleased] still ships in this release once the
+    # block is dated, so score it here too: a patch cut straight from
+    # [Unreleased] must not slip past the minor-bump rule.
+    breaking += [
+        line
+        for line in _section_body(text, re.compile(r"^## \[Unreleased\]$"))
+        if line.startswith("- **Breaking:**")
+    ]
     if not breaking:
         return problems
     old, new = _release_segments(last.removeprefix("v")), _release_segments(version)
