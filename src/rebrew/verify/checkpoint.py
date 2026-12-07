@@ -44,11 +44,12 @@ def _child_failure_detail(stderr: str) -> str:
     lines = [line.strip() for line in stderr.splitlines() if line.strip()]
     for line in reversed(lines):
         try:
-            error = json.loads(line).get("error")  # type: ignore[union-attr]
-        except ValueError, AttributeError:
+            parsed: Any = json.loads(line)
+        except ValueError:
             continue
+        error = parsed.get("error") if isinstance(parsed, dict) else None
         if isinstance(error, dict) and isinstance(error.get("message"), str):
-            return error["message"]
+            return str(error["message"])
         break
     return lines[-1] if lines else "no diagnostics"
 

@@ -1415,8 +1415,9 @@ def rotate_preserved_copy(target: Path, held: bytes) -> None:
     overwrite each other's copy before either unlinks the original.
     """
     with file_transaction(target.parent, target.name):
-        index = 1
-        while True:
+        # Bounded: one sibling per prior rotation of this sidecar; past the
+        # bound the directory holds copies no restore path will reach.
+        for index in range(1, 1025):
             sibling = target.with_name(f"{target.name}.{index}")
             if not sibling.exists():
                 break
@@ -1425,7 +1426,8 @@ def rotate_preserved_copy(target: Path, held: bytes) -> None:
 
                 unlink_readonly(target)
                 return
-            index += 1
+        else:
+            raise OSError(f"preserved copy slot limit exceeded for {target}")
         from rebrew.utils import atomic_write_bytes, unlink_readonly
 
         atomic_write_bytes(sibling, held, mode=target.stat().st_mode & 0o777)

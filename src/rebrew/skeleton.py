@@ -1226,7 +1226,7 @@ def _run_append_mode(
                 module_val,
                 existing.name,
                 decomp_code=None,
-                decomp_backend=None,
+                decomp_backend="",
                 decomp_body=False,
                 todo_text=None,
             )

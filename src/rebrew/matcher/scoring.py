@@ -357,10 +357,8 @@ def _has_disp32(insn_bytes: bytes) -> bool:
     or a SIB byte with mod=00 base=101 / mod=10.  A superset is safe — false
     positives only cost a redundant detail re-check.
     """
-    i = 0
     n = len(insn_bytes)
-    while i < n and insn_bytes[i] in _PREFIX_BYTES:
-        i += 1
+    i = _opcode_index(insn_bytes)
     if i >= n:
         return False
     op0 = insn_bytes[i]

@@ -8,7 +8,7 @@ lazy import heapq
 lazy import logging
 lazy from collections.abc import Callable, Iterable, Iterator
 
-lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
+lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE, is_function_opener
 lazy from rebrew.catalog import RegistryEntry
 lazy from rebrew.config import ProjectConfig, inventory_path_for, target_module
 lazy from rebrew.source.discovery import iter_sources
@@ -597,42 +597,17 @@ def same_va_preview_rows(
 def _looks_like_prologue(code: bytes | None) -> bool:
     """Whether *code* opens with a function prologue the discoverer accepts.
 
-    Mirrors the opener shapes in :func:`rebrew.binary.discover._function_start`
-    (and its ``rebrew.verify.cli._looks_like_inventory_merge`` copy) on raw bytes
-    after optional nop/int3 padding, without a loader handle.  Deliberately
-    narrow: this is evidence for a secondary entry point, not a boundary
-    proof, so a false positive would invent a head alias.
+    Shares :func:`rebrew.binary.analysis.is_function_opener` on the bytes
+    after optional nop/int3 padding.  Deliberately narrow: this is evidence
+    for a secondary entry point, not a boundary proof, so a false positive
+    would invent a head alias.
     """
     if not code:
         return False
     i = 0
     while i < len(code) and code[i] in (0x90, 0xCC):
         i += 1
-    body = code[i:]
-    if body.startswith(
-        (
-            b"\x55\x8b\xec",
-            b"\x81\xec",
-            b"\x83\xec",
-            b"\x6a\xff\x68",
-            b"\x64\xa1\x00\x00\x00\x00",
-            b"\xa1",
-            b"\x8b\x44\x24\x04",
-            b"\x8b\x4c\x24\x04",
-        )
-    ):
-        return True
-    if len(body) >= 6 and body[0] == 0xB8 and body[5] == 0xC3:
-        return True
-    return (
-        len(body) >= 4
-        and 0x50 <= body[0] <= 0x57
-        and body[1] == 0x8B
-        and body[3] == 0x24
-        and (body[2] & 0xC0) == 0x40
-        and (body[2] & 0x07) == 0x04
-        and ((body[2] >> 3) & 7) == (body[0] - 0x50)
-    )
+    return is_function_opener(code[i:])
 
 
 def interior_preview_rows(

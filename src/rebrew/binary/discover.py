@@ -50,7 +50,7 @@ from rebrew.cli import (
     require_non_negative,
     resolve_binary_arg,
 )
-lazy from rebrew.binary.analysis import direct_call_target, iter_instructions
+lazy from rebrew.binary.analysis import direct_call_target, is_function_opener, iter_instructions
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.import_table import IMPORT_THUNK_SIZE, find_import_stubs
 lazy from rebrew.utils import atomic_write_text, file_lock, read_json_text, run_process_group
@@ -684,59 +684,10 @@ def _function_start(info: Any, va: int) -> int | None:
     i = 0
     while i < len(window) and window[i] in (0x90, 0xCC):
         i += 1
-    body = window[i:]
-    # Prologue shapes a function can open with. `rebrew.verify.cli._looks_like_inventory_merge`
-    # repeats this list for raw bytes with no loader handle; keep the two in step
-    # so they agree about the same bytes.
-    if body.startswith(
-        (
-            b"\x55\x8b\xec",  # push ebp; mov ebp, esp
-            b"\x81\xec",  # sub esp, imm32
-            b"\x83\xec",  # sub esp, imm8
-            b"\x6a\xff\x68",  # push -1; push <seh handler>
-            b"\x64\xa1\x00\x00\x00\x00",  # mov eax, fs:[0]
-            # `mov eax, [<absolute global>]` -- the `a1` form.  MSVC 6 opens a
-            # function with it whenever the body's first use is a global, and it
-            # is how guild-rebrew's cm_ExModifyStat boundary looks: `90 a1 6c0b03
-            # 10 53 56 8b 74 24 0c`.  Narrow on purpose -- it is only consulted
-            # directly after a `ret`, where the alternative reading is "the
-            # function simply ended and the next one is elsewhere".
-            b"\xa1",
-            # `mov eax, dword ptr [esp+4]` -- MSVC loads the first stack
-            # argument there, and a function whose first act is to read its
-            # parameter opens with it: cm_ExSetAttribute, cm_ExCreateCitizen,
-            # cm_ChkSetGebBesitzer and cm_DispatchProduction all do.  Like `a1` it
-            # is only consulted right after a `ret`, which keeps a
-            # mid-function instance harmless.
-            b"\x8b\x44\x24\x04",
-            b"\x8b\x4c\x24\x04",
-        )
-    ):
-        return va + i
-    # `mov eax, imm32` -- a function that is nothing but `return <constant>`
-    # compiles to exactly that and a `ret`: guild-rebrew's cm_MarkAndReturn
-    # boundary is `b8 01 00 00 00 c3` at 0x1000d340, four bytes into the
-    # inventory entry the annotation ends at.  Narrower than `b8` alone: the
-    # immediate must be followed by a `ret`, which a mid-function `mov eax,
-    # <something>` almost never is.
-    if len(body) >= 6 and body[0] == 0xB8 and body[5] == 0xC3:
-        return va + i
-    # `push <reg>` then the SAME register loaded from `[esp+disp]` -- MSVC's
-    # opening for a function that saves a callee-saved register and then takes
-    # its first argument, e.g. cm_ExSetAttribute's `57 8b7c2408` (push edi; mov
-    # edi, [esp+8]).  Generated rather than listed because the register varies;
-    # the SIB byte 0x24 makes it `[esp+disp]`.
-    if (
-        len(body) >= 4
-        and 0x50 <= body[0] <= 0x57  # push eax..edi
-        and body[1] == 0x8B  # mov r32, r/m32
-        and body[3] == 0x24  # SIB: [esp+disp8]
-        and (body[2] & 0xC0) == 0x40  # mod=01 -> [esp+disp8]
-        and (body[2] & 0x07) == 0x04  # rm=100 -> SIB follows
-        and ((body[2] >> 3) & 7) == (body[0] - 0x50)  # same register
-    ):
-        return va + i
-    return None
+    # The `a1` (`mov eax, [<global>]`) and `[esp+4]` openers in
+    # ``is_function_opener`` stay narrow because this is only consulted
+    # directly after a `ret`, which keeps a mid-function instance harmless.
+    return va + i if is_function_opener(window[i:]) else None
 
 
 #: The version of the discovery rule: which function starts, extents and kinds

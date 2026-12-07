@@ -456,20 +456,20 @@ def extract_layout(data: bytes, target: str = "") -> LayoutMetadata:
     from rebrew.formats.pe_image import derive_link_options
 
     _hdr = binary.header
-    _opt = binary.optional_header
+    opt_header = binary.optional_header
     _link_pe = {
         "image_base": image_base,
         "time_date_stamp": int(_hdr.time_date_stamps),
         "machine": int(getattr(_hdr.machine, "value", _hdr.machine)),
         "characteristics": int(_hdr.characteristics),
-        "section_alignment": int(_opt.section_alignment),
-        "file_alignment": int(_opt.file_alignment),
-        "subsystem": int(getattr(_opt.subsystem, "value", _opt.subsystem)),
-        "dll_characteristics": int(_opt.dll_characteristics),
-        "stack_reserve": int(_opt.sizeof_stack_reserve),
-        "stack_commit": int(_opt.sizeof_stack_commit),
-        "heap_reserve": int(_opt.sizeof_heap_reserve),
-        "heap_commit": int(_opt.sizeof_heap_commit),
+        "section_alignment": int(opt_header.section_alignment),
+        "file_alignment": int(opt_header.file_alignment),
+        "subsystem": int(getattr(opt_header.subsystem, "value", opt_header.subsystem)),
+        "dll_characteristics": int(opt_header.dll_characteristics),
+        "stack_reserve": int(opt_header.sizeof_stack_reserve),
+        "stack_commit": int(opt_header.sizeof_stack_commit),
+        "heap_reserve": int(opt_header.sizeof_heap_reserve),
+        "heap_commit": int(opt_header.sizeof_heap_commit),
     }
     link_options_derived, _link_toml = derive_link_options(_link_pe)
 

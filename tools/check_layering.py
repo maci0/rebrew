@@ -802,6 +802,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
     ),
     "verify": frozenset(
         {
+            "binary.analysis",
             "binary.gate",
             "buildsys.check",
             "buildsys.linked_exact",

@@ -69,6 +69,7 @@ from rebrew.cli import (
     source_targets_run,
 )
 from rebrew.metadata.bindings import SourceBinding, min_valid_va_for, read_source_bindings
+lazy from rebrew.binary.analysis import is_function_opener
 lazy from rebrew.buildsys.linked_exact import linked_image_current
 lazy from rebrew.call_progress import ProgressReporter
 lazy from rebrew.catalog import (
@@ -3633,39 +3634,10 @@ def _looks_like_inventory_merge(binary: bytes, start_off: int, ann_size: int, sp
     # cm_ExTransferCurrencyNoKill's ret is at +141 against an annotated 144.  Start
     # the scan below the annotation size or every merge is missed.
     lo, hi = start_off + max(0, ann_size - 16), start_off + span
-    # The prologue shapes `rebrew.binary.discover._function_start` accepts, repeated here
-    # because this detector scans raw bytes and has no loader handle to call it.
-    # Keep the two lists in step: they are tested against the same bytes, and a
-    # shape missing here reads an inventory merge as a truncated annotation, so
-    # the work it flags is reversed instead of repaired.
-    openers = (
-        b"\x55\x8b\xec",  # push ebp; mov ebp, esp
-        b"\x81\xec",  # sub esp, imm32
-        b"\x83\xec",  # sub esp, imm8
-        b"\x6a\xff\x68",  # push -1; push <seh>
-        b"\x64\xa1\x00\x00\x00\x00",  # mov eax, fs:[0]
-        b"\xa1",  # mov eax, [<global>]
-        b"\x8b\x44\x24\x04",  # mov eax, [esp+4]
-        b"\x8b\x4c\x24\x04",  # mov ecx, [esp+4]
-    )
 
     def opens_at(j: int) -> bool:
-        """Whether *j* starts one of the openers above or its generated form."""
-        if any(binary.startswith(op, j) for op in openers):
-            return True
-        if binary.startswith(b"\xb8", j) and j + 5 < len(binary) and binary[j + 5] == 0xC3:
-            return True
-        # `push <reg>` then the same register loaded from `[esp+disp]`; the
-        # register varies, so this form is generated rather than listed.
-        return (
-            j + 4 <= len(binary)
-            and 0x50 <= binary[j] <= 0x57  # push eax..edi
-            and binary[j + 1] == 0x8B  # mov r32, r/m32
-            and binary[j + 3] == 0x24  # SIB: [esp+disp8]
-            and (binary[j + 2] & 0xC0) == 0x40  # mod=01 -> [esp+disp8]
-            and (binary[j + 2] & 0x07) == 0x04  # rm=100 -> SIB follows
-            and ((binary[j + 2] >> 3) & 7) == (binary[j] - 0x50)  # same register
-        )
+        """Whether *j* opens a function (shared opener shapes, raw window)."""
+        return is_function_opener(binary[j:])
 
     for i in range(lo, min(hi, len(binary)) - 8):
         if binary[i] != 0xC3:  # ret

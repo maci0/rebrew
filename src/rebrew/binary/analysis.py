@@ -50,6 +50,49 @@ class CapstoneUnavailable(RebrewError, RuntimeError):
 DEFAULT_CS_ARCH = "CS_ARCH_X86"
 DEFAULT_CS_MODE = "CS_MODE_32"
 
+#: MSVC x86 function-opening byte shapes, shared by discovery, inventory-merge
+#: detection, and cross-import prologue tests so the three copies cannot drift.
+FUNCTION_OPENERS: tuple[bytes, ...] = (
+    b"\x55\x8b\xec",  # push ebp; mov ebp, esp
+    b"\x81\xec",  # sub esp, imm32
+    b"\x83\xec",  # sub esp, imm8
+    b"\x6a\xff\x68",  # push -1; push <seh handler>
+    b"\x64\xa1\x00\x00\x00\x00",  # mov eax, fs:[0]
+    b"\xa1",  # mov eax, [<absolute global>]
+    b"\x8b\x44\x24\x04",  # mov eax, [esp+4]
+    b"\x8b\x4c\x24\x04",  # mov ecx, [esp+4]
+)
+
+
+def is_function_opener(body: bytes) -> bool:
+    """Whether *body* (padding already skipped) opens with an MSVC prologue.
+
+    Covers :data:`FUNCTION_OPENERS`, the ``mov eax, imm32; ret`` leaf, and
+    ``push <reg>; mov <same reg>, [esp+disp8]``.  Callers skip NOP/INT3
+    padding and pass the remaining window, so a short window reads as no
+    opener rather than raising.
+    """
+    if body.startswith(FUNCTION_OPENERS):
+        return True
+    # `mov eax, imm32` followed by `ret`: a function that is nothing but
+    # `return <constant>`.  Narrower than `b8` alone: the immediate must be
+    # followed by a `ret`, which a mid-function `mov eax, <something>` almost
+    # never is.
+    if len(body) >= 6 and body[0] == 0xB8 and body[5] == 0xC3:
+        return True
+    # `push <reg>` then the SAME register loaded from `[esp+disp8]`; the
+    # register varies, so this form is generated rather than listed.
+    return (
+        len(body) >= 4
+        and 0x50 <= body[0] <= 0x57  # push eax..edi
+        and body[1] == 0x8B  # mov r32, r/m32
+        and body[3] == 0x24  # SIB: [esp+disp8]
+        and (body[2] & 0xC0) == 0x40  # mod=01 -> [esp+disp8]
+        and (body[2] & 0x07) == 0x04  # rm=100 -> SIB follows
+        and ((body[2] >> 3) & 7) == (body[0] - 0x50)  # same register
+    )
+
+
 # x86 register names collapsed to ``R`` when comparing operands: GPRs,
 # r8–r15, vector regs, MMX, and the x87 stack. ``st(i)`` ends on ``)``, so
 # the bounds are "not a word char" rather than ``\b`` (there is no word
