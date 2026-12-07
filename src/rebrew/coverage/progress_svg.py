@@ -11,8 +11,7 @@ lazy from pathlib import Path
 import typer
 
 from rebrew.cli import error_exit, stdin_is_tty
-from rebrew.status_colors import LIGHT
-from rebrew.status_style import STATUS_HEX
+from rebrew.status_style import STATUS_HEX, THUNK_HEX
 from rebrew.theme import TOKENS
 lazy from rebrew.utils import atomic_write_text
 
@@ -21,13 +20,13 @@ lazy from rebrew.utils import atomic_write_text
 #: instead of a second slate/neon palette.  The ground is the warm
 #: ``sunken`` surface with white panels; ``pressed`` is the bar track, the
 #: lightest ground a status hue is painted on, so every hue here clears
-#: 4.5:1 there.  ``ASSEMBLY`` has no status mark: it is ``status_colors.LIGHT["thunk"]``,
+#: 4.5:1 there.  ``ASSEMBLY`` has no status mark: it is ``THUNK_HEX``,
 #: the brand purple.  ``PENDING`` keeps the STATUS_HEX ``SKIP`` grey, the stepped
 #: neutral ladder's parked step.
 MAP_COLORS = {
     "EXACT": (STATUS_HEX["EXACT"], "Exact C"),
     "RELOC": (STATUS_HEX["RELOC"], "Reloc C"),
-    "ASSEMBLY": (LIGHT["thunk"], "Assembly"),
+    "ASSEMBLY": (THUNK_HEX, "Assembly"),
     "LIBRARY": (STATUS_HEX["LIBRARY"], "Library"),
     "PROVEN": (STATUS_HEX["PROVEN"], "Proven only"),
     "NEAR_MATCHING": (STATUS_HEX["NEAR_MATCHING"], "Near match"),

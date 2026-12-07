@@ -61,6 +61,11 @@ STATUS_HEX: dict[str, str] = {
     "DISPATCH": TOKENS["ink"],
 }
 
+#: Brand purple for whole-function assembly thunks: no status mark, so the
+#: SVG surfaces read the thunk role here instead of reaching into
+#: ``status_colors`` directly.
+THUNK_HEX = LIGHT["thunk"]
+
 # User-visible classification statuses, in canonical display order: the
 # byte-matched ones, then PROVEN (semantically equivalent, bytes differ),
 # then the unmatched ones.
@@ -162,6 +167,7 @@ __all__ = [
     "STATUS_HEX",
     "STATUS_LEGEND_ORDER",
     "STATUS_SUMMARIES",
+    "THUNK_HEX",
     "status_legend_rows",
     "status_mark_groups",
     "status_text_css",

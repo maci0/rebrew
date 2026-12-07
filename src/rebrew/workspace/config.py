@@ -95,12 +95,10 @@ def read_config(root: Path | str) -> dict[str, Any]:
     would then come from a default that names a different workspace.
     """
     path = Path(root) / CONFIG_NAME
-    # Shared stat-fingerprint memo: command loops read this file once via
-    # ``read_config`` and again per target via ``load_config``.
-    from rebrew.utils import load_tomllib
-
     try:
-        return load_tomllib(path)
+        # utf-8-sig strips a Windows-editor BOM tomllib rejects; this leaf
+        # package may not import rebrew.utils for its cached loader.
+        return tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeDecodeError) as exc:
