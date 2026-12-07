@@ -18,7 +18,7 @@ groups its commonly used helpers by purpose.
   ``detect_source_encoding``, ``read_toml_text``, ``load_tomllib``,
   ``load_toml_for_write`` / ``load_toml_for_write_strict``, ``read_json_text``
 - **Atomic and locked writes**: ``atomic_write_text`` / ``atomic_write_bytes``,
-  ``atomic_write_locked``, ``file_lock`` / ``file_handle_lock``,
+  ``atomic_write_locked``, ``unlink_readonly``, ``file_lock`` / ``file_handle_lock``,
   ``preserve_corrupt``, ``source_backup`` / ``SOURCE_BACKUP_DIRNAME`` (the
   pre-run copy of a source a sweep rewrites in place)
 - **Subprocesses**: ``run_process_group`` (process-tree teardown, timeout,
@@ -1370,6 +1370,26 @@ def _fsync_path(path: Path) -> None:
             os.close(fd)
 
 
+def _make_writable_for_replace(filepath: Path) -> bool:
+    """Chmod *filepath* writable so a Windows replace can displace it.
+
+    Returns False when the target is absent, a symlink (never followed: the
+    replace displaces the link itself), already writable, or not chmod-able.
+    Only the owner write bit is added; the replacement inode carries the
+    caller's final mode.
+    """
+    try:
+        if filepath.is_symlink() or not filepath.is_file():
+            return False
+        mode = filepath.stat().st_mode
+        if mode & 0o200:
+            return False
+        os.chmod(filepath, mode | 0o200)
+    except OSError:
+        return False
+    return True
+
+
 @contextlib.contextmanager
 def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
     """Yield a sibling temp path that is published onto *filepath* on a clean exit.
@@ -1392,10 +1412,23 @@ def _atomic_replace(filepath: Path, *, durable: bool = True) -> Generator[Path]:
         try:
             os.replace(tmp_path, filepath)
         except PermissionError as exc:
-            raise PermissionError(
-                f"{exc}: cannot write next to {filepath} (directory is read-only?) — "
-                "pass an explicit output path"
-            ) from exc
+            # Windows refuses to replace a read-only target (tool-owned
+            # metadata rests at 0444); POSIX replaces by directory write
+            # permission. Retry once after making the target writable --
+            # the temp already carries the final mode, so the replaced
+            # file lands locked again.
+            if not _make_writable_for_replace(filepath):
+                raise PermissionError(
+                    f"{exc}: cannot write next to {filepath} (directory is read-only?) — "
+                    "pass an explicit output path"
+                ) from exc
+            try:
+                os.replace(tmp_path, filepath)
+            except PermissionError as retry_exc:
+                raise PermissionError(
+                    f"{retry_exc}: cannot write next to {filepath} "
+                    "(directory is read-only?) — pass an explicit output path"
+                ) from retry_exc
     except BaseException:
         with contextlib.suppress(OSError):
             tmp_path.unlink()
@@ -1643,6 +1676,28 @@ def atomic_write_locked(filepath: Path | str, text: str, encoding: str = "utf-8"
     # thing restoring the 0444 invariant; a silent failure would leave a
     # tool-owned store writable by its owner for the rest of the run.
     _relock_quietly(filepath)
+
+
+def unlink_readonly(filepath: Path, *, missing_ok: bool = False) -> None:
+    """Unlink *filepath*, clearing a read-only mode Windows would refuse.
+
+    POSIX deletes by directory write permission, so a 0444 tool-owned file
+    unlinks freely; Windows DeleteFile honors the read-only attribute and
+    raises PermissionError. Only the owner write bit is added, and only
+    when the first unlink is refused -- the common case stays one syscall.
+    """
+    try:
+        filepath.unlink(missing_ok=missing_ok)
+    except PermissionError:
+        if filepath.is_symlink() or not filepath.is_file():
+            raise
+        try:
+            mode = filepath.stat().st_mode
+            if not mode & 0o200:
+                os.chmod(filepath, mode | 0o200)
+        except OSError:
+            raise
+        filepath.unlink(missing_ok=missing_ok)
 
 
 def _relock_quietly(filepath: Path) -> None:

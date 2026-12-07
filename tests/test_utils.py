@@ -315,6 +315,55 @@ def test_atomic_write_text_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert list(tmp_path.iterdir()) == []
 
 
+def test_atomic_write_bytes_replaces_readonly_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 0444 target is replaced when os.replace refuses it (Windows).
+
+    POSIX replaces by directory permission; Windows DeleteFile honors the
+    read-only attribute. Simulate that refusal: the writer must clear the
+    owner write bit on the target and retry, landing at the final mode.
+    """
+    from rebrew.utils import atomic_write_bytes
+
+    target = tmp_path / "meta.toml"
+    target.write_bytes(b"old")
+    target.chmod(0o444)
+    real_replace = os.replace
+
+    def _windows_replace(src: str | Path, dst: str | Path) -> None:
+        path = Path(dst)
+        if path.exists() and not path.is_symlink() and not path.stat().st_mode & 0o200:
+            raise PermissionError(13, "Permission denied", str(dst))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", _windows_replace)
+    atomic_write_bytes(target, b"new-content", mode=0o444)
+    assert target.read_bytes() == b"new-content"
+    assert target.stat().st_mode & 0o777 == 0o444
+
+
+def test_unlink_readonly_clears_write_bit_on_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """unlink_readonly retries after clearing write bit when unlink refused."""
+    from rebrew.utils import unlink_readonly
+
+    target = tmp_path / "meta.toml"
+    target.write_bytes(b"x")
+    target.chmod(0o444)
+    real_unlink = Path.unlink
+
+    def _windows_unlink(self: Path, missing_ok: bool = False) -> None:
+        if self.exists() and not self.is_symlink() and not self.stat().st_mode & 0o200:
+            raise PermissionError(13, "Permission denied", str(self))
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _windows_unlink)
+    unlink_readonly(target)
+    assert not target.exists()
+
+
 class TestAtomicWriteLocked:
     def test_leaves_file_readonly(self, tmp_path: Path) -> None:
         from rebrew.utils import atomic_write_locked

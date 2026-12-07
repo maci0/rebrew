@@ -246,7 +246,7 @@ def compile_and_compare_linked(
     try:
         workdir = writable_temp_dir("rebrew_linked_")
         shell_path = workdir / ("linked_" + Path(source_path).name)
-        shell_path.write_text(shell, encoding="utf-8", errors="surrogateescape")
+        shell_path.write_text(shell, encoding="utf-8", errors="surrogateescape", newline="")
         backend_errors: list[RebrewError] = []
         obj_path, err = _compile_mod.compile_to_obj(
             cfg,

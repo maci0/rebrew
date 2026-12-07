@@ -24,6 +24,7 @@ lazy from rebrew.utils import (
     clone_plain,
     load_toml_for_write_strict,
     read_toml_text,
+    unlink_readonly,
 )
 
 #: The four managed metadata collections, one main TOML plus its ``.d`` drop-ins.
@@ -343,7 +344,7 @@ def _publish(rendered: list[tuple[Path, str]], before: dict[Path, bytes]) -> Non
                 if member in before:
                     atomic_write_bytes(member, before[member], mode=0o444)
                 else:
-                    member.unlink(missing_ok=True)
+                    unlink_readonly(member, missing_ok=True)
             except BaseException as exc:  # rollback must not mask the original error
                 restore_errors.append(exc)
         if restore_errors:
@@ -697,7 +698,7 @@ class TomlStore:
             removed = []
             try:
                 for member in before:
-                    member.unlink(missing_ok=True)
+                    unlink_readonly(member, missing_ok=True)
                     removed.append(member)
             except BaseException as original_error:
                 # Restore every removed member even if one restore fails:

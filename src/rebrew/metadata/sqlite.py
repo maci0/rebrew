@@ -953,15 +953,17 @@ def rotate_preserved_copy(target: Path, held: bytes) -> None:
         if not sibling.exists():
             break
         if sibling.is_file() and sibling.read_bytes() == held:
-            target.unlink()
+            from rebrew.utils import unlink_readonly
+
+            unlink_readonly(target)
             return
         index += 1
-    from rebrew.utils import atomic_write_bytes
+    from rebrew.utils import atomic_write_bytes, unlink_readonly
 
     atomic_write_bytes(sibling, held, mode=target.stat().st_mode & 0o777)
     if sibling.read_bytes() != held:
         raise OSError(f"preserved copy verification failed for {sibling}")
-    target.unlink()
+    unlink_readonly(target)
 
 
 def _is_in_binsync_state(root: Path, source: Path) -> bool:
