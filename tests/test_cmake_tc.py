@@ -227,6 +227,7 @@ def test_docker_run_builds_command(
 
     spec = TOOLCHAINS["msvc-6.0"]
     image_id = "sha256:" + "c" * 64
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
     monkeypatch.setattr(
         "rebrew.buildsys.cmake_tc.containerd_image_id", lambda spec, backend: image_id
     )

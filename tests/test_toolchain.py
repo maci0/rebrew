@@ -525,6 +525,7 @@ class TestRunToolchain:
         """CPATH, CL and INCLUDE change what a host compiler emits but are not in the cache key."""
         for name in ("CPATH", "C_INCLUDE_PATH", "CL", "_CL_", "INCLUDE", "GCC_EXEC_PREFIX"):
             monkeypatch.setenv(name, str(tmp_path / "elsewhere"))
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
         monkeypatch.setenv("PATH", "/usr/bin")
         monkeypatch.setenv("HOME", str(tmp_path))
         monkeypatch.setenv("TMPDIR", str(tmp_path))
@@ -556,6 +557,7 @@ class TestRunToolchain:
         assert "--user" not in calls[0]
 
     def test_docker_backend_uses_image_and_mount(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
         spec = ToolchainSpec(
             name="t", image="rebrew/t:latest", binary="cl", image_entrypoint="/usr/local/bin/cl"
         )

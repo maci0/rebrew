@@ -3615,9 +3615,9 @@ class TestReconstructionOps:
         doc["project"]["jobs"] = 10_000
         doc.setdefault("compiler", {})["recompile_concurrency"] = 10_000
         config_file.write_text(tomlkit.dumps(doc), encoding="utf-8")
-        # An analyst's own command keeps the project's values.
+        # Config load clamps oversized project limits to 1024; the worker clamps further.
         analyst = load_config(project)
-        assert (analyst.default_jobs, analyst.recompile_concurrency) == (10_000, 10_000)
+        assert (analyst.default_jobs, analyst.recompile_concurrency) == (1024, 1024)
 
         state = threading.Condition()
         counts = {"in_flight": 0, "peak": 0, "compiles": 0}

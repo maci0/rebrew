@@ -205,16 +205,67 @@ def _build_win32_simprocs() -> dict[str, type]:
     class SimWcslen(SimStrlen):
         width = 2
 
+    def _string_bytes(state: Any, local: Any, ptr: Any) -> tuple[int, list[Any]]:
+        """Load bytes of *ptr* up to its definite NUL, returning ``(addr, bytes_before_nul)``."""
+        addr = state.solver.eval_one(checked_string(state, local, ptr))
+        limit = min(
+            state.libc.max_str_len, state.libc.max_buffer_size, state.libc.buf_symbolic_bytes
+        )
+        raw: list[Any] = []
+        for offset in range(limit):
+            unit = local.memory.load(addr + offset, 1)
+            if state.solver.is_true(unit == 0):
+                return addr, raw
+            raw.append(unit)
+        raise angr.errors.SimProcedureError(f"string has no definite NUL within {limit} bytes")
+
+    def _concrete_charset(state: Any, local: Any, ptr: Any) -> list[int]:
+        """Load concrete non-NUL byte values from *ptr*."""
+        addr = state.solver.eval_one(checked_string(state, local, ptr, concrete=True))
+        limit = min(
+            state.libc.max_str_len, state.libc.max_buffer_size, state.libc.buf_symbolic_bytes
+        )
+        chars: list[int] = []
+        for offset in range(limit):
+            val = state.solver.eval_one(local.memory.load(addr + offset, 1))
+            if val == 0:
+                return chars
+            if val not in chars:
+                chars.append(val)
+        raise angr.errors.SimProcedureError(f"string has no definite NUL within {limit} bytes")
+
     class StringSearch(angr.SimProcedure):
         function: str
 
         @override
         def run(self, ptr: Any, arg: Any) -> Any:
             local = string_state(self.state)
-            addr = checked_string(self.state, local, ptr)
-            if self.function != "strrchr":
-                arg = checked_string(self.state, local, arg, concrete=True)
-            return string_result(self.state, local, self.function, [addr, arg])
+            bits = self.state.arch.bits
+            addr, raw = _string_bytes(self.state, local, ptr)
+            if self.function == "strrchr":
+                target = arg[7:0]
+                res = claripy.BVV(0, bits)
+                for offset, unit in enumerate(raw):
+                    res = claripy.If(unit == target, claripy.BVV(addr + offset, bits), res)
+                return claripy.If(target == 0, claripy.BVV(addr + len(raw), bits), res)
+            charset = _concrete_charset(self.state, local, arg)
+            if not charset:
+                if self.function == "strspn":
+                    return claripy.BVV(0, bits)
+                if self.function == "strcspn":
+                    return claripy.BVV(len(raw), bits)
+                return claripy.BVV(0, bits)
+            res = claripy.BVV(0 if self.function == "strpbrk" else len(raw), bits)
+            for offset in range(len(raw) - 1, -1, -1):
+                unit = raw[offset]
+                in_set = claripy.Or(*(unit == ch for ch in charset))
+                if self.function == "strspn":
+                    res = claripy.If(in_set, res, claripy.BVV(offset, bits))
+                elif self.function == "strcspn":
+                    res = claripy.If(in_set, claripy.BVV(offset, bits), res)
+                else:
+                    res = claripy.If(in_set, claripy.BVV(addr + offset, bits), res)
+            return res
 
     class ReturnVoid(angr.SimProcedure):
         """Void return — no value, no side effects."""
