@@ -246,14 +246,16 @@ ensure-uv:
 # Version drift only matters where uv resolves the environment (setup, build);
 # the day-to-day gates run against an already-synced .venv, so they do not
 # re-warn.  Split from ensure-uv to keep that one cheap enough for every target.
+# Any mismatch warns, not only older: a newer uv resolves the lock with a
+# different resolver than CI's pin, so artifacts built with it are not the
+# byte-reproducible ones `make build-repro` proves against the pin.
 warn-uv-version: ensure-uv
 	@set -eu; \
 	uv_out=$$(uv --version); \
 	uv_ver=$$(printf '%s\n' "$$uv_out" | awk '{print $$2}'); \
-	lowest=$$(printf '%s\n%s\n' "$$uv_ver" "$(UV_VERSION)" | LC_ALL=C sort -t. -k1,1n -k2,2n -k3,3n | head -n 1); \
-	if [ "$$lowest" != "$(UV_VERSION)" ]; then \
-	  echo "WARNING: uv $$uv_ver is older than CI pin UV_VERSION=$(UV_VERSION)."; \
-	  echo "Sync usually still works; upgrade when you can (https://docs.astral.sh/uv/)."; \
+	if [ "$$uv_ver" != "$(UV_VERSION)" ]; then \
+	  echo "WARNING: uv $$uv_ver differs from CI pin UV_VERSION=$(UV_VERSION)."; \
+	  echo "Sync/build usually still works; align to the pin when you can (https://docs.astral.sh/uv/)."; \
 	  echo "To silence this check: make setup UV_VERSION=$$uv_ver"; \
 	fi
 
@@ -659,7 +661,7 @@ doctor:
 	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy warn-vnu warn-java warn-curl ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
-	    warn-uv-version) label="uv >= $(UV_VERSION) (CI pin)" ;; \
+	    warn-uv-version) label="uv $(UV_VERSION) on PATH (CI pin)" ;; \
 	    ensure-resembl) label="sibling resembl at $(RESEMBL_DIR)" ;; \
 	    ensure-bash) label='bash on PATH (clone-resembl, setup, smoke-wheel, biome, vnu)' ;; \
 	    ensure-git) label='git on PATH (clone-resembl, build, pr-check)' ;; \
@@ -1413,8 +1415,12 @@ idempotency-check: ensure-uv
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	uv run --frozen python tools/check_idempotency.py --fixture-dir .scratch/rebrew-idem
 
-# Type check (CI lint job).
+# Type check (CI lint job). Same pinned env as gen-fixtures: mypy reads
+# ambient PYTHONPATH/GIT_* the same way the other tools do, so a hook-exported
+# GIT_DIR or a shadow module must not change the verdict CI reports.
 mypy: ensure-extras ensure-uv
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	uv run --frozen mypy
 
 # Dependency advisory gate (CI lint job).  PYSEC-2026-2447 (diskcache
@@ -1430,6 +1436,8 @@ mypy: ensure-extras ensure-uv
 # turns that into the named message and clone line.  CI always has the
 # checkout (the uv-env action clones it), so only local runs hit this.
 audit: ensure-resembl ensure-uv
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	uv audit --locked --ignore-until-fixed PYSEC-2026-2447
 
 # Read-only preflight from CONTRIBUTING.md. tools/release_check.py explains
@@ -1439,4 +1447,6 @@ audit: ensure-resembl ensure-uv
 # `make release-check` before tagging. Keep it manual because ordinary CI
 # pushes retain the last released __version__.
 release-check: ensure-uv
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	uv run --frozen python tools/release_check.py
