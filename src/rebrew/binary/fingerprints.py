@@ -380,7 +380,11 @@ def _section_entropies_from_pe(pe: Any) -> list[dict[str, object]]:
     image_base = int(pe.optional_header.imagebase)
     out: list[dict[str, object]] = []
     for sec in pe.sections:
-        raw_entropy = float(sec.entropy)
+        try:
+            raw_entropy = float(sec.entropy)
+        except OverflowError:
+            # A huge int past float range is not a bits-per-byte reading.
+            raw_entropy = float("nan")
         # Shannon entropy over bytes lies in [0, 8]; outside that, or
         # non-finite, the section's entropy is unmeasured, not 0.0 (a
         # constant section's true entropy). Floor to 4dp so a just-over-8

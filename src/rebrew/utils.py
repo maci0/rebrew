@@ -1048,10 +1048,22 @@ def floor_places(value: float, places: int = 4) -> float:
         return 0.0
     if isinstance(places, bool) or not isinstance(places, int) or places < 0:
         return 0.0
+    # *places* is a display precision, not a magnitude: clamp like
+    # :func:`floor_pct` (callers use 2/4/6). An unbounded value makes
+    # ``10**places`` an enormous int and the Fraction scaling below
+    # hangs instead of flooring.
+    places = min(places, 6)
     scale = 10**places
-    scaled = Fraction(Decimal(repr(value))) * scale
-    units = scaled.numerator // scaled.denominator
-    return units / scale if units else 0.0
+    try:
+        scaled = Fraction(Decimal(repr(value))) * scale
+        units = scaled.numerator // scaled.denominator
+        return units / scale if units else 0.0
+    except OverflowError, ValueError:
+        # A huge int past float range (corrupt confidence/score row):
+        # ``units / scale`` raises OverflowError, and ``repr`` of an int
+        # past the digit limit raises ValueError. Unmeasured, like the
+        # non-finite lane above, instead of crashing the report.
+        return 0.0
 
 
 def is_safe_c_ident(name: str) -> bool:

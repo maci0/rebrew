@@ -227,6 +227,9 @@ class TestSections:
         assert _section_entropy(SimpleNamespace(entropy=float("nan"))) is None
         assert _section_entropy(SimpleNamespace()) is None
         assert _section_entropy(SimpleNamespace(entropy=6.0)) == 6.0
+        # float(huge int) raises OverflowError; past float range is not
+        # a bits-per-byte measurement either.
+        assert _section_entropy(SimpleNamespace(entropy=10**400)) is None
 
     def test_entropy_none_outside_byte_domain_and_floored(self) -> None:
         # Shannon entropy over bytes cannot leave [0, 8]; a LIEF value

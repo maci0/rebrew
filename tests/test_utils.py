@@ -30,6 +30,7 @@ from rebrew.utils import (
     encode_source_text,
     filename_component,
     floor_pct,
+    floor_places,
     git_text,
     html_safe_text,
     is_safe_c_ident,
@@ -2349,6 +2350,18 @@ class TestFloorPct:
         assert floor_pct(True, 100) == 0.0
         assert floor_pct(50, True) == 0.0
         assert floor_pct(True, True) == 0.0
+
+
+class TestFloorPlaces:
+    def test_huge_int_reads_unmeasured_instead_of_raising(self) -> None:
+        # units / scale raises OverflowError past float range; a corrupt
+        # confidence/score row must read 0.0, not crash the report.
+        assert floor_places(10**400, 2) == 0.0
+        assert floor_places(-(10**400), 2) == 0.0
+
+    def test_absurd_places_clamp_instead_of_hanging(self) -> None:
+        # 10**places is built before scaling; clamp like floor_pct.
+        assert floor_places(1.23456789, 1000000) == floor_places(1.23456789, 6)
 
 
 class TestReadCappedBody:

@@ -166,8 +166,14 @@ class LibCandidate:
         conf = self.confidence
         # Floor, not round: the auto-write gate reads ``>= 0.85`` on the
         # raw confidence, and round(0.8499, 2) == 0.85 would report a
-        # candidate as meeting a gate it did not meet.
-        safe_conf = floor_places(conf, 2) if math.isfinite(conf) else 0.0
+        # candidate as meeting a gate it did not meet. ``math.isfinite``
+        # raises OverflowError on a huge int past float range (a corrupt
+        # backend row), where flooring would read it as a huge confidence;
+        # the except lane reads it as unmeasured instead.
+        try:
+            safe_conf = floor_places(conf, 2) if math.isfinite(conf) else 0.0
+        except OverflowError:
+            safe_conf = 0.0
         return {
             "va": f"0x{self.va:08x}",
             "name": self.name,

@@ -851,7 +851,11 @@ def _section_entropy(section: Any) -> float | None:
     value = getattr(section, "entropy", None)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    entropy = float(value)
+    try:
+        entropy = float(value)
+    except OverflowError:
+        # A huge int past float range is not a bits-per-byte measurement.
+        return None
     if not math.isfinite(entropy):
         return None
     # Shannon entropy over bytes lies in [0, 8] (log2 of 256 symbols); a
