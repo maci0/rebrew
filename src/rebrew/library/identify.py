@@ -41,6 +41,7 @@ lazy from rebrew.library.flirt import unstated_marks
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import (
     atomic_write_text,
+    floor_places,
     fold_ident,
     library_header_name,
     pe_name_token,
@@ -163,7 +164,10 @@ class LibCandidate:
         reporting the candidate.
         """
         conf = self.confidence
-        safe_conf = round(conf, 2) if math.isfinite(conf) else 0.0
+        # Floor, not round: the auto-write gate reads ``>= 0.85`` on the
+        # raw confidence, and round(0.8499, 2) == 0.85 would report a
+        # candidate as meeting a gate it did not meet.
+        safe_conf = floor_places(conf, 2) if math.isfinite(conf) else 0.0
         return {
             "va": f"0x{self.va:08x}",
             "name": self.name,

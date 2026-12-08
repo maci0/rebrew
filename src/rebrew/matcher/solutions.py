@@ -37,6 +37,7 @@ lazy from rebrew.utils import (
     atomic_write_bytes,
     file_bytes_equal,
     file_lock,
+    floor_places,
     is_racy_stat,
     parse_int_literal,
     replace_lone_surrogates,
@@ -779,7 +780,9 @@ def record_ga_run(
             )
         except OverflowError:
             finite = False
-        record["score"] = round(float(score), 2) if finite else None
+        # Floor, not round: a persisted 0.0999999 rounded to 0.1 would
+        # read back as not-exact in history/skip-recent consumers.
+        record["score"] = floor_places(float(score), 2) if finite else None
     if generations:
         with contextlib.suppress(OverflowError, TypeError, ValueError):
             record["generations"] = int(generations)

@@ -2600,6 +2600,44 @@ class TestGaHistory:
         assert data["avg_score"] == 0.0
         assert data["best_score"] == -1e308
 
+    def test_history_best_score_floors_below_exact_threshold(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A just-below-threshold score must not round up to the threshold.
+
+        ``round(0.0999999, 2) == 0.1`` reads as not-exact (``>= 0.1``)
+        even though the stored run was below ``EXACT_SCORE_THRESHOLD``;
+        flooring keeps the reported best below the gate it met.
+        """
+        import json
+
+        from typer.testing import CliRunner
+
+        from rebrew.matching.cli import app
+
+        self._setup(tmp_path, monkeypatch)
+        runs_dir = tmp_path / ".rebrew"
+        runs_dir.mkdir()
+        (runs_dir / "ga_runs.jsonl").write_text(
+            json.dumps(
+                {
+                    "ts": "2026-08-07T10:00:00+00:00",
+                    "target": "SERVER",
+                    "va": "0x1",
+                    "symbol": "_a",
+                    "matched": True,
+                    "score": 0.0999999,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        result = CliRunner().invoke(app, ["history", "--json"])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert data["best_score"] == 0.09
+        assert data["best_score"] < 0.1
+
     def test_history_console_shows_local_time(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

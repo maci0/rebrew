@@ -54,6 +54,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     filename_component,
     floor_pct,
+    floor_places,
     interruptible_pool,
     read_compile_source,
     truncate_text,
@@ -390,7 +391,7 @@ def run_single_ga(
             "mode": "ga",
             "generations": generations,
             "pop_size": pop_size,
-            "best_score": round(best_score, 2) if math.isfinite(best_score) else None,
+            "best_score": floor_places(best_score, 2) if math.isfinite(best_score) else None,
             "exact": best_score < EXACT_SCORE_THRESHOLD,
             "elapsed_sec": 0.0
             if pinned_elapsed
@@ -1069,8 +1070,8 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
         "total": total,
         "matched": matched,
         "matched_pct": floor_pct(matched, total),
-        "avg_score": round(score_mean, 2) if scored_count else None,
-        "best_score": round(best_score, 2) if best_score is not None else None,
+        "avg_score": floor_places(score_mean, 2) if scored_count else None,
+        "best_score": floor_places(best_score, 2) if best_score is not None else None,
         "recent": records,
     }
     if json_output:
@@ -1754,7 +1755,7 @@ def _run_batch_flag_sweep(
             "va": stub.va,
             "size": stub.size,
             "symbol": stub.symbol,
-            "best_score": round(best_score, 2) if math.isfinite(best_score) else None,
+            "best_score": floor_places(best_score, 2) if math.isfinite(best_score) else None,
             "best_flags": best_flags or None,
             "exact": is_exact,
         }

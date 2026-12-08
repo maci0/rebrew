@@ -1038,6 +1038,16 @@ class TestMutationsProvenance:
         record = json.loads(content.strip())
         assert record["score"] is None
 
+    def test_record_ga_run_score_floors_below_exact_threshold(self, tmp_path: Path) -> None:
+        import json
+
+        p = record_ga_run(
+            tmp_path, target="T", va="0x1000", symbol="_f", matched=True, score=0.0999999
+        )
+        record = json.loads(p.read_text(encoding="utf-8").strip())
+        assert record["score"] == 0.09
+        assert record["score"] < 0.1
+
     def test_record_ga_run_surrogateescape_symbol(self, tmp_path: Path) -> None:
         """A non-UTF-8 symbol/path lands as U+FFFD instead of crashing msgspec."""
         import json

@@ -17,7 +17,7 @@ lazy from rebrew.cross_import.matching import (
 )
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.utils import parse_int_literal
+lazy from rebrew.utils import floor_places, parse_int_literal
 lazy from rebrew.workspace.status import MATCHED_STATUSES, canonical_status
 
 
@@ -215,7 +215,10 @@ def pairing_candidates(
                             "source_va": f"0x{source:x}",
                             "destination_va": f"0x{destination:x}",
                             "method": "gap",
-                            "score": round(score, 6),
+                            # Gated score: floor, not round-to-nearest, so a
+                            # just-below-min_score score cannot read back as
+                            # meeting the gate (round(94.9999999, 6) == 95.0).
+                            "score": floor_places(score, 6),
                             "conflict": len(competing) > 1,
                             "destination_fragments": [f"0x{va:x}" for va in unit],
                         }
@@ -281,7 +284,7 @@ def global_pair_candidates(
                     "source_va": f"{source:#x}",
                     "destination_va": f"{destination:#x}",
                     "method": "global-mnemonics",
-                    "score": round(score, 6),
+                    "score": floor_places(score, 6),
                     "conflict": False,
                 }
             )
