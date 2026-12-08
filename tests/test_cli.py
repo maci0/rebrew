@@ -462,17 +462,17 @@ class TestJsonPrint:
 
 
 class TestParseVa:
-    def test_bare_hex(self) -> None:
-        assert parse_va("10003da0") == 0x10003DA0
-
-    def test_prefixed_hex(self) -> None:
-        assert parse_va("0x10003da0") == 0x10003DA0
-
-    def test_uppercase(self) -> None:
-        assert parse_va("0X10003DA0") == 0x10003DA0
-
-    def test_whitespace_stripped(self) -> None:
-        assert parse_va("  0x1000  ") == 0x1000
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("10003da0", 0x10003DA0),
+            ("0x10003da0", 0x10003DA0),
+            ("0X10003DA0", 0x10003DA0),
+            ("  0x1000  ", 0x1000),
+        ],
+    )
+    def test_valid_hex(self, text: str, expected: int) -> None:
+        assert parse_va(text) == expected
 
     def test_invalid_exits(self, capsys: pytest.CaptureFixture[str]) -> None:
         # A bad VA argument is a usage error → EXIT_ERROR (2), distinct from
@@ -497,11 +497,9 @@ class TestParseVa:
         with pytest.raises(typer.Exit):
             parse_va("")
 
-    def test_zero(self) -> None:
-        assert parse_va("0") == 0
-
-    def test_small_value(self) -> None:
-        assert parse_va("ff") == 255
+    @pytest.mark.parametrize(("text", "expected"), [("0", 0), ("ff", 255)])
+    def test_zero_and_small_value(self, text: str, expected: int) -> None:
+        assert parse_va(text) == expected
 
 
 class TestRequirePositiveSize:

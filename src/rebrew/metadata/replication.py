@@ -84,8 +84,8 @@ def _normalized(value: Any) -> Any:
     return [kind.__name__, str(value)]
 
 
-def _normalized_json(content: str) -> str:
-    """``json.dumps(_normalized(tomllib.loads(content)), ensure_ascii=True)``.
+def _record_items(content: str) -> list[tuple[str, str]] | None:
+    """Per-record normalized JSON in key order; ``None`` for a small document.
 
     A large document is assembled from the JSON of each top-level record, cached
     by the record's text: a dict normalizes to its items sorted by key, so the
@@ -93,7 +93,7 @@ def _normalized_json(content: str) -> str:
     """
     split = lazydoc.split_records(content) if len(content) >= lazydoc.LAZY_MIN_CHARS else None
     if split is None:
-        return json.dumps(_normalized(rendered_toml.loads(content)), ensure_ascii=True)
+        return None
     _preamble, head, records = split
     items = [
         (key, json.dumps([key, _normalized(value)], ensure_ascii=True))
@@ -113,34 +113,15 @@ def _normalized_json(content: str) -> str:
                 if raw not in _RECORD_JSON and len(item) <= _RECORD_JSON_MAX_CHARS:
                     _RECORD_JSON[raw] = item
     items.sort(key=lambda pair: pair[0])
-    return '["table", [' + ", ".join(item for _key, item in items) + "]]"
+    return items
 
 
 def _digest_normalized(content: str) -> str:
-    """Hash ``_normalized_json(content)`` without materializing a joined 33 MB string."""
-    split = lazydoc.split_records(content) if len(content) >= lazydoc.LAZY_MIN_CHARS else None
-    if split is None:
+    """Hash the normalized JSON of *content* without materializing a joined 33 MB string."""
+    items = _record_items(content)
+    if items is None:
         raw_json = json.dumps(_normalized(rendered_toml.loads(content)), ensure_ascii=True)
         return hashlib.sha256(raw_json.encode("ascii")).hexdigest()
-    _preamble, head, records = split
-    items = [
-        (key, json.dumps([key, _normalized(value)], ensure_ascii=True))
-        for key, value in head.items()
-    ]
-    with _DIGEST_LOCK:
-        known = [_RECORD_JSON.get(raw) for _key, raw, _value in records]
-    computed: list[tuple[str, str]] = []
-    for (key, raw, value), item in zip(records, known, strict=True):
-        if item is None:
-            item = json.dumps([key, _normalized(value)], ensure_ascii=True)
-            computed.append((raw, item))
-        items.append((key, item))
-    if computed:
-        with _DIGEST_LOCK:
-            for raw, item in computed:
-                if raw not in _RECORD_JSON and len(item) <= _RECORD_JSON_MAX_CHARS:
-                    _RECORD_JSON[raw] = item
-    items.sort(key=lambda pair: pair[0])
     hasher = hashlib.sha256(b'["table", [')
     first = True
     for _key, item in items:
