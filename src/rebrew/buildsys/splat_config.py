@@ -1147,22 +1147,35 @@ def _existing_annotations(cfg: Any) -> dict[int, tuple[str, str]]:
     ``reversed_dir`` so they compare against a planned file directly.
     """
     from rebrew.metadata.bindings import library_bindings_for_file
+    from rebrew.metadata.functions import load_metadata
 
     existing: dict[int, tuple[str, str]] = {}
     sources = list(iter_sources(cfg.reversed_dir, cfg))
     target_module_name = target_module(cfg)
     metadata_dir = cfg.metadata_dir
+    project_root = getattr(cfg, "root", None)
+    function_entries = (
+        load_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
+    )
     for path, annos in iter_source_bindings(
         sources,
         target=target_module_name,
         metadata_dir=metadata_dir,
-        project_root=getattr(cfg, "root", None),
+        project_root=project_root,
+        inventory_only=True,
+        function_entries=function_entries,
     ):
         for ann in annos:
             name = ann.symbol or ann.name or ""
             existing.setdefault(ann.va, (f"{ann.kind} {name}".strip(), path.name))
     for header in sorted(cfg.reversed_dir.glob("library_*.h")):
-        for ann in library_bindings_for_file(header, metadata_dir=metadata_dir):
+        for ann in library_bindings_for_file(
+            header,
+            metadata_dir=metadata_dir,
+            function_entries=function_entries,
+            inventory_only=True,
+            project_root=project_root,
+        ):
             name = ann.symbol or ann.name or ""
             existing.setdefault(ann.va, (f"LIBRARY {name}".strip(), header.name))
     return existing

@@ -193,7 +193,12 @@ def bind_source_cmd(
     from rebrew.config import target_module
     from rebrew.metadata.binding_history import change_source_binding, retired_binding
     from rebrew.metadata.bindings import derive_c_symbol, library_bindings_for_file
-    from rebrew.metadata.functions import get_entry, record_function_identity, record_function_rows
+    from rebrew.metadata.functions import (
+        get_entry,
+        load_metadata,
+        record_function_identity,
+        record_function_rows,
+    )
     from rebrew.metadata.storage import input_digest
     from rebrew.source.binding import has_unique_source_definition, supported_decorated_signature
     from rebrew.source.discovery import iter_library_headers
@@ -205,10 +210,17 @@ def bind_source_cmd(
     store = metadata_store(cfg.metadata_dir / METADATA_FILENAME)
     digest = store.digest()
     target_module_name = preset_module_key(target_module(cfg))
+    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
     known = any(
         entry.va == address and preset_module_key(entry.module or "") == target_module_name
         for header in iter_library_headers(cfg.reversed_dir, cfg)
-        for entry in library_bindings_for_file(header, metadata_dir=cfg.metadata_dir)
+        for entry in library_bindings_for_file(
+            header,
+            metadata_dir=cfg.metadata_dir,
+            function_entries=function_entries,
+            inventory_only=True,
+            project_root=getattr(cfg, "root", None),
+        )
     )
     existing = get_entry(cfg.metadata_dir, address, target_module(cfg))
     known = known or existing.get("kind") == "LIBRARY"

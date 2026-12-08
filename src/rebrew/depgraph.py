@@ -367,7 +367,13 @@ def build_graph(
     min_va = min_valid_va_for(cfg)
     for header in iter_library_headers(reversed_dir, cfg, scanned=scanned):
         header_rel = rel_display_path(header, reversed_dir)
-        for entry in library_bindings_for_file(header, metadata_dir=metadata_dir):
+        for entry in library_bindings_for_file(
+            header,
+            metadata_dir=metadata_dir,
+            function_entries=function_entries,
+            inventory_only=True,
+            project_root=project_root,
+        ):
             if entry.va < min_va:
                 continue
             key = _func_key(entry, header.stem)
@@ -382,7 +388,9 @@ def build_graph(
             _register_spellings(name_lookup, label, key)
 
     if metadata_dir is not None:
-        for entry in library_inventory_bindings(metadata_dir, reversed_dir):
+        for entry in library_inventory_bindings(
+            metadata_dir, reversed_dir, function_entries=function_entries
+        ):
             if entry.va < min_va:
                 continue
             key = _func_key(entry, Path(entry.filepath).stem or "library")

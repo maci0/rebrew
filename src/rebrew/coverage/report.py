@@ -897,7 +897,13 @@ def _collect_functions(
     # were missing from this table: iter_sources does not glob library_*.h, and
     # their rows need library_bindings_for_file.
     for header in iter_library_headers(reversed_path, cfg, scanned=tree):
-        for ann in library_bindings_for_file(header, metadata_dir=metadata_dir):
+        for ann in library_bindings_for_file(
+            header,
+            metadata_dir=metadata_dir,
+            function_entries=entries or None,
+            inventory_only=True,
+            project_root=getattr(cfg, "root", None),
+        ):
             if ann.va < min_va:
                 continue
             if trusted is not None and ann.va not in sizes:
@@ -1802,8 +1808,25 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
         written.append(("adjacency.txt", adjacency, ("call_graph",)))
     if spilled_mermaid is not None:
         written.append(("callgraph.mmd", spilled_mermaid, ("call_graph",)))
-    for name, content, kinds in written:
-        _write_static(out / name, content, kinds, declared)
+    if len(written) > 1:
+        import os
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _write_one(
+            item: tuple[str, str | bytes, tuple[SiteDataKind, ...]],
+        ) -> dict[str, tuple[SiteDataKind, ...]]:
+            item_name, item_content, item_kinds = item
+            local_declared: dict[str, tuple[SiteDataKind, ...]] = {}
+            _write_static(out / item_name, item_content, item_kinds, local_declared)
+            return local_declared
+
+        workers = min(len(written), os.cpu_count() or 2, 8)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for part in pool.map(_write_one, written):
+                declared.update(part)
+    else:
+        for name, content, kinds in written:
+            _write_static(out / name, content, kinds, declared)
     _prune_stale_report_files(out, {name for name, _content, _kinds in written})
     undeclared = sorted(
         child.name
