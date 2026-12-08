@@ -319,6 +319,9 @@ class TestRunStackCmp:
         )
         result = CliRunner().invoke(app, [str(src)])
         assert result.exit_code == EXIT_ERROR
+        # Exit code alone also passes when the CLI blames the wrong step
+        # (e.g. frame analysis on empty bytes): pin the compiler failure.
+        assert "cl.exe failed" in result.stderr
 
 
 class TestLeaDestination:

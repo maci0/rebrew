@@ -229,8 +229,13 @@ def test_cli_exits_nonzero_when_not_configured(tmp_path, monkeypatch):
     from rebrew.cli import EXIT_ERROR
 
     runner = CliRunner()
-    result = runner.invoke(app, ["--build-dir", str(tmp_path / "nope")])
+    result = runner.invoke(app, ["--build-dir", str(tmp_path / "nope"), "--json"])
     assert result.exit_code == EXIT_ERROR, result.output
+    # Exit code alone also passes a refusal for the wrong reason: pin the
+    # not-configured verdict the error exit must carry.
+    payload = cli_payload(result)
+    assert payload["status"] == "not-configured"
+    assert "is not configured" in payload["message"]
 
 
 def test_cli_exits_zero_on_a_clean_tree(tmp_path):
@@ -302,8 +307,11 @@ def test_cli_exits_nonzero_on_drift(tmp_path):
 
     edited = BUILD_MAKE.replace("/Ox /Gd", "/Ox /Gd /Ob1")
     runner = CliRunner()
-    result = runner.invoke(app, ["--build-dir", str(_tree(tmp_path, edited))])
+    result = runner.invoke(app, ["--build-dir", str(_tree(tmp_path, edited)), "--json"])
     assert result.exit_code == EXIT_MISMATCH, result.output
+    payload = cli_payload(result)
+    assert payload["status"] == "drift"
+    assert [d["flag"] for d in payload["drift"]] == ["/Ob1"]
 
 
 @pytest.mark.parametrize("token", ["/O2", "/Gd", "/REBREW_TOOLCHAIN:msvc-6.0-sp5-pp"])
@@ -360,8 +368,14 @@ def test_cli_exits_nonzero_on_missing_source(tmp_path):
     from rebrew.cli import EXIT_MISMATCH
 
     runner = CliRunner()
-    result = runner.invoke(app, ["--build-dir", str(_tree(tmp_path, BUILD_MAKE, sources=False))])
+    result = runner.invoke(
+        app, ["--build-dir", str(_tree(tmp_path, BUILD_MAKE, sources=False)), "--json"]
+    )
     assert result.exit_code == EXIT_MISMATCH, result.output
+    payload = cli_payload(result)
+    assert payload["status"] == "drift"
+    assert "no longer exist" in payload["message"]
+    assert any(d["flag"] == "MISSING SOURCE" for d in payload["drift"])
 
 
 def test_cli_json_goes_to_stdout_status_to_stderr(tmp_path) -> None:
