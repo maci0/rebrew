@@ -535,6 +535,20 @@ class TestPeTextSection:
         assert info.text_size == code.size
         assert info.text_raw_offset == code.file_offset
 
+    def test_unnamed_section_is_skipped(self, tmp_path: Path) -> None:
+        """An all-NUL section name is skipped, as ``_load_elf`` skips unnamed sections.
+
+        Keyed as ``""`` it broke the name-keyed map: a second unnamed section
+        replaced the first. An executable one still backs the ``.text`` alias,
+        so the image keeps its code region.
+        """
+        info = self._load(tmp_path, "")
+        assert "" not in info.sections
+        assert all(info.sections), info.sections
+        assert info.text_va == 0x400000 + 0x1000
+        assert info.text_size == 0x10
+        assert info.sections[".text"].va == info.text_va
+
     def test_data_only_image_keeps_no_text(self, tmp_path: Path) -> None:
         from bin_util import append_pe_section, make_pe
 

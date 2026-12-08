@@ -214,7 +214,7 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
     text_size = 0
     text_raw_offset = 0
     exec_flag = lief.PE.Section.CHARACTERISTICS.MEM_EXECUTE
-    exec_names: list[str] = []
+    exec_sections: list[SectionInfo] = []
 
     for section in binary.sections:
         name = decode_binary_name(section.name).rstrip("\x00")
@@ -224,7 +224,7 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
         raw_size = section.sizeof_raw_data
         is_code = section.has_characteristic(exec_flag)
 
-        sections[name] = SectionInfo(
+        info = SectionInfo(
             name=name,
             va=va,
             size=vsize,
@@ -233,21 +233,26 @@ def _load_pe(binary: lief.PE.Binary, path: Path) -> BinaryInfo:
             is_code=is_code,
         )
         if is_code:
-            exec_names.append(name)
+            exec_sections.append(info)
+        # An all-NUL name stays out of the name-keyed map, as in _load_elf;
+        # an executable one can still back the `.text` alias below.
+        if not name:
+            continue
+        sections[name] = info
 
         if name == ".text":
             text_va = va
             text_size = vsize
             text_raw_offset = raw_offset
 
-    if ".text" not in sections and exec_names:
+    if ".text" not in sections and exec_sections:
         # Borland, Delphi and Watcom name their code section `CODE` or
         # `text`, not `.text`.  Without the alias below they keep
         # `text_va == image_base` and `text_size == 0`, and every consumer
         # that reads those (the FLIRT scan, the jump-table probe behind
         # `_resolve_canonical_size`) sees an empty code region.  The ELF
         # loader already aliases the largest executable section the same way.
-        best = max((sections[name] for name in exec_names), key=lambda sec: sec.size)
+        best = max(exec_sections, key=lambda sec: sec.size)
         sections[".text"] = _text_alias(best)
         text_va, text_size, text_raw_offset = best.va, best.size, best.file_offset
 
