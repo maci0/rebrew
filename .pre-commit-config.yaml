@@ -26,6 +26,9 @@ repos:
         # G-prefixed fuzz seed (selector byte + JSON rows), not a JSON document.
         exclude: ^tests/fixtures/pdb_catalog/ghidra_data_labels\.json$
       - id: check-yaml
+        # Binary fuzz seed (NUL/0xFF bytes), not YAML: both check-yaml and
+        # yamllint crash on its UTF-8 decode instead of reporting a finding.
+        exclude: ^tests/fixtures/review_fixes/garbage\.yaml$
       - id: check-toml
         # deliberately truncated input for the metadata TOML reader tests,
         # plus the binary-garbage project-config fuzz seed.
@@ -96,6 +99,8 @@ repos:
           exec yamllint --strict "$@"' --
         language: system
         types: [yaml]
+        # Same binary fuzz seed as check-yaml: yamllint crashes decoding it.
+        exclude: ^tests/fixtures/review_fixes/garbage\.yaml$
 
       # Dashboard interaction tests are the repo's only JS; biome is the
       # de-facto linter/formatter for that tree. Same skip-if-absent shape

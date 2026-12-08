@@ -1691,7 +1691,13 @@ class TestCiPins:
 
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["platforms"]
         step = next(step for step in job["steps"] if step["name"] == "Run the platform tests")
-        for knob in ("TZ=UTC", "LC_ALL=C", "PYTHONHASHSEED=0", "SOURCE_DATE_EPOCH="):
+        for knob in (
+            "TZ=UTC",
+            "LC_ALL=C",
+            "PYTHONHASHSEED=0",
+            "SOURCE_DATE_EPOCH=",
+            "BUILD_PATH_PREFIX_MAP=",
+        ):
             assert knob in step["run"], knob
 
     def test_buildinfo_rule_rebuilds_on_a_source_edit(self) -> None:
@@ -3204,6 +3210,16 @@ unshare() {
             "bare SKIPPED token names no reason; the skip must say why"
         )
         assert "types: [yaml]" in hook
+        # The binary fuzz seed crashes both YAML hooks on decode; dropping
+        # either exclude makes `make check` fail on a clean tree.
+        assert "exclude: ^tests/fixtures/review_fixes/garbage\\.yaml$" in hook, (
+            "yamllint hook must exclude the binary garbage.yaml seed"
+        )
+        config = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        check_yaml = config.split("- id: check-yaml\n", 1)[1].split("- id:", 1)[0]
+        assert "exclude: ^tests/fixtures/review_fixes/garbage\\.yaml$" in check_yaml, (
+            "check-yaml hook must exclude the binary garbage.yaml seed"
+        )
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = next(
             block
