@@ -66,6 +66,12 @@
 # google-*, llvm-*, android-*, abseil-*, fuchsia-* and mpi-*/objc-*/openmp-*
 # verified zero-finding (2026-12): the misc tail and otherwise-unlisted
 # families are now on so a future defect there fails the gate.
+# darwin-*, zircon-temporary-objects, boost-use-to-string and
+# concurrency-thread-canceltype-asynchronous likewise verified
+# zero-finding (2026-12) and stay enabled; concurrency-mt-unsafe (strerror
+# and friends, single-threaded helper) and the altera-* family
+# (id-dependent branches, struct packing, unroll pragmas: FPGA kernel
+# checks on a host C file) still fire and stay off.
 Checks: >
   clang-analyzer-*,-clang-analyzer-security.insecureAPI.*,
   bugprone-*,
@@ -209,7 +215,11 @@ Checks: >
   fuchsia-*,
   mpi-*,
   objc-*,
-  openmp-*
+  openmp-*,
+  darwin-*,
+  zircon-temporary-objects,
+  boost-use-to-string,
+  concurrency-thread-canceltype-asynchronous
 WarningsAsErrors: '*'
 # The gate derives its file set from `find src -name '*.c'` (Makefile), so a
 # second shipped .c must be analysed too: filter on the src/ tree, not on

@@ -765,6 +765,7 @@ files = [
     "tests/test_perf10_workflow.py",
     "tests/test_platforms.py",
     "tests/test_project_archive.py",
+    "tests/test_pytest_log_isolation.py",
     "tests/test_pytest_workers.py",
     "tests/test_pytest_log_isolation.py",
     "tests/test_rendered_toml.py",
