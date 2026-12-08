@@ -1134,6 +1134,28 @@ class TestRenameCli:
             assert again.exit_code == 0, again.output
             assert moved.read_text(encoding="utf-8") == landed
 
+    def test_rerun_after_the_renamed_file_is_deleted_names_it_missing(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """No record says where the definition went: refuse, and say the file is
+        gone rather than blaming permissions or encoding."""
+        f = tmp_path / "src" / "SERVER" / "old_fn.c"
+        f.parent.mkdir(parents=True)
+        write_source(
+            f,
+            "/* ADDRESS: SERVER 0x1000 */\nint old_fn(void) { return 0; }\n",
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}},
+        )
+        assert self._invoke(tmp_path, monkeypatch, "--json", "old_fn", "new_fn").exit_code == 0
+        (f.parent / "new_fn.c").unlink()
+        again = self._invoke(tmp_path, monkeypatch, "--json", "new_fn", "new_fn", entries=[])
+        assert again.exit_code == 2, again.output
+        message = json.loads(again.output.strip().splitlines()[-1])["error"]["message"]
+        assert "these sources do not exist" in message, message
+        assert "permissions" not in message
+        assert "already_named" not in again.output
+
     @pytest.mark.parametrize("cause", ["disk", "store"])
     def test_a_disk_or_store_failure_is_no_usage_error(
         self, tmp_path: Path, monkeypatch: Any, cause: str
@@ -2288,7 +2310,7 @@ class TestFunctionReferenceBinding:
             assert result.exit_code == 2, result.output
             reason = {
                 "other-target-definition": "one external function definition",
-                "missing": "could not be read",
+                "missing": "these sources do not exist",
                 "escape": "escapes the project",
             }[conflict]
             assert reason in result.output

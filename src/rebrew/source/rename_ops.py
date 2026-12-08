@@ -413,14 +413,25 @@ class _Project:
                 seen.add(path)
                 self.paths.append(path)
         self.texts: dict[Path, tuple[str, str, bytes]] = {}
+        missing: list[Path] = []
         unreadable: list[Path] = []
         for path in self.paths:
             try:
                 text, encoding = read_source_text(path)
+            except FileNotFoundError:
+                missing.append(path)
+                continue
             except OSError, UnicodeDecodeError:
                 unreadable.append(path)
                 continue
             self.texts[path] = (text, encoding, text.encode("utf-8", errors="surrogateescape"))
+        if missing:
+            listed = ", ".join(str(p) for p in missing)
+            raise RenameError(
+                f"cannot plan the rename: these sources do not exist: {listed}. Restore them, "
+                "or bind the row to the file that now holds the definition, and re-run.",
+                files=missing,
+            )
         if unreadable:
             listed = ", ".join(str(p) for p in unreadable)
             raise RenameError(
