@@ -60,7 +60,7 @@ rebrew todo
 
 `status` reports file agreement, accounted executable bytes, and stored data
 verdicts (separate denominators). `todo` ranks by tier, affected bytes, then
-`roi_score`; address setup first, and pick a small understood function first.
+`roi_score`; address setup first, then work the queue in order.
 See [status and queue accounting](CLI.md#rebrew-status).
 
 ### 5. Check library attribution
