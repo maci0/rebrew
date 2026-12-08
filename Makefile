@@ -1346,6 +1346,7 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	if [ "$$missing" ]; then \
 	  echo "SKIPPED-pre-push: $$missing (pre-push hooks not run by 'make check'; run 'make test' to exercise pytest and 'make idempotency-check' to exercise idempotency-check)"; \
 	fi; \
+	echo "SKIPPED-c-checks: c-unoptimized-check,c-optimized-check,c-sanitizer-check (not run by 'make check'; lint job and 'make all' own them)"; \
 	if ! command -v shellcheck >/dev/null 2>&1; then \
 	  echo "SKIPPED-shellcheck: not on PATH (shell hook skipped; CI installs it)"; \
 	fi; \

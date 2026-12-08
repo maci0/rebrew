@@ -2126,7 +2126,7 @@ class TestCiPins:
         # different CPython instead of probing it as the pinned one.
         for line in text.splitlines():
             stripped = line.strip()
-            if "uv run --frozen" in stripped:
+            if "uv run --frozen" in stripped and not stripped.startswith("#"):
                 assert "--managed-python" in stripped, stripped
                 assert "--python $(PYTHON_PIN)" in stripped, stripped
 
@@ -4502,8 +4502,10 @@ unshare() {
         warn_tidy = makefile.split("\nwarn-clang-tidy:\n", 1)[1].split("\n\n", 1)[0]
         assert "SKIPPED-clang-config:" in warn_fmt and "SKIPPED-clang-config:" in warn_tidy
         # The compile modes are not `check` prerequisites (see the
-        # c-*-check prereq pins): no SKIPPED-c-* line, and none may creep
-        # back without also re-owning the duplicate build.
+        # c-*-check prereq pins): the recipe names them under one
+        # SKIPPED-c-checks line instead of running them; never make
+        # them prerequisites without also re-owning the duplicate build.
+        assert "SKIPPED-c-checks:" in recipe
         assert "SKIPPED-c-unoptimized:" not in recipe
         assert "SKIPPED-c-optimized:" not in recipe
         assert "SKIPPED-c-sanitizer:" not in recipe
