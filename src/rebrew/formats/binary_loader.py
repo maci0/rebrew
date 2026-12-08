@@ -180,12 +180,16 @@ def decode_binary_name(raw: str | bytes) -> str:
     writers mangle or reject them, so each is rewritten to the Latin-1
     character for the original byte before the name matches or is stored.
     """
-    if not isinstance(raw, bytes):
-        return "".join(
-            char if not 0xDC80 <= (code := ord(char)) <= 0xDCFF else chr(code - 0xDC00)
-            for char in str(raw)
-        )
-    return raw.decode(detect_source_encoding(raw))
+    if isinstance(raw, bytes):
+        if raw.isascii():
+            return raw.decode("ascii")
+        return raw.decode(detect_source_encoding(raw))
+    text = raw if type(raw) is str else str(raw)
+    if text.isascii():
+        return text
+    return "".join(
+        char if not 0xDC80 <= (code := ord(char)) <= 0xDCFF else chr(code - 0xDC00) for char in text
+    )
 
 
 # ---------------------------------------------------------------------------

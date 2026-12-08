@@ -30,41 +30,43 @@ def parse_archive_bytes(data: bytes, lib_path: str) -> Iterator[tuple[str, bytes
         raise ValueError(f"{lib_path} is not a valid archive")
 
     pos = 8
+    data_len = len(data)
     long_names = b""
-    while pos < len(data):
-        if pos % 2 == 1:
+    long_name_search = _LONG_NAME_END.search
+    while pos < data_len:
+        if pos & 1:
             pos += 1
-        if pos >= len(data):
+        if pos >= data_len:
             break
-        if pos + 60 > len(data):
+        if pos + 60 > data_len:
             raise ValueError(f"{lib_path}: truncated archive member header at offset {pos}")
 
-        header = data[pos : pos + 60]
-        if header[58:60] != b"`\n":
+        if data[pos + 58 : pos + 60] != b"`\n":
             raise ValueError(f"{lib_path}: invalid archive member header at offset {pos}")
-        name_field = header[0:16].rstrip(b" ")
-        bad_size = f"{lib_path}: invalid archive member size at offset {pos}"
+        name_field = data[pos : pos + 16].rstrip(b" ")
         try:
-            size = int(header[48:58].strip())
+            size = int(data[pos + 48 : pos + 58])
         except ValueError:
-            raise ValueError(bad_size) from None
+            raise ValueError(f"{lib_path}: invalid archive member size at offset {pos}") from None
         if size < 0:
-            raise ValueError(bad_size)
+            raise ValueError(f"{lib_path}: invalid archive member size at offset {pos}")
 
         pos += 60
-        if pos + size > len(data):
+        if pos + size > data_len:
             raise ValueError(f"{lib_path}: truncated archive member at offset {pos}")
         member_data = data[pos : pos + size]
         pos += size
 
-        raw_name = decode_binary_name(name_field)
-        if raw_name == "//":
+        if name_field == b"//":
             long_names = member_data
             continue
+        raw_name = (
+            name_field.decode("ascii") if name_field.isascii() else decode_binary_name(name_field)
+        )
         name = raw_name.rstrip("/")
         if not name:
             continue
-        if name.startswith("/"):
+        if name[0] == "/":
             if not name[1:2].isdigit():
                 continue  # a special member such as the GNU "/SYM64/" symbol index
             if not name[1:].isdigit():
@@ -72,10 +74,15 @@ def parse_archive_bytes(data: bytes, lib_path: str) -> Iterator[tuple[str, bytes
             offset = int(name[1:])
             if offset >= len(long_names):
                 raise ValueError(f"{lib_path}: invalid long-name offset {offset}")
-            ending = _LONG_NAME_END.search(long_names, offset)
+            ending = long_name_search(long_names, offset)
             if ending is None or ending.start() == offset:
                 raise ValueError(f"{lib_path}: invalid long name at offset {offset}")
-            name = decode_binary_name(long_names[offset : ending.start()])
+            long_bytes = long_names[offset : ending.start()]
+            name = (
+                long_bytes.decode("ascii")
+                if long_bytes.isascii()
+                else decode_binary_name(long_bytes)
+            )
 
         yield name, member_data
 
