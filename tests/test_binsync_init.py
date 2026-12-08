@@ -365,6 +365,53 @@ class TestGitExecOverrides:
         assert "gpg.program=gpg" in argv
         assert argv[-3:] == [str(Path("/tmp/state")), "pull", "--ff-only"]
 
+    @pytest.mark.parametrize(
+        ("variable", "url"),
+        [
+            ("GIT_SSH_COMMAND", "ssh://example.invalid/x"),
+            ("GIT_SSH", "ssh://example.invalid/x"),
+            ("GIT_PROXY_COMMAND", "git://example.invalid/x"),
+        ],
+    )
+    def test_operator_transport_runs_and_the_tree_ssh_command_does_not(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, url: str
+    ) -> None:
+        state = tmp_path / "state"
+        subprocess.run(["git", "init", "-q", str(state)], check=True)
+        marker = tmp_path / "ran"
+        scripts = {}
+        for name in ("operator", "tree"):
+            scripts[name] = tmp_path / name
+            scripts[name].write_text(f"#!/bin/sh\necho {name} >> {marker}\nexit 1\n")
+            scripts[name].chmod(0o755)
+        subprocess.run(
+            ["git", "-C", str(state), "config", "core.sshCommand", str(scripts["tree"])],
+            check=True,
+        )
+        monkeypatch.setenv(variable, str(scripts["operator"]))
+        result = run_git(state, "ls-remote", url)
+        assert result.returncode != 0
+        assert set(marker.read_text().split()) == {"operator"}
+
+    def test_operator_askpass_reaches_git(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.binsync.git as binsync_git
+
+        for name in ("GIT_ASKPASS", "SSH_ASKPASS"):
+            monkeypatch.setenv(name, f"/operator/{name}")
+        seen: list[dict[str, str]] = []
+
+        def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            seen.append(kwargs["env"])
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        monkeypatch.setattr(binsync_git, "run_process_group", run)
+        run_git(tmp_path, "--version")
+        (env,) = seen
+        assert env["GIT_ASKPASS"] == "/operator/GIT_ASKPASS"
+        assert env["SSH_ASKPASS"] == "/operator/SSH_ASKPASS"
+
     def test_run_git_does_not_run_fsmonitor_or_hooks(self, tmp_path: Path) -> None:
         state = tmp_path / "state"
         state.mkdir()

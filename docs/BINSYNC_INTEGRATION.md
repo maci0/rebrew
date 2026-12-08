@@ -99,6 +99,14 @@ rebrew binsync overlay ./binsync_state       # apply related-target evidence
   metadata untouched.
 
 `init`, `push`, and `pull` accept `--user NAME` using the precedence above.
+
+Every git child rebrew runs for BinSync inherits the operator's environment, so
+a deploy key passed as `GIT_SSH_COMMAND="ssh -i key"` or `GIT_SSH`, an askpass
+helper (`GIT_ASKPASS`, `SSH_ASKPASS`) or `GIT_PROXY_COMMAND` reaches
+`push --git-push` and `pull`. What a received state directory can set is pinned
+on the command line (`core.sshCommand=ssh`, hooks, fsmonitor) or refused (other
+config keys, `info/attributes`); `GIT_SSH` rides as the equivalent
+`GIT_SSH_COMMAND` because the `core.sshCommand` pin outranks it.
 `pull` also accepts `--create-missing`, `--accept-binsync`, and `--accept-local`
 with the same meanings as raw import.
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 lazy import os
+lazy import shlex
 lazy import subprocess
 lazy from pathlib import Path
 
@@ -24,31 +25,24 @@ _GIT_TIMEOUT = 30
 #: transfer may have reached the remote before the client received its result.
 GIT_NETWORK_TIMEOUT = 600
 
-#: Repo-local git settings that execute a program. Command-line ``-c`` outranks
-#: ``.git/config``. The transport/credential environment variables below outrank
-#: or bypass those pins (``GIT_SSH_COMMAND`` over ``core.sshCommand``,
-#: ``GIT_EXTERNAL_DIFF``/``GIT_PAGER`` over their config keys), so
-#: :func:`_git_env` strips them from every git child instead of inheriting
-#: whatever the calling process exported: a wrapper script or CI job that
-#: exports ``GIT_SSH_COMMAND=evil`` must not turn a state-directory push into
-#: arbitrary command execution.
-_GIT_ENV_STRIPPED: tuple[str, ...] = (
-    "GIT_SSH",
-    "GIT_SSH_COMMAND",
-    "GIT_SSH_VARIANT",
-    "GIT_ASKPASS",
-    "SSH_ASKPASS",
-    "GIT_EXTERNAL_DIFF",
-    "GIT_PAGER",
-    "GIT_PROXY_COMMAND",
-)
-
 
 def _git_env() -> dict[str, str]:
-    """The environment for a git child: the caller's, minus command-executing keys."""
-    return {key: value for key, value in os.environ.items() if key not in _GIT_ENV_STRIPPED}
+    """The caller's environment for a git child.
+
+    The operator's environment is trusted (``docs/THREAT_MODEL.md``), so a deploy
+    key in ``GIT_SSH_COMMAND``, an askpass helper or a proxy command reaches git.
+    The :data:`_GIT_EXEC_OVERRIDES` pin of ``core.sshCommand`` outranks
+    ``GIT_SSH`` (but not ``GIT_SSH_COMMAND``), so ``GIT_SSH`` rides as the
+    equivalent ``GIT_SSH_COMMAND``.
+    """
+    env = dict(os.environ)
+    if env.get("GIT_SSH") and not env.get("GIT_SSH_COMMAND"):
+        env["GIT_SSH_COMMAND"] = shlex.quote(env["GIT_SSH"])
+    return env
 
 
+#: Repo-local git settings that execute a program; command-line ``-c`` outranks
+#: the ``.git/config`` of a received state directory.
 _GIT_EXEC_OVERRIDES: tuple[str, ...] = (
     "core.fsmonitor=",
     f"core.hooksPath={os.devnull}",
