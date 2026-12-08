@@ -63,9 +63,12 @@ def gcc_era_hint(count_modern: int, count_old: int) -> str:
     total = count_modern + count_old
     if total < 4:
         return ""
-    if count_old >= total * 0.6:
+    # Exact integer cross-multiply (5*n >= 3*total): ``total * 0.6``
+    # converts to binary float, overflowing past float range and
+    # rounding a just-below-60% share onto the threshold at scale.
+    if 5 * count_old >= 3 * total:
         return "pre-8 GCC style (push-arg passing)"
-    if count_modern >= total * 0.6:
+    if 5 * count_modern >= 3 * total:
         return "modern GCC style (accumulate-outgoing-args)"
     return "mixed GCC codegen styles"
 

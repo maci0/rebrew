@@ -92,7 +92,10 @@ def _wrap(value: str, size: int, width: float) -> list[str]:
     Measured with the widest advance of the named faces, so a line wraps
     instead of running past its room whichever face renders it.
     """
-    return textwrap.wrap(value, int(width / (size * _ADVANCE_EM)))
+    # ``int()`` truncates a sub-character width to 0, which
+    # ``textwrap.wrap`` refuses; clamp to one char so a long bar
+    # label degrades to one char per line instead of crashing the SVG.
+    return textwrap.wrap(value, max(1, int(width / (size * _ADVANCE_EM))))
 
 
 def _note_lines(notes: list[str]) -> list[str]:
