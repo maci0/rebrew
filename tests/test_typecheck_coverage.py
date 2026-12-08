@@ -54,6 +54,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_check_layering.py",
         "test_check_sdist_wheel.py",
         "test_ci_pins.py",
+        "test_c_compile_cost.py",
         "test_cli_help_copy.py",
         "test_cli_visual.py",
         "test_cmake_flags.py",
