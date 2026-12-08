@@ -820,7 +820,7 @@ def _validate_dir32(
     offset: int,
     symbol: str,
     name_to_va: dict[str, int],
-    catalog_va_set: frozenset[int],
+    catalog_vas: frozenset[int],
     iat_region: frozenset[int] | None = None,
     reloc_table: str = "coff-i386",
     *,
@@ -854,7 +854,7 @@ def _validate_dir32(
     # addend) & mask.  O(1) instead of scanning the catalog per failing
     # DIR32.
     other = (actual - addend) & 0xFFFFFFFF
-    return other not in catalog_va_set or other == target_va
+    return other not in catalog_vas or other == target_va
 
 
 def _validate_rel32(
@@ -886,10 +886,10 @@ def _validate_rel32(
 
 
 _CATALOG_VA_SET_LOCK = threading.Lock()
-_catalog_va_set_memo: tuple[dict[str, int], frozenset[int]] | None = None
+catalog_va_set_memo: tuple[dict[str, int], frozenset[int]] | None = None
 
 
-def _catalog_va_set(name_to_va: dict[str, int] | None) -> frozenset[int]:
+def catalog_va_set(name_to_va: dict[str, int] | None) -> frozenset[int]:
     """``set(name_to_va.values())``, memoised against the last map seen.
 
     Identity, not equality, so a fresh ``build_name_to_va`` result builds its
@@ -900,20 +900,20 @@ def _catalog_va_set(name_to_va: dict[str, int] | None) -> frozenset[int]:
     after the first call still gets the set taken before the edit.  Every
     caller in the tree hands over a map ``build_name_to_va`` just built, so
     that does not arise; a caller that reuses and mutates one must pass a copy
-    (or clear ``_catalog_va_set_memo``).
+    (or clear ``catalog_va_set_memo``).
     """
-    global _catalog_va_set_memo
+    global catalog_va_set_memo
     if not name_to_va:
         return frozenset()
     # Build under the lock: concurrent compares share one ``name_to_va``
     # across workers, so an unlocked ``set(values())`` could iterate a map
     # another thread is publishing, and two builders could race the slot.
     with _CATALOG_VA_SET_LOCK:
-        memo = _catalog_va_set_memo
+        memo = catalog_va_set_memo
         if memo is not None and memo[0] is name_to_va:
             return memo[1]
         result = frozenset(name_to_va.values())
-        _catalog_va_set_memo = (name_to_va, result)
+        catalog_va_set_memo = (name_to_va, result)
         return result
 
 
@@ -1248,7 +1248,7 @@ def smart_reloc_compare(
     # threaded through a whole compare run (it is built once per config, not per
     # function), so the derived set is memoised against that exact object instead
     # of being rebuilt for every function compared.
-    catalog_va_set: frozenset[int] = _catalog_va_set(name_to_va)
+    catalog_vas: frozenset[int] = catalog_va_set(name_to_va)
 
     if coff_relocs is not None:
         # Prefer typed CoffRelocRecord sequence when present.  Fail closed on
@@ -1345,7 +1345,7 @@ def smart_reloc_compare(
                             r,
                             rec.symbol,
                             name_to_va,
-                            catalog_va_set,
+                            catalog_vas,
                             iat_region,
                             rec.format if mips_elf or ppc else own,
                             strict=strict,
@@ -1386,7 +1386,7 @@ def smart_reloc_compare(
                         r,
                         str(raw_sym),
                         name_to_va,
-                        catalog_va_set,
+                        catalog_vas,
                         iat_region,
                         reloc_table,
                         strict=strict,

@@ -207,15 +207,22 @@ _DOC_CACHE_PAYLOAD_TYPE: Any = None
 
 def _doc_cache_payload_type() -> Any:
     global _DOC_CACHE_PAYLOAD_TYPE
-    if _DOC_CACHE_PAYLOAD_TYPE is None:
+    cached = _DOC_CACHE_PAYLOAD_TYPE
+    if cached is not None:
+        return cached
+    # Built outside the lock: the class is immutable once published, and a
+    # peer that builds the same class concurrently publishes one coherent
+    # object (last store wins; every return sees a fully-built class).
 
-        class _DocCachePayload(msgspec.Struct):
-            version: int
-            fingerprint: list[Any]
-            rows: list[tuple[str, int, dict[str, Any]]]
+    class _DocCachePayload(msgspec.Struct):
+        version: int
+        fingerprint: list[Any]
+        rows: list[tuple[str, int, dict[str, Any]]]
 
-        _DOC_CACHE_PAYLOAD_TYPE = _DocCachePayload
-    return _DOC_CACHE_PAYLOAD_TYPE
+    with _METADATA_DOC_CACHE_LOCK:
+        if _DOC_CACHE_PAYLOAD_TYPE is None:
+            _DOC_CACHE_PAYLOAD_TYPE = _DocCachePayload
+        return _DOC_CACHE_PAYLOAD_TYPE
 
 
 def _fingerprint_token(
@@ -227,11 +234,12 @@ def _fingerprint_token(
     # aged store changes the token even when no fingerprint part moved.
     fields_list: list[str] | None = None
     if known_fields is not None:
-        fields_list = _KNOWN_FIELDS_SORTED_CACHE.get(known_fields)
-        if fields_list is None:
-            fields_list = sorted(known_fields)
-            if len(_KNOWN_FIELDS_SORTED_CACHE) < 64:
-                _KNOWN_FIELDS_SORTED_CACHE[known_fields] = fields_list
+        with _METADATA_DOC_CACHE_LOCK:
+            fields_list = _KNOWN_FIELDS_SORTED_CACHE.get(known_fields)
+            if fields_list is None:
+                fields_list = sorted(known_fields)
+                if len(_KNOWN_FIELDS_SORTED_CACHE) < 64:
+                    _KNOWN_FIELDS_SORTED_CACHE[known_fields] = fields_list
     return [
         [list(part) for part in fingerprint],
         fields_list,
