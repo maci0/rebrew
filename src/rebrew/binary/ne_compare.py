@@ -1,5 +1,6 @@
 """Compare physical NE bytes independently of relocation and content inventories."""
 
+import threading
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -39,6 +40,11 @@ app = typer.Typer(
 
 _NP_CHECKED = False
 _NP_MOD: Any = None
+#: Guards the (_NP_CHECKED, _NP_MOD) pair: publishing the flag before the
+#: module would leave a peer on the pure-Python path for the process life,
+#: so the probe and both assignments are one section (mirrors
+#: ``binary.fingerprints``).
+_NP_PROBE_LOCK = threading.Lock()
 _MATCH_CHUNK = 16 * 1024 * 1024
 
 
@@ -52,14 +58,15 @@ def _count_matching_bytes(left: bytes, right: bytes) -> int:
         return n
     if n < 512:
         return sum(x == y for x, y in zip(left, right, strict=False))
-    if not _NP_CHECKED:
-        _NP_CHECKED = True
-        try:
-            import numpy as np
+    with _NP_PROBE_LOCK:
+        if not _NP_CHECKED:
+            try:
+                import numpy as np
 
-            _NP_MOD = np
-        except ImportError:
-            _NP_MOD = None
+                _NP_MOD = np
+            except ImportError:
+                _NP_MOD = None
+            _NP_CHECKED = True
     if _NP_MOD is not None:
         np = _NP_MOD
         total = 0
