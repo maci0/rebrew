@@ -713,7 +713,6 @@ def _analyze_var_declarator(declarator: Any, raw: bytes) -> tuple[str, bool, str
         # Raw text from inside '(' (or start of pointer_declarator) up to the identifier.
         if found_paren is not None:
             open_byte = int(found_paren.start_byte)
-            # Skip '(' itself.
             if open_byte < len(raw) and raw[open_byte : open_byte + 1] == b"(":
                 open_byte += 1
             prefix_raw = raw[open_byte : int(cur.start_byte)].decode(

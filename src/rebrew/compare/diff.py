@@ -213,7 +213,6 @@ def _missing_global_hints(instructions: list[dict[str, Any]]) -> list[dict[str, 
         t_obj = row.get("target") or {}
         t_data = t_obj if isinstance(t_obj, dict) else {}
         hints.append({"candidate": c_disasm, "target": t_data.get("disasm", "")})
-    # Deduplicate by candidate disasm.
     seen: set[str] = set()
     out: list[dict[str, str]] = []
     for h in hints:

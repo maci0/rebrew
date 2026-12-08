@@ -745,7 +745,6 @@ def render_summary(
         if len(leaves) > 10:
             lines.append(f"  ... and {len(leaves) - 10} more")
 
-    # Find blocking unreversed (called by many)
     callee_counts: dict[str, int] = {}
     for _, callee in all_edges:
         callee_info = nodes.get(callee)

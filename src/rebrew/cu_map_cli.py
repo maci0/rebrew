@@ -72,7 +72,6 @@ def report_cu_map(cfg: ProjectConfig, *, json_output: bool) -> None:
         )
         return
 
-    # Rich table output
     console.print(
         f"\n[bold]Compilation Unit Map[/bold]  "
         f"({clustered_count}/{total_funcs} functions in {len(clusters)} clusters)\n"

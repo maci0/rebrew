@@ -1562,7 +1562,6 @@ def main(
         functools.partial(angr_logger.setLevel, angr_logger.level)
     )
     angr_logger.setLevel(logging.CRITICAL)
-    # Guard angr import early
     try:
         _require_angr()
     except ImportError as e:
@@ -2449,7 +2448,6 @@ def _run_all_batch(
     sources = list(iter_sources(cfg.reversed_dir, cfg))
     tm = target_module(cfg)
 
-    # Collect all eligible annotations
     candidates: list[tuple[Path, Any]] = []
     all_annos: list[Any] = []
     metadata_dir = cfg.metadata_dir

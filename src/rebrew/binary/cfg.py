@@ -878,7 +878,6 @@ def _add_target_locked(
     if arch is None:
         arch = detected_arch or ("x86_16" if fmt in ("ne", "mz") else "x86_32")
 
-    # Auto-detect source language from binary symbols
     detected_lang = "C"
     if source_ext is None:
         if resolved.exists():

@@ -323,7 +323,6 @@ def show_skill(
 
         _stdout_console.print(Markdown(text))
     except Exception as exc:
-        # Fallback: plain output
         logger.debug("markdown render failed: %s", exc)
         print(text, end="")
 

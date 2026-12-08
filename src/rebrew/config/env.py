@@ -930,56 +930,39 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
     from rebrew.compiler.toolchain_paths import TOOLCHAINS_DIR_ENV
     from rebrew.utils import container_oci_runtime, container_runtime
 
-    def _wine_headless(raw: str) -> None:
-        parse_env_bool("REBREW_WINE_HEADLESS", raw, default=True)
+    def _bool_parser(name: str, *, default: bool) -> Callable[[str], None]:
+        def _parse(raw: str) -> None:
+            parse_env_bool(name, raw, default=default)
 
-    def _log_level(raw: str) -> None:
-        parse_env_log_level(raw, default=DEFAULT_LOG_LEVEL)
-
-    def _project_endpoint_trust(raw: str) -> None:
-        parse_env_bool(LLM_PROJECT_ENDPOINT_TRUST_ENV, raw, default=False)
-
-    def _recompile_project_endpoint_trust(raw: str) -> None:
-        parse_env_bool(RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV, raw, default=False)
+        return _parse
 
     def _decompme_api(raw: str) -> None:
-        if raw.strip():
-            validate_http_url(raw, DECOMPME_API_ENV)
+        validate_http_url(raw, DECOMPME_API_ENV)
 
     def _otlp_endpoint(raw: str) -> None:
-        if raw.strip():
-            validate_http_url(raw, OTLP_ENDPOINT_ENV)
-
-    def _allow_private_download(raw: str) -> None:
-        parse_env_bool(ALLOW_PRIVATE_DOWNLOAD_ENV, raw, default=False)
+        validate_http_url(raw, OTLP_ENDPOINT_ENV)
 
     def _recompile_url(raw: str) -> None:
-        if raw.strip():
-            validate_http_url(raw, "REBREW_RECOMPILE_URL")
+        validate_http_url(raw, "REBREW_RECOMPILE_URL")
 
     def _llm_endpoint(raw: str) -> None:
-        if raw.strip():
-            validate_http_url(raw, "REBREW_LLM_ENDPOINT")
+        validate_http_url(raw, "REBREW_LLM_ENDPOINT")
 
     def _llm_model(raw: str) -> None:
         if raw.strip():
             validate_llm_model(raw.strip())
 
     def _ghidra_endpoint(raw: str) -> None:
-        if raw.strip():
-            validate_http_url(raw, GHIDRA_MCP_ENDPOINT_ENV)
-
-    def _strict_replies(raw: str) -> None:
-        parse_env_bool(STRICT_REPLIES_ENV, raw, default=False)
-
-    def _worker_address_comments(raw: str) -> None:
-        parse_env_bool("REBREW_WORKER_ADDRESS_COMMENTS", raw, default=False)
+        validate_http_url(raw, GHIDRA_MCP_ENDPOINT_ENV)
 
     return (
-        (ALLOW_PRIVATE_DOWNLOAD_ENV, _allow_private_download),
+        (ALLOW_PRIVATE_DOWNLOAD_ENV, _bool_parser(ALLOW_PRIVATE_DOWNLOAD_ENV, default=False)),
         (GHIDRA_MCP_ENDPOINT_ENV, _ghidra_endpoint),
-        (STRICT_REPLIES_ENV, _strict_replies),
-        ("REBREW_WORKER_ADDRESS_COMMENTS", _worker_address_comments),
+        (STRICT_REPLIES_ENV, _bool_parser(STRICT_REPLIES_ENV, default=False)),
+        (
+            "REBREW_WORKER_ADDRESS_COMMENTS",
+            _bool_parser("REBREW_WORKER_ADDRESS_COMMENTS", default=False),
+        ),
         (
             "REBREW_WORKER_MAX_JOBS",
             partial(
@@ -1012,9 +995,15 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         (DECOMPME_API_ENV, _decompme_api),
         (REBREW_FLIRT_SIGS_DIR_ENV, partial(check_env_dir, REBREW_FLIRT_SIGS_DIR_ENV)),
         (KUNA_SPECS_ENV, partial(check_env_dir, KUNA_SPECS_ENV)),
-        (LLM_PROJECT_ENDPOINT_TRUST_ENV, _project_endpoint_trust),
-        (RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV, _recompile_project_endpoint_trust),
-        ("REBREW_LOG_LEVEL", _log_level),
+        (
+            LLM_PROJECT_ENDPOINT_TRUST_ENV,
+            _bool_parser(LLM_PROJECT_ENDPOINT_TRUST_ENV, default=False),
+        ),
+        (
+            RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV,
+            _bool_parser(RECOMPILE_PROJECT_ENDPOINT_TRUST_ENV, default=False),
+        ),
+        ("REBREW_LOG_LEVEL", lambda raw: parse_env_log_level(raw, default=DEFAULT_LOG_LEVEL)),
         (REBREW_PROJECTS_ROOT_ENV, partial(check_env_dir, REBREW_PROJECTS_ROOT_ENV)),
         (REBREW_SKILLS_DIR_ENV, partial(check_env_dir, REBREW_SKILLS_DIR_ENV)),
         (TOOLCHAIN_OVERLAY_ENV, partial(check_env_dir, TOOLCHAIN_OVERLAY_ENV)),
@@ -1023,7 +1012,7 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("REBREW_RUNNER", _check_pe_runner),
         ("SOURCE_DATE_EPOCH", check_env_source_date_epoch),
         ("REBREW_TOOLCHAIN", check_env_toolchain_pin),
-        ("REBREW_WINE_HEADLESS", _wine_headless),
+        ("REBREW_WINE_HEADLESS", _bool_parser("REBREW_WINE_HEADLESS", default=True)),
         (XVFB_DISPLAY_ENV, check_env_display),
         ("REBREW_RECOMPILE_URL", _recompile_url),
         ("REBREW_LLM_ENDPOINT", _llm_endpoint),
