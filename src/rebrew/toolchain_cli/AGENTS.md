@@ -2,9 +2,9 @@
 
 Host-side CLI (`rebrew toolchain`) and helpers for toolchain discovery, vendoring, Docker builds, smoke verification, and upstream pin checks.
 
-Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
+Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `cli`, `compiler.temp_dirs`, `compiler.toolchain`, `compiler.toolchain_data`, `config`, `formats.coff`, `toolchain_detect`, `utils`, `wibo`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
+Externals (the only allowed imports from other Rebrew packages): `cli`, `compiler.temp_dirs`, `compiler.toolchain`, `compiler.toolchain_data`, `config`, `formats.coff`, `toolchain_detect`, `utils`, `wibo`. Enforced in `tools/check_layering.py`.
 
 ## Contracts
 

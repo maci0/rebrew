@@ -2,9 +2,9 @@
 
 Merges function sources (discovery inventory, Ghidra JSON, binary exports) into a unified registry and builds the cell-level view shared by live dashboards and explicit portable exports.
 
-Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
+Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `binary.sections`, `cli`, `config`, `formats.binary_loader`, `formats.binary_model`, `formats.import_table`, `function_providers`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `present`, `source.discovery`, `status`, `utils`, `verify.hash`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
+Externals (the only allowed imports from other Rebrew packages): `binary.sections`, `cli`, `config`, `formats.binary_loader`, `formats.binary_model`, `formats.import_table`, `function_providers`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `present`, `source.discovery`, `status`, `utils`, `verify.hash`, `workspace`. Enforced in `tools/check_layering.py`.
 
 ## Data flow
 

@@ -2,9 +2,9 @@
 
 Centralized project configuration loader (`rebrew-project.toml`), environment variable validators, address-comment dialect settings, and `ProjectConfig`.
 
-Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
+Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `buildsys.layout_meta`, `compiler.cache`, `compiler.toolchain`, `compiler.toolchain_paths`, `compiler.toolchain_spec`, `errors`, `formats.binary_loader`, `formats.pe_headers`, `metadata.storage`, `registry`, `utils`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
+Externals (the only allowed imports from other Rebrew packages): `buildsys.layout_meta`, `compiler.cache`, `compiler.toolchain`, `compiler.toolchain_paths`, `compiler.toolchain_spec`, `errors`, `formats.binary_loader`, `formats.pe_headers`, `metadata.storage`, `registry`, `utils`, `workspace`. Enforced in `tools/check_layering.py`.
 
 ## Contracts
 

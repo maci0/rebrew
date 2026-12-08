@@ -3,9 +3,9 @@
 The GA builds candidates through the configured toolchain backend, scores
 similarity to the target, and mutates source to improve byte matches.
 
-Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
+Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `compare.coff_reloc`, `compiler.cache`, `compiler.compile`, `compiler.temp_dirs`, `compiler.toolchain`, `compiler.toolchain_spec`, `config`, `errors`, `flag_data`, `flags`, `formats.binary_loader`, `formats.omf16`, `formats.xtensa`, `metadata.sqlite`, `registry`, `utils`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
+Externals (the only allowed imports from other Rebrew packages): `compare.coff_reloc`, `compiler.cache`, `compiler.compile`, `compiler.temp_dirs`, `compiler.toolchain`, `compiler.toolchain_spec`, `config`, `errors`, `flag_data`, `flags`, `formats.binary_loader`, `formats.omf16`, `formats.xtensa`, `metadata.sqlite`, `registry`, `utils`. Enforced in `tools/check_layering.py`.
 
 ## Data flow (GA path)
 

@@ -1,6 +1,6 @@
 # AGENTS.md: Rebrew
 
-Edit by hand; never overwrite from `src/rebrew/AGENTS.md.template` (see [generated surfaces](docs/STYLE.md#maintain-the-generated-surfaces)). On doc/comment edits, cut redundancy, preserving meaning, scope, precedence, invariants, exceptions, paths, commands, statuses, decisions; leave code/machine directives unchanged.
+Edit by hand; never overwrite from `src/rebrew/AGENTS.md.template` (see [generated surfaces](docs/STYLE.md#maintain-the-generated-surfaces)). On doc/comment edits, cut redundancy, preserving meaning, scope, precedence, invariants, exceptions, paths, commands, statuses, decisions; leave code/machine directives unchanged. Externals lines in per-package files mirror `tools/check_layering.py`; change both together.
 
 Rebrew (`src/rebrew/`) compares compiled C against native game functions for byte matches. `make doctor` before `make setup` ([bootstrap](CONTRIBUTING.md#bootstrap-clean-clone)); `make help` lists targets.
 
@@ -69,7 +69,7 @@ Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`; see Never). Reg
 
 ## Test Patterns
 
-Do not add fixtures to `tests/conftest.py` (its only fixture is `compiling_ops_in_process`, for supervised ops). Load `pytest_ansi_env`, `source_util`, `typer_command_cache`, `reply_paths`, and `hypothesis_profile` via `addopts`. Use `tmp_path` and inline helpers. Group tests by class, prefix helpers with `_`, annotate tests `-> None` (ANN is per-file-ignored under `tests/` in `pyproject.toml`; 106 unannotated test functions in 9 files predate the convention — do not extend them), mock config with `SimpleNamespace`, and type config parameters as `Any`.
+Do not add fixtures to `tests/conftest.py` (its only fixture is `compiling_ops_in_process`, for supervised ops). Load `pytest_ansi_env`, `source_util`, `typer_command_cache`, `reply_paths`, and `hypothesis_profile` via `addopts`. Use `tmp_path` and inline helpers. Group tests by class, prefix helpers with `_`, annotate tests `-> None` (ANN is per-file-ignored under `tests/` in `pyproject.toml`; existing unannotated test functions predate the convention — do not extend them), mock config with `SimpleNamespace`, and type config parameters as `Any`.
 
 Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binaries. `html_validate.py` runs W3C Nu against the dashboard shell and generated report pages, skipping when unavailable. Module- and session-scoped fixtures run once per xdist worker. Build expensive fixtures (analysis, wheel, rootfs) once per session under a file lock with `session_cache.build_once`. Copy before writing.
 

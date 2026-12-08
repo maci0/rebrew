@@ -4,9 +4,9 @@ Read and write `rebrew-functions.toml` and `rebrew-data.toml` through this
 package. Follow [field ownership](../../../docs/METADATA.md) and the root
 [managed metadata and STATUS rules](../../../AGENTS.md#key-architectural-rules).
 
-Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
+Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `c_syntax.parser`, `compiler.toolchain`, `config`, `errors`, `registry`, `source.discovery`, `source.rename_ops`, `utils`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
+Externals (the only allowed imports from other Rebrew packages): `c_syntax.parser`, `compiler.toolchain`, `config`, `errors`, `registry`, `source.discovery`, `source.rename_ops`, `utils`, `workspace`. Enforced in `tools/check_layering.py`.
 
 ## Contracts
 
@@ -51,7 +51,7 @@ Externals (the only allowed imports from other Rebrew packages): `c_syntax.parse
 
 ### Writes and restores
 
-- **Persist through storage.** All four managed stores use `storage.metadata_store`.
+- **Persist through storage.** All managed collections use `storage.metadata_store`.
   Validation and provenance stay in the domain owners. Project configuration
   remains TOML. Only unavailability triggers fallback to explicitly configured
   readers. Missing or corrupt data does not trigger it. Reads check tracked

@@ -2,9 +2,9 @@
 
 Executable, object and archive file parsers: the layer every analysis, compile and coverage tool reads a binary through. The CLI adapters for `rebrew binary pe` and `rebrew binary unpack-lzexe` live in `rebrew.binary.pe_info` and `rebrew.binary.lzexe` and use these parsers.
 
-Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
+Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `errors`, `registry`, `utils`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
+Externals (the only allowed imports from other Rebrew packages): `errors`, `registry`, `utils`. Enforced in `tools/check_layering.py`.
 
 ## Contracts
 

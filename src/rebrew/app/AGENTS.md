@@ -2,9 +2,9 @@
 
 The umbrella `rebrew` CLI composition layer (ADR 014, ADR 026): the only code that knows every command.
 
-Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
+Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `cli`, `errors`, `registry`, `telemetry`, `utils`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
+Externals (the only allowed imports from other Rebrew packages): `cli`, `errors`, `registry`, `telemetry`, `utils`. Enforced in `tools/check_layering.py`.
 
 ## Contracts
 

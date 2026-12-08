@@ -2,9 +2,9 @@
 
 `rebrew-project.toml` lookup, the STATUS / VA vocabulary the coverage consumers share, and the placeholder-name rule.
 
-Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
+Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `errors`, `utils`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
+Externals (the only allowed imports from other Rebrew packages): `errors`, `utils`. Enforced in `tools/check_layering.py`.
 
 ## Contracts
 

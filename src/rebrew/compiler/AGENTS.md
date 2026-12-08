@@ -3,9 +3,9 @@
 Resolve the toolchain profile, run it through the configured backend, cache
 eligible outputs, and compare the extracted bytes against the target.
 
-Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
+Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `compare.coff_reloc`, `config`, `errors`, `formats.binary_loader`, `formats.binary_model`, `formats.ne_loader`, `formats.xtensa`, `matcher.parsers`, `metadata.functions`, `registry`, `source.discovery`, `telemetry`, `utils`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
+Externals (the only allowed imports from other Rebrew packages): `compare.coff_reloc`, `config`, `errors`, `formats.binary_loader`, `formats.binary_model`, `formats.ne_loader`, `formats.xtensa`, `matcher.parsers`, `metadata.functions`, `registry`, `source.discovery`, `telemetry`, `utils`, `workspace`. Enforced in `tools/check_layering.py`.
 
 ## Contracts
 
