@@ -226,16 +226,22 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
     published = getattr(info, "_section_index", None)
     if published is None or published[1] != key:
         ordered: tuple[SectionInfo, ...] = tuple(sorted(sections.values(), key=lambda s: s.va))
+        prefix_max: list[int] = []
+        running_max = -1
+        for s in ordered:
+            end = s.va + (s.size or s.raw_size)
+            running_max = max(running_max, end)
+            prefix_max.append(running_max)
         built = (
             tuple(s.va for s in ordered),
-            tuple(s.va + (s.size or s.raw_size) for s in ordered),
+            tuple(prefix_max),
             ordered,
         )
         info._section_index = (built, key)
         index = built
     else:
         index = published[0]
-    starts, _ends, rows = index
+    starts, prefix_max_ends, rows = index
     # Overlapping sections (``.inner`` nested in ``.text``): the old linear
     # scan returned the first containing section in mapping order, so walk
     # back from the last start <= va while earlier sections still contain it.
@@ -244,6 +250,8 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
     # row must rebuild the index rather than answer from the old extent.
     at = bisect_right(starts, va) - 1
     while at >= 0:
+        if va >= prefix_max_ends[at]:
+            break
         section: SectionInfo | None = rows[at]
         # ``.get`` with the section's own key (falling back to a scan for
         # sections that carry no name): a same-length replacement swaps the
@@ -258,14 +266,20 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
             refreshed: tuple[SectionInfo, ...] = tuple(
                 sorted(sections.values(), key=lambda s: s.va)
             )
+            prefix_max = []
+            running_max = -1
+            for s in refreshed:
+                end = s.va + (s.size or s.raw_size)
+                running_max = max(running_max, end)
+                prefix_max.append(running_max)
             built = (
                 tuple(s.va for s in refreshed),
-                tuple(s.va + (s.size or s.raw_size) for s in refreshed),
+                tuple(prefix_max),
                 refreshed,
             )
             info._section_index = (built, key)
             index = built
-            starts, _ends, rows = index
+            starts, prefix_max_ends, rows = index
             at = bisect_right(starts, va) - 1
             continue
         if va < section.va + (section.size or section.raw_size):

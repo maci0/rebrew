@@ -37,6 +37,41 @@ app = typer.Typer(
 )
 
 
+_NP_CHECKED = False
+_NP_MOD: Any = None
+_MATCH_CHUNK = 16 * 1024 * 1024
+
+
+def _count_matching_bytes(left: bytes, right: bytes) -> int:
+    """Count positions where *left* and *right* hold the same byte."""
+    global _NP_CHECKED, _NP_MOD
+    n = min(len(left), len(right))
+    if n == 0:
+        return 0
+    if left is right:
+        return n
+    if n < 512:
+        return sum(x == y for x, y in zip(left, right, strict=False))
+    if not _NP_CHECKED:
+        _NP_CHECKED = True
+        try:
+            import numpy as np
+
+            _NP_MOD = np
+        except ImportError:
+            _NP_MOD = None
+    if _NP_MOD is not None:
+        np = _NP_MOD
+        total = 0
+        for offset in range(0, n, _MATCH_CHUNK):
+            chunk = min(_MATCH_CHUNK, n - offset)
+            a_arr = np.frombuffer(left, dtype=np.uint8, count=chunk, offset=offset)
+            b_arr = np.frombuffer(right, dtype=np.uint8, count=chunk, offset=offset)
+            total += int(np.count_nonzero(a_arr == b_arr))
+        return total
+    return sum(x == y for x, y in zip(left, right, strict=False))
+
+
 def compare_images(
     original: Path,
     rebuilt: Path,
@@ -95,11 +130,12 @@ def compare_images(
                 "relocation_types": dict(rtypes),
             }
         )
+    same_offset_bytes = _count_matching_bytes(a.data, b.data)
     return {
         "original": inventories[0],
         "rebuilt": inventories[1],
         "identical": a.data == b.data,
-        "same_offset_bytes": sum(x == y for x, y in zip(a.data, b.data, strict=False)),
+        "same_offset_bytes": same_offset_bytes,
         "original_bytes": total,
         "rebuilt_bytes": len(b.data),
         "window": window,
