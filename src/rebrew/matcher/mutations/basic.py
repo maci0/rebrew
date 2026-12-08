@@ -537,16 +537,9 @@ def mut_introduce_temp_for_call(s: str, rng: random.Random) -> str | None:
 def mut_remove_temp_var(s: str, rng: random.Random) -> str | None:
     """Remove a temp variable usage: 'tmp = expr; var = tmp;' -> 'var = expr;'."""
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_TEMP_VAR)
-
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    captures = pick_match(b_source, QUERY_TEMP_VAR, rng)
+    if captures is None:
         return None
-
-    match = rng.choice(matches)
-    captures = first_caps(match[1])
 
     stmt1 = captures["stmt1"]
     stmt2 = captures["stmt2"]
@@ -639,16 +632,9 @@ def mut_split_declaration_init(s: str, rng: random.Random) -> str | None:
 def mut_merge_declaration_init(s: str, rng: random.Random) -> str | None:
     """Merge 'TYPE var; ... var = expr;' into 'TYPE var = expr;'."""
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_MERGE_DECL)
-
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    captures = pick_match(b_source, QUERY_MERGE_DECL, rng)
+    if captures is None:
         return None
-
-    match = rng.choice(matches)
-    captures = first_caps(match[1])
 
     d1 = captures["d1"]
     d2 = captures["d2"]
@@ -671,8 +657,7 @@ def mut_while_to_dowhile(s: str, rng: random.Random) -> str | None:
         body = cap_bytes(b_source, captures, "body")
         return b"if " + cond + b" {\n    do " + body + b" while " + cond + b";\n    }"
 
-    res = apply_query_once(b_source, QUERY_WHILE, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, QUERY_WHILE, _repl, rng), s)
 
 
 def mut_dowhile_to_while(s: str, rng: random.Random) -> str | None:
@@ -684,8 +669,7 @@ def mut_dowhile_to_while(s: str, rng: random.Random) -> str | None:
         body = cap_bytes(b_source, captures, "body")
         return b"while " + cond + b" " + body
 
-    res = apply_query_once(b_source, QUERY_DO_WHILE, _repl, rng)
-    return decode_source(res) if res else None
+    return decode_changed(apply_query_once(b_source, QUERY_DO_WHILE, _repl, rng), s)
 
 
 def mut_early_return_to_accum(s: str, rng: random.Random) -> str | None:
@@ -1494,15 +1478,9 @@ def mut_extract_else_body(s: str, rng: random.Random) -> str | None:
     ``return NULL;`` for pointers, ``return 0;`` otherwise).
     """
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_IF_BODY_RETURN)
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, QUERY_IF_BODY_RETURN, rng)
+    if caps is None:
         return None
-
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
 
     cond = b_source[caps["cond"].start_byte + 1 : caps["cond"].end_byte - 1]
     if_body = b_source[caps["if_body"].start_byte + 1 : caps["if_body"].end_byte - 1]
@@ -1536,15 +1514,9 @@ def mut_for_to_while(s: str, rng: random.Random) -> str | None:
     Changes:  for (i=0; i<n; i++) { body }  ->  i=0; while (i<n) { body i++; }
     """
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_FOR_LOOP)
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, QUERY_FOR_LOOP, rng)
+    if caps is None:
         return None
-
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
 
     init = b_source[caps["init"].start_byte : caps["init"].end_byte] if "init" in caps else b""
     cond = b_source[caps["cond"].start_byte : caps["cond"].end_byte] if "cond" in caps else b""
@@ -1634,15 +1606,9 @@ def mut_ternary_to_if(s: str, rng: random.Random) -> str | None:
     Changes:  x = c ? a : b;  ->  if (c) x = a; else x = b;
     """
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_TERNARY)
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, QUERY_TERNARY, rng)
+    if caps is None:
         return None
-
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
 
     var = b_source[caps["var"].start_byte : caps["var"].end_byte]
     cond = b_source[caps["cond"].start_byte : caps["cond"].end_byte]
@@ -1832,15 +1798,9 @@ def mut_guard_clause(s: str, rng: random.Random) -> str | None:
 def mut_invert_loop_direction(s: str, rng: random.Random) -> str | None:
     """Reverse loop iteration: for(i=0;i<n;i++) -> for(i=n-1;i>=0;i--)."""
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_FOR_COUNT_UP)
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, QUERY_FOR_COUNT_UP, rng)
+    if caps is None:
         return None
-
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
 
     var = b_source[caps["var"].start_byte : caps["var"].end_byte]
     limit = b_source[caps["limit"].start_byte : caps["limit"].end_byte]

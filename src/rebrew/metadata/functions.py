@@ -2056,8 +2056,7 @@ def as_metadata_int(value: Any) -> int:
 # metadata which lives only at cfg.metadata_dir.
 
 
-#: File name of the per-library override (looked up by walking up from the
-#: function's directory toward the project root).
+#: See the section note above; discovery walks up from the function's directory.
 LIBRARY_METADATA_FILE = "rebrew-libraries.toml"
 
 

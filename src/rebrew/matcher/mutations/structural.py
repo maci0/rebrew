@@ -67,15 +67,9 @@ def mut_while_to_goto_loop(s: str, rng: random.Random) -> str | None:
               ;
     """
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_WHILE_LOOP)
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, QUERY_WHILE_LOOP, rng)
+    if caps is None:
         return None
-
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
 
     cond = b_source[caps["cond"].start_byte : caps["cond"].end_byte]
     body_node = caps["body"]
@@ -283,15 +277,9 @@ def mut_preinit_byte_load(s: str, rng: random.Random) -> str | None:
     MSVC6 emits xor eax, eax + mov al, [mem] instead of movzx.
     """
     b_source = encode_source(s)
-    cursor = query_cursor(QUERY_BYTE_TYPE_DECL)
-    tree = parse_c_ast(b_source)
-    matches = cursor.matches(tree.root_node)
-
-    if not matches:
+    caps = pick_match(b_source, QUERY_BYTE_TYPE_DECL, rng)
+    if caps is None:
         return None
-
-    match = rng.choice(matches)
-    caps = first_caps(match[1])
 
     var = b_source[caps["var"].start_byte : caps["var"].end_byte]
     init_expr = b_source[caps["init"].start_byte : caps["init"].end_byte]

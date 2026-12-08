@@ -621,7 +621,7 @@ def _flirt_candidates(
 
     def candidates(matches: list[dict[str, Any]], source: str, source_module: str) -> None:
         for m in matches:
-            # The first real name: a match's names list `?` last.
+            # ``?`` (unknown) names sort last, so fall back to the first listed.
             first = m["name"] or m["names"][0]
             known = source_module or declared.get(first, default_module)
             libraries = sorted(
