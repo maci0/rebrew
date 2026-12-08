@@ -7943,7 +7943,7 @@ class TestImportArchive:
             members.append((member, data, kind))
         status, reply = _import(config, filestore, _tar_bytes(members))
         assert (status, reply["error"]) == (400, "invalid-project-config"), reply
-        assert f"targets.{name}.content_window (65537)" in reply["detail"], reply
+        assert f"[targets.{name}].content_window = 65537" in reply["detail"], reply
         assert "1..65536" in reply["detail"], reply
 
     @pytest.mark.parametrize("op", ["rebrew.coverage_report", "rebrew.security_scan"])

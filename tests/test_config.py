@@ -1743,15 +1743,24 @@ timeout = -1
         assert cfg.default_jobs == 4
         assert cfg.compile_timeout == 60
 
-    def test_content_window_reads_target_and_defaults_when_not_positive(
+    def test_content_window_reads_target_and_defaults_when_absent(
         self, tmp_path: Path
     ) -> None:
         toml = '[project]\ndefault_target = "main"\n[targets.main]\nbinary = "test.exe"\ncontent_window = {}\n'
         assert load_config(_make_project(tmp_path, toml.format(16))).content_window == 16
-        with pytest.warns(UserWarning, match=r"targets\.main\.content_window"):
-            cfg = load_config(_make_project(tmp_path, toml.format(0)))
+        absent = '[project]\ndefault_target = "main"\n[targets.main]\nbinary = "test.exe"\n'
+        cfg = load_config(_make_project(tmp_path, absent))
         assert cfg.content_window == 32
         assert cfg.as_dict()["content_window"] == 32
+
+    @pytest.mark.parametrize("value", ["0", "-1", "65537", "3.5", "true", '"x"'])
+    def test_content_window_invalid_fails_fast(self, tmp_path: Path, value: str) -> None:
+        toml = (
+            '[project]\ndefault_target = "main"\n[targets.main]\nbinary = "test.exe"\n'
+            f"content_window = {value}\n"
+        )
+        with pytest.raises(ConfigError, match=r"\[targets\.main\]\.content_window"):
+            load_config(_make_project(tmp_path, toml))
 
     @pytest.mark.parametrize("value", ["inf", "-inf", "nan"])
     def test_non_finite_jobs_and_timeout_default(self, tmp_path: Path, value: str) -> None:

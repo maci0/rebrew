@@ -106,6 +106,32 @@ lazy from rebrew.workspace import walk_up_to_root
 _as_bool = as_bool
 
 
+def _content_window(value: Any, target: str) -> int:
+    """Parse ``content_window`` fail-fast, unlike the warn-and-default ints.
+
+    A written ``0`` (or negative, non-integer, over-max) names a window the
+    operator meant; silently substituting 32 mismatches bytes against the
+    wrong window. Absent keeps the default. ``validate()`` still guards
+    direct construction.
+    """
+    if value is None:
+        return DEFAULT_CONTENT_WINDOW
+    from rebrew.utils import try_parse_int
+
+    parsed = try_parse_int(value)
+    if parsed is None:
+        raise ConfigError(
+            f"rebrew-project.toml [targets.{target}].content_window = {value!r} must be "
+            f"an integer in 1..{MAX_CONTENT_WINDOW}, the largest NE segment"
+        )
+    if not 1 <= parsed <= MAX_CONTENT_WINDOW:
+        raise ConfigError(
+            f"rebrew-project.toml [targets.{target}].content_window = {value!r} must be "
+            f"1..{MAX_CONTENT_WINDOW}, the largest NE segment"
+        )
+    return parsed
+
+
 @dataclass
 class ProjectConfig:
     """Parsed project configuration with computed paths."""
@@ -1215,11 +1241,7 @@ def load_config(
         check_known_bindings=_as_bool(
             tgt.get("check_known_bindings"), f"targets.{target}.check_known_bindings"
         ),
-        content_window=positive_int(
-            tgt.get("content_window", DEFAULT_CONTENT_WINDOW),
-            DEFAULT_CONTENT_WINDOW,
-            f"targets.{target}.content_window",
-        ),
+        content_window=_content_window(tgt.get("content_window"), target),
         # project-level defaults
         project_name=as_str(project_raw.get("name"), "", "project.name"),
         default_jobs=positive_int(

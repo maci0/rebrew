@@ -2,9 +2,12 @@
 
 Two directions, both over the names the code actually mentions:
 
-* every ``REBREW_*`` name in ``src/`` and ``tools/`` (minus the compile-time
-  defines, CMake variables emitted for generated projects, and C header guards
-  below) appears in ``docs/CONFIG.md`` *and* in ``.env.example``;
+* every ``REBREW_*`` name in ``src/`` Python, ``tools/*.py``, and the two
+  ``tools/ci_install_*.sh`` helpers (minus the compile-time defines, CMake
+  variables emitted for generated projects, and C header guards below)
+  appears in ``docs/CONFIG.md``; the Python names also appear in
+  ``.env.example`` (the shell-only install destinations stay out of the
+  ``rebrew`` runtime template);
 * every ``REBREW_*`` name in ``.env.example`` is read somewhere, so the
   template cannot advertise a knob that does not exist.  The names below that
   never reach the process environment are exempt from both directions:
@@ -59,6 +62,14 @@ def _source_names() -> set[str]:
     return names - _NOT_ENV_VARS
 
 
+def _shell_installer_names() -> set[str]:
+    """Env knobs read only by the CI host-tool installers, not the package."""
+    names: set[str] = set()
+    for path in (_REPO / "tools").glob("ci_install_*.sh"):
+        names.update(_NAME_RE.findall(path.read_text(encoding="utf-8", errors="replace")))
+    return names - _NOT_ENV_VARS
+
+
 class TestEnvVarDocs:
     def test_every_env_var_is_documented(self) -> None:
         doc = (_REPO / "docs" / "CONFIG.md").read_text(encoding="utf-8")
@@ -67,6 +78,11 @@ class TestEnvVarDocs:
             name for name in _source_names() if name not in doc or name not in example
         )
         assert not undocumented, f"undocumented env vars: {undocumented}"
+
+    def test_shell_installer_vars_documented(self) -> None:
+        doc = (_REPO / "docs" / "CONFIG.md").read_text(encoding="utf-8")
+        undocumented = sorted(name for name in _shell_installer_names() if name not in doc)
+        assert not undocumented, f"undocumented shell installer vars: {undocumented}"
 
     def test_env_example_has_no_phantom_vars(self) -> None:
         example = (_REPO / ".env.example").read_text(encoding="utf-8")
