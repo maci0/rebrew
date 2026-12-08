@@ -186,6 +186,22 @@ def _yaml_steps(doc: dict[object, object], path: Path) -> list[object]:
     raise ValueError(f"{path}: neither runs.steps nor jobs.*.steps (not a workflow/action?)")
 
 
+def _precommit_entry_steps(doc: dict[object, object], path: Path) -> list[object]:
+    """Hook dicts of a ``.pre-commit-config.yaml`` (``repos[].hooks[]``)."""
+    repos = doc.get("repos")
+    if not isinstance(repos, list):
+        raise ValueError(f"{path}: repos is not a list (not a pre-commit config?)")
+    hooks: list[object] = []
+    for repo in repos:
+        if not isinstance(repo, dict):
+            continue
+        repo_hooks = repo.get("hooks")
+        if not isinstance(repo_hooks, list):
+            raise ValueError(f"{path}: a repo's hooks is not a list")
+        hooks.extend(repo_hooks)
+    return hooks
+
+
 def extract_yaml_run_blocks(text: str, path: Path) -> list[tuple[str, str, str]]:
     """Return ``(label, shell, script)`` per ``run:`` step in *text*.
 
@@ -197,25 +213,47 @@ def extract_yaml_run_blocks(text: str, path: Path) -> list[tuple[str, str, str]]
     relies on the Linux default) parses with sh, and any other
     declared shell (``pwsh``, ``python``) is skipped by name in
     ``check_files`` rather than parsed as POSIX shell.
+
+    A pre-commit config (``.github``-free top level with ``repos:``)
+    carries its shell in hook ``entry:`` bodies instead: entries that
+    wrap a quoted program (``bash -c '…' --``) parse the quoted body,
+    bare entries parse whole, and entries naming a non-shell program
+    (``rebrew …``, ``uv run … python …``) are skipped by parser name
+    in ``check_files`` — the wrapper's own parse is what gates here.
     """
     import yaml
 
     doc: object = yaml.safe_load(text)
     if not isinstance(doc, dict):
         raise ValueError(f"{path}: top level is not a mapping")
-    steps = _yaml_steps(doc, path)
+    steps = _precommit_entry_steps(doc, path) if "repos" in doc else _yaml_steps(doc, path)
+    is_entries = "repos" in doc
     blocks: list[tuple[str, str, str]] = []
     for idx, step in enumerate(steps):
-        if not isinstance(step, dict) or "run" not in step:
+        if not isinstance(step, dict):
             continue
-        script = step["run"]
+        key = "entry" if is_entries else "run"
+        label_key = "id" if is_entries else "name"
+        if key not in step:
+            continue
+        script = step[key]
         if not isinstance(script, str):
-            raise ValueError(f"{path}: step {idx} run: is not text")
-        shell = step.get("shell", "sh")
-        shell_name = shell if isinstance(shell, str) else "sh"
-        label = step.get("name", f"step {idx}")
+            raise ValueError(f"{path}: step {idx} {key}: is not text")
+        if is_entries:
+            wrapped = re.match(r"^\s*(?:sh|bash)\s+-c\s+'(.*)'\s+--\s*$", script, flags=re.S)
+            if wrapped is not None:
+                body, shell_name = wrapped.group(1), "bash"
+            elif re.match(r"^\s*(?:sh|bash)\b", script):
+                body, shell_name = script, "bash"
+            else:
+                body, shell_name = script, "other"
+        else:
+            shell = step.get("shell", "sh")
+            shell_name = shell if isinstance(shell, str) else "sh"
+            body = script
+        label = step.get(label_key, f"step {idx}")
         label_text = label if isinstance(label, str) else f"step {idx}"
-        reduced = re.sub(r"\$\{\{.*?\}\}", "x", script, flags=re.S)
+        reduced = re.sub(r"\$\{\{.*?\}\}", "x", body, flags=re.S)
         blocks.append((f"{path.name}: {label_text}", shell_name, reduced))
     return blocks
 
@@ -312,8 +350,8 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
 
 
 def gate_files(root: Path) -> list[Path]:
-    """Gate files under *root*: Makefile, tool scripts, workflows, actions."""
-    files = [Path("Makefile")]
+    """Gate files under *root*: Makefile, tool scripts, workflows, actions, hooks."""
+    files = [Path("Makefile"), Path(".pre-commit-config.yaml")]
     files += sorted(p.relative_to(root) for p in (root / "tools").glob("*.sh"))
     files += sorted(p.relative_to(root) for p in (root / ".github" / "workflows").glob("*.y*ml"))
     files += sorted(

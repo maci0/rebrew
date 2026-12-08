@@ -133,10 +133,14 @@ repos:
       # config-only edit triggers neither locally (pre-commit runs them
       # on "(no files to check) Skipped"); a typo'd key then reaches CI,
       # where `make lint` (`ruff check .`) fails on the parse. This hook
-      # runs both commands on the config edit itself, mirroring the
+      # runs both commands on the whole tree, mirroring the
       # .shellcheckrc hook below: the config is checked as config, and
       # ruff parses it the same way it does for a code file (exit 2 on
       # an unknown field or bad type), so a broken edit fails here.
+      # Whole-tree because a tightening edit (a newly selected rule, a
+      # dropped per-file ignore) is only judged against the files it
+      # newly flags; judging the config file alone passes every edit
+      # that parses, and the findings surface only in CI's lint job.
       - id: ruff-config
         name: Ruff config (pyproject.toml)
         entry: >-
@@ -156,7 +160,7 @@ repos:
           UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES
           -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS
           -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE uv run --frozen --managed-python
-          --python 3.15.2 --no-default-groups --group dev ruff check "$@" &&
+          --python 3.15.2 --no-default-groups --group dev ruff check . &&
           env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u
           GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u
           GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u
@@ -176,9 +180,9 @@ repos:
           UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE uv run --frozen
           --managed-python --python 3.15.2 --no-default-groups --group dev ruff
           format
-          --check "$@"' --
+          --check .' --
         language: system
-        pass_filenames: true
+        pass_filenames: false
         files: ^(pyproject\.toml|ruff\.toml|\.ruff\.toml)$
 
       - id: import-cycles
@@ -272,8 +276,9 @@ repos:
       # parser-only edit re-runs the gate; the entry drops it (the
       # parser is not a gate file check_files would accept) and
       # checks the gate files by the tool's no-argument default, which
-      # globs Makefile, tool shell scripts, workflows and actions so a
-      # new gate file is parse-checked without editing this entry.
+      # globs Makefile, this config's hook entries, tool shell scripts,
+      # workflows and actions so a new gate file is parse-checked
+      # without editing this entry.
       - id: shell-syntax
         name: Shell syntax (Makefile recipes, workflow/action run blocks)
         entry: >-
@@ -297,7 +302,7 @@ repos:
           -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE uv run --frozen --managed-python
           --python 3.15.2 --no-default-groups --group dev python tools/check_shell_syntax.py' --
         language: system
-        files: ^(Makefile|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/[^/]+\.sh)$
+        files: ^(Makefile|\.pre-commit-config\.yaml|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/[^/]+\.sh)$
 
       # Apply strict YAML lint rules after check-yaml. CI installs yamllint.
       - id: yamllint
@@ -315,14 +320,22 @@ repos:
       # YAML file it is only linted as data: an unknown rule key or a
       # bad-typed rule value passes that data check (exit 0) and only
       # fails when a later run loads it as config (exit 255). This hook
-      # runs yamllint with the config as config on a config edit, so a
-      # broken rule set fails here, mirroring the shellcheckrc hook.
+      # runs yamllint with the config as config on the whole tree on a
+      # config edit, so a broken rule set fails here, mirroring the
+      # shellcheckrc hook. Whole-tree because a tightening edit (a
+      # newly enabled rule) is only judged against the files it newly
+      # flags; judging .yamllint.yml alone passes every edit that
+      # parses, and the findings surface only in CI. The fuzz seed the
+      # yamllint hook excludes crashes this run on decode too, so the
+      # tree is linted file by file minus that seed.
       - id: yamllint-config
         name: yamllint config (.yamllint.yml)
         entry: >-
           bash -c 'command -v yamllint 2>/dev/null ||
           { echo "SKIPPED-yaml-config: not on PATH (CI installs it)" >&2; exit 0; };
-          exec yamllint --strict -c .yamllint.yml .yamllint.yml' --
+          yamllint --strict -c .yamllint.yml .yamllint.yml || exit 1;
+          git ls-files "*.yml" "*.yaml" | grep -v "^tests/fixtures/review_fixes/garbage\.yaml$" |
+          xargs -r yamllint --strict -c .yamllint.yml' --
         language: system
         pass_filenames: false
         files: ^(Makefile|\.yamllint\.yml)$

@@ -4265,8 +4265,12 @@ unshare() {
         "(no files to check) Skipped" for it, so a typo'd key (unknown
         field, bad type) passed locally and only failed CI's `make lint`
         (`ruff check .`, exit 2). The ruff-config hook names the file and
-        runs both commands on it; this pin fails if the `files:` pattern
-        or either command drops out, mirroring the .shellcheckrc pin.
+        runs both commands over the whole tree; this pin fails if the
+        `files:` pattern or either command drops out, mirroring the
+        .shellcheckrc pin. Whole-tree, not the config file alone: a
+        tightening edit (a newly selected rule, a dropped per-file
+        ignore) parses clean yet flags untouched files, and judging
+        only the config read green until CI's lint job.
         """
         text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         hook = text.split("- id: ruff-config\n", 1)[1].split("- id:", 1)[0]
@@ -4278,8 +4282,12 @@ unshare() {
         # The ambient scrub wraps the entry; compare on whitespace-folded
         # text so the wrapped `ruff` / `format` split still reads as one command.
         folded = " ".join(hook.split())
-        assert "ruff check" in folded and "ruff format --check" in folded, (
-            "ruff-config must run both commands the lint job runs, on the config itself"
+        assert "ruff check ." in folded and "ruff format --check ." in folded, (
+            "ruff-config must run both commands the lint job runs, over the tree"
+        )
+        assert "pass_filenames: false" in hook, (
+            "ruff-config must not pass the config file as the only input: "
+            "judging it alone misses every tightening edit"
         )
 
     def test_ruff_hooks_cover_pyi_stubs(self) -> None:
@@ -4386,10 +4394,10 @@ unshare() {
         text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         hook = text.split("- id: shell-syntax\n", 1)[1].split("- id:", 1)[0]
         assert (
-            r"files: ^(Makefile|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/[^/]+\.sh)$"
+            r"files: ^(Makefile|\.pre-commit-config\.yaml|\.github/actions/[^/]+/action\.y(a)?ml|\.github/workflows/[^/]+\.y(a)?ml|tools/check_shell_syntax\.py|tools/[^/]+\.sh)$"
             in hook
         ), (
-            "shell-syntax hook must select the Makefile, composite actions, workflows, tool scripts and its parser"
+            "shell-syntax hook must select the Makefile, its own config, composite actions, workflows, tool scripts and its parser"
         )
         assert "tools/check_shell_syntax.py" in hook
         # The entry runs the tool's no-argument default (the parser is
@@ -4407,6 +4415,7 @@ unshare() {
 
         assert {
             Path("Makefile"),
+            Path(".pre-commit-config.yaml"),
             UV_ENV_ACTION.relative_to(ROOT),
             CI_YML.relative_to(ROOT),
             SYNC_YML.relative_to(ROOT),
@@ -4425,6 +4434,7 @@ unshare() {
         actions = ROOT / ".github" / "actions"
         on_disk = {
             Path("Makefile"),
+            Path(".pre-commit-config.yaml"),
             *(path.relative_to(ROOT) for path in (ROOT / "tools").glob("*.sh")),
             *(path.relative_to(ROOT) for path in workflows.glob("*.y*ml")),
             *(path.relative_to(ROOT) for path in actions.glob("*/action.y*ml")),
@@ -4479,6 +4489,25 @@ unshare() {
             encoding="utf-8",
         )
         assert check_files([Path("ci.yml")], tmp_path) == []
+        # The gate's own config carries shell in hook entries: a broken
+        # bash -c body there fails the parse, and a non-shell entry is
+        # a named skip (its program runs; there is no shell body).
+        config_path = tmp_path / ".pre-commit-config.yaml"
+        config_path.write_text(
+            "repos:\n  - repo: local\n    hooks:\n"
+            "      - id: bad\n        entry: bash -c 'if true; then echo hi' --\n"
+            "      - id: plain\n        entry: rebrew --version\n",
+            encoding="utf-8",
+        )
+        errors = check_files([Path(".pre-commit-config.yaml")], tmp_path)
+        assert any("syntax error" in e for e in errors), errors
+        config_path.write_text(
+            "repos:\n  - repo: local\n    hooks:\n"
+            "      - id: ok\n        entry: bash -c 'echo hi' --\n"
+            "      - id: plain\n        entry: rebrew --version\n",
+            encoding="utf-8",
+        )
+        assert check_files([Path(".pre-commit-config.yaml")], tmp_path) == []
         # A .yaml workflow parses the same way (the selector widened past
         # .yml), and a tools/ script is one whole-file bash body: a broken
         # conditional in either fails here, not on the next CI run.
@@ -4550,6 +4579,13 @@ unshare() {
         )
         assert "yamllint --strict -c .yamllint.yml .yamllint.yml" in yml_hook, (
             "yamllint-config must run yamllint with the config as config, on itself"
+        )
+        # Whole tree, not the config alone: a tightening edit (a newly
+        # enabled rule) parses clean yet flags untouched YAML, and
+        # judging only .yamllint.yml read green until CI. The fuzz seed
+        # crashes the tree run on decode, so it stays excluded.
+        assert "git ls-files" in yml_hook and "garbage" in yml_hook, (
+            "yamllint-config must re-judge every YAML file on a config edit"
         )
         # Distinct token: the generic SKIPPED-yaml line belongs to the data
         # hook above; reusing it here let a config-only skip read as the
