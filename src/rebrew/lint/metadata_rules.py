@@ -741,10 +741,11 @@ def check_W036_stray_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
         if path.name not in store_names:
             continue
         # Ignore project descendants, not a parent hosting this project.
-        parts = path.parent.resolve().relative_to(project_root, walk_up=True).parts
+        parent = path.parent.resolve()
+        parts = parent.relative_to(project_root, walk_up=True).parts
         if any(part in skip for part in parts):
             continue
-        if path.parent.resolve() in dirs:
+        if parent in dirs:
             continue
         res = LintResult(filepath=path)
         res.warning(

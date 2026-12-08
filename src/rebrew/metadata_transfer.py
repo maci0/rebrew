@@ -273,14 +273,22 @@ def _snapshot_destination(
         # so no per-store copy follows.
         import sqlite3
 
-        def _rows(db: Path) -> list[tuple[str, str]] | None:
+        def _rows(db: Path) -> str | None:
+            # Streamed rolling digest: fetchall() held both databases' full
+            # document texts in memory only to compare them (parity with
+            # sqlite.py _snapshot). O(1) memory; equality is the digest.
+            digest = hashlib.sha256()
             try:
                 with contextlib.closing(
                     sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=30)
                 ) as conn:
-                    return conn.execute(
+                    for path, content in conn.execute(
                         "SELECT path, content FROM metadata_documents ORDER BY path"
-                    ).fetchall()
+                    ):
+                        digest.update(str(path).encode())
+                        digest.update(b"\0")
+                        digest.update(str(content).encode())
+                        digest.update(b"\0")
             except sqlite3.Error as exc:
                 # A present-but-unreadable snapshot must not read as "no
                 # snapshot" silently: the caller rotates/installs over it
@@ -288,6 +296,7 @@ def _snapshot_destination(
                 # (safe) reinstall path.
                 logger.warning("cannot read destination snapshot rows from %s: %s", db, exc)
                 return None
+            return digest.hexdigest()
 
         sqlite_snapshot.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(
