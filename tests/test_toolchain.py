@@ -2600,11 +2600,6 @@ class TestTrustedToolchainDownload:
             trusted_toolchain_download_url("https://evil.example/payload")
         with pytest.raises(ToolchainError, match="trusted https"):
             trusted_toolchain_download_url("https://169.254.169.254/latest/meta-data")
-        # No pin downloads from archive.org any more (borland-5.5 comes from archaic-toolchains).
-        with pytest.raises(ToolchainError, match="trusted https"):
-            trusted_toolchain_download_url(
-                "https://ia801234.us.archive.org/0/items/BorlandC55/file.zip"
-            )
 
     def test_accepts_pinned_publisher_hosts(self) -> None:
         from rebrew.toolchain_cli.vendor import trusted_toolchain_download_url
@@ -2617,6 +2612,27 @@ class TestTrustedToolchainDownload:
             "https://ftp.gnu.org/gnu/gcc/gcc-14.2.0/gcc-14.2.0.tar.xz"
         )
         assert gnu.startswith("https://ftp.gnu.org/")
+
+    def test_every_manifest_source_host_is_trusted(self) -> None:
+        """A published pin its own downloader rejects can never be vendored.
+
+        ``toolchains.json`` carries non-GitHub publishers (LLVM, GNU,
+        SourceForge, devkitPro, Bootlin, archive.org, a Launchpad PPA,
+        tho-otto.de); the allow-list named only github/gnu, so
+        ``toolchain vendor`` refused those 18 sources before fetching a
+        byte while the sha256 pin sat unused.  The manifest is the
+        publisher list: every host it names must pass the same check
+        the download runs first.
+        """
+        from urllib.parse import urlparse
+
+        from rebrew.compiler.toolchain_data import pinned_sources
+        from rebrew.toolchain_cli.vendor import trusted_toolchain_download_url
+
+        for name, src in sorted(pinned_sources().items()):
+            if src.url:
+                trusted_toolchain_download_url(src.url)  # raises when off-list
+                assert urlparse(src.url).scheme == "https", name
 
     def test_host_folding_accepts_trailing_dot_and_case_variants(self) -> None:
         """``fold_host`` (NFC + casefold + IDNA), not ``lower()``: a trailing-dot

@@ -76,11 +76,25 @@ TRACKED_META_PATTERNS = (
 #: Host suffixes pinned toolchain media may resolve to (and redirect through).
 #: A compromised CDN Location must not pivot ``httpx`` at link-local /
 #: intranet listeners (same SSRF class as :mod:`rebrew.wibo`).
+#: Every suffix here is the publisher host of a ``toolchains.json`` source
+#: URL (``tests/test_toolchain.py`` fails when a manifest host drops off
+#: this list, so a new source publisher cannot land un-downloadable);
+#: ``archive.org`` covers the ``ia801234.us.archive.org`` spelling a
+#: source may carry.  The sha256 pin still gates the bytes, so admitting
+#: a publisher host widens the redirect surface, never the trust in the
+#: payload.
 TOOLCHAIN_DOWNLOAD_HOST_SUFFIXES = frozenset(
     {
         "github.com",
         "githubusercontent.com",
         "gnu.org",
+        "archive.org",
+        "bootlin.com",
+        "devkitpro.org",
+        "launchpadcontent.net",
+        "llvm.org",
+        "sourceforge.net",
+        "tho-otto.de",
     }
 )
 

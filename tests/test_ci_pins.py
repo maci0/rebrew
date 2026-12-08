@@ -1666,6 +1666,19 @@ class TestCiPins:
         assert "-fsanitize=address,undefined" in recipe
         assert "-fno-sanitize-recover=all" in recipe
         assert "unshare_runner.c" in recipe
+        # Same compiler-search neutralization as the sibling C gates:
+        # left unset, GCC_EXEC_PREFIX breaks cc1 and a shadow header on
+        # CPATH would be the one the sanitizer run exercised, so the
+        # gate judged the caller's environment, not the shipped source.
+        # The -g debug paths get the same prefix maps the shipped
+        # helper build uses, so a checkout path cannot leak into DWARF.
+        for knob in (
+            "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH",
+            "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH",
+            "-ffile-prefix-map=$(CURDIR)=.",
+            "-fdebug-prefix-map=$(CURDIR)=.",
+        ):
+            assert knob in recipe, knob
         import yaml
 
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
