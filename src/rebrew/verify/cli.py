@@ -3803,7 +3803,13 @@ def _print_results(
             if st in ("STUB", "NEAR_MATCHING"):
                 match_pct = _row_match_pct(res_dict)
                 sim = res_dict.get("similarity") if res_dict else None
-                sim_str = f" / sim {sim:.1f}" if isinstance(sim, (int, float)) else ""
+                sim_str = (
+                    f" / sim {floor_pct(sim, 100):.1f}"
+                    if isinstance(sim, (int, float))
+                    and not isinstance(sim, bool)
+                    and (not isinstance(sim, float) or math.isfinite(sim))
+                    else ""
+                )
                 console.print(
                     rf"  [red bold]\[{floor_pct(match_pct, 100):.1f}%{sim_str}][/] "
                     rf"0x{entry.va:08X} {untrusted_ident(entry.name)}{fp_suffix}: "
@@ -3972,7 +3978,7 @@ def render_verify_summary(results: list[dict[str, Any]]) -> None:
         )
         sim = r.get("similarity")
         sim_str = (
-            f"{sim:.1f}%"
+            f"{floor_pct(sim, 100):.1f}%"
             if isinstance(sim, (int, float))
             and not isinstance(sim, bool)
             and (not isinstance(sim, float) or math.isfinite(sim))

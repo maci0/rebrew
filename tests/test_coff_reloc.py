@@ -558,6 +558,21 @@ class TestStrictOperandProof:
         result = smart_reloc_compare(bytes(4), bytes(4), records, {"_table": 0}, strict=True)
         assert not result[0] and result[4] == [offset]
 
+    @pytest.mark.parametrize("offset", [-2, -4])
+    def test_negative_ppc_offset_is_not_an_aligned_field(self, offset: int) -> None:
+        # Python's ``%`` reads -2/-4 as aligned, so without the guard
+        # ``_ppc_field`` returned a negative slot (-4) instead of None.
+        from rebrew.compare.coff_reloc import (
+            CoffRelocRecord,
+            _ppc_field,
+            smart_reloc_compare,
+        )
+
+        rec = CoffRelocRecord(offset, 3, "_table", format="elf-ppc")
+        assert _ppc_field(rec) is None
+        result = smart_reloc_compare(bytes(16), bytes(16), [rec], strict=True)
+        assert not result[0] and result[4] == [offset]
+
 
 def test_vectorized_tail_matches_scalar_count_and_verdict() -> None:
     """The NumPy tail equals a lane-for-lane scalar count, widths included.

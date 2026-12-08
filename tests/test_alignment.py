@@ -54,8 +54,26 @@ class TestAlignment:
         assert result["candidate_instructions"] == 4
         assert result["similarity"] == 6 / 7
         assert result["status"] == "SIZE_MISMATCH"
-        assert evidence["similarity"] == pytest.approx(600 / 7)
+        # Floored to 6dp in integers (85.714285), never the raw float
+        # product: a just-below-100 share must not store as 100.0.
+        assert evidence["similarity"] == 85.714285
+        assert cmp.similarity == 85.714285
         assert evidence["input_hash"] == "unchanged"
+
+    def test_just_below_perfect_similarity_floors_below_100(self) -> None:
+        # 19999/20000 pairs on each side: raw percent is 99.995, which
+        # ``:.1f`` renders as 100.0. The stored similarity floors to
+        # 6dp from the integer counts, so it stays below 100.
+        from rebrew.compare.alignment import AlignedMatcher
+
+        a = ["x"] * 19999 + ["a"]
+        b = ["x"] * 19999 + ["b"]
+        matcher = AlignedMatcher(a=a, b=b, autojunk=False)
+        pairs = sum(blk.size for blk in matcher.get_matching_blocks()[:-1])
+        total = len(a) + len(b)
+        assert pairs == 19999
+        assert (200_000_000 * pairs // total) / 1_000_000 == 99.995
+        assert (200_000_000 * pairs // total) / 1_000_000 < 100.0
 
     def test_empty_and_undecodable_are_not_perfect(self) -> None:
         assert (

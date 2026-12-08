@@ -202,6 +202,12 @@ _RELOC_ALIGNMENT = 4
 def _ppc_field(rec: CoffRelocRecord) -> tuple[int, int] | None:
     """The offset of the 4-byte word a PowerPC record writes and the bits it writes
     there, or None when the type has no field model."""
+    # A negative offset satisfies Python's ``%`` alignment tests
+    # (-2 % 2 == 0, -4 % 4 == 0) and ``& ~3`` stays negative, so a
+    # corrupt record would carry a negative slot downstream instead of
+    # reading as unaligned/invalid at its own offset.
+    if rec.offset < 0:
+        return None
     if rec.format == "elf-ppc":
         if rec.type in _PPC_HALF16_TYPES:
             if rec.offset % 2:
