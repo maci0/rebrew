@@ -298,10 +298,24 @@ def _read_doc_cache(
         written = _WRITTEN_DOC_CACHES.get(cache_path)
     if written is not None and written[1] != token and _sidecar_identity(cache_path) == written[0]:
         return None
+    expected_prefix = (
+        msgspec.json.encode({"version": _DOC_CACHE_VERSION, "fingerprint": token})[:-1]
+        + b',"rows":['
+    )
     try:
-        raw = cache_path.read_bytes()
-        if raw.startswith(b"\xef\xbb\xbf"):
-            raw = raw[3:]
+        with cache_path.open("rb") as fh:
+            head = fh.read(len(expected_prefix) + 64)
+            if head.startswith(b"\xef\xbb\xbf"):
+                head = head[3:]
+            # Fast-reject compact stale sidecars written by msgspec.json.encode
+            # in <0.05 ms without reading/decoding 30+ MiB.
+            if (
+                head.startswith(b'{"version":')
+                and b',"rows":[' in head
+                and not head.startswith(expected_prefix)
+            ):
+                return None
+            raw = head + fh.read()
         payload = msgspec.json.decode(raw, type=_doc_cache_payload_type())
     except FileNotFoundError:
         return None
