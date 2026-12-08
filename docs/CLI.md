@@ -2003,6 +2003,9 @@ Use `--shared` only for identical bodies across targets: one definition carries
 stacked ADDRESS anchors and one metadata row per target. Different bodies are
 refused. Preview with `--dry-run`; `--force` permits noninteractive application.
 A piped answer does not approve the prompt.
+Nothing records which inputs a merge consumed, so rerunning a `--delete` merge
+whose inputs are gone is refused like a mistyped one (`Merge requires at least
+two source files`, exit 2) and writes nothing.
 
 The plain merge reports `extern_conflicts` for file-scope prototype
 declarations that name one symbol with different prototype types (including

@@ -1309,62 +1309,6 @@ def _report_merge(
     )
 
 
-def _already_merged_output(
-    cfg: Any, input_files: list[Path], output_path: Path
-) -> dict[str, Any] | None:
-    """Report payload when *output_path* already holds this exact merge.
-
-    A merge retargets every row onto the output and, with ``--delete``,
-    unlinks the inputs, so an exact rerun — a scripted retry or a rerun
-    after a crash past the commit — finds no inputs left and used to fail
-    with "at least two source files" even though the work landed. Converge
-    (mirroring ``source split``'s ``already_split``) only when the output
-    exists, at least two of the named inputs are gone, and every function
-    and data row naming the output still defines its symbol there: then
-    the rerun changes nothing and reports the landed state. Anything less
-    falls through to the normal checks, which refuse as before.
-    """
-    if not output_path.is_file():
-        return None
-    if sum(1 for path in input_files if not path.exists()) < 2:
-        return None
-    meta = getattr(cfg, "metadata_dir", None)
-    if meta is None:
-        return None
-    try:
-        new_file = identity_file(output_path, meta)
-        entries = load_metadata(meta, deepcopy=False)
-        data_entries = load_data_metadata(meta, deepcopy=False)
-        text, _encoding = read_source_text(output_path)
-        _raw, spans = source_layout(text)
-    except OSError, ValueError, ImportError:
-        return None
-    defined = {span.name for span in spans}
-    rows: list[tuple[str, int]] = []
-    for (module, va), entry in entries.items():
-        if not stored_file_matches(str(entry.get("file") or ""), new_file):
-            continue
-        if not row_labels(entry) & defined:
-            return None
-        rows.append((module, va))
-    if len(rows) < 2:
-        return None
-    for (module, va), entry in data_entries.items():
-        if stored_file_matches(str(entry.get("file") or ""), new_file):
-            if not row_labels(entry) & defined:
-                return None
-            rows.append((module, va))
-    return {
-        "output": str(output_path),
-        "count": len({va for _module, va in rows}),
-        "input_count": len(input_files),
-        "inputs": [rel_display_path(path, cfg.reversed_dir) for path in input_files],
-        "vas": [f"0x{va:08x}" for va in sorted({va for _module, va in rows})],
-        "retargeted": [f"{module}.0x{va:08x}" for module, va in sorted(rows)],
-        "already_merged": True,
-    }
-
-
 def _destination(cfg: Any, output_path: Path, json_output: bool) -> tuple[Any, str]:
     meta = getattr(cfg, "metadata_dir", None)
     if meta is None:
@@ -2004,26 +1948,6 @@ def main(
         error_exit(str(exc), json_mode=json_output is True, kind="usage")
     output_path = Path(output)
     input_files = _collect_input_files(sources, cfg, exclude=output_path)
-    # An exact rerun of a committed --delete merge finds its inputs gone.
-    # Converge on the landed output (as `source split` does) instead of
-    # failing as though nothing ran; a rerun that is not provably that
-    # merge falls through to the refusals below.
-    named_inputs = [Path(name) for name in sources]
-    already = _already_merged_output(cfg, named_inputs, output_path)
-    if already is not None:
-        if json_output is True:
-            already["dry_run"] = dry_run is True
-            already["deleted"] = delete is True and dry_run is not True
-            already["consolidated"] = consolidate is True
-            already["extern_dropped"] = []
-            already["extern_conflicts"] = {}
-            json_print(already)
-        else:
-            console.print(
-                f"[green]Already merged[/green] {already['count']} function(s) "
-                f"into {output_path.name} (no changes)"
-            )
-        return
     if len(input_files) < 2:
         error_exit("Merge requires at least two source files", json_mode=json_output, kind="usage")
 
