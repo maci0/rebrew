@@ -21,6 +21,7 @@ Usage:
 
 from __future__ import annotations
 
+lazy import logging
 lazy import re
 lazy from bisect import bisect_left
 lazy from collections.abc import Sequence
@@ -381,7 +382,17 @@ def _project_function_names(target: str | None) -> list[str]:
         from rebrew.config import load_config
 
         functions = cached_function_list(load_config(target=target))
-    except ImportError, AttributeError, OSError, ValueError, KeyError:
+    except (ImportError, AttributeError, OSError, ValueError, KeyError) as exc:
+        # Name signal unavailable (broken catalog/config): the scan still
+        # runs on constants/imports, but a silent [] reads as "no project
+        # crypto names". Log; a plain missing config stays quiet via
+        # FileNotFoundError's OSError subclass check below is not needed —
+        # one warning per scan is the honest degraded signal.
+        logging.getLogger(__name__).warning(
+            "cannot load project function names for crypto scan (name signal skipped): %s: %s",
+            type(exc).__name__,
+            exc,
+        )
         return []
     return [str(entry["name"]) for entry in functions if entry.get("name")]
 

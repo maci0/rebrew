@@ -540,7 +540,10 @@ def inventory_spans(cfg: Any) -> list[tuple[int, int]]:
         return []
     try:
         rows = json.loads(read_json_text(path))
-    except OSError, ValueError:
+    except (OSError, ValueError) as exc:
+        # Present-but-unreadable inventory: spans unknown, not empty.
+        # Log so doctor's gap analysis is visibly degraded, not clean.
+        logger.warning("cannot read inventory at %s (spans unknown): %s", path, exc)
         return []
     spans: list[tuple[int, int]] = []
     if not isinstance(rows, list):

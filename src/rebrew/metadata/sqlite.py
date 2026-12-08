@@ -1286,15 +1286,22 @@ def backup_receipt_age(root: Path) -> tuple[float, str] | None:
     step-back after the backup) reads as zero age; further ahead it
     counts the overshoot past the tolerance, so a far-future stamp
     ages instead of reading fresh forever.
+    A present-but-unreadable receipt logs a warning (it may be corrupt
+    or a transient read failure) but still reads as ``None``: doctor
+    must not crash on it, and "no backup" is the honest verdict.
     """
     import json as _json
 
     receipt = root / BACKUP_RECEIPT_REL
     try:
         parsed = _json.loads(receipt.read_bytes())
-    except OSError, ValueError:
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        logger.warning("backup receipt at %s unreadable, treating as no backup: %s", receipt, exc)
         return None
     if not isinstance(parsed, dict):
+        logger.warning("backup receipt at %s is not an object, treating as no backup", receipt)
         return None
     recorded = parsed.get("recorded_at_ns")
     backend = parsed.get("backend")
@@ -2382,7 +2389,16 @@ def _configured_binary_relpaths(root: Path) -> list[Path]:
         return []
     try:
         raw = _read_project_config(config)
-    except ValueError, OSError:
+    except (ValueError, OSError) as exc:
+        # Present-but-unreadable: the bundle cannot prove it carries the
+        # configured binary. Log it (doctor/drill callers must not read
+        # this as "no binary configured"); required backup paths already
+        # raise in _config_relpaths before this decides completeness.
+        logger.warning(
+            "%s: cannot read configured target binaries (completeness unknown): %s",
+            config,
+            exc,
+        )
         return []
     targets = raw.get("targets")
     if not isinstance(targets, dict):
@@ -2419,7 +2435,14 @@ def _ga_output_dirs(root: Path) -> tuple[Path, ...]:
     if config.is_file():
         try:
             raw = _read_project_config(config)
-        except ValueError, OSError:
+        except (ValueError, OSError) as exc:
+            # Config present but unreadable: GA dirs unknown, not absent.
+            # Returning () silently drops checkpoints from the bundle
+            # inventory; log so the gap is visible (required relpaths
+            # raise separately on the backup path).
+            logger.warning(
+                "%s: cannot read GA output_dir (checkpoints may be missed): %s", config, exc
+            )
             return ()
     project = raw.get("project") if isinstance(raw, dict) else None
     entry = project.get("output_dir") if isinstance(project, dict) else None
@@ -2452,7 +2475,10 @@ def uncarried_backup_references(
         return (), (), ()
     try:
         raw = _read_project_config(config)
-    except ValueError, OSError:
+    except (ValueError, OSError) as exc:
+        logger.warning(
+            "%s: cannot read backup references (uncarried paths unknown): %s", config, exc
+        )
         return (), (), ()
     # An absolute/parent-relative [project].output_dir puts GA checkpoints
     # outside the bundle; name it (third tuple) only when a ga_runs tree
@@ -2600,7 +2626,10 @@ def _manifest_digests(
 
     try:
         document = _json.loads((bundle / BACKUP_MANIFEST_FILENAME).read_bytes())
-    except ValueError, OSError:
+    except FileNotFoundError:
+        return None
+    except (ValueError, OSError) as exc:
+        logger.warning("backup manifest at %s unreadable, refusing reuse: %s", bundle, exc)
         return None
     if not isinstance(document, dict):
         return None
@@ -2637,7 +2666,8 @@ def _file_digests(bundle: Path) -> tuple[tuple[str, int, str], ...] | None:
             rows.append(
                 (str(path.relative_to(bundle)), len(payload), hashlib.sha256(payload).hexdigest())
             )
-    except OSError:
+    except OSError as exc:
+        logger.warning("backup bundle at %s unreadable, refusing reuse: %s", bundle, exc)
         return None
     return tuple(sorted(rows))
 
@@ -2823,14 +2853,20 @@ def _refuse_pgsql_config(root: Path) -> None:
     the restored config never reads. The CLI refuses pgsql too; this
     guards the library path, which snapshot callers and tools use
     directly. Raises ``MetadataStorageError`` naming ``pg_dump``.
+    A present-but-unreadable config fails closed with the same error:
+    it cannot prove the project is not pgsql, and publishing files a
+    pgsql restore never reads would claim ("backed up") what is lost.
     """
     config = root / _PROJECT_CONFIG_NAME
     if not config.is_file():
         return
     try:
         raw = _read_project_config(config)
-    except ValueError, OSError:
-        return
+    except (ValueError, OSError) as exc:
+        raise MetadataStorageError(
+            f"{config}: cannot read project config to rule out PostgreSQL "
+            f"metadata (refusing backup/restore instead of guessing): {exc}"
+        ) from exc
     metadata = raw.get("metadata") if isinstance(raw, dict) else None
     if not isinstance(metadata, dict):
         return

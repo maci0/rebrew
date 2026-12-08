@@ -830,7 +830,17 @@ def _stock_image_id(runtime: str, image: str) -> str | None:
             errors="replace",
             timeout=30,
         )
-    except OSError, subprocess.TimeoutExpired:
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        # Identity unreadable: callers treat None as "no digest proof"
+        # (structural check stands). Log once per call site so a broken
+        # runtime/timeout is distinguishable from "image absent".
+        logging.getLogger(__name__).warning(
+            "cannot read image id for %s via %s (digest proof skipped): %s: %s",
+            image,
+            runtime,
+            type(exc).__name__,
+            exc,
+        )
         return None
     value = result.stdout.strip()
     return value if result.returncode == 0 and value.startswith("sha256:") else None
@@ -839,7 +849,14 @@ def _stock_image_id(runtime: str, image: str) -> str | None:
 def _stock_digests(cache_path: Path) -> dict[str, str]:
     try:
         data = json.loads(read_json_text(cache_path))
-    except OSError, ValueError:
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        # Present-but-corrupt cache: {} forces re-extraction/verification
+        # downstream (safe), but log it — silent {} reads as "no cache".
+        logging.getLogger(__name__).warning(
+            "cannot read stock digest cache at %s (treating as empty): %s", cache_path, exc
+        )
         return {}
     if not isinstance(data, dict):
         return {}

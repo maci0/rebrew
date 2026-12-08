@@ -3,6 +3,7 @@
 lazy import contextlib
 lazy import hashlib
 lazy import json
+lazy import logging
 lazy import tempfile
 lazy import unicodedata
 lazy from functools import partial
@@ -37,6 +38,8 @@ lazy from rebrew.utils import (
     load_toml_for_write_strict,
     sha256_file,
 )
+
+logger = logging.getLogger(__name__)
 
 #: Suffix beside the inactive destination holding its pre-transfer bytes.
 DESTINATION_SNAPSHOT_SUFFIX = ".before-transfer"
@@ -278,7 +281,12 @@ def _snapshot_destination(
                     return conn.execute(
                         "SELECT path, content FROM metadata_documents ORDER BY path"
                     ).fetchall()
-            except sqlite3.Error:
+            except sqlite3.Error as exc:
+                # A present-but-unreadable snapshot must not read as "no
+                # snapshot" silently: the caller rotates/installs over it
+                # as if fresh. Log the cause; ``None`` still forces the
+                # (safe) reinstall path.
+                logger.warning("cannot read destination snapshot rows from %s: %s", db, exc)
                 return None
 
         sqlite_snapshot.parent.mkdir(parents=True, exist_ok=True)
