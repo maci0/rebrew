@@ -5222,7 +5222,8 @@ verify the ABI, external provider, target participation, or macro context in
 other files; review those independently. Use `--update-data-symbol NAME` to
 append a zero-init data definition derived from the unique owned managed data row
 (refuses alias, literal, span and import rows, and names the scaffold already
-defines). Rows bound to a different stub file are ignored, so a name shared
+defines differently; an identical definition is an unchanged no-op, so a rerun
+converges). Rows bound to a different stub file are ignored, so a name shared
 across modules resolves to the row owned by this scaffold; rows without a file
 stay candidates. The uniqueness refusal lists candidate keys. An empty `impl` removes an existing definition. The preview labels each action;
 run with `--dry-run`, then pass its digest with `--expected-digest` to apply.

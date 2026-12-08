@@ -1478,6 +1478,19 @@ def _defined_symbols(text: str) -> set[str]:
     return funcs | data_vars
 
 
+def _data_definition_texts(text: str) -> dict[str, str]:
+    """Map each file-scope data definition name in *text* to its declaration text."""
+    from rebrew.c_syntax.parser import find_extern_variables
+
+    return {
+        v.name: v.declaration
+        for v in find_extern_variables(
+            text, include_definitions=True, function_filter=lambda _line: False
+        )
+        if v.is_definition and v.declaration
+    }
+
+
 def _recover_interrupted_build(
     cmake_path: Path, cmake_backup: Path, exclude_file: Path | None
 ) -> None:
@@ -2019,6 +2032,7 @@ def main(
                             continue
                     rows_by_name.setdefault(row_name, []).append((key, row))
                 defined = _defined_symbols(content)
+                existing_definitions = _data_definition_texts(content)
                 # Accumulate suffixes, join once after the loop: ``content +=``
                 # per symbol recopied the whole stub file each time.
                 suffix_parts = [content]
@@ -2035,12 +2049,29 @@ def main(
                         )
                     row = matches[0][1]
                     definition = build_data_definition(row)
-                    if symbol in defined:
-                        raise ValueError(f"already defined: {symbol}")
-                    defined.add(symbol)
                     data_rows.append(
                         (symbol, row.get("type"), row.get("size"), row.get("storage_kind"))
                     )
+                    if symbol in defined:
+                        # Convergent rerun: the definition this command would
+                        # append is already present verbatim (modulo whitespace),
+                        # so a retry after a lost response is a no-op. A different
+                        # definition still refuses rather than silently keeping it.
+                        existing = existing_definitions.get(symbol)
+                        if existing is None or " ".join(existing.split()) != " ".join(
+                            definition.split()
+                        ):
+                            raise ValueError(f"already defined: {symbol}")
+                        changes.append(
+                            {
+                                "symbol": symbol,
+                                "action": "unchanged",
+                                "before": definition,
+                                "after": definition,
+                            }
+                        )
+                        continue
+                    defined.add(symbol)
                     suffix = (
                         "" if not suffix_parts[-1] or suffix_parts[-1].endswith("\n") else "\n"
                     ) + definition

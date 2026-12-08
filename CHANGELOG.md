@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** `rebrew build symbol-stubs --update-data-symbol NAME` now converges on rerun: an identical zero-init definition already in the scaffold is reported `unchanged` (bytes untouched) instead of failing `already defined`, so a retry after a lost response succeeds; a differing definition under the same name still refuses.
 - **Fixed:** `test_extra_install_hints_name_the_distribution` no longer depends on which extras are synced: it poisons `declib` in `sys.modules` (like its capstone/tree-sitter/psycopg neighbours) before calling `check_binsync_state`, so the missing-declib branch that names the pinned `rebrew[binsync]` reinstall runs under the `--all-extras` sync instead of falling through to the state-dir hint.
 - **Fixed:** the stat-keyed disk caches (todo's extern names, `data scan`'s name cover and role facts) no longer serve or store entries for racily fresh sources: a same-size rewrite inside `is_racy_stat`'s window can share the stamp, so the caches bypass until the file ages out, matching `read_source_text` and the headers fingerprint.
 - **Fixed:** `data annotate`'s declarator descent no longer reads the removed tree-sitter `Node.depth`; it counts parents (bounded by the same guard) so extern declarations render under tree-sitter 0.27.

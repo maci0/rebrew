@@ -1724,9 +1724,23 @@ def test_selected_data_symbol_dry_run_apply_and_refusals(
     )
     assert alias.exit_code != 0
     assert "view without a backing object definition" in alias.output
-    existing = runner.invoke(gen_stubs.app, [*args, "--dry-run"])
-    assert existing.exit_code != 0
-    assert "already defined" in existing.output
+    # Rerun converges: the identical definition is already present, so the
+    # preview is an unchanged no-op and applying it leaves bytes identical.
+    rerun_preview = runner.invoke(gen_stubs.app, [*args, "--dry-run"])
+    assert rerun_preview.exit_code == 0, rerun_preview.output
+    rerun_payload = cli_payload(rerun_preview)
+    assert rerun_payload["changes"][0]["action"] == "unchanged"
+    rerun_applied = runner.invoke(
+        gen_stubs.app, [*args, "--expected-digest", rerun_payload["digest"]]
+    )
+    assert rerun_applied.exit_code == 0, rerun_applied.output
+    assert out.read_bytes() == original + b"int g_data = 0;\n"
+    # A differing definition under the same name still refuses.
+    out.write_bytes(original + b"long g_data = 0;\n")
+    differing = runner.invoke(gen_stubs.app, [*args, "--dry-run"])
+    assert differing.exit_code != 0
+    assert "already defined" in differing.output
+    out.write_bytes(original + b"int g_data = 0;\n")
 
 
 def test_selected_data_symbol_skips_rows_bound_to_another_stub_file(
