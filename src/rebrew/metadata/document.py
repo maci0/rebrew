@@ -22,6 +22,8 @@ lazy import msgspec
 lazy import tomlkit
 lazy from tomlkit import TOMLDocument
 
+lazy from rebrew.metadata.pgsql import PgsqlStore
+lazy from rebrew.metadata.pgsql import reading as pgsql_reading
 lazy from rebrew.metadata.replication import RoutedStore
 lazy from rebrew.metadata.source_schema import validate_source_metadata
 lazy from rebrew.metadata.sqlite import SqliteStore
@@ -504,11 +506,15 @@ def load_metadata_doc(
         path = resolved_path(path)
     version = metadata_format(path)
     store = metadata_store(path)
-    # Reuse a single read-only SQLite connection across fingerprint() ->
-    # digest() -> read() when the store (or a routed reader) uses SQLite,
-    # avoiding 2 extra sqlite3.connect() + PRAGMA + sqlite_master cycles.
+    # Reuse a single read-only SQLite/PostgreSQL connection across
+    # fingerprint() -> digest() -> read() when the store (or a routed reader)
+    # uses a DB backend, avoiding redundant connect + schema checks.
     use_sqlite_scope = isinstance(store, (SqliteStore, RoutedStore))
-    with sqlite_reading() if use_sqlite_scope else contextlib.nullcontext():
+    use_pgsql_scope = isinstance(store, (PgsqlStore, RoutedStore))
+    with (
+        sqlite_reading() if use_sqlite_scope else contextlib.nullcontext(),
+        pgsql_reading() if use_pgsql_scope else contextlib.nullcontext(),
+    ):
         try:
             current_fp = store.fingerprint()
         except OSError:

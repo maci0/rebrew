@@ -524,15 +524,17 @@ def _change(
         }
         local = any(item.static for item in definitions(ParsedSource.parse(text), name))
         if not local:
+            from rebrew.utils import resolved_path
+
             for (other_module, other_va), other in load_metadata(
-                cfg.metadata_dir, deepcopy=False
+                cfg.metadata_dir, deepcopy=False, slim=True
             ).items():
                 if other_va == va or preset_module_key(other_module) != module_key:
                     continue
                 if not other.get("file") or other.get("symbol") != identity["symbol"]:
                     continue
                 other_root = cfg.root if other.get("kind") == "LIBRARY" else cfg.metadata_dir
-                other_path = (other_root / other["file"]).resolve()
+                other_path = resolved_path(other_root / other["file"])
                 if other_path == source:
                     if other.get("name") == name or other.get("symbol") == identity["symbol"]:
                         raise ValueError(

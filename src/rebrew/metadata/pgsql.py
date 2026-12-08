@@ -19,7 +19,7 @@ lazy from rebrew import __version__
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import project_transaction
 lazy from rebrew.metadata.sqlite import MetadataStorageError, MetadataUnavailableError
-lazy from rebrew.utils import clone_plain, load_tomllib, resolved_path
+lazy from rebrew.utils import clone_plain, is_racy_stat, load_tomllib, resolved_path
 
 _CONNECTIONS = threading.local()
 _PGSQL_PARSED_DOCS: OrderedDict[tuple[tuple[str, str], str, int, str], dict[str, Any]] = (
@@ -212,12 +212,69 @@ def _driver() -> Any:
     return psycopg
 
 
+_PGSQL_SETTINGS_CACHE: OrderedDict[tuple[str, int, int, int, int], tuple[str, str]] = OrderedDict()
+_PGSQL_SETTINGS_LOCK = threading.Lock()
+_PGSQL_SETTINGS_MAX = 64
+
+
 def _connections() -> dict[tuple[str, str], Any]:
     active: dict[tuple[str, str], Any] | None = getattr(_CONNECTIONS, "active", None)
     if active is None:
         active = {}
         _CONNECTIONS.active = active
     return active
+
+
+@contextlib.contextmanager
+def reading() -> Generator[None]:
+    """Keep one autocommit read connection per PostgreSQL identity on this thread.
+
+    Without it, ``fingerprint()`` -> ``digest()`` -> ``read()`` opens three
+    separate TCP/TLS connections and runs ``_present_uncached()`` catalog
+    queries on every call. Reentrant; closes all opened readers when the
+    outermost block exits.
+    """
+    if getattr(_CONNECTIONS, "readers", None) is not None:
+        yield
+        return
+    readers: dict[tuple[str, str], Any] = {}
+    _CONNECTIONS.readers = readers
+    try:
+        yield
+    finally:
+        _CONNECTIONS.readers = None
+        for conn in readers.values():
+            with contextlib.suppress(Exception):
+                conn.close()
+
+
+def _load_pgsql_identity(location: Path) -> tuple[str, str]:
+    """Load and validate ``[metadata.pgsql]`` settings, cached by non-racy file stat."""
+    try:
+        st = location.stat()
+    except OSError:
+        st = None
+    cache_key = (
+        (str(location), st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
+        if st is not None and not is_racy_stat(st)
+        else None
+    )
+    if cache_key is not None:
+        with _PGSQL_SETTINGS_LOCK:
+            hit = _PGSQL_SETTINGS_CACHE.get(cache_key)
+            if hit is not None:
+                _PGSQL_SETTINGS_CACHE.move_to_end(cache_key)
+                return hit
+    settings = load_tomllib(location).get("metadata", {}).get("pgsql", {})
+    validate_pgsql_settings(settings)
+    identity = (settings["dsn"], settings["project"])
+    if cache_key is not None:
+        with _PGSQL_SETTINGS_LOCK:
+            _PGSQL_SETTINGS_CACHE[cache_key] = identity
+            _PGSQL_SETTINGS_CACHE.move_to_end(cache_key)
+            while len(_PGSQL_SETTINGS_CACHE) > _PGSQL_SETTINGS_MAX:
+                _PGSQL_SETTINGS_CACHE.popitem(last=False)
+    return identity
 
 
 class PgsqlStore:
@@ -230,12 +287,9 @@ class PgsqlStore:
         self.root = root
         self.location = root / "rebrew-project.toml"
         self.key = path.relative_to(root).as_posix()
-        if ".." in Path(self.key).parts or not path.resolve().is_relative_to(root):
+        if ".." in Path(self.key).parts or not resolved_path(path).is_relative_to(root):
             raise MetadataStorageError("metadata path must stay inside the project")
-        settings = load_tomllib(self.location).get("metadata", {}).get("pgsql", {})
-        validate_pgsql_settings(settings)
-        self.dsn = settings["dsn"]
-        self.project = settings["project"]
+        self.dsn, self.project = _load_pgsql_identity(self.location)
         self.identity = (self.dsn, self.project)
 
     @contextlib.contextmanager
@@ -245,6 +299,15 @@ class PgsqlStore:
         try:
             if active is not None:
                 yield active
+                return
+            readers: dict[tuple[str, str], Any] | None = getattr(_CONNECTIONS, "readers", None)
+            if readers is not None:
+                pooled = readers.get(self.identity)
+                if pooled is None:
+                    pooled = driver.connect(self.dsn, connect_timeout=30, autocommit=True)
+                    pooled.execute("SET statement_timeout = '30s'")
+                    readers[self.identity] = pooled
+                yield pooled
                 return
             with driver.connect(self.dsn, connect_timeout=30, autocommit=True) as connection:
                 connection.execute("SET statement_timeout = '30s'")
@@ -772,7 +835,7 @@ class PgsqlStore:
                     (self.project, prefix + "/", prefix + "0", prefix),
                 ).fetchall()
         result = []
-        resolved_root = self.root.resolve()
+        resolved_root = resolved_path(self.root)
         for (raw_key,) in rows:
             key = str(raw_key)
             if key == ".rebrew/metadata-replication.toml":
