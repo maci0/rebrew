@@ -254,6 +254,8 @@ repos:
         entry: >-
           bash -c 'command -v shellcheck 2>/dev/null ||
           { echo "SKIPPED-shellcheck: not on PATH (CI installs it)" >&2; exit 0; };
+          shellcheck --version >/dev/null 2>&1 ||
+          { echo "SKIPPED-shellcheck: launcher present but broken (CI installs a working shellcheck)" >&2; exit 0; };
           exec shellcheck "$@"' --
         language: system
         types: [shell]
@@ -328,6 +330,8 @@ repos:
         entry: >-
           bash -c 'command -v yamllint 2>/dev/null ||
           { echo "SKIPPED-yaml: not on PATH (CI installs it)" >&2; exit 0; };
+          yamllint --version >/dev/null 2>&1 ||
+          { echo "SKIPPED-yaml: launcher present but broken (CI installs a working yamllint)" >&2; exit 0; };
           exec yamllint --strict "$@"' --
         language: system
         types: [yaml]
@@ -355,6 +359,8 @@ repos:
         entry: >-
           bash -c 'command -v yamllint 2>/dev/null ||
           { echo "SKIPPED-yaml-config: not on PATH (CI installs it)" >&2; exit 0; };
+          yamllint --version >/dev/null 2>&1 ||
+          { echo "SKIPPED-yaml-config: launcher present but broken (CI installs a working yamllint)" >&2; exit 0; };
           yamllint --strict -c .yamllint.yml .yamllint.yml || exit 1;
           git ls-files "*.yml" "*.yaml" | grep -v "^tests/fixtures/review_fixes/garbage\.yaml$" |
           xargs -r yamllint --strict -c .yamllint.yml' --
@@ -388,6 +394,8 @@ repos:
         entry: >-
           bash -c 'command -v biome 2>/dev/null ||
           { echo "SKIPPED-biome: not on PATH (CI installs it)" >&2; exit 0; };
+          biome --version >/dev/null 2>&1 ||
+          { echo "SKIPPED-biome: launcher present but broken (CI installs a working biome)" >&2; exit 0; };
           exec biome check' --
         language: system
         pass_filenames: false

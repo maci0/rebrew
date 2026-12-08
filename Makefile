@@ -768,8 +768,8 @@ warn-toolchains:
 warn-biome:
 	@set -eu; \
 	if ! command -v biome >/dev/null 2>&1; then \
-	  echo "SKIPPED-biome: biome not on PATH (dashboard-JS hook skipped; CI installs it)"; \
-	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
+	  echo "SKIPPED-biome: biome not on PATH (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
+	  echo "CI's pre-commit job installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  make biome    # then eval the line it prints"; \
 	fi
 
@@ -1293,7 +1293,7 @@ biome-check: warn-biome
 	if command -v biome >/dev/null 2>&1; then \
 	  biome check; \
 	else \
-	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI installs it)"; \
+	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
 	fi
 
 biome-format: warn-biome
@@ -1313,7 +1313,7 @@ biome-format-check:
 	if command -v biome >/dev/null 2>&1; then \
 	  LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) biome check; \
 	else \
-	  echo "SKIPPED-biome: biome not on PATH; dashboard-JS check skipped (see warn-biome; CI installs it)"; \
+	  echo "SKIPPED-biome: biome not on PATH; dashboard-JS check skipped (see warn-biome; CI's pre-commit job installs it)"; \
 	fi
 
 # Verify every shipped C source is clang-formatted (see .clang-format),
@@ -1566,7 +1566,7 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	  echo "SKIPPED-yaml-config: not on PATH (yamllint-config hook skipped; CI installs it)"; \
 	fi; \
 	if ! command -v biome >/dev/null 2>&1; then \
-	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI installs it)"; \
+	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI's pre-commit job installs it)"; \
 	fi; \
 	case ",$${SKIP:-}," in *",clang-config,"*) ;; *) \
 	if ! command -v clang-format >/dev/null 2>&1; then \

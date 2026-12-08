@@ -3911,6 +3911,11 @@ class TestCiPins:
         assert "SKIPPED-biome: not on PATH" in hook, (
             "bare SKIPPED token names no reason; the skip must say why"
         )
+        assert "SKIPPED-biome: launcher present but broken" in hook
+        # Only CI's pre-commit job installs biome (the lint job never runs
+        # it), so every Makefile skip line must name that job as owner.
+        assert "CI's pre-commit job installs it" in text
+        assert "dashboard-JS hook skipped; CI installs it" not in text
         # biome.json selects the includes and rules the hook runs, so a
         # config-only edit must trigger the hook, not slip past it.
         assert "biome\\.json" in hook, "biome hook files must cover biome.json"
@@ -4866,6 +4871,9 @@ unshare() {
         assert "SKIPPED-shellcheck: not on PATH" in hook, (
             "bare SKIPPED token names no reason; the skip must say why"
         )
+        assert "SKIPPED-shellcheck: launcher present but broken" in hook, (
+            "a broken shellcheck on PATH must name its skip like warn-shellcheck does"
+        )
         assert "types: [shell]" in hook
         # .shellcheckrc is the rule set (enable=all) but carries no
         # pre-commit shell type, so types:[shell] never passes it to the
@@ -5076,6 +5084,8 @@ unshare() {
         assert "SKIPPED-yaml: not on PATH" in hook, (
             "bare SKIPPED token names no reason; the skip must say why"
         )
+        assert "SKIPPED-yaml: launcher present but broken" in hook
+        assert "SKIPPED-yaml-config: launcher present but broken" in text
         assert "types: [yaml]" in hook
         # The binary fuzz seed crashes both YAML hooks on decode; dropping
         # either exclude makes `make check` fail on a clean tree.
