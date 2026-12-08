@@ -2265,7 +2265,7 @@ def require_positive_size(size: int, *, json_mode: bool = False) -> int:
 def require_non_negative(value: int, flag: str, *, json_mode: bool = False) -> int:
     """Return *value* when it is zero or positive, exiting when it is negative.
 
-    The "how many rows" options (``--count``, ``--limit``, ``--top``) reach
+    The "how many rows" options (``--count``, ``--limit``) reach
     Python as plain ints and end in a slice, where a negative value silently
     keeps everything *but* the last N rows and still exits 0.  A script that
     trusts the exit code then stores a truncated report as if it were the
