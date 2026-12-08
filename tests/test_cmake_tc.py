@@ -466,6 +466,40 @@ def test_generate_toolchain_file(tmp_path: Path) -> None:
     common = (tmp_path / "toolchain-rebrew-msvc.cmake").read_text(encoding="utf-8")
     assert 'CMAKE_C_COMPILER_ID "MSVC"' in common
     assert 'CMAKE_C_OUTPUT_EXTENSION ".obj"' in common
+    # Shipped mode only: omitting CMAKE_BUILD_TYPE must not silently
+    # configure CMake's unoptimized default for a byte-compare build.
+    assert 'set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type")' in common
+    assert "CMAKE_BUILD_TYPE STREQUAL" in common
+
+
+def test_generated_toolchain_defaults_to_release(tmp_path: Path) -> None:
+    """Toolchain include sets Release when unset, keeps an explicit type."""
+    cmake = shutil.which("cmake")
+    if cmake is None:
+        pytest.skip("CMake unavailable")
+    toolchain = generate_toolchain_file(TOOLCHAINS["msvc-6.0"], tmp_path)
+    result = tmp_path / "build-type.txt"
+    script = tmp_path / "check-build-type.cmake"
+    script.write_text(
+        f'include("{toolchain}")\nfile(WRITE "{result}" "${{CMAKE_BUILD_TYPE}}")\n',
+        encoding="utf-8",
+    )
+    subprocess.run([cmake, "-P", str(script)], check=True, capture_output=True)
+    assert result.read_text(encoding="utf-8") == "Release"
+    # Script mode has no cache; set the variable before include, as a
+    # project configure with -DCMAKE_BUILD_TYPE=Debug does.
+    script.write_text(
+        'set(CMAKE_BUILD_TYPE Debug)\n'
+        f'include("{toolchain}")\nfile(WRITE "{result}" "${{CMAKE_BUILD_TYPE}}")\n',
+        encoding="utf-8",
+    )
+    subprocess.run([cmake, "-P", str(script)], check=True, capture_output=True)
+    assert result.read_text(encoding="utf-8") == "Debug"
+    # The checked-in cmake/ copy must carry the same shipped-mode default.
+    checked_in = Path(__file__).resolve().parent.parent / "cmake" / "toolchain-rebrew-msvc.cmake"
+    assert 'set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type")' in checked_in.read_text(
+        encoding="utf-8"
+    )
 
 
 def test_checked_in_cmake_toolchain_matches_generator(tmp_path: Path) -> None:

@@ -38,6 +38,14 @@ set(CMAKE_IMPORT_LIBRARY_PREFIX "")
 set(CMAKE_IMPORT_LIBRARY_SUFFIX ".lib")
 set(CMAKE_EXECUTABLE_SUFFIX ".exe")
 
+# Shipped mode is Release: an omitted CMAKE_BUILD_TYPE leaves CMake's
+# default (no optimization flags), which rebrew then compares against
+# native bytes built optimized. Default here; an explicit
+# -DCMAKE_BUILD_TYPE=... on the command line or in the project still wins.
+if(NOT DEFINED CMAKE_BUILD_TYPE OR CMAKE_BUILD_TYPE STREQUAL "")
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type")
+endif()
+
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
