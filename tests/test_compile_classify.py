@@ -1,5 +1,7 @@
 """Tests for compiler/compile.py classification — the central status decisions."""
 
+import random
+
 import pytest
 
 from rebrew.compiler.compile import (
@@ -181,6 +183,61 @@ class TestClassifyCompareResult:
         )
         assert r.status == "STUB"
         assert r.delta == 5
+
+    def test_vector_mask_matches_scalar_mask_on_every_lane(self) -> None:
+        """The NumPy diff/reloc mask must equal a lane-for-lane scalar scan.
+
+        ``classify_compare_result`` masks each reloc's 4-byte span with
+        NumPy slices, then derives percent, delta, and stored match_count
+        from the surviving lanes. Cases span truncated and padded sides,
+        relocs before/after the common prefix, one straddling its end,
+        duplicates, and a nonzero ``size_delta``, so a slice-clip or
+        negative-index drift changes a lane the percent or delta must
+        expose instead of being read as a byte verdict.
+        """
+        rng = random.Random(42)
+
+        def _scalar(
+            target: bytes, obj: bytes, relocs: list[int] | None, size_delta: int
+        ) -> tuple[float, int, int]:
+            cmp_len = min(len(target), len(obj))
+            masked: set[int] = set()
+            for r in relocs or []:
+                if 0 <= r < cmp_len:
+                    masked.update(range(r, min(r + 4, cmp_len)))
+            mismatches = sum(1 for i in range(cmp_len) if target[i] != obj[i] and i not in masked)
+            matching = cmp_len - mismatches
+            percent = (matching / len(target)) * 100 if target else 0.0
+            delta = max(abs(len(target) - len(obj)), size_delta) + mismatches
+            return percent, delta, matching
+
+        cases: list[tuple[bytes, bytes, list[int] | None, int]] = [
+            (b"\x01\x02\x03\x04\x05", b"\x01\x02\x09\x04\x05", [2], 0),
+            (b"\x01\x02\x03\x04", b"\x09\x02\x03\x09", [-1, 4, 3], 0),
+            (b"\x01\x02", b"\x01\x02\x03\x04", [1], 7),
+            (b"", b"\x01\x02", [0], 0),
+            (b"\x01", b"", None, 3),
+            (b"\xaa" * 6, b"\xbb" * 6, [0, 0, 5, -4, 99], 0),
+        ]
+        for _ in range(80):
+            n = rng.choice([0, 1, 2, 5, 17, 80])
+            m = max(0, n + rng.choice([-3, -1, 0, 0, 1, 5]))
+            target = bytes(rng.randrange(256) for _ in range(n))
+            obj = bytes(rng.randrange(256) for _ in range(m))
+            relocs = (
+                [rng.randint(-2, n + 2) for _ in range(rng.randint(0, 5))]
+                if rng.random() < 0.8
+                else None
+            )
+            cases.append((target, obj, relocs, rng.choice([0, 0, 3, 9])))
+        for target, obj, relocs, size_delta in cases:
+            result = classify_compare_result(
+                False, "diff", target, obj, relocs, size_delta=size_delta
+            )
+            want_percent, want_delta, want_count = _scalar(target, obj, relocs, size_delta)
+            assert result.match_percent == want_percent, (target, obj, relocs, size_delta)
+            assert result.delta == want_delta, (target, obj, relocs, size_delta)
+            assert result.match_count == want_count, (target, obj, relocs, size_delta)
 
     def test_reloc_slots_masked_in_percent(self) -> None:
         # Masking the differing byte at relocation offset 1 leaves a zero delta.
