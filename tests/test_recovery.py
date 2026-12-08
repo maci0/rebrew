@@ -1608,6 +1608,57 @@ class TestTomlBackup:
         with pytest.raises(FileNotFoundError):
             backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
 
+    def test_staged_backup_cleanup_failure_releases_the_guard(
+        self, tmp_path: Path
+    ) -> None:
+        # A busy staging tree must not strand the file-transaction lock:
+        # cleanup records the failure, always exits the guard, and (on a
+        # clean exit) surfaces it; with a body error already in flight it
+        # logs instead of masking that error.
+        from rebrew.metadata.sqlite import _StagedBackup
+
+        staged = _StagedBackup(tmp_path / "bundle")
+        # Manual __enter__: the test drives _cleanup directly; a `with`
+        # block would publish the (manifest-less) staging tree on exit.
+        stage, _ = staged.__enter__()  # noqa: PLC2801
+        assert stage.is_dir()
+        guard = staged._guard
+        assert guard is not None
+
+        def busy_cleanup() -> None:
+            raise OSError("device busy")
+
+        assert staged._temp is not None
+        staged._temp.cleanup = busy_cleanup
+        with pytest.raises(OSError, match="device busy"):
+            staged._cleanup()
+        assert staged._guard is None
+        assert staged._temp is None
+        # The guard was exited exactly once: a second cleanup is a no-op.
+        staged._cleanup()
+
+    def test_staged_backup_cleanup_failure_does_not_mask_body_error(
+        self, tmp_path: Path, caplog: Any
+    ) -> None:
+        import logging
+
+        from rebrew.metadata.sqlite import _StagedBackup
+
+        def busy_cleanup() -> None:
+            raise OSError("device busy")
+
+        with (
+            caplog.at_level(logging.WARNING, logger="rebrew.metadata.sqlite"),
+            pytest.raises(RuntimeError, match="body blew up"),
+            _StagedBackup(tmp_path / "bundle") as (stage, staged),
+        ):
+            assert stage.is_dir()
+            assert staged._temp is not None
+            staged._temp.cleanup = busy_cleanup
+            raise RuntimeError("body blew up")
+        assert "device busy" in caplog.text
+        assert staged._guard is None
+
     def test_identical_toml_backup_rerun_publishes_no_new_generation(self, tmp_path: Path) -> None:
         # A scheduled backup (or retry after a crash) with unchanged
         # sources must converge on the existing bundle, not accumulate a

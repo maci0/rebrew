@@ -1130,6 +1130,10 @@ class OpsHandler(BaseHTTPRequestHandler):
                 budget = 0.0
             if math.isfinite(budget) and budget > 0:
                 deadline = ops_binding("time", time).monotonic() + budget
+        if deadline is None:
+            # No caller budget: bound the wait by the handler socket timeout
+            # instead of waiting forever on a leader that never publishes.
+            deadline = ops_binding("time", time).monotonic() + SOCKET_TIMEOUT_SECONDS
         while True:
             existing = server._idempotency_claim(key, fingerprint)
             if existing is None:
@@ -1144,11 +1148,7 @@ class OpsHandler(BaseHTTPRequestHandler):
                 )
                 return False
             if not existing.done.is_set():
-                remaining = (
-                    None
-                    if deadline is None
-                    else max(0.0, deadline - ops_binding("time", time).monotonic())
-                )
+                remaining = max(0.0, deadline - ops_binding("time", time).monotonic())
                 if not existing.done.wait(remaining):
                     self._refuse(
                         IDEMPOTENCY_KEY_IN_PROGRESS,

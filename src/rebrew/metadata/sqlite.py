@@ -2708,7 +2708,7 @@ class _StagedBackup:
             self._stage = stage
             return stage, self
         except BaseException:
-            self._cleanup()
+            self._cleanup(suppress_error=True)
             raise
 
     def __exit__(
@@ -2761,15 +2761,39 @@ class _StagedBackup:
                         finally:
                             os.close(fd)
         finally:
-            self._cleanup()
+            self._cleanup(suppress_error=exc_type is not None)
 
-    def _cleanup(self) -> None:
+    def _cleanup(self, *, suppress_error: bool = False) -> None:
+        # A failed temp-tree removal (busy mount, read-only file) must not
+        # strand the file-transaction guard: the lock stays held for the
+        # rest of the process and every later backup/restore waits on it.
+        # Release the guard first in effect — record the cleanup failure,
+        # always exit the guard, then surface the failure. When another
+        # exception is already propagating (*suppress_error*), log the
+        # cleanup failure instead of masking that original error.
+        cleanup_error: OSError | None = None
         if self._temp is not None:
-            self._temp.cleanup()
-            self._temp = None
+            try:
+                self._temp.cleanup()
+            except OSError as exc:
+                cleanup_error = exc
+            finally:
+                self._temp = None
         if self._guard is not None:
-            self._guard.__exit__(None, None, None)
-            self._guard = None
+            try:
+                self._guard.__exit__(None, None, None)
+            finally:
+                self._guard = None
+        if cleanup_error is not None:
+            if suppress_error:
+                logger.warning(
+                    "backup staging cleanup failed (%s: %s); staging tree stranded at %s",
+                    type(cleanup_error).__name__,
+                    cleanup_error,
+                    self._destination,
+                )
+            else:
+                raise cleanup_error
 
 
 def _refuse_pgsql_config(root: Path) -> None:

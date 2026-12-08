@@ -1400,7 +1400,13 @@ class CallScans:
             if scanning is event:
                 break
             # The scan in flight publishes its answer or fails; either way look again.
-            scanning.wait()
+            # Poll cancellation so a follower whose caller gave up (or whose
+            # deadline passed) while the leader scans hangs no longer than
+            # CANCEL_POLL_SECONDS instead of until the leader finishes.
+            while not scanning.wait(CANCEL_POLL_SECONDS):
+                cancellation = CANCELLATION_VAR.get()
+                if cancellation is not None:
+                    cancellation.check()
         try:
             answer, keep = scan()
             if keep:

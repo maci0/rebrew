@@ -1018,6 +1018,40 @@ class TestCallReferences:
             assert [f.result(timeout=WAIT_SECONDS) for f in (leader, *followers)] == [answer] * 4
         assert scanned == 1
 
+    def test_a_cancelled_follower_stops_waiting_for_the_leader_scan(self) -> None:
+        """A follower past its deadline raises instead of waiting out the leader."""
+        import time
+
+        from rebrew.ops import CallScans
+        from rebrew.ops.core import CANCELLATION_VAR, Cancellation, OpsError
+
+        scans = CallScans(max_entries=8, max_bytes=1 << 20)
+        started, release = threading.Event(), threading.Event()
+
+        def scan() -> tuple[Mapping[str, Any], bool]:
+            started.set()
+            assert release.wait(timeout=WAIT_SECONDS)
+            return {"references": []}, True
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            leader = pool.submit(scans.answer, ("root", "digest"), scan)
+            assert started.wait(timeout=WAIT_SECONDS)
+            cancellation = Cancellation()
+            cancellation.limit(time.monotonic() - 1, "call deadline passed")
+
+            def follower() -> Mapping[str, Any]:
+                token = CANCELLATION_VAR.set(cancellation)
+                try:
+                    return scans.answer(("root", "digest"), scan)
+                finally:
+                    CANCELLATION_VAR.reset(token)
+
+            follower_future = pool.submit(follower)
+            with pytest.raises(OpsError, match="call deadline passed"):
+                follower_future.result(timeout=WAIT_SECONDS)
+            release.set()
+            assert leader.result(timeout=WAIT_SECONDS) == {"references": []}
+
     def test_binary_call_scan(self, world: tuple[WorkerConfig, Path]) -> None:
         config, project = world
         reply = _call(config, "rebrew.call_references", {"project_dir": str(project)})
@@ -8503,6 +8537,63 @@ class TestCallerOpTable:
             try:
                 assert entered.wait(WAIT_SECONDS)
                 status, reply = post(port, {**base_headers, "X-Rebrew-Timeout": "0.05"})
+                assert status == 409
+                assert json.loads(reply)["error"] == "idempotency-key-in-progress"
+            finally:
+                release.set()
+                first.join(WAIT_SECONDS)
+                server.shutdown()
+                serving.join(WAIT_SECONDS)
+        assert replies == [(200, b'{"done": true}')]
+        assert calls == 1
+
+    def test_concurrent_duplicate_without_a_budget_is_bounded_by_socket_timeout(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No timeout header: the follower still draws 409, not an endless wait."""
+        from rebrew.ops import OpsServer, WorkerConfig
+        from rebrew.ops import http as ops_http
+
+        monkeypatch.setattr(ops_http, "SOCKET_TIMEOUT_SECONDS", 0.05)
+        calls = 0
+        entered = threading.Event()
+        release = threading.Event()
+
+        def answer(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
+            nonlocal calls
+            calls += 1
+            entered.set()
+            assert release.wait(WAIT_SECONDS)
+            return 200, b'{"done": true}'
+
+        def post(port: int, headers: dict[str, str]) -> tuple[int, bytes]:
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+            try:
+                connection.request("POST", "/engine.echo", body=b"{}", headers=headers)
+                response = connection.getresponse()
+                return response.status, response.read()
+            finally:
+                connection.close()
+
+        base_headers = {
+            "Authorization": f"Bearer {TOKEN}",
+            "Content-Type": "application/json",
+            "Idempotency-Key": "call-1",
+        }
+        with OpsServer(
+            ("127.0.0.1", 0), WorkerConfig(), TOKEN, 2, ops={"engine.echo"}, answer=answer
+        ) as server:
+            serving = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            serving.start()
+            port = server.server_address[1]
+            replies: list[tuple[int, bytes]] = []
+            first = threading.Thread(target=lambda: replies.append(post(port, base_headers)))
+            first.start()
+            try:
+                assert entered.wait(WAIT_SECONDS)
+                status, reply = post(port, base_headers)
                 assert status == 409
                 assert json.loads(reply)["error"] == "idempotency-key-in-progress"
             finally:
