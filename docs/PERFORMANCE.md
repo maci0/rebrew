@@ -162,7 +162,7 @@ in the local `holiday-rebrew-migration` fixtures. For CLI replay,
 set `PYTHONHASHSEED=0`, compare the same executable with `PYTHONPATH` pointing
 to the baseline archive or current `src`, and alternate order. Profile a
 separate run in the shipped standard mode with
-`python -m cProfile -o /tmp/status.prof` or `/tmp/ne.prof` before the CLI
+`env -u PYTHONOPTIMIZE python -m cProfile -o /tmp/status.prof` or `/tmp/ne.prof` before the CLI
 script, with `PYTHONOPTIMIZE` unset (`python -O` strips asserts repo-wide,
 so an `-O` profile measures a different program than the shipped standard
 interpreter; the `tools/bench_*` runners refuse it outright). Record wall with a monotonic clock
@@ -452,7 +452,7 @@ latency for those last two scenarios.
 
 The measurements used Linux and perf 7.3.6, CPython 3.15.2 and a Ryzen 9
 9950X. From the Guild clone, the corresponding counter command for status
-is `PYTHONHASHSEED=0 taskset -c 22 perf stat -e instructions:u,task-clock -- rebrew status --json`.
+is `PYTHONHASHSEED=0 PYTHONOPTIMIZE=0 taskset -c 22 perf stat -e instructions:u,task-clock -- rebrew status --json`.
 The full command line for each route is in the ledger. Work-count gates
 use fixed local fixtures and run without Guild or perf:
 
@@ -836,7 +836,7 @@ Run from the project root with the existing development environment.
 OPENBLAS_NUM_THREADS=1 .venv/bin/python tools/bench_perf10_matcher.py --json
 .venv/bin/python tools/bench_perf10_analysis.py --json
 .venv/bin/python tools/bench_hotpaths.py --json
-hyperfine --warmup 2 --runs 21 '.venv/bin/rebrew schema skills list'
+PYTHONOPTIMIZE=0 hyperfine --warmup 2 --runs 21 '.venv/bin/rebrew schema skills list'
 ```
 
 The regression tests allow zero unrelated explicitly named commands to be
@@ -1437,7 +1437,7 @@ give the attributable savings. To reproduce the runner and see its slowest
 phases, run the following from the repo root on a host with those CPUs.
 
 ```bash
-UV_CACHE_DIR="$(uv cache dir)" UV_OFFLINE=1 PIP_NO_INDEX=1 \
+UV_CACHE_DIR="$(uv cache dir)" UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONOPTIMIZE=0 \
   perf stat -r 3 -e instructions:u -- taskset -c 0-15 .venv/bin/pytest \
   -q -n 8 --dist worksteal --hypothesis-seed=481 --durations=10
 ```
@@ -1818,7 +1818,7 @@ checks CPU work. The event and virtual-clock assertions cover the waits.
 
 ```bash
 stats=$(mktemp -d)
-export UV_OFFLINE=1 PIP_NO_INDEX=1
+export UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONOPTIMIZE=0
 for run in 0 1 2 3; do
   LC_ALL=C perf stat -x, -e instructions:u -o "$stats/$run" -- \
     taskset -c 31 .venv/bin/pytest -q -n 0 --tb=short \
@@ -2211,7 +2211,7 @@ interpreter and the source tree chosen by `PYTHONPATH`. The metric is retired
 user-space instructions, which host load does not move:
 
 ```bash
-PYTHONHASHSEED=0 NO_COLOR=1 COLUMNS=120 PYTHONPATH=<rebrew>/src \
+PYTHONHASHSEED=0 PYTHONOPTIMIZE=0 NO_COLOR=1 COLUMNS=120 PYTHONPATH=<rebrew>/src \
   perf stat -x, -e instructions:u,task-clock -- \
   <rebrew>/.venv/bin/python -m rebrew.app.main status --json
 ```

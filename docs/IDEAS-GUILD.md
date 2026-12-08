@@ -3439,7 +3439,7 @@ passes still ran, now taking 0.57 seconds combined. These are instrumented
 single-run observations, not an unprofiled performance guarantee.
 
 Replay from Guild with the tooling-development checkout on PYTHONPATH:
-`python -m cProfile -o .scratch/source-binding-profile/profile.pstats .venv/bin/rebrew source binding rebind 0x472380 src/Develop/Units/d2.v1/d2_SetElementValue.c --target Europa1400Gold_TL.exe --name d2_SetElementValue --symbol _d2_SetElementValue --reason 'Read-only profile of unchanged binding' --dry-run --json` (standard mode, `PYTHONOPTIMIZE` unset: the shipped interpreter; `python -O` strips asserts and measures a different program, so `-O` profiles cannot stand in for shipped-mode figures).
+`env -u PYTHONOPTIMIZE python -m cProfile -o .scratch/source-binding-profile/profile.pstats .venv/bin/rebrew source binding rebind 0x472380 src/Develop/Units/d2.v1/d2_SetElementValue.c --target Europa1400Gold_TL.exe --name d2_SetElementValue --symbol _d2_SetElementValue --reason 'Read-only profile of unchanged binding' --dry-run --json` (standard mode, `PYTHONOPTIMIZE` unset: the shipped interpreter; `python -O` strips asserts and measures a different program, so `-O` profiles cannot stand in for shipped-mode figures).
 The already-current binding is refused after the measured loading path; no
 identity/verdict/store edit is requested. Guild evidence and profile tables:
 `.scratch/source-binding-profile/REPORT.md`, `profile.pstats`, `profile-top.txt`.

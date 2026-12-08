@@ -3835,6 +3835,17 @@ unshare() {
         would send the next measurement to the wrong mode with no gate
         to catch it. Scan the build files and docs that carry recipes
         (not prose mentions of ``-O`` in the refusal text itself).
+
+        Ambient leak: explicit ``-O`` is the loud case; an exported
+        ``PYTHONOPTIMIZE=1`` silently optimizes any recipe that does not
+        drop it. ``perf stat -- <.venv/bin/python|rebrew>``, hyperfine
+        of the ``rebrew`` entry point, and ``-m cProfile`` inherit it
+        with no runner refusal between recipe and figure, so those
+        lines must pin standard mode on the line itself
+        (``PYTHONOPTIMIZE=0`` / ``env -u PYTHONOPTIMIZE``). Bench and
+        pytest runners refuse ``-O`` fail-closed, so their lines need
+        no pin; prose mentions of ``perf stat`` with no timed command
+        after ``--`` are not recipes.
         """
         surfaces = [
             MAKEFILE,
@@ -3852,12 +3863,51 @@ unshare() {
             r"python3?\s+-O[O]?\s+(?:-m\s+cProfile|.*(?:bench_|cProfile|\.venv/bin/rebrew))"
             r"|PYTHONOPTIMIZE\s*=\s*[12]\s+python3?\s+.*(?:cProfile|bench_|\.venv/bin/rebrew)"
         )
+        # Silent-mix recipes: a timed/profiled command whose figure a
+        # gate or record takes, with no fail-closed runner in between.
+        # ``perf stat ... -- <cmd>`` names its command after ``--``;
+        # hyperfine carries it as a quoted argument; cProfile is the
+        # ``-m cProfile`` module invocation. A backslash-continued
+        # recipe pins mode on its first line, so the check joins
+        # continuations and an ``export ... PYTHONOPTIMIZE=0`` above
+        # the loop counts for the loop body (see ``pinned`` below).
+        timed = re.compile(
+            r"perf\s+stat\b[^`]*--\s*(?:taskset\s+(?:-\S+\s+)*\S+\s+)?(?:env\s+\S+\s+)?"
+            r"(?:\S*/(?:python3?|pytest|rebrew)\b|rebrew\b)"
+            r"|\bhyperfine\b[^`]*?(?:rebrew|python)"
+            r"|-m\s+cProfile\b"
+        )
+        standard_pin = re.compile(r"(?:^|[\s`])(?:PYTHONOPTIMIZE=0\b|env\s+-u\s+PYTHONOPTIMIZE\b)")
         offenders = []
         for path in surfaces:
             if not path.is_file():
                 continue
-            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            # Join backslash continuations: env pins sit on the first
+            # physical line of a multi-line recipe.
+            joined: list[tuple[int, str]] = []
+            buf = ""
+            start = 1
+            for lineno, line in enumerate(lines, 1):
+                if not buf:
+                    start = lineno
+                buf += line
+                if line.rstrip().endswith("\\"):
+                    buf = buf.rstrip()[:-1] + " "
+                    continue
+                joined.append((start, buf))
+                buf = ""
+            if buf:
+                joined.append((start, buf))
+            exported_standard = False
+            for lineno, line in joined:
                 if recipe.search(line):
+                    offenders.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
+                    continue
+                if re.search(r"^\s*export\b.*PYTHONOPTIMIZE=0\b", line):
+                    exported_standard = True
+                    continue
+                if timed.search(line) and not (standard_pin.search(line) or exported_standard):
                     offenders.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
         assert not offenders, "optimized-mode profiling recipes:\n" + "\n".join(offenders)
 
