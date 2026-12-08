@@ -340,12 +340,15 @@ repos:
         pass_filenames: false
         files: ^(Makefile|\.yamllint\.yml)$
 
-      # Dashboard interaction tests are the repo's only JS; biome is the
-      # de-facto linter/formatter for that tree. Same skip-if-absent shape
-      # as shellcheck/yamllint: CI's pre-commit job installs biome, and
-      # `make check` warns locally when missing (warn-biome). biome.json
-      # is in the files list too: it selects the includes and linter
-      # rules the hook runs, so a config-only edit must trigger it.
+      # Dashboard interaction tests' .mjs files are the only JS biome
+      # lints; biome is the de-facto linter/formatter for that tree.
+      # Same skip-if-absent shape as shellcheck/yamllint: CI's
+      # pre-commit job installs biome, and `make check` warns locally
+      # when missing (warn-biome). biome.json is in the files list too:
+      # it selects the includes and linter rules the hook runs, so a
+      # config-only edit must trigger it. dashboard_assets.py holds the
+      # shipped JS the .mjs tests load, so its edit must trigger the
+      # hook too (the check still covers only biome.json includes).
       # The hook checks the whole includes set, not just the staged
       # files: one dashboard script imports another (dashboard_dom.mjs),
       # so editing a helper alone leaves its importers unchecked when
@@ -360,7 +363,7 @@ repos:
           exec biome check' --
         language: system
         pass_filenames: false
-        files: ^(tests/dashboard_.*\.mjs|biome\.json)$
+        files: ^(tests/dashboard_.*\.mjs|biome\.json|src/rebrew/coverage/dashboard_assets\.py)$
 
       - id: mypy
         name: Mypy type check

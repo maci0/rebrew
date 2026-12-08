@@ -240,10 +240,10 @@ def _timing_records(out_dir: Path) -> list[Path]:
     a partial or stale ``make test`` record only misbalances, never a
     false pass. ``junit-test-one.xml`` stays excluded on both paths: a
     single-file run's times for one file must not stand in for the
-    suite, and its file would win every least-loaded pick. The
-    ``make test`` record beside the shard records is never deleted by
-    the clearing pass, so a ``make coverage`` run keeps reading it
-    until the next ``make test`` refreshes it.
+    suite, and its file would win every least-loaded pick. ``main``
+    consumes the ``make test`` record after reading it (same-dir
+    timings only), so a later artifact upload cannot publish a stale
+    record as this run's.
     """
     return sorted(
         record
@@ -404,10 +404,17 @@ def main() -> int:
     # Always clear this run's previous shard records from --out-dir:
     # a stale ``junit-0.xml`` left beside a restored --timings-dir would
     # otherwise be read as this run's proof by ``junit_problems``
-    # (duplicate testcase, or a pass for a file no shard ran), and the
-    # ``junit-test.xml`` gauge beside them is left for the next run.
+    # (duplicate testcase, or a pass for a file no shard ran).
     for stale in _shard_records(out_dir):
         stale.unlink()
+    # A stale ``junit-test.xml`` in --out-dir (same dir as timings here)
+    # is this run's balancing input only when it was read above; left
+    # in place, a later upload of junit records publishes a record whose
+    # contents predate this run. Consume it: unlink after weights are
+    # read, so the next run balances by this run's shard records only.
+    # With a separate --timings-dir, that dir stays untouched.
+    if timings_dir == out_dir:
+        (out_dir / "junit-test.xml").unlink(missing_ok=True)
     files = discover_test_files(root / "tests")
     shards = partition(files, args.shards, weights or None)
     if weights:

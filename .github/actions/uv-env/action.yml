@@ -95,7 +95,7 @@ runs:
         # fold both inputs in beside the python/uv versions.
         cache-credential-key: >-
           ${{ inputs.cache-suffix }}-rust-${{ hashFiles('tools/ci_install_rust.sh',
-          'rust-toolchain.toml', 'Makefile', '.python-version') }}-${{
+          'rust-toolchain.toml', 'Makefile', '.python-version', 'build-constraints.txt') }}-${{
           inputs.python-version }}-${{ inputs.uv-version }}-${{
           inputs.resembl-ref }}-${{ inputs.resembl-sha }}
         cache-suffix: ${{ inputs.cache-suffix }}

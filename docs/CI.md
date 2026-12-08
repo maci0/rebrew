@@ -33,7 +33,7 @@ hashes reject wrong bytes on every attempt.
 [`tools/ci_apt_install.sh`](../tools/ci_apt_install.sh) checks for existing
 tools and retries apt failures. Lint and test install `build-essential`
 for the python-flirt sdist build; lint's one consolidated C-gate install adds `clang-format`, `clang-tidy`, `pkg-config`, and `libjson-c-dev`. The test job adds `default-jdk` for vnu and
-`nasm`, `patch`, `pkg-config`, `libjson-c-dev`, `clang`, `cmake`, and `binutils` for assembly, vendor,
+`nasm`, `patch`, `pkg-config`, `libjson-c-dev`, `clang`, `cmake`, `binutils`, and `openssl` for assembly, vendor,
 native runner, generated-toolchain, and objdump tests. Its disposable runner enables unprivileged user
 namespaces and probes them before testing. It also installs `jq` and `gh` for the
 previous-run lookup that restores per-test timings. Rebrew leaves host policy

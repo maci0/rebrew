@@ -203,6 +203,7 @@ class TestCiPins:
         credential = with_["cache-credential-key"]
         assert credential.startswith("${{ inputs.cache-suffix }}")
         assert "tools/ci_install_rust.sh" in credential
+        assert "build-constraints.txt" in credential
         assert "rust-toolchain.toml" in credential
         # Makefile carries the third RUST_VERSION pin site (see the
         # rust-pin alignment test); a bump there alone must miss too.
@@ -1100,10 +1101,12 @@ class TestCiPins:
         )
         assert "mkdir -p build/coverage" in test_recipe
         # The record must actually feed the balancer: ``coverage_shards``
-        # reads shard records plus this named gauge, and never deletes
-        # it, so the hook's durations balance the next local coverage
-        # run instead of byte size. (A partial test-one record is
-        # excluded on purpose; see test_coverage_shards.)
+        # reads shard records plus this named gauge, and consumes it
+        # after reading (same-dir timings), so the hook's durations
+        # balance the next local coverage run instead of byte size
+        # without a stale record surviving to a later upload. (A
+        # partial test-one record is excluded on purpose; see
+        # test_coverage_shards.)
         shards = (ROOT / "tools" / "coverage_shards.py").read_text(encoding="utf-8")
         assert '"junit-test.xml"' in shards
         assert "_timing_records" in shards
@@ -2460,6 +2463,17 @@ class TestCiPins:
             "tools/ci_clone_resembl.sh",
             # check_shell_syntax.py is the shell-syntax gate's parser.
             "tools/check_shell_syntax.py",
+            # Gate tools `make all`/`pr-check` run to accept dist/: an edit
+            # to any of them changes what the gate accepts without moving a
+            # shipped byte, so a stale buildinfo must rebuild, not re-verify.
+            "tools/coverage_shards.py",
+            "tools/check_idempotency.py",
+            "tools/check_layering.py",
+            "tools/detect_cycles.py",
+            "tools/gen_fixtures.py",
+            "tools/release_check.py",
+            "tools/require_extras.py",
+            "tools/validate_skill_commands.py",
             ".shellcheckrc",
         ):
             assert pin in build_inputs, f"{pin} pins the build but is not a build input"
@@ -3578,6 +3592,7 @@ class TestCiPins:
         # biome.json selects the includes and rules the hook runs, so a
         # config-only edit must trigger the hook, not slip past it.
         assert "biome\\.json" in hook, "biome hook files must cover biome.json"
+        assert "dashboard_assets" in hook, "biome hook files must cover the shipped JS"
         # The hook must check the whole includes set, not the staged
         # files alone: dashboard scripts import each other
         # (dashboard_dom.mjs), so checking only the named file leaves
@@ -3672,18 +3687,22 @@ class TestCiPins:
         assert "tools/objconv/objconv" in install["run"]
         # None of the other optional tools is installed either: the step
         # names each absence instead of leaving it to the -rs lines.
+        # openssl is the exception: pinned and probed above, so its
+        # test must not read green having never run (noble ships it).
         for skipped in (
             "SKIPPED-pdbutil:",
             "SKIPPED-kuna:",
             "SKIPPED-mingw:",
-            "SKIPPED-openssl:",
             "SKIPPED-diec:",
         ):
             assert skipped in install["run"], skipped
+        assert "openssl" in install["run"]
+        assert "SKIPPED-openssl:" not in install["run"]
         helper = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
         assert "[cmake]=" in helper
         assert "[binutils]=" in helper
         assert "[clang]=" in helper
+        assert "[openssl]=" in helper
 
     def test_native_runner_preflight_names_missing_development_files(self, tmp_path: Path) -> None:
         result = subprocess.run(
