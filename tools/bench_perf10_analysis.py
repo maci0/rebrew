@@ -154,7 +154,7 @@ def bench_depgraph_build() -> dict[str, Any]:
         out = measure(
             run,
             reset=reset,
-            cache_state="cold per sample: parse, anchor, source-text and metadata memos "
+            cache_state="cold: per sample, parse, anchor, source-text and metadata memos "
             "dropped before every timed run (bench_hotpaths._clear_parse_caches); "
             "tree-sitter parser and capstone handles stay primed; "
             "every timed result kept in a sink and counted",
@@ -277,7 +277,7 @@ def bench_struct_extract_recover() -> dict[str, Any]:
         out = measure(
             run,
             reset=reset,
-            cache_state="cold per sample: parse memos dropped before every timed run; "
+            cache_state="cold: per sample, parse memos dropped before every timed run; "
             "tree-sitter parser and compiled regexes stay primed; "
             "every timed result kept in a sink and counted",
         )

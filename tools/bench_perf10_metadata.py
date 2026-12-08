@@ -394,7 +394,7 @@ def bench_binding_resolution() -> dict[str, Any]:
             )
         return {
             "output_sha256": fixture.expected["digest"],
-            "cache_state": "warm document caches (function and data stores already loaded); "
+            "cache_state": "warm: document caches (function and data stores already loaded); "
             "per-store file index and parse caches cleared before each sample, so each "
             "sample rebuilds the index and re-resolves every source",
             "dimensions": fixture.dims,
