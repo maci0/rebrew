@@ -1104,7 +1104,16 @@ def bench_mutation_apply() -> dict[str, Any]:
         for _ in range(200):
             sink.append(mutate_code(src, rng))
 
-    row = measure(run, repeat=5)
+    # Cold per sample: the seeded run repeats identical source and
+    # mutated texts, so the parse-tree memo warm-up fills would serve
+    # every timed parse as a hit while the GA's per-candidate cost
+    # parses each candidate's evolved body cold.
+    def reset() -> None:
+        from rebrew.matcher.ast_engine import clear_parse_tree_memo
+
+        clear_parse_tree_memo()
+
+    row = measure(run, repeat=5, reset=reset)
     assert len(sink) == 200 * 6
     # Every timed run (warm-up + 5 samples) must mutate: ``any`` over the
     # whole sink passes if only the warm-up mutated and timed runs returned

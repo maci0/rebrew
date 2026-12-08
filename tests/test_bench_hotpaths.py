@@ -904,6 +904,36 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="wrong scores"):
             bench.bench_cfg_blocks()
 
+    def test_mutation_apply_clears_parse_memo_before_timed_samples(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The seeded run repeats identical texts, so without a reset the
+        # warm-up fills the parse-tree memo and every timed sample parses
+        # nothing — a parse-cost regression reads flat. The workload must
+        # clear the memo once before each timed sample (5 samples).
+        import rebrew.matcher.ast_engine as ast_mod
+        import rebrew.matcher.mutator as mut_mod
+
+        clears: list[int] = []
+        real_clear = ast_mod.clear_parse_tree_memo
+        real_mutate = mut_mod.mutate_code
+        mutations: list[int] = [0]
+
+        def counting_clear() -> None:
+            clears.append(mutations[0])
+            real_clear()
+
+        def counting_mutate(*args: Any, **kwargs: Any) -> Any:
+            mutations[0] += 1
+            return real_mutate(*args, **kwargs)
+
+        monkeypatch.setattr(ast_mod, "clear_parse_tree_memo", counting_clear)
+        monkeypatch.setattr(mut_mod, "mutate_code", counting_mutate)
+        bench.bench_mutation_apply()
+        # One clear per timed sample, each after the previous run's 200
+        # mutations: warm-up (200) precedes the first clear.
+        assert clears == [200, 400, 600, 800, 1000]
+
     def test_mutation_apply_rejects_canned_outputs(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Distinct canned strings passed count/distinct checks while
         # timing no mutation; exact seeded outputs pin it.
