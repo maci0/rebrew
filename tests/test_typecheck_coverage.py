@@ -1,9 +1,9 @@
-"""The mypy gate's own coverage: what it checks, and that it never checks less.
+"""The ty gate's own coverage: what it checks, and that it never checks less.
 
-``[tool.mypy] files`` is an allowlist: ``src/rebrew`` and ``tools`` are named as
+``[tool.ty.src] include`` is an allowlist: ``src/rebrew`` and ``tools`` are named as
 directories, but every ``tests/`` module has to be listed one by one.  Removing
 an entry therefore narrows the type check with nothing else in the tree noticing
-— mypy is handed a smaller tree, reports less, and the job stays green.  The
+— ty is handed a smaller tree, reports less, and the job stays green.  The
 policy the config itself states is "add a module here as it comes clean rather
 than relaxing the gate for the tree", so the checked set is a floor that may
 only rise.
@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PYPROJECT = ROOT / "pyproject.toml"
 
-# The tests/ modules [tool.mypy] files covered when this gate landed.  A module
+# The tests/ modules [tool.ty.src] include covered when this gate landed.  A module
 # comes off this list only by being deleted, and the same commit has to drop it
 # from the allowlist.
 CHECKED_TESTS: frozenset[str] = frozenset(
@@ -363,45 +363,43 @@ CHECKED_TESTS: frozenset[str] = frozenset(
 )
 
 
-def _mypy_files() -> list[str]:
+def _ty_files() -> list[str]:
     config = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
-    files: list[str] = config["tool"]["mypy"]["files"]
+    files: list[str] = config["tool"]["ty"]["src"]["include"]
     return files
 
 
-class TestMypyScope:
+class TestTyScope:
     def test_library_and_tools_are_checked_whole(self) -> None:
         """A directory entry, not a file list: narrowing these has the same effect."""
-        files = _mypy_files()
+        files = _ty_files()
         assert "src/rebrew" in files
         assert "tools" in files
 
     def test_checked_test_modules_never_shrink(self) -> None:
-        files = _mypy_files()
+        files = _ty_files()
         listed = {Path(f).name for f in files if f.startswith("tests/")}
         missing = sorted(CHECKED_TESTS - listed)
         assert not missing, (
-            "tests/ modules dropped from the mypy allowlist, which the gate cannot "
+            "tests/ modules dropped from the ty include list, which the gate cannot "
             f"see through: {missing}"
         )
 
     def test_every_listed_test_module_exists(self) -> None:
         """A renamed or deleted module left in files is a hole in the gate."""
         missing = sorted(
-            f for f in _mypy_files() if f.startswith("tests/") and not (ROOT / f).is_file()
+            f for f in _ty_files() if f.startswith("tests/") and not (ROOT / f).is_file()
         )
-        assert not missing, f"mypy files entries with no file on disk: {missing}"
+        assert not missing, f"ty include entries with no file on disk: {missing}"
 
     def test_no_duplicate_files_entries(self) -> None:
-        """A duplicate entry makes mypy exit 2 (Duplicate module) before checking."""
-        files = _mypy_files()
+        """The checked file list should have no duplicate test entries."""
+        files = _ty_files()
         dupes = sorted({f for f in files if files.count(f) > 1})
-        assert not dupes, f"duplicate [tool.mypy] files entries: {dupes}"
+        assert not dupes, f"duplicate [tool.ty.src] include entries: {dupes}"
 
-    def test_mypy_is_strict(self) -> None:
-        """Every extra this gate depends on is a downgrade away from the floor."""
+    def test_ty_gate_checks_unresolved_imports(self) -> None:
         config = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
-        mypy = config["tool"]["mypy"]
-        assert mypy["strict"] is True
-        assert mypy["extra_checks"] is True
-        assert "ignore-without-code" in mypy["enable_error_code"]
+        ty = config["tool"]["ty"]
+        assert "ignore" not in ty.get("rules", {}).values()
+        assert "*" not in ty["analysis"]["allowed-unresolved-imports"]

@@ -23,10 +23,10 @@ import logging
 import re
 import threading
 from dataclasses import dataclass
-from importlib.util import find_spec
 from typing import Any, Literal
 lazy import atexit
 lazy import contextlib
+lazy import importlib.util
 lazy import os
 lazy import shutil
 lazy import subprocess
@@ -1116,7 +1116,7 @@ def fetch_m2c(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
     """
     if not binary.exists():
         return None
-    if find_spec("m2c") is None:
+    if importlib.util.find_spec("m2c") is None:
         return None
     from rebrew.formats.binary_loader import (
         extract_bytes_at_va,
@@ -1455,7 +1455,7 @@ def _check(name: str, endpoint: str | None) -> BackendState:
             else BackendState(name, "not-installed", "no-angr")
         )
     if name == "m2c":
-        if find_spec("m2c") is None:
+        if importlib.util.find_spec("m2c") is None:
             return BackendState(name, "not-installed", "no-m2c")
         return BackendState(name, "available")
     if name == "ghidra":

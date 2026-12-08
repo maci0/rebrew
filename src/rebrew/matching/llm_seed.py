@@ -94,9 +94,10 @@ lazy import logging
 lazy import os
 lazy import time
 lazy from collections.abc import Callable, Iterator, Sequence
-lazy from typing import Any
+lazy from typing import Any, cast
 lazy from urllib.parse import urlparse
 
+lazy import httpx
 lazy import tenacity
 
 from rebrew.config import (
@@ -1338,7 +1339,7 @@ def _load_response_json(resp: Any, *, deadline_s: float | None = None) -> Any:
     Direct callers with a body already in hand may omit it.
     """
     adapter = _CappedStreamAdapter(resp, deadline_s)
-    content = read_capped_body(adapter, _MAX_HTTP_BODY_BYTES)
+    content = read_capped_body(cast("httpx.Response", adapter), _MAX_HTTP_BODY_BYTES)
     if content is None:
         cl_raw = adapter.headers.get("content-length", "")
         if declared_length_over_limit(cl_raw, _MAX_HTTP_BODY_BYTES):

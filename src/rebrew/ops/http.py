@@ -955,7 +955,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         )
 
     @override
-    def log_message(self, format: str, *args: Any) -> None:  # (http.server API)
+    def log_message(self, fmt: str, *args: Any) -> None:  # ty: ignore[lost-keyword-for-regular-parameter]
         """Drop the stdlib's default access line: ``log_request`` already logs it.
 
         ``BaseHTTPRequestHandler.log_request`` delegates here, so without

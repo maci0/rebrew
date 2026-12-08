@@ -402,7 +402,7 @@ class TestDeclaredDependencies:
 # A new entry needs that reason; deleting a group line makes the test below
 # name it, so the table cannot rot into a silent allowance.
 _GROUP_TOOL_ONLY = {
-    "mypy": "type gate over the configured file list; no module imports it",
+    "ty": "type gate over the configured file list; no module imports it",
     "pre-commit": "the hook runner (`make check`, .pre-commit-config.yaml); no module imports it",
     "ruff": "lint gate over the tree; no module imports it",
     "skills-ref": "the pre-commit 'Validate Agent Skills' hook binary; no module imports it",
@@ -932,7 +932,7 @@ class TestCollectedTestFiles:
         harness must either expose ``TestOneInput`` driven here on fixed
         inputs, or be named by a collected ``test_*.py`` driver that
         calls ``run_one_input``/``TestOneInput``. The typecheck-coverage
-        list does not count: it imports the module for mypy, it never
+        list does not count: it imports the module for ty, it never
         calls the harness.
         """
         import types

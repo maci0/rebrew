@@ -13,7 +13,7 @@ import threading
 from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 lazy import unicodedata
 lazy from collections.abc import Sequence
 lazy from datetime import UTC, datetime
@@ -67,9 +67,7 @@ def stamp_format(doc: Any, *, version: int | None = None) -> None:
 def stamp_now(
     now: datetime | None,
     *,
-    timespec: Literal[
-        "auto", "hours", "minutes", "seconds", "milliseconds", "microseconds"
-    ] = "auto",
+    timespec: str = "auto",
 ) -> str:
     """Render *now* (default: the wall clock) as an aware UTC ISO stamp.
 
@@ -88,6 +86,8 @@ def stamp_now(
         moment = now
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=UTC)
+    if timespec not in ("auto", "hours", "minutes", "seconds", "milliseconds", "microseconds"):
+        raise ValueError("Unknown timespec value")
     return moment.astimezone(UTC).isoformat(timespec=timespec)
 
 

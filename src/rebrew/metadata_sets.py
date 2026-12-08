@@ -9,7 +9,7 @@ lazy import datetime as dt
 lazy import hashlib
 lazy import math
 lazy from pathlib import Path
-lazy from typing import Any
+lazy from typing import Any, cast
 
 lazy import tomlkit
 
@@ -78,7 +78,7 @@ def _store(root: Path, backend: str, relative: str) -> MetadataStore:
     always answer its TOML file; under SQLite it is a document of the database.
     """
     if relative == STATE_PATH and backend == "sqlite":
-        return SqliteStore(root / relative, root)
+        return cast("MetadataStore", SqliteStore(root / relative, root))
     return metadata_store(root / relative, backend=backend, root=root)
 
 

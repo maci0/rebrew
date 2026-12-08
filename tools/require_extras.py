@@ -65,8 +65,8 @@ _GROUPS: tuple[_Group, ...] = (
         modules=("declib",),
         label="'binsync' extra (declib)",
         why={
-            "mypy": (
-                "mypy permits its absence, but CI's lint job syncs --all-extras, which installs it"
+            "ty": (
+                "ty permits its absence, but CI's lint job syncs --all-extras, which installs it"
             ),
             "test": (
                 "the binsync tests skip without it, so a green run here is not the"
@@ -92,8 +92,8 @@ _GROUPS: tuple[_Group, ...] = (
         modules=("m2c",),
         label="'m2c' group (m2c)",
         why={
-            "mypy": (
-                "mypy permits its absence (dynamic find_spec), but CI's test job syncs --group m2c"
+            "ty": (
+                "ty permits its absence (dynamic find_spec), but CI's test job syncs --group m2c"
             ),
             "test": (
                 "the m2c end-to-end test skips without it, so a green run here is not the"
