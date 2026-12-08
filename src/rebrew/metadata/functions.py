@@ -476,15 +476,17 @@ def validate_provenance_table(key: str, value: Any) -> Any:
         for field, origin in value.items():
             if not isinstance(field, str) or field not in origin_fields:
                 raise ValueError(f"unknown origin field {field!r}")
-            if not isinstance(origin, dict) or any(
-                not isinstance(k, str) or not isinstance(v, str) for k, v in origin.items()
-            ):
+            if not isinstance(origin, dict):
                 raise ValueError(f"origin for {field!r} must contain string facts")
+            for k, v in origin.items():
+                if not isinstance(k, str) or not isinstance(v, str):
+                    raise ValueError(f"origin for {field!r} must contain string facts")
     elif key == "verification":
-        if not value.keys() >= _VERIF_REQUIRED or any(
-            not isinstance(v, str) for k, v in value.items() if k not in _VERIF_NON_STR
-        ):
+        if not value.keys() >= _VERIF_REQUIRED:
             raise ValueError("verification requires string status, writer and input_hash")
+        for k, v in value.items():
+            if k not in _VERIF_NON_STR and not isinstance(v, str):
+                raise ValueError("verification requires string status, writer and input_hash")
         if "similarity" in value:
             validate_metadata_field("similarity", value["similarity"])
         for count in _VERIF_COUNT_FIELDS:
@@ -556,7 +558,7 @@ def record_verification(
     return True
 
 
-def validate_metadata_field(key: str, value: Any) -> Any:
+def validate_metadata_field(key: str, value: Any, *, validate_only: bool = False) -> Any:
     """Validate *value* for lower-case TOML *key*; return the value to store.
 
     Raises :class:`ValueError` on an unknown key or a wrongly-typed value.
@@ -565,6 +567,8 @@ def validate_metadata_field(key: str, value: Any) -> Any:
     passes other spellings through (the merge layer treats them as unknown).
     Callers may pass mixed-case keys; they are normalized to lower-case for
     the type table (stored keys are always lower-case).
+    Pass ``validate_only=True`` for read-only linters that discard the return
+    value and do not need deep copies or history normalization.
     """
     # Fast-path already-canonical lowercase keys; otherwise casefold so
     # non-ASCII spellings (``ſtatus`` -> ``status``) still fold.
@@ -579,12 +583,20 @@ def validate_metadata_field(key: str, value: Any) -> Any:
             raise ValueError("similarity must be a numeric percentage between 0 and 100")
         return value
     if key == "status_history":
+        if validate_only:
+            _validate_status_history_readonly(value)
+            return value
         return _merge_status_history(value, [])
     if key == "native_identity":
         from rebrew.metadata.native_identity import validate_native_identity
 
         return validate_native_identity(value)
     if key == "binding_history":
+        if validate_only:
+            from rebrew.metadata.binding_history import validated_history
+
+            validated_history({"binding_history": value})
+            return value
         from rebrew.metadata.binding_history import validate_binding_history
 
         return validate_binding_history(value)
@@ -607,6 +619,8 @@ def validate_metadata_field(key: str, value: Any) -> Any:
     if key == "status":
         if not isinstance(value, str):
             raise ValueError(f"status must be str, got {type(value).__name__}")
+        if value == "" or value in KNOWN_STATUSES:
+            return value
         # Persisted STATUS is canonical: upper-case, alias-folded, and in
         # KNOWN_STATUSES — same gate update_statuses_batch applies to
         # new_status and validate_data_field applies to data rows.  Without
@@ -914,27 +928,70 @@ _HISTORY_RETENTION = 10000
 _HISTORY_REPLAY_WINDOW_SECONDS = 300
 
 
+_HISTORY_EVENT_KEYS: frozenset[str] = frozenset(
+    {"old_status", "new_status", "changed_at", "updated_by"}
+)
+_HISTORY_STATUSES: frozenset[str] = KNOWN_STATUSES | {"UNKNOWN"}
+
+
+def _validate_status_history_readonly(value: Any) -> None:
+    """Validate *value* as a status_history list without copying, sorting, or formatting."""
+    if not isinstance(value, list):
+        raise ValueError("status_history must be an array")
+    keys_expected = _HISTORY_EVENT_KEYS
+    valid_statuses = _HISTORY_STATUSES
+    for row in value:
+        if not isinstance(row, dict) or row.keys() != keys_expected:
+            raise ValueError(
+                "status history requires old_status, new_status, changed_at and updated_by"
+            )
+        old_s = row["old_status"]
+        new_s = row["new_status"]
+        changed_at = row["changed_at"]
+        updated_by = row["updated_by"]
+        if (
+            not isinstance(old_s, str)
+            or not isinstance(new_s, str)
+            or not isinstance(changed_at, str)
+            or not isinstance(updated_by, str)
+        ):
+            raise ValueError("status history facts must be strings")
+        if old_s and old_s not in valid_statuses:
+            raise ValueError(f"unknown history status {old_s!r}")
+        if new_s and new_s not in valid_statuses:
+            raise ValueError(f"unknown history status {new_s!r}")
+        parse_stamp(changed_at, field="status history changed_at")
+
+
 def _history_event(row: Any) -> dict[str, str]:
-    if not isinstance(row, dict) or set(row) != {
-        "old_status",
-        "new_status",
-        "changed_at",
-        "updated_by",
-    }:
+    if not isinstance(row, dict) or row.keys() != _HISTORY_EVENT_KEYS:
         raise ValueError(
             "status history requires old_status, new_status, changed_at and updated_by"
         )
-    if any(not isinstance(value, str) for value in row.values()):
+    old_s = row["old_status"]
+    new_s = row["new_status"]
+    changed_at = row["changed_at"]
+    updated_by = row["updated_by"]
+    if (
+        not isinstance(old_s, str)
+        or not isinstance(new_s, str)
+        or not isinstance(changed_at, str)
+        or not isinstance(updated_by, str)
+    ):
         raise ValueError("status history facts must be strings")
-    row = {
-        key: ("UNKNOWN" if key in {"old_status", "new_status"} and value == "" else value)
-        for key, value in row.items()
+    old_norm = "UNKNOWN" if old_s == "" else old_s
+    new_norm = "UNKNOWN" if new_s == "" else new_s
+    if old_norm not in _HISTORY_STATUSES:
+        raise ValueError(f"unknown history status {old_norm!r}")
+    if new_norm not in _HISTORY_STATUSES:
+        raise ValueError(f"unknown history status {new_norm!r}")
+    stamp = parse_stamp(changed_at, field="status history changed_at")
+    return {
+        "old_status": old_norm,
+        "new_status": new_norm,
+        "changed_at": stamp.astimezone(UTC).isoformat(),
+        "updated_by": updated_by,
     }
-    for key in ("old_status", "new_status"):
-        if row[key] not in KNOWN_STATUSES | {"UNKNOWN"}:
-            raise ValueError(f"unknown history status {row[key]!r}")
-    stamp = parse_stamp(row["changed_at"], field="status history changed_at")
-    return {**row, "changed_at": stamp.astimezone(UTC).isoformat()}
 
 
 def _merge_status_history(old: Any, new: list[dict[str, str]]) -> list[dict[str, str]]:

@@ -599,8 +599,12 @@ def check_W031_metadata_store(
                     if data_store:
                         validate_data_field(name_str, value)
                     elif name_lower in meta_fields_lower:
-                        validate_metadata_field(name_str, value)
-                        if name_lower == "status" and canonical_status(value) not in KNOWN_STATUSES:
+                        validate_metadata_field(name_str, value, validate_only=True)
+                        if (
+                            name_lower == "status"
+                            and value not in KNOWN_STATUSES
+                            and canonical_status(value) not in KNOWN_STATUSES
+                        ):
                             raise ValueError(f"unknown STATUS {value!r}")
                     elif not isinstance(value, str):
                         raise ValueError(f"{name} must be a string, got {value!r}")
