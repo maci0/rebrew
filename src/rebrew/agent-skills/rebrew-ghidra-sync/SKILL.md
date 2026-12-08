@@ -83,7 +83,7 @@ rebrew sync watch --state-dir D # Re-export when inputs change in a terminal
 ```
 
 Notes:
-- `sync push`/`sync pull` require a state directory, supplied by `--state-dir` or target configuration. Select one operation per invocation.
+- `sync push`/`sync pull` need a state directory: pass `--state-dir`, or configure `binsync_state_dir` for the target (§1). Select one operation per invocation.
 - `sync pull` renames `.c` files and rewrites their extern cross-references.
   Run `rebrew sync pull --state-dir D --dry-run` first and read the renames before
   applying them.
@@ -188,11 +188,8 @@ For manifest digests, conflict reports, and related-target overlays, see
 
 ## 6. Typical Round-Trip
 
-```bash
-rebrew doctor                                   # 0. config/backend sanity
-rebrew sync pull --state-dir D --create-missing --create-functions --dry-run --json # 1. preview import and creation
-rebrew sync pull --state-dir D --create-missing --create-functions --json # 2. apply and create functions for new stubs
-rebrew sync summary --state-dir D # 3. preview outgoing changes
-rebrew sync push --state-dir D # 4. export metadata fields to the state dir
-# 5. the BinSync Ghidra plugin (or a collaborator) relays the state into Ghidra
-```
+1. `rebrew doctor` (config/backend sanity).
+2. Preview import and creation: `rebrew sync pull --state-dir D --create-missing --create-functions --dry-run --json`.
+3. Apply without `--dry-run`; new stubs get Ghidra functions via the configured backend.
+4. Preview outgoing changes: `rebrew sync summary --state-dir D`; export: `rebrew sync push --state-dir D`.
+5. The BinSync Ghidra plugin (or a collaborator) relays the state into Ghidra.

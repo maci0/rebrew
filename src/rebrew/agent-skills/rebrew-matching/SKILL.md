@@ -1,18 +1,19 @@
 ---
 name: rebrew-matching
 description: >-
-  Resolve stalled or near Rebrew byte matches (stuck, NEAR_MATCHING, make it
-  EXACT) with structural diffs, compiler flag sweeps, GA, statement/qualifier
-  search, symbolic proving, library flag overrides, and objdiff export.
-  Trigger: "stuck byte match", "run GA / flag sweep", "function won't match",
-  "rebrew match", "rebrew prove", "rebrew diagnose near/drift/gap",
-  "prove this function", "make this function EXACT", "objdiff",
-  "run match batch", "statement search", "qualifier sweep",
+  Resolve stalled or near Rebrew byte matches (stuck, NEAR_MATCHING, almost
+  EXACT, GA not converging) with structural diffs, compiler flag sweeps, GA,
+  statement/qualifier search, symbolic proving, library flag overrides, and
+  objdiff export. Trigger: "stuck byte match", "near match", "almost matches",
+  "run GA / flag sweep", "function won't match", "rebrew match", "rebrew prove",
+  "rebrew diagnose near/drift/gap", "prove this function", "make this function
+  EXACT", "objdiff", "run match batch", "statement search", "qualifier sweep",
   "compare toolchains", "climb this function", "rebrew match run",
   "rebrew match flags", "rebrew match qualifiers".
   Use only after ordinary C edits stop improving a match on an
-  already-onboarded target; use rebrew-intake for first-time onboarding,
-  rebrew-workflow for the initial edit/test loop and routine work.
+  already-onboarded target; for the routine edit/test/diff loop and first
+  byte-diff reading use rebrew-workflow, for first-time onboarding
+  rebrew-intake.
 license: MIT
 ---
 

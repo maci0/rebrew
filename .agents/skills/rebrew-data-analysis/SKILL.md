@@ -7,7 +7,8 @@ description: >-
   and stored verdict accounting. Trigger: "fix this global", "missing global",
   "XX rows", "missing_globals", "relocation mismatch", "BSS gap",
   "vtable/dispatch table", "data layout", "type conflict",
-  "data drift", "DISPLACED global", "verify data bytes", "data verdict",
+  "data drift", "wrong data bytes", "data mismatch", "DISPLACED global",
+  "verify data bytes", "data verdict",
   "duplicate storage", "header consolidation", "one owner per global",
   "rebrew data", "rebrew verify --data", "rebrew data audit-literals",
   "rebrew data resolve", "rebrew data pair".

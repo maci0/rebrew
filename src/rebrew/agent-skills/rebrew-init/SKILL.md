@@ -1,13 +1,13 @@
 ---
 name: rebrew-init
 description: >-
-  Set up a new Rebrew project with rebrew init (scaffold, first setup, new
-  project): choose target names and compiler profiles, and check or refresh
-  scaffold drift. Trigger: "scaffold a new project", "new rebrew project",
+  Set up a new Rebrew project with rebrew init (scaffold, first setup, start a
+  project, set up rebrew, create project): choose target names and compiler
+  profiles, and check or refresh scaffold drift. Trigger: "scaffold a new
+  project", "new rebrew project", "start a rebrew project", "set up rebrew",
   "rebrew init", "rebrew init --check", "rebrew init --refresh-agents",
-  "refresh AGENTS.md/skills", "scaffold drift". Use rebrew-intake for
-  one-shot binary onboarding and its doctor step, rebrew-workflow for an
-  existing target (including doctor on a configured project).
+  "refresh AGENTS.md/skills", "scaffold drift". Use rebrew-intake for one-shot
+  binary onboarding, rebrew-workflow for an existing target.
 license: MIT
 ---
 
@@ -87,11 +87,10 @@ a sole declared target. Keep local rules in AGENTS.md below
 
 ## Global organization
 
-Organize game and CRT extern declarations separately, with one canonical header
-per subsystem and one CRT header. Headers do not allocate storage; definitions
-belong to one source owner or linked stock library member. A section range is not
-subsystem ownership. Preserve an existing curated split when refreshing scaffolds
-or generating headers; use `rebrew-data-analysis` for consolidation.
+Keep game and CRT externs in separate headers (one canonical header per
+subsystem, one CRT header); headers allocate no storage. Ownership rules:
+`rebrew-data-analysis`. Preserve an existing curated split when refreshing
+scaffolds or generating headers.
 
 ## Handoff
 

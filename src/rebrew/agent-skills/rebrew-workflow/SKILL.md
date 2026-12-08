@@ -106,7 +106,7 @@ See `rebrew-data-analysis` for declarations, ownership, and backing views.
 
 ```bash
 rebrew skeleton 0x<VA>                             # pure-C stub plus its MODULE.0xVA row
-rebrew skeleton 0x<VA> --decomp --decompiler ghidra # embed Ghidra decompilation via MCP
+rebrew skeleton 0x<VA> --decomp --decompiler ghidra # Ghidra via MCP (REBREW_GHIDRA_MCP_ENDPOINT, else http://localhost:8080/mcp/message)
 rebrew skeleton 0x<VA> --xrefs                     # include caller context from Ghidra xrefs
 rebrew skeleton 0x<VA> --append <file>.c           # append to multi-function file (relative path resolves under reversed_dir; --append target must already exist)
 rebrew skeleton --batch 10                         # generate 10 skeletons (smallest first)

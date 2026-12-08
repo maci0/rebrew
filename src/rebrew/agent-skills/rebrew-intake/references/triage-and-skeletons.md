@@ -39,7 +39,7 @@ rebrew todo --json                      # get recommended functions to start
 rebrew skeleton --batch 10              # generate 10 skeletons (smallest first)
 rebrew skeleton 0x<VA>                  # generate one skeleton by VA
 rebrew skeleton 0x<VA> --decomp         # include decompilation in skeleton
-rebrew skeleton 0x<VA> --decomp --decompiler ghidra  # Ghidra via MCP
+rebrew skeleton 0x<VA> --decomp --decompiler ghidra  # via MCP: REBREW_GHIDRA_MCP_ENDPOINT, else localhost:8080
 rebrew skeleton 0x<VA> --xrefs          # with caller context from Ghidra
 ```
 
