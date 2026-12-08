@@ -3967,6 +3967,45 @@ class TestCiPins:
         assert "biome check" in recipe
         assert "SKIPPED-biome:" in recipe
 
+    def test_make_all_fails_without_ci_gate_tools(self) -> None:
+        """`make all` claimed CI parity but its C/biome gates warn-skipped.
+
+        clang-format/tidy, the cc/gcc shipped-C compiles and biome each
+        exit 0 when absent, so on a clean clone `make all`/`pr-check`
+        went green having never run them and CI's lint job failed after
+        push. `all` (not `check`/`test-one`, which keep warn-skip for a
+        partial loop) must name every missing tool and fail; the
+        standalone checks keep their skip shape.
+        """
+        assert "ensure-local-gates" in _makefile_prereqs("all")
+        assert "ensure-local-gates" not in _makefile_prereqs("check")
+        assert "ensure-local-gates" not in _makefile_prereqs("test-one")
+        text = MAKEFILE.read_text(encoding="utf-8")
+        phony = text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
+        assert "ensure-local-gates" in phony
+        recipe = text.split("\nensure-local-gates:\n", 1)[1].split("\n\n", 1)[0]
+        for tool in ("clang-format", "clang-tidy", "gcc", "biome", "pkg-config"):
+            assert tool in recipe, tool
+        assert "command -v $$tool" in recipe
+        assert "pkg-config --exists json-c" in recipe
+        assert "exit 1" in recipe
+        assert "make lint" in recipe and "test-one" in recipe
+        # Regression runs when tools are absent from PATH.
+        env = {k: v for k, v in os.environ.items() if k != "PATH"}
+        env["PATH"] = "/nonexistent-rebrew-test-dir"
+        make_bin = shutil.which("make") or "/usr/bin/make"
+        result = subprocess.run(
+            [make_bin, "--no-print-directory", "ensure-local-gates"],
+            cwd=str(ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert result.returncode != 0
+        assert "clang-format" in result.stdout + result.stderr
+        assert "biome" in result.stdout + result.stderr
+
     def test_native_runner_prerequisites_cover_every_python_matrix_entry(self) -> None:
         import yaml
 

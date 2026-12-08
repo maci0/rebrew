@@ -1,4 +1,4 @@
-.PHONY: help doctor setup clean test test-one test-failed platforms lint fix format format-check biome-check biome-format check build sbom all pr-check \
+.PHONY: help doctor setup clean test test-one test-failed platforms lint fix format format-check biome-check biome-format check build sbom all pr-check ensure-local-gates \
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-dispatch-schema-check gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
@@ -270,7 +270,7 @@ help:
 		'  make build-repro        # rebuild HEAD under .scratch/ at another path/mode/TZ/locale and diff the hashes (clean tree)' \
 		'  make verify-dist        # re-check dist/rebrew.buildinfo against the artifacts actually in dist/' \
 		'  make smoke-wheel        # install dist/*.whl into .venv-pkg and smoke-import it (CI package job)' \
-		'  make all                # lint+test(+coverage floor)+cli-contract+shipped-C compile gates (make pr-check adds hooks, platforms, package)' \
+		'  make all                # lint+coverage floor+cli-contract+shipped-C gates; fails without clang/biome/cc-json-c tools CI installs (make pr-check adds hooks, platforms, package)' \
 		'  make pr-check           # full local CI verification (all + check + platforms + build + sdist-check + smoke-wheel + build-repro + verify-dist + sbom)' \
 		'  make gen-fixtures       # regenerate tests/fixtures/ from tools/gen_fixtures.py' \
 		'  make gen-fixtures-check # tools/gen_fixtures.py --check' \
@@ -991,7 +991,7 @@ warn-test-extras: ensure-uv
 doctor:
 	@set -u; \
 	rc=0; setup_rc=0; uv_rc=0; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc warn-vnu warn-java warn-curl warn-tar warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates warn-vnu warn-java warn-curl warn-tar warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv $(UV_VERSION) on PATH (CI pin)" ;; \
@@ -1013,6 +1013,7 @@ doctor:
 	    warn-clang-format) label='clang-format on PATH (C format check, CI lint job; make check)' ;; \
 	    warn-clang-tidy) label='clang-tidy on PATH (C analysis check, CI lint job; make check)' ;; \
 	    warn-gcc) label='gcc on PATH (C sanitizer check, CI lint job; make check)' ;; \
+	    ensure-local-gates) label='all CI gate tools (clang-format/tidy, gcc, biome, cc+pkg-config/json-c; required by make all/pr-check)' ;; \
 	    warn-vnu) label='vnu on PATH (W3C validation of the HTML surfaces)' ;; \
 	    warn-java) label='java on PATH (JDK for make vnu)' ;; \
 	    warn-curl) label='curl on PATH (make biome, make vnu downloads)' ;; \
@@ -2041,7 +2042,35 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # the sole owner of the shipped-C compile modes (-O0 unoptimized, -O2 shipped,
 # ASan/UBSan): CI's lint job runs each once and `test` builds the helper at
 # runtime, so no other target repeats them (`check` intentionally omits them).
-all: warn-clang-format warn-clang-tidy warn-gcc warn-unshare-build warn-biome format-check biome-format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check lint mypy audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
+all: ensure-local-gates warn-clang-format warn-clang-tidy warn-gcc warn-unshare-build warn-biome format-check biome-format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check lint mypy audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
+
+# `all`/`pr-check` claim full local CI verification, but clang-format,
+# clang-tidy, gcc+pkg-config/json-c, cc+pkg-config/json-c and biome each
+# warn-and-skip (exit 0) when absent, so a clean clone without them read
+# green in `make all` and failed in CI's lint/pre-commit jobs after push.
+# `all` is the parity gate (unlike `make check`/`test-one`, which keep
+# warn-and-skip for a partial loop), so it fails naming every missing
+# tool and its install; hooks that self-skip (`make check`) stay soft.
+ensure-local-gates:
+	@set -eu; \
+	missing=""; \
+	for tool in clang-format clang-tidy gcc biome; do \
+	  if ! command -v $$tool >/dev/null 2>&1; then \
+	    if [ "$$missing" ]; then missing="$$missing,$$tool"; else missing="$$tool"; fi; \
+	  fi; \
+	done; \
+	if ! command -v cc >/dev/null 2>&1; then \
+	  if [ "$$missing" ]; then missing="$$missing,cc"; else missing="cc"; fi; \
+	fi; \
+	if ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists json-c; then \
+	  if [ "$$missing" ]; then missing="$$missing,pkg-config/json-c"; else missing="pkg-config/json-c"; fi; \
+	fi; \
+	if [ "$$missing" ]; then \
+	  echo "ERROR: 'make all'/'make pr-check' need the CI gate tools ($$missing) on PATH; without them the C/biome gates skip locally and fail in CI after push." >&2; \
+	  echo "Install: apt install clang-format clang-tidy build-essential pkg-config libjson-c-dev / pacman -S clang gcc pkgconf json-c / dnf install clang-tools-extra gcc pkgconfig json-c-devel, and 'make biome' for biome; then re-run." >&2; \
+	  echo "For a partial loop without the C gates use 'make lint' / 'make test-one T=<node>'." >&2; \
+	  exit 1; \
+	fi
 
 # Mirror CI locally. `sdist-check` and `build-repro` depend on the
 # dist/rebrew.buildinfo file rule. `smoke-wheel` installs the built wheel,
