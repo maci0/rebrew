@@ -1,17 +1,20 @@
 """Relative markdown link gate.
 
 Every ``[label](target)`` link in the rule files and ``docs/`` that names a
-repository file resolves relative to the document containing it. The project
-template resolves from the generated project root. A link into a
-sibling checkout (``../guild-rebrew/...``) or an external URL is out of scope;
-a link into this tree that no longer exists is drift, because it is how a
-reader finds the evidence behind a claim.
+repository file resolves relative to the document containing it, and every
+``#anchor`` names a heading (GitHub slug) or ``id="..."`` in the target
+document. The project template resolves from the generated project root. A
+link into a sibling checkout (``../guild-rebrew/...``) or an external URL is
+out of scope; a link into this tree that no longer exists is drift, because
+it is how a reader finds the evidence behind a claim.
 """
 
 from __future__ import annotations
 
 import re
+from functools import cache
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent.parent
 PROJECT_TEMPLATE = ROOT / "src" / "rebrew" / "AGENTS.md.template"
@@ -26,6 +29,12 @@ RULE_FILES = (
     "PRINCIPLES.md",
     "CHANGELOG.md",
 )
+
+_EXCLUDED = {"SECURITY.md", "THREAT_MODEL.md"}
+_HEADING = re.compile(r"#{1,6}\s+(.+)")
+_ID_ATTR = re.compile(r'id="([^"]+)"')
+_HTML_TAG = re.compile(r"<[^>]+>")
+_NON_SLUG = re.compile(r"[^\w\- ]", flags=re.UNICODE)
 
 
 def _doc_files() -> list[Path]:
@@ -66,3 +75,56 @@ def test_relative_doc_links_resolve() -> None:
         if not target.exists()
     ]
     assert not broken, "markdown links into this repository do not resolve:\n" + "\n".join(broken)
+
+
+def _slug(heading: str) -> str:
+    return _NON_SLUG.sub("", _HTML_TAG.sub("", heading).strip().lower()).replace(" ", "-")
+
+
+@cache
+def _anchors(path: Path) -> frozenset[str]:
+    """GitHub-slug anchors for one document, plus explicit ``id`` values."""
+
+    seen: dict[str, int] = {}
+    found: set[str] = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = _HEADING.match(line)
+        if match:
+            slug = _slug(match.group(1))
+            count = seen.get(slug, 0)
+            seen[slug] = count + 1
+            found.add(slug if count == 0 else f"{slug}-{count}")
+        found.update(m.group(1).lower() for m in _ID_ATTR.finditer(line))
+    return frozenset(found)
+
+
+def _anchored_links(path: Path) -> list[tuple[int, str, Path, str]]:
+    base = ROOT if path == PROJECT_TEMPLATE else path.parent
+    found: list[tuple[int, str, Path, str]] = []
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        for label, target in _LINK.findall(_strip_code_spans(line)):
+            if "#" not in target:
+                continue
+            bare, fragment = target.split("#", 1)
+            if not fragment or bare.startswith(("http", "mailto:", "<")) or "://" in bare:
+                continue
+            resolved = (base / bare).resolve() if bare else path.resolve()
+            if resolved.suffix != ".md" or resolved.name in _EXCLUDED:
+                continue
+            try:
+                resolved.relative_to(ROOT)
+            except ValueError:
+                continue
+            found.append((lineno, label or target, resolved, unquote(fragment).lower()))
+    return found
+
+
+def test_relative_doc_anchors_resolve() -> None:
+    broken = [
+        f"{path.relative_to(ROOT)}:{lineno}: {label} -> {target}#{fragment}"
+        for path in _doc_files()
+        if path.name not in _EXCLUDED
+        for lineno, label, target, fragment in _anchored_links(path)
+        if target.exists() and fragment not in _anchors(target)
+    ]
+    assert not broken, "markdown anchors into this repository do not resolve:\n" + "\n".join(broken)

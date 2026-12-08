@@ -17,7 +17,7 @@ Contributor environments from `make setup` include the extra. The
 | Task | Route |
 | --- | --- |
 | Preview and exchange fields with a local BinSync state directory | [`rebrew sync`](CLI.md#rebrew-sync) |
-| Exchange a Git-backed state directory with collaborators | [`rebrew binsync push` and `pull`](#umbrella-rebrew-binsync-pushpullsummaryinitdiffoverlay) |
+| Exchange a Git-backed state directory with collaborators | [`rebrew binsync push`](CLI.md#rebrew-binsync-push) and [`pull`](CLI.md#rebrew-binsync-pull) |
 | Read, write, or compare raw state files | [`rebrew binsync`](CLI.md#rebrew-binsync) export, import, and diff |
 
 ## Init: `rebrew binsync init <state-dir>`
@@ -569,8 +569,10 @@ rebrew binsync diff ./state --module SERVER    # one module only
 
 This table covers `rebrew binsync export`, `import`, `diff`, and `overlay`.
 `diff` is read-only and takes `--target`, `--module`, and `--json`. For
-`init`, `push`, and `pull` options, see the
-[Git-backed commands](#umbrella-rebrew-binsync-pushpullsummaryinitdiffoverlay).
+`init`, `push`, and `pull` options, see
+[`rebrew binsync init`](CLI.md#rebrew-binsync-init),
+[`push`](CLI.md#rebrew-binsync-push), and
+[`pull`](CLI.md#rebrew-binsync-pull).
 
 | Flag | Effect |
 |---|---|
