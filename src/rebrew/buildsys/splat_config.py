@@ -83,6 +83,7 @@ lazy import shutil
 
 import typer
 import yaml
+from yaml.resolver import Resolver
 
 from rebrew.buildsys.layout_meta import SectionMeta
 from rebrew.cli import (
@@ -1802,7 +1803,7 @@ def _subset_implicit_resolvers() -> dict[str, list[tuple[str, Any]]]:
     bool_re = _SUBSET_BOOL_RE
     null_re = _SUBSET_NULL_RE
     int_re = _SUBSET_INT_RE
-    base = yaml.resolver.Resolver.yaml_implicit_resolvers
+    base = Resolver.yaml_implicit_resolvers
     out: dict[str, list[tuple[str, Any]]] = {}
     for first in base:
         keep = []

@@ -171,4 +171,4 @@ class TestCloneRef:
 
         monkeypatch.setattr("tools.sync_decomp_flags.subprocess.run", fake_run)
         with pytest.raises(TypeError):
-            sdf.clone_decomp_me(str(tmp_path))  # type: ignore[call-arg]
+            getattr(sdf, "clone_decomp_me")(str(tmp_path))  # noqa: B009

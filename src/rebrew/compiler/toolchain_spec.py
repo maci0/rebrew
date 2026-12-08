@@ -27,7 +27,7 @@ def flags_style_from_str(value: object) -> FlagsStyle:
     style = "msvc" if value is None else str(value)
     if style not in ("msvc", "posix"):
         raise ValueError(f"flags_style must be 'msvc' or 'posix', got {style!r}")
-    return cast("FlagsStyle", style)
+    return style
 
 
 #: How a compiler takes its input and emits its object, beyond flag syntax:

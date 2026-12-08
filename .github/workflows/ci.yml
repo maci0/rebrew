@@ -30,7 +30,7 @@ env:
   # escapes, breaking help tests, the SKILL.md validator and cli-contract grep.
   _TYPER_FORCE_DISABLE_TERMINAL: "1"
   # GH_TOKEN is NOT workflow-wide: map secrets.GITHUB_TOKEN only onto the
-  # resembl-clone steps below so pytest/ruff/mypy never see the token.
+  # resembl-clone steps below so pytest/ruff/ty never see the token.
 
 jobs:
   lint:
@@ -62,8 +62,8 @@ jobs:
           bash tools/ci_apt_install.sh build-essential
           bash tools/ci_install_rust.sh
       - name: Install dependencies
-        # --all-extras matters for mypy: prove.py's angr/SimProcedure stubs
-        # only type-check correctly with angr installed (otherwise mypy
+        # --all-extras matters for ty: prove.py's angr/SimProcedure stubs
+        # only type-check correctly with angr installed (otherwise ty
         # reports phantom unused-ignore / Any-subclass errors).
         # --group similarity installs the sibling resembl path dep (not a
         # PyPI extra — see pyproject.toml [dependency-groups]).
@@ -102,8 +102,8 @@ jobs:
           set -euo pipefail
           bash tools/ci_apt_install.sh pkg-config libjson-c-dev
           make c-sanitizer-check
-      - name: Mypy type check
-        run: make mypy
+      - name: ty type check
+        run: make types
       - name: Dependency vulnerability audit
         # Blocking gate: `uv audit` exits 1 on known-vulnerable packages, so
         # CI audits the checked-in lock.  diskcache's
@@ -451,7 +451,7 @@ jobs:
           retention-days: 14
 
   # Run the repository's pre-commit hooks on a clean checkout. The lint job
-  # covers the skipped Ruff and mypy hooks. The test job covers pytest and
+  # covers the skipped Ruff and ty hooks. The test job covers pytest and
   # idempotency-check, which are both pre-push hooks.
   pre-commit:
     runs-on: ubuntu-24.04
@@ -468,7 +468,7 @@ jobs:
       - name: Install dependencies
         # Install default groups. File hygiene, SKILL.md validation, AST
         # import checks, shellcheck, yamllint and Biome need no extras.
-        # The lint job runs mypy with the prove extra. --locked still
+        # The lint job runs ty with the prove extra. --locked still
         # checks that pyproject.toml and uv.lock agree.
         run: bash tools/ci_uv_sync.sh --locked
       - name: Cache pre-commit hook environments
@@ -534,14 +534,14 @@ jobs:
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/biome" --version
       - name: Run pre-commit hooks
-        # SKIP drops ruff/mypy because the lint job runs them. pre-commit
+        # SKIP drops ruff/ty because the lint job runs them. pre-commit
         # reports a skipped hook only under --verbose, so echo the skip
         # and its reason first: an unrecorded SKIP reads as every hook ran.
         env:
-          SKIP: ruff-check,ruff-format,mypy
+          SKIP: ruff-check,ruff-format,ty
         run: |
           set -euo pipefail
-          echo "SKIPPED-hooks: ruff-check,ruff-format,mypy (lint job runs them; see Lint job)"
+          echo "SKIPPED-hooks: ruff-check,ruff-format,ty (lint job runs them; see Lint job)"
           make check
 
   # Package build: prove sdist/wheel build from a clean tree, install the wheel

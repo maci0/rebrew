@@ -546,11 +546,11 @@ def refresh_detection_tables() -> dict[str, int]:
         DETECTION_TABLES = new_tables
         pkg = sys.modules.get(__package__ or "")
         if pkg is not None:
-            pkg.PROFILE_COMPAT_ALL = compat  # type: ignore[attr-defined]
-            pkg.RICH_BUILD_PROFILES_ALL = rich  # type: ignore[attr-defined]
-            pkg.LINKER_ERA_PROFILES_ALL = eras  # type: ignore[attr-defined]
-            pkg._PLUGIN_DETECTORS = detectors  # type: ignore[attr-defined]
-            pkg._DETECTION_TABLES = new_tables  # type: ignore[attr-defined]
+            pkg.__dict__["PROFILE_COMPAT_ALL"] = compat
+            pkg.__dict__["RICH_BUILD_PROFILES_ALL"] = rich
+            pkg.__dict__["LINKER_ERA_PROFILES_ALL"] = eras
+            pkg.__dict__["_PLUGIN_DETECTORS"] = detectors
+            pkg.__dict__["_DETECTION_TABLES"] = new_tables
     return {
         "binary_detectors": len(detectors),
         "toolchain_detectors": len(compat),

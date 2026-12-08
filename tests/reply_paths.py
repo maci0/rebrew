@@ -63,7 +63,7 @@ def _checked(config: Any, name: str, op: Any, request: Any) -> Mapping[str, Any]
     return reply
 
 
-ops.run_parsed = _checked
+ops.__dict__["run_parsed"] = _checked
 
 
 @pytest.fixture(autouse=True)

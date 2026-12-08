@@ -31,7 +31,7 @@ import functools
 import logging
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, cast, override
 lazy import contextlib
 lazy import struct
 lazy import time
@@ -1009,9 +1009,11 @@ def prove_equivalence(
         "fastcall": cc_mod.SimCCMicrosoftFastcall,
     }
     cc_cls = cc_map[signature.cc]
-    arg_proto = angr.sim_type.SimTypeFunction(
+    from angr.sim_type import SimTypeBottom, SimTypeFunction
+
+    arg_proto = SimTypeFunction(
         call_types,
-        signature.result.sim_type(angr) if signature.result else angr.sim_type.SimTypeBottom(),
+        signature.result.sim_type(angr) if signature.result else SimTypeBottom(),
     )
 
     def _setup_state(proj: angr.Project) -> angr.SimState[Any, Any]:
@@ -1205,7 +1207,7 @@ def prove_equivalence(
         def run(self, *args: Any, **kwargs: Any) -> Any:
             stub_addr = self.addr
             assert stub_addr is not None  # angr sets addr before invoking run()
-            esp = self.state.regs.esp  # the return address; arguments follow
+            esp = cast("claripy.ast.BV", self.state.regs.esp)  # arguments follow the return address
             stack_args = tuple(
                 self.state.memory.load(esp + 4 * (1 + i), 4, endness="Iend_LE")
                 for i in range(stub_arg_words[stub_addr])

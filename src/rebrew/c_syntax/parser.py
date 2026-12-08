@@ -1109,6 +1109,7 @@ def array_type_shape(
                 )
                 if operand is None or operand.start_byte != operand.end_byte:
                     break
+                assert cast is not None
                 described = cast.child_by_field_name("type")
             if described is not None and described.type == "parenthesized_expression":
                 described = described.named_children[0] if described.named_children else None

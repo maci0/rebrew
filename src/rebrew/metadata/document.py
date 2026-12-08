@@ -11,7 +11,7 @@ import os
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 lazy import json
 lazy import unicodedata
 lazy from collections.abc import Sequence
@@ -59,7 +59,13 @@ def stamp_format(doc: Any, *, version: int | None = None) -> None:
     doc[FORMAT_KEY] = expected
 
 
-def stamp_now(now: datetime | None, *, timespec: str = "auto") -> str:
+def stamp_now(
+    now: datetime | None,
+    *,
+    timespec: Literal[
+        "auto", "hours", "minutes", "seconds", "milliseconds", "microseconds"
+    ] = "auto",
+) -> str:
     """Render *now* (default: the wall clock) as an aware UTC ISO stamp.
 
     A naive *now* is interpreted as UTC. Stored stamps include an offset, as
@@ -154,7 +160,9 @@ _DOC_CACHE_VERSION = 2
 #: another process's rewrite inside one timestamp tick (coarse filesystems,
 #: ``cp -p``); the atomic-rename writers always produce a new inode, and change
 #: time catches an in-place rewrite that restores the old mtime.
-MetadataDocFingerprint = Fingerprint
+MetadataDocFingerprint = tuple[
+    tuple[str, int, int, int, int] | tuple[str, int, int, int, int, str] | tuple[str, str], ...
+]
 MetadataDocCache = dict[Path, tuple[MetadataDocFingerprint, dict[tuple[str, int], dict[str, Any]]]]
 
 
@@ -396,9 +404,7 @@ def load_metadata_doc(
     # set joins the key too: it changes which rows parse_metadata_doc rejects,
     # so a hit parsed under a broader set must not answer a narrower reader.
     fields_key = ",".join(sorted(known_fields)) if known_fields is not None else ""
-    cache_key: Fingerprint = Fingerprint(
-        current_fp + (((digest, fields_key),) if digest else ())  # type: ignore[operator]
-    )
+    cache_key: MetadataDocFingerprint = current_fp + (((digest, fields_key),) if digest else ())
     with _METADATA_DOC_CACHE_LOCK:
         cached = cache.get(path)
         if cached is not None and cached[0] == cache_key and digest is not None:

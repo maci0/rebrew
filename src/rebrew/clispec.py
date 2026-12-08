@@ -663,7 +663,7 @@ def _injected_log_flag(param: Any, opts: list[str]) -> bool:
 def _args(cmd: Any) -> list[dict[str, Any]]:
     rendered: list[dict[str, Any]] = []
     for param in getattr(cmd, "params", ()):
-        opts = list(getattr(param, "opts", ()) or ())
+        opts: list[str] = list(getattr(param, "opts", ()) or ())
         secondary = list(getattr(param, "secondary_opts", ()) or ())
         if opts and all(opt in _HELP_OPTS for opt in opts):
             continue

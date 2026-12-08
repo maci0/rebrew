@@ -256,7 +256,7 @@ class TestPeDirectories:
         )
         config = SimpleNamespace(seh_functions=[rva])
         # This image double supplies only the parser's resolve/spans interface.
-        handlers, notes = _read_safe_seh_entries(image, config, 0x1000, 1)  # type: ignore[arg-type]
+        handlers, notes = _read_safe_seh_entries(image, config, 0x1000, 1)  # ty: ignore[invalid-argument-type]
         assert handlers == [IMAGE_BASE + rva]
         assert notes == []
 
@@ -466,7 +466,7 @@ class TestImportNameDecoding:
             def read(self, va: int, size: int) -> bytes:
                 return b"\x34\x12" + "Caf\xe9".encode("cp1252") + b"\x00"
 
-        assert _read_hint_name(_Image(), 0) == "Café"  # type: ignore[arg-type]
+        assert _read_hint_name(_Image(), 0) == "Café"  # ty: ignore[invalid-argument-type]
 
     def test_dll_name_keeps_its_accent(self) -> None:
         from rebrew.formats.pe_symbols import _read_c_string
@@ -477,4 +477,4 @@ class TestImportNameDecoding:
             def read(self, va: int, size: int) -> bytes:
                 return "Café.dll".encode("cp1252") + b"\x00"
 
-        assert _read_c_string(_Image(), 0x1000, rva_based=True) == "Café.dll"  # type: ignore[arg-type]
+        assert _read_c_string(_Image(), 0x1000, rva_based=True) == "Café.dll"  # ty: ignore[invalid-argument-type]

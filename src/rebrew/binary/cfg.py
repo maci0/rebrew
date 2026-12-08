@@ -366,6 +366,7 @@ def _resolve_target(
             f"Target '{target}' not found. Available: {list(targets)}",
             json_mode=json_mode,
         )
+    assert target is not None
     return target
 
 

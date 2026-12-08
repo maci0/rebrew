@@ -167,7 +167,7 @@ only here:
 
 ```bash
 make setup  # installs pre-push hooks for make test and make idempotency-check
-make mypy   # checks the modules listed in pyproject.toml
+make types   # checks the modules listed in pyproject.toml
 make check  # pre-commit hooks with consistent terminal settings
 ```
 

@@ -6,7 +6,7 @@ import contextlib
 import logging
 import threading
 from contextvars import ContextVar
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
 from typing import override
 lazy import dataclasses
@@ -1573,6 +1573,8 @@ def _request_schema(cls: type) -> tuple[frozenset[str], dict[str, tuple[type, bo
     if found is not None:
         return found
     hints = typing.get_type_hints(cls)
+    if not is_dataclass(cls):
+        raise TypeError(f"request schema must be a dataclass: {cls!r}")
     known = frozenset(spec.name for spec in fields(cls))
     nested: dict[str, tuple[type, bool]] = {}
     for name, hint in hints.items():

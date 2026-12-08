@@ -1,6 +1,6 @@
 .PHONY: help doctor setup clean test test-one platforms lint format format-check check build sbom all pr-check \
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-dispatch-schema-check gen-skills gen-skills-check gen-flags gen-flags-check \
-	cycles-check idempotency-check mypy audit \
+	cycles-check idempotency-check types audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
 	warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check c-sanitizer-check \
 	warn-vnu warn-java warn-curl ensure-git \
@@ -203,7 +203,7 @@ help:
 		'  make clang-tidy-check       # clang-tidy the shipped C source (warns and skips without clang-tidy)' \
 		'  make c-unoptimized-check  # cc -O0 syntax-check every shipped C source (warns and skips without cc/json-c)' \
 		'  make c-sanitizer-check  # ASan/UBSan usage run of the unshare runner C helper (warns and skips without gcc/pkg-config/json-c)' \
-		'  make mypy               # mypy (matches CI lint job)' \
+		'  make types               # ty (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
 		'  make cli-contract       # help and schema checks (CI cli-contract job)' \
@@ -280,6 +280,9 @@ warn-uv-version: ensure-uv
 
 ensure-resembl: ensure-uv
 	@set -eu; \
+	if command -v git >/dev/null 2>&1; then \
+	  for name in $$(git rev-parse --local-env-vars); do unset "$$name"; done; \
+	fi; \
 	if [ ! -e "$(RESEMBL_DIR)/pyproject.toml" ]; then \
 	  echo "ERROR: sibling resembl checkout missing at $(RESEMBL_DIR)"; \
 	  echo "uv sync needs it even when you are not using the similarity group,"; \
@@ -657,12 +660,12 @@ add-dep: warn-uv-version
 	@echo "  make setup && make test"
 
 # `uv run` syncs the default groups, never the optional extras, so a venv made
-# by a bare `uv sync` has no angr.  mypy then reports a wall of phantom errors
+# by a bare `uv sync` has no angr.  ty then reports a wall of phantom errors
 # (unknown SimProcedure, import-not-found, unused-ignore) whose real cause is
 # the missing extra.  Name it before the run instead of after.
 #
 # Scoring uses rapidfuzz from the base install and resembl from the similarity
-# group. CI installs both. The similarity tests skip without resembl, and mypy
+# group. CI installs both. The similarity tests skip without resembl, and ty
 # permits its import to be missing.
 #
 # `uv run` creates .venv on first use, so the probe cannot go through it on a
@@ -673,7 +676,7 @@ ensure-extras: ensure-uv
 	@if [ -d "$${UV_PROJECT_ENVIRONMENT:-.venv}" ]; then \
 	  env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 	    SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-	    uv run --frozen --no-sync python tools/require_extras.py --context=mypy $(RESEMBL_DIR); \
+	    uv run --frozen --no-sync python tools/require_extras.py --context=ty $(RESEMBL_DIR); \
 	else \
 	  echo "ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' extra"; \
 	  echo "and the 'similarity' group cannot be checked."; \
@@ -1470,7 +1473,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 	  .venv-pkg/bin/rebrew --help >/dev/null
 
 # Run all non-mutating verification gates (mirrors CI lint + test +
-# cli-contract jobs: ruff, ruff format, C format and analysis checks, mypy, uv audit,
+# cli-contract jobs: ruff, ruff format, C format and analysis checks, ty, uv audit,
 # pytest under the
 # COV_FLOOR gate (CI runs `make coverage` on Python 3.15.2), fixture
 # freshness (fixtures + dispatch schema), idempotency sweep, CLI help greps, plus the
@@ -1479,7 +1482,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # `make check` before a PR.
 # `all` checks .agents/skills/ directly. CI covers test_skills_sync.py via make
 # coverage, and the pre-commit pytest hook covers it only on push.
-all: format-check clang-format-check clang-tidy-check c-unoptimized-check c-sanitizer-check lint mypy audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
+all: format-check clang-format-check clang-tidy-check c-unoptimized-check c-sanitizer-check lint types audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
 
 # Mirror CI locally. `sdist-check` and `build-repro` depend on the
 # dist/rebrew.buildinfo file rule. `smoke-wheel` installs the built wheel,
@@ -1598,13 +1601,13 @@ idempotency-check: ensure-resembl ensure-uv
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	uv run --frozen python tools/check_idempotency.py --fixture-dir .scratch/rebrew-idem
 
-# Type check (CI lint job). Same pinned env as gen-fixtures: mypy reads
+# Type check (CI lint job). Same pinned env as gen-fixtures: ty reads
 # ambient PYTHONPATH/GIT_* the same way the other tools do, so a hook-exported
 # GIT_DIR or a shadow module must not change the verdict CI reports.
-mypy: ensure-resembl ensure-extras ensure-uv
+types: ensure-resembl ensure-extras ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-	uv run --frozen mypy
+	uv run --frozen ty check
 
 # Dependency advisory gate (CI lint job).  PYSEC-2026-2447 (diskcache
 # unsafe-pickle) is ignored with --ignore-until-fixed, so a fixed diskcache

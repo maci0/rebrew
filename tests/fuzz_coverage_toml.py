@@ -91,7 +91,7 @@ def _assert_snapshot_invariants(snap: CoverageSnapshot) -> None:
     # Frozen collections: a caller cannot edit a snapshot in place.
     for mapping in (snap.sections, snap.function_stats, snap.paths, snap.functions_by_va):
         try:
-            mapping["__probe__"] = None  # type: ignore[index]
+            mapping["__probe__"] = None  # ty: ignore[invalid-assignment]
         except TypeError:
             pass
         else:  # pragma: no cover - a mutable mapping is a lost guarantee
