@@ -405,73 +405,37 @@ class TestDetectFormat:
 
 
 class TestDetectFormatAndArch:
-    def test_elf_little_endian_x86(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("ei_class", "ei_data", "endian", "machine", "expected_arch"),
+        [
+            (1, 1, "<", 3, "x86_32"),  # EM_386
+            (2, 1, "<", 62, "x86_64"),  # EM_X86_64
+            (1, 2, ">", 40, "arm32"),  # EM_ARM
+            (2, 2, ">", 183, "arm64"),  # EM_AARCH64
+        ],
+    )
+    def test_elf(
+        self, tmp_path: Path, ei_class: int, ei_data: int, endian: str, machine: int, expected_arch: str
+    ) -> None:
         import struct
 
         header = bytearray(64)
         header[0:4] = b"\x7fELF"
-        header[4] = 1  # ei_class = 32-bit
-        header[5] = 1  # ei_data = ELFDATA2LSB
-        struct.pack_into("<H", header, 18, 3)  # EM_386
-        f = tmp_path / "le32.elf"
+        header[4] = ei_class
+        header[5] = ei_data
+        struct.pack_into(f"{endian}H", header, 18, machine)
+        f = tmp_path / "test.elf"
         f.write_bytes(bytes(header))
         fmt, arch = _detect_format_and_arch(f)
         assert fmt == "elf"
-        assert arch == "x86_32"
+        assert arch == expected_arch
 
-    def test_elf_little_endian_x86_64(self, tmp_path: Path) -> None:
-        import struct
-
-        header = bytearray(64)
-        header[0:4] = b"\x7fELF"
-        header[4] = 2  # ei_class = 64-bit
-        header[5] = 1  # ei_data = ELFDATA2LSB
-        struct.pack_into("<H", header, 18, 62)  # EM_X86_64
-        f = tmp_path / "le64.elf"
-        f.write_bytes(bytes(header))
-        fmt, arch = _detect_format_and_arch(f)
-        assert fmt == "elf"
-        assert arch == "x86_64"
-
-    def test_elf_big_endian_arm32(self, tmp_path: Path) -> None:
-        import struct
-
-        header = bytearray(64)
-        header[0:4] = b"\x7fELF"
-        header[4] = 1  # ei_class = 32-bit
-        header[5] = 2  # ei_data = ELFDATA2MSB
-        struct.pack_into(">H", header, 18, 40)  # EM_ARM
-        f = tmp_path / "be32.elf"
-        f.write_bytes(bytes(header))
-        fmt, arch = _detect_format_and_arch(f)
-        assert fmt == "elf"
-        assert arch == "arm32"
-
-    def test_elf_big_endian_aarch64(self, tmp_path: Path) -> None:
-        import struct
-
-        header = bytearray(64)
-        header[0:4] = b"\x7fELF"
-        header[4] = 2  # ei_class = 64-bit
-        header[5] = 2  # ei_data = ELFDATA2MSB
-        struct.pack_into(">H", header, 18, 183)  # EM_AARCH64
-        f = tmp_path / "be64.elf"
-        f.write_bytes(bytes(header))
-        fmt, arch = _detect_format_and_arch(f)
-        assert fmt == "elf"
-        assert arch == "arm64"
-
-    def test_pe_x86(self, tmp_path: Path) -> None:
-        f = make_pe_stub(tmp_path / "test.exe", machine=0x14C)
+    @pytest.mark.parametrize(("machine", "expected_arch"), [(0x14C, "x86_32"), (0x8664, "x86_64")])
+    def test_pe(self, tmp_path: Path, machine: int, expected_arch: str) -> None:
+        f = make_pe_stub(tmp_path / "test.exe", machine=machine)
         fmt, arch = _detect_format_and_arch(f)
         assert fmt == "pe"
-        assert arch == "x86_32"
-
-    def test_pe_amd64(self, tmp_path: Path) -> None:
-        f = make_pe_stub(tmp_path / "test.exe", machine=0x8664)
-        fmt, arch = _detect_format_and_arch(f)
-        assert fmt == "pe"
-        assert arch == "x86_64"
+        assert arch == expected_arch
 
     def test_plain_mz_defaults_x86_16(self, tmp_path: Path) -> None:
         """A plain DOS MZ (no NE/PE signature) detects as mz/x86_16, not the

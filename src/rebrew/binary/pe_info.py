@@ -284,7 +284,7 @@ def _text(value: Any) -> str:
 
 def _flag(value: Any) -> bool:
     """Truthiness of a LIEF boolean, false for a missing attribute."""
-    return bool(value) if value is not None else False
+    return bool(value)
 
 
 # ---------------------------------------------------------------------------

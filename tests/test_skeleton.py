@@ -967,36 +967,26 @@ class TestThunkFilter:
             target_binary=tmp_path / "x.exe",
         )
 
-    def test_skips_import_thunk(self, tmp_path: Path, monkeypatch: Any) -> None:
+    @pytest.mark.parametrize(
+        ("tool_name", "size", "thunk_bytes"),
+        [
+            ("import_thunk", 16, b"\xff\x25\x00\x00\x00\x00"),
+            ("call_thunk", 32, b"\xe8\x00\x00\x00\x00\xe9\x00\x00\x00\x00"),
+        ],
+    )
+    def test_skips_thunk(
+        self, tmp_path: Path, monkeypatch: Any, tool_name: str, size: int, thunk_bytes: bytes
+    ) -> None:
         from rebrew.skeleton import list_uncovered
 
         cfg = self._cfg(tmp_path)
         ghidra = [
-            FunctionEntry(va=0x10001000, tool_name="import_thunk", size=16),
+            FunctionEntry(va=0x10001000, tool_name=tool_name, size=size),
             FunctionEntry(va=0x10002000, tool_name="real_func", size=64),
         ]
         monkeypatch.setattr(
             "rebrew.formats.binary_loader.extract_raw_bytes",
-            lambda p, va, n: b"\xff\x25\x00\x00\x00\x00" if va == 0x10001000 else b"\x55\x8b\xec",
-        )
-        result = list_uncovered(ghidra, {}, cfg)
-        vas = {va for va, _, _ in result}
-        assert 0x10001000 not in vas
-        assert 0x10002000 in vas
-
-    def test_skips_call_thunk(self, tmp_path: Path, monkeypatch: Any) -> None:
-        from rebrew.skeleton import list_uncovered
-
-        cfg = self._cfg(tmp_path)
-        ghidra = [
-            FunctionEntry(va=0x10001000, tool_name="call_thunk", size=32),
-            FunctionEntry(va=0x10002000, tool_name="real_func", size=64),
-        ]
-        monkeypatch.setattr(
-            "rebrew.formats.binary_loader.extract_raw_bytes",
-            lambda p, va, n: (
-                b"\xe8\x00\x00\x00\x00\xe9\x00\x00\x00\x00" if va == 0x10001000 else b"\x55\x8b\xec"
-            ),
+            lambda p, va, n: thunk_bytes if va == 0x10001000 else b"\x55\x8b\xec",
         )
         result = list_uncovered(ghidra, {}, cfg)
         vas = {va for va, _, _ in result}

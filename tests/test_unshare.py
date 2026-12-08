@@ -369,8 +369,15 @@ class TestHelperCacheProvenance:
         assert len(builds) == 2
         assert manifest.read_text(encoding="utf-8").endswith(f"pkg={flags[0]}\npath=/fake/gcc\n")
 
-    def test_three_line_manifest_without_pkg_rebuilds(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    @pytest.mark.parametrize(
+        "legacy_manifest",
+        [
+            "{digest}\ncc=cc 1.0\nepoch=0\n",
+            "{digest}\nlegacy\n",  # pre-provenance form: must not short-circuit
+        ],
+    )
+    def test_legacy_manifest_without_pkg_rebuilds(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, legacy_manifest: str
     ) -> None:
         import hashlib
 
@@ -379,23 +386,7 @@ class TestHelperCacheProvenance:
         helper = unshare._helper(tmp_path)
         manifest = helper.parent / "sha256"
         digest = hashlib.sha256(b"runner-bytes").hexdigest()
-        manifest.write_text(f"{digest}\ncc=cc 1.0\nepoch=0\n", encoding="utf-8")
-        assert unshare._helper(tmp_path) == helper
-        assert len(builds) == 2
-        assert manifest.read_text(encoding="utf-8").endswith(f"pkg={flags[0]}\npath=/fake/gcc\n")
-
-    def test_two_line_manifest_without_provenance_rebuilds(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        import hashlib
-
-        flags = ["-I/usr/include/json-c -ljson-c"]
-        builds = self._fake_toolchain(monkeypatch, tmp_path, flags)
-        helper = unshare._helper(tmp_path)
-        manifest = helper.parent / "sha256"
-        digest = hashlib.sha256(b"runner-bytes").hexdigest()
-        # Pre-provenance 2-line form: must not short-circuit cc/epoch/pkg/path.
-        manifest.write_text(f"{digest}\nlegacy\n", encoding="utf-8")
+        manifest.write_text(legacy_manifest.format(digest=digest), encoding="utf-8")
         assert unshare._helper(tmp_path) == helper
         assert len(builds) == 2
         assert manifest.read_text(encoding="utf-8").endswith(f"pkg={flags[0]}\npath=/fake/gcc\n")
