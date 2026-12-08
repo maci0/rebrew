@@ -834,18 +834,19 @@ def bench_diff_structural() -> dict[str, Any]:
 
     row = measure(run, repeat=5, reset=clear_register_mask_plans)
     assert len(sink) == 2 * len(candidates) * 6
-    assert all(s["summary"]["total"] > 0 for s in sink[::2])
-    # Structural results must vary by candidate: a constant similarity
-    # passes the ``total > 0`` check while timing no comparison.
-    structural = sink[1::2]
+    # Every timed run must reproduce the first run's canonical totals and
+    # ratios exactly: ``total > 0`` plus a non-constant check passed a
+    # shortcut serving canned totals on the timed repeats (the stored
+    # hash covers only the first run, so nothing else caught it).
+    first = _diff_structural_canonical(sink[: 2 * len(candidates)])
     for run_index in range(6):
-        chunk = structural[run_index * len(candidates) : (run_index + 1) * len(candidates)]
-        assert len({s.structural_ratio for s in chunk}) >= 3, (
-            f"structural_similarity is constant in run {run_index}"
+        chunk = sink[run_index * 2 * len(candidates) : (run_index + 1) * 2 * len(candidates)]
+        assert _diff_structural_canonical(chunk) == first, (
+            f"diff_structural timed run {run_index} returned wrong totals/ratios"
         )
     return {
         "ops": len(candidates),
-        "output_sha256": _output_sha256(_diff_structural_canonical(sink)),
+        "output_sha256": _output_sha256(first),
         **row,
     }
 
@@ -1054,13 +1055,30 @@ def bench_verify_cached() -> dict[str, Any]:
         # a file (measured: ~0.1ms vs ~75ms real). Recompute each source
         # hash independently from the bytes and require it on every run.
         expected_hashes = [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths]
+        expected_fps = [entry_headers_fp(cfg, p, "/O2") for p in paths]
+        assert all(expected_fps) and len(set(expected_fps)) == len(paths), (
+            "verify_cached header fingerprints must be non-empty and distinct per source"
+        )
         for run_index in range(6):
             start = run_index * len(paths) * 2
             run_hashes = sink[start : start + len(paths) * 2 : 2]
+            run_fps = sink[start + 1 : start + len(paths) * 2 : 2]
             assert run_hashes == expected_hashes, (
                 f"verify_cached timed run {run_index} hashed wrong source bytes"
             )
-        return {"ops": len(paths), "output_sha256": _output_sha256(expected_hashes), **row}
+            # The header half was checked only for truthiness/distinctness
+            # on the running thread's own memo: a constant-or-canned
+            # fingerprint (skipping the include walk) timed as a speedup
+            # and never entered the stored output hash. Pin it exactly,
+            # recomputed outside the window like the source hashes.
+            assert run_fps == expected_fps, (
+                f"verify_cached timed run {run_index} returned wrong header fingerprints"
+            )
+        return {
+            "ops": len(paths),
+            "output_sha256": _output_sha256([expected_hashes, expected_fps]),
+            **row,
+        }
 
 
 def bench_mutation_apply() -> dict[str, Any]:

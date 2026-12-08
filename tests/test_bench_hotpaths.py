@@ -837,6 +837,40 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="hashed wrong source bytes"):
             bench.bench_verify_cached()
 
+    def test_verify_cached_rejects_canned_header_fingerprints(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The header half was checked only for truthiness/distinctness
+        # and never entered the stored hash: a constant fingerprint
+        # skipping the include walk timed as a speedup.
+        import rebrew.verify.hash as hash_mod
+
+        monkeypatch.setattr(hash_mod, "entry_headers_fp", lambda *a, **k: "x" * 64)
+        with pytest.raises(AssertionError, match="header fingerprints"):
+            bench.bench_verify_cached()
+
+    def test_diff_structural_rejects_canned_totals_on_timed_repeats(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # ``total > 0`` passed canned totals on every timed repeat: the
+        # stored hash covered only the first run, so nothing caught it.
+        import rebrew.matcher.scoring as scoring_mod
+
+        orig = scoring_mod.diff_functions
+        calls = {"n": 0}
+
+        def fake(*args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig(*args, **kwargs)
+            if calls["n"] > 200:
+                result = dict(result)
+                result["summary"] = {**result["summary"], "total": 1}
+            return result
+
+        monkeypatch.setattr(scoring_mod, "diff_functions", fake)
+        with pytest.raises(AssertionError, match="returned wrong totals"):
+            bench.bench_diff_structural()
+
     def test_near_diag_rejects_canned_verdict(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # A verdict-only dict passed the verdict-set check while timing
         # no classification; exact fields (va/bytes/categories) pin it.
