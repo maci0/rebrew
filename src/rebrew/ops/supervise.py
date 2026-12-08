@@ -389,7 +389,8 @@ def _probe_capabilities() -> Supervision:
     sender.close()
     probe_deadline = _monotonic() + PROBE_TIMEOUT_SECONDS
     try:
-        preloaded = bool(_received(receiver, probe_deadline))
+        answer = _received(receiver, probe_deadline)
+        preloaded = bool(answer)
         report: tuple[list[str], dict[int, str | None], dict[int, str | None]] | None = (
             _received(receiver, probe_deadline) if preloaded else None
         )
@@ -409,7 +410,10 @@ def _probe_capabilities() -> Supervision:
         # multiprocessing records nothing about who started its server, so the caller
         # cannot be named here; a default ProcessPoolExecutor is the usual one on 3.15.
         logger.error("%s", FORK_SERVER_WITHOUT_PRELOAD)
-        return Supervision(preloaded=False)
+        if answer is None:
+            # No answer at all may be a server not ready yet: capabilities() re-probes.
+            lacking.append("the probe child sent no preload answer")
+        return Supervision(preloaded=False, lacking=tuple(lacking))
     if report is None:
         if probe.is_alive():  # timed out above and was just terminated/killed
             lacking.append(
@@ -450,10 +454,11 @@ def capabilities() -> Supervision:
     A transient probe failure (no preload answer, no report) is not memoized:
     the next call re-probes, so a fork server that was not ready yet does not
     refuse every supervised op for the process lifetime.  A completed probe
-    that found real limits is memoized.
+    that found real limits, or a server that answered without the preload, is
+    memoized: a preload set after the server started is never picked up.
     """
     result = _probe_capabilities()
-    if not result.preloaded or result.lacking:
+    if result.lacking:
         clear = getattr(_probe_capabilities, "cache_clear", None)
         if clear is not None:
             clear()

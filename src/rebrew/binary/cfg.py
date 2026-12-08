@@ -302,7 +302,7 @@ def load_toml(
     try:
         doc = load_project_toml(toml_path)
     except ConfigError as exc:
-        error_exit(f"{exc}", json_mode=json_mode, code=EXIT_ERROR)
+        error_exit(f"Config error: {exc}", json_mode=json_mode, code=EXIT_ERROR)
     return doc, toml_path
 
 

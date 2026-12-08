@@ -72,7 +72,7 @@ def pascal_syntax(
             continue
         name.append(tokens[j][0])
         j += 1
-        while j + 1 < len(tokens) and words[j] == b".":
+        while j + 1 < len(tokens) and words[j] == b"." and _IDENT_RE.fullmatch(tokens[j + 1][0]):
             name.extend((b".", tokens[j + 1][0]))
             j += 2
         depth = 0

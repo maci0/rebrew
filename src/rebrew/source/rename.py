@@ -603,7 +603,7 @@ def _plan_function(
             )
         selected = Selection(KIND_FUNCTION, module, va)
     actual_old = rename_source_name(old_name, old_sym)
-    if actual_old == new_name and filepath.is_file():
+    if actual_old == new_name and filepath.is_file() and new_file is None:
         return _already_named_plan(selected, actual_old, filepath, new_name)
     if not filepath.is_file() and filepath.stem in (actual_old, old_name):
         # The definition file moved with the landed rename; the stem

@@ -447,6 +447,7 @@ class TestJsonShape:
             "applied_typedefs",
             "applied_locals",
             "applied_comments",
+            "applied_ghidra",
             "skipped",
             "touched_vas",
             "conflicts",

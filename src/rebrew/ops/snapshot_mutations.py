@@ -161,7 +161,8 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                         "decompme",
                         "--json",
                         *dry,
-                        *(["--show-context"] if req.dry_run else []),
+                        # A non-dry-run request is the caller's upload consent.
+                        *(["--show-context"] if req.dry_run else ["--publish"]),
                         *(["--no-context"] if req.context_mode == "none" else []),
                         *(
                             [f"--context-sha256={req.context_sha256}"]

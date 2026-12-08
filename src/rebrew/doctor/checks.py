@@ -1323,9 +1323,7 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         )
 
         try:
-            skipped_binaries, skipped_sync, skipped_ga = uncarried_backup_references(
-                Path(cfg.root)
-            )
+            skipped_binaries, skipped_sync, skipped_ga = uncarried_backup_references(Path(cfg.root))
         except MetadataStorageError as exc:
             return CheckResult(
                 name="Backup readiness",
@@ -1373,6 +1371,7 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         toml_store_trees,
         uncarried_backup_references,
     )
+
     try:
         skipped_binaries, skipped_sync, skipped_ga = uncarried_backup_references(root)
     except MetadataStorageError as exc:
