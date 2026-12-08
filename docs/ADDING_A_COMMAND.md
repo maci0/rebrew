@@ -103,15 +103,15 @@ names that collide with built-ins.
 After `make setup` (bootstrap in [CONTRIBUTING.md](../CONTRIBUTING.md#bootstrap-clean-clone)):
 
 ```bash
-uv run --frozen rebrew <route> --help  # replace with the complete route, such as build layout
+uv run --frozen --managed-python --python 3.15.2 rebrew <route> --help  # replace with the complete route, such as build layout
 make test-one T="tests/test_<name>.py tests/test_docs_hygiene.py tests/test_cli_contract.py"
 make cli-contract
 make lint  # ruff check over the tree
 make format-check  # reached by CI's lint job, not by `make lint`
-uv run --frozen --no-default-groups --group dev mypy <module-path>  # focused; run `make mypy` for the full gate
+uv run --frozen --managed-python --python 3.15.2 --no-default-groups --group dev mypy <module-path>  # focused; run `make mypy` for the full gate
 ```
 
-Keep `--frozen` in the uv commands to preserve `uv.lock`. `make test-one`
+Keep `--frozen` and the `--managed-python --python 3.15.2` pin (`.python-version`, as every Makefile gate spells it) in the uv commands to preserve `uv.lock` and the interpreter CI runs. `make test-one`
 accepts one or more test paths or node IDs. Bare `uv run --frozen pytest`
 syncs only the default groups (no `prove`/`similarity` extras, no sibling
 preflight), so prefer `make test-one`; `make test-one` itself spells

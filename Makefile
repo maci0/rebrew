@@ -82,7 +82,9 @@ BIOME_VERSION ?= 2.6.6
 #   make test-one T=tests/test_annotation_roundtrip.py
 #   make test-one T=tests/test_annotation_roundtrip.py::test_roundtrip_multi_target
 #   make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k roundtrip"
-T ?= tests/test_annotation_roundtrip.py
+# No default: bare `make test-one` (or T=) refuses instead of silently
+# running a fixed file the caller did not ask for.
+T ?=
 FLAGS ?=
 
 # `make coverage` fail-under percentage; keep in step with [tool.slipcover]

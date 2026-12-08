@@ -4091,6 +4091,41 @@ unshare() {
         assert "make test-one needs a target" in recipe
         assert "For the full suite use 'make test'." in recipe
         assert recipe.index('[ -z "$(T)" ]') < recipe.index("pytest $(T)")
+        # Bare `make test-one` must refuse the same way: a `T ?=` default
+        # file made the documented no-argument refusal a silent run of a
+        # file the caller never named (CONTRIBUTING.md promises it refuses).
+        assert re.search(r"(?m)^T \?=\s*$", makefile), "T must have no default value"
+        assert "bare `make test-one` refuses" in (ROOT / "CONTRIBUTING.md").read_text(
+            encoding="utf-8"
+        )
+
+    def test_documented_uv_run_lines_pin_the_managed_interpreter(self) -> None:
+        """Copy-paste ``uv run`` lines run the interpreter CI runs.
+
+        The Makefile gates pin ``--managed-python --python $(PYTHON_PIN)``
+        so a system CPython reporting the same version string cannot change
+        the gate; the documented one-off lines in STYLE/DEVELOPMENT/
+        ADDING_A_COMMAND spelled a bare ``uv run --frozen``, which syncs
+        the default groups on whatever interpreter uv discovers. Align them
+        on the ``.python-version`` pin, as CONTRIBUTING's no-make platforms
+        line already does.
+        """
+        pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+        for rel in ("docs/STYLE.md", "docs/DEVELOPMENT.md", "docs/ADDING_A_COMMAND.md"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            # Runnable spellings: a line starting with the command, or a
+            # backticked command token (DEVELOPMENT embeds one mid-sentence).
+            # The prose anti-pattern mention ("Bare `uv run --frozen pytest`
+            # syncs only...") stays exempt.
+            lines = [
+                line
+                for line in text.splitlines()
+                if (line.lstrip().startswith("uv run --frozen") or "`uv run --frozen" in line)
+                and "Bare `uv run" not in line
+            ]
+            assert lines, rel
+            for line in lines:
+                assert f"--managed-python --python {pin}" in line, (rel, line.strip())
 
     def test_test_one_refuses_option_shaped_target(self) -> None:
         """``make test-one T=-k`` must refuse instead of feeding pytest an option.
