@@ -178,10 +178,71 @@ def match_globals_by_content(
     content occurs exactly once in total.  A duplicate (two occurrences) or an
     absent blob leaves the source VA unmapped, never guessed.
     """
-    out: dict[int, int] = {}
+    by_needle: dict[bytes, list[int]] = {}
     for src_va, needle in src_bytes.items():
-        if not needle:
-            continue
+        if needle:
+            by_needle.setdefault(needle, []).append(src_va)
+    if not by_needle or not spans:
+        return {}
+
+    needle_hits: dict[bytes, int | None] = {}
+    long_needles: list[bytes] = []
+    short_needles: list[bytes] = []
+    for needle in by_needle:
+        if len(needle) >= 4:
+            long_needles.append(needle)
+        else:
+            short_needles.append(needle)
+
+    total_span_bytes = sum(len(s) for _, s in spans)
+    if len(long_needles) >= 32 and total_span_bytes >= 65536:
+        import numpy as np
+
+        bloom = np.zeros(1 << 20, dtype=np.bool_)
+        prefix_map: dict[int, list[bytes]] = {}
+        for needle in long_needles:
+            p4 = int.from_bytes(needle[:4], "little")
+            bloom[p4 & 0xFFFFF] = True
+            prefix_map.setdefault(p4, []).append(needle)
+
+        # Track per-needle hit: absent = unseen, >=0 = unique VA, -1 = duplicate.
+        hit_state: dict[bytes, int] = {}
+        chunk_bytes = 4 * 1024 * 1024
+        for span_va, span in spans:
+            span_len = len(span)
+            if span_len < 4:
+                continue
+            mv = memoryview(span)
+            for chunk_start in range(0, span_len, chunk_bytes):
+                chunk_end = min(span_len, chunk_start + chunk_bytes + 3)
+                sub = mv[chunk_start:chunk_end]
+                sub_len = len(sub)
+                for align in range(4):
+                    n_words = (sub_len - align) // 4
+                    if n_words <= 0:
+                        continue
+                    view = np.frombuffer(sub, dtype="<u4", count=n_words, offset=align)
+                    cand_idx = np.flatnonzero(bloom[view & 0xFFFFF])
+                    for idx in cand_idx.tolist():
+                        off = chunk_start + align + idx * 4
+                        if off >= chunk_start + chunk_bytes:
+                            continue
+                        p4 = int(view[idx])
+                        cands = prefix_map.get(p4)
+                        if cands is None:
+                            continue
+                        for needle in cands:
+                            prev = hit_state.get(needle)
+                            if prev == -1:
+                                continue
+                            nlen = len(needle)
+                            if off + nlen <= span_len and span[off : off + nlen] == needle:
+                                hit_state[needle] = -1 if prev is not None else span_va + off
+        needle_hits.update({needle: state for needle, state in hit_state.items() if state >= 0})
+    else:
+        short_needles.extend(long_needles)
+
+    for needle in short_needles:
         hit: int | None = None
         for span_va, span in spans:
             offset = span.find(needle)
@@ -192,7 +253,13 @@ def match_globals_by_content(
                 break
             hit = span_va + offset
         if hit is not None:
-            out[src_va] = hit
+            needle_hits[needle] = hit
+
+    out: dict[int, int] = {}
+    for needle, dst_va in needle_hits.items():
+        if dst_va is not None:
+            for src_va in by_needle[needle]:
+                out[src_va] = dst_va
     return out
 
 

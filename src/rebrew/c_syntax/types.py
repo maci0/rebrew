@@ -544,22 +544,44 @@ def check_struct(
     another declared struct gets its real span instead of a zero-width one
     (which would report every read inside it as ``missing``).
     """
+    from bisect import bisect_right
+
     findings: list[dict[str, object]] = []
     spans = [
         (off, off + (type_size(spelling, known_structs) or 0), name)
         for name, spelling, off in declared.fields
     ]
+    non_empty = sorted((s for s in spans if s[1] > s[0]), key=lambda s: s[0])
+    disjoint = all(non_empty[i][1] <= non_empty[i + 1][0] for i in range(len(non_empty) - 1))
+    if disjoint:
+        starts = [s[0] for s in non_empty]
+        for ev_off, ev_width in sorted(evidence.items()):
+            idx = bisect_right(starts, ev_off) - 1
+            if idx < 0 or ev_off >= non_empty[idx][1]:
+                findings.append({"offset": ev_off, "evidenced_width": ev_width, "issue": "missing"})
+                continue
+            _start, end, cover = non_empty[idx]
+            if ev_off + ev_width > end:
+                findings.append(
+                    {
+                        "offset": ev_off,
+                        "evidenced_width": ev_width,
+                        "issue": "width",
+                        "field": cover,
+                    }
+                )
+        return findings
+
     for ev_off, ev_width in sorted(evidence.items()):
-        cover = next(
-            (name for start, end, name in spans if start <= ev_off < end),
+        match = next(
+            ((start, end, name) for start, end, name in spans if start <= ev_off < end),
             None,
         )
-        if cover is None:
+        if match is None:
             findings.append({"offset": ev_off, "evidenced_width": ev_width, "issue": "missing"})
             continue
-        start = next(s for s, _e, n in spans if n == cover)
-        covered = next(e for s, e, n in spans if n == cover) - start
-        if ev_off + ev_width > start + covered:
+        _start, end, cover = match
+        if ev_off + ev_width > end:
             findings.append(
                 {
                     "offset": ev_off,

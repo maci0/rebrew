@@ -168,24 +168,32 @@ def match_bytes(
     """
     matches: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
-    if len(data) < min_bytes:
+    n_data = len(data)
+    if n_data < min_bytes:
         return matches
+    d0 = data[0] if n_data >= 1 else -1
+    d1 = data[1] if n_data >= 2 else -1
+    min_fixed = min_fixed_fraction * n_data
     for sym, entries in index.items():
         for obj_name, body, relocs in entries:
-            if len(body) < len(data):
+            if len(body) < n_data:
                 continue
             if not relocs:
-                if body[: len(data)] == data and (sym, obj_name) not in seen:
+                if body[:n_data] == data and (sym, obj_name) not in seen:
                     seen.add((sym, obj_name))
                     matches.append((sym, obj_name))
+                continue
+            if (d0 >= 0 and body[0] != d0 and 0 not in relocs) or (
+                d1 >= 0 and body[1] != d1 and 1 not in relocs
+            ):
                 continue
             # Only reloc offsets inside the compared window mask a byte here;
             # relocs past len(data) (a longer library body) must not make the
             # mostly-relocation guard stricter than the comparison itself.
             if not _equal_under_mask(data, body, relocs):
                 continue
-            fixed_count = len(data) - sum(1 for i in relocs if 0 <= i < len(data))
-            if fixed_count < min_fixed_fraction * len(data):
+            fixed_count = n_data - sum(1 for i in relocs if 0 <= i < n_data)
+            if fixed_count < min_fixed:
                 continue  # a mostly-relocation table trivially matches anything
             candidate = (sym, obj_name)
             if candidate not in seen:
@@ -202,18 +210,42 @@ def match_complete_body(
     min_fixed_fraction: float = MIN_FIXED_FRACTION,
 ) -> list[tuple[str, str]]:
     """Match a native extent against a complete object span, allowing alignment padding."""
-    bounded: Index = {}
+    n_data = len(data)
+    if n_data < min_bytes:
+        return []
+    matches: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    d0 = data[0] if n_data >= 1 else -1
+    d1 = data[1] if n_data >= 2 else -1
+    min_fixed = min_fixed_fraction * n_data
     for sym, entries in index.items():
         for obj, body, relocs in entries:
-            tail = body[len(data) :]
-            if len(body) < len(data) or len(tail) > 15:
+            blen = len(body)
+            if blen < n_data or blen - n_data > 15:
                 continue
-            if any(byte not in (0x90, 0xCC) for byte in tail):
+            if blen > n_data and any(byte not in (0x90, 0xCC) for byte in body[n_data:]):
                 continue
-            if any(i >= len(data) for i in relocs):
+            if relocs and any(i >= n_data for i in relocs):
                 continue
-            bounded.setdefault(sym, []).append((obj, body, relocs))
-    return match_bytes(bounded, data, min_bytes=min_bytes, min_fixed_fraction=min_fixed_fraction)
+            if not relocs:
+                if body[:n_data] == data and (sym, obj) not in seen:
+                    seen.add((sym, obj))
+                    matches.append((sym, obj))
+                continue
+            if (d0 >= 0 and body[0] != d0 and 0 not in relocs) or (
+                d1 >= 0 and body[1] != d1 and 1 not in relocs
+            ):
+                continue
+            if not _equal_under_mask(data, body, relocs):
+                continue
+            fixed_count = n_data - sum(1 for i in relocs if 0 <= i < n_data)
+            if fixed_count < min_fixed:
+                continue
+            candidate = (sym, obj)
+            if candidate not in seen:
+                seen.add(candidate)
+                matches.append(candidate)
+    return matches
 
 
 def native_sizes(cfg: Any) -> dict[int, int]:

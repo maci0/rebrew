@@ -103,16 +103,24 @@ def verify_data_bytes(
             row["status"] = "DRIFT"
             missing.append(name)
             continue
-        exp_slice = exp[:size]
-        got_slice = got[:size]
-        if exp_slice == got_slice:
+        exp_mv = memoryview(exp)[:size]
+        got_mv = memoryview(got)[:size]
+        if exp_mv == got_mv:
             row["status"] = "VERIFIED"
             matched += 1
             continue
-        first_diff = next(
-            (i for i, (a, b) in enumerate(zip(exp_slice, got_slice, strict=False)) if a != b),
-            min(len(exp_slice), len(got_slice)),
-        )
+        lo, hi = 0, size
+        while hi - lo > 64:
+            mid = (lo + hi) // 2
+            if exp_mv[lo:mid] == got_mv[lo:mid]:
+                lo = mid
+            else:
+                hi = mid
+        first_diff = hi
+        for i in range(lo, hi):
+            if exp_mv[i] != got_mv[i]:
+                first_diff = i
+                break
         row["status"] = "DRIFT"
         row["first_diff"] = first_diff
         mismatched.append(dict(row))
@@ -120,8 +128,10 @@ def verify_data_bytes(
     displaced: list[dict[str, Any]] = []
     unplaced = 0
     if built_symbols is not None or image_identical:
+        from collections import deque
+
         built_symbols = built_symbols or {}
-        resolved = {}
+        resolved: dict[tuple[str, int], tuple[int, str]] = {}
         by_name: dict[tuple[str, str], list[tuple[str, int, dict[str, Any]]]] = {}
         for module, va, fields in iter_data_symbols(db, section=None):
             if not module_visible_in_scope(module, scope):
@@ -131,28 +141,30 @@ def verify_data_bytes(
             direct = _built_va(name, fields, built_symbols)
             if direct is not None:
                 resolved[module, va] = (direct, "link-symbol")
-        for _ in range(len(row_meta)):
-            changed = False
-            for row, (_, va, fields) in zip(results, row_meta, strict=True):
-                key = row["module"], va
-                if key in resolved or fields.get("storage_kind") != "alias":
-                    continue
-                backings = by_name.get((key[0], str(fields.get("backing") or "")), [])
-                if len(backings) != 1:
-                    continue
-                _, base, parent = backings[0]
-                size = data_symbol_size(parent, arch=getattr(cfg, "arch", "x86_32"))
-                placed = resolved.get((key[0], base))
-                if (
-                    placed
-                    and va - base >= 0
-                    and row["size"] > 0
-                    and va + row["size"] <= base + size
-                ):
-                    resolved[key] = (placed[0] + va - base, "backing-offset")
-                    changed = True
-            if not changed:
-                break
+        arch_name = getattr(cfg, "arch", "x86_32")
+        alias_children: dict[tuple[str, int], list[tuple[tuple[str, int], int]]] = {}
+        for row, (_, va, fields) in zip(results, row_meta, strict=True):
+            key = row["module"], va
+            if key in resolved or fields.get("storage_kind") != "alias":
+                continue
+            backings = by_name.get((key[0], str(fields.get("backing") or "")), [])
+            if len(backings) != 1:
+                continue
+            _, base, parent = backings[0]
+            parent_size = data_symbol_size(parent, arch=arch_name)
+            if va - base >= 0 and row["size"] > 0 and va + row["size"] <= base + parent_size:
+                alias_children.setdefault((key[0], base), []).append((key, va - base))
+        queue = deque(resolved.keys())
+        while queue:
+            parent_key = queue.popleft()
+            children = alias_children.get(parent_key)
+            if not children:
+                continue
+            parent_placed_va = resolved[parent_key][0]
+            for child_key, delta in children:
+                if child_key not in resolved:
+                    resolved[child_key] = (parent_placed_va + delta, "backing-offset")
+                    queue.append(child_key)
         for row, (_, va, fields) in zip(results, row_meta, strict=True):
             if not _section_selected(str(fields.get("section") or ""), sections):
                 continue

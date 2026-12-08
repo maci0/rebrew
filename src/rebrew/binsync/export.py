@@ -622,15 +622,12 @@ def export_state(
 
     existing_comments = load_binsync_comments(outdir) if outdir.exists() else {}
     emitted = {addr for addr, _owner, _text in comment_artifacts}
+    merged_func_va_suffixes = {
+        key.rsplit(".", 1)[-1] for key in merged_records if key.startswith("function.")
+    }
     for addr, comment in existing_comments.items():
         owner = comment.get("func_addr")
-        if addr in emitted or (
-            owner is not None
-            and any(
-                key.startswith("function.") and key.endswith(f".0x{owner:x}")
-                for key in merged_records
-            )
-        ):
+        if addr in emitted or (owner is not None and f"0x{owner:x}" in merged_func_va_suffixes):
             continue
         comment_artifacts.append((addr, addr if owner is None else owner, comment["comment"]))
     written_comments = ""

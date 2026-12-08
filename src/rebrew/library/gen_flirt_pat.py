@@ -611,7 +611,7 @@ def bytes_to_pat_line(
     crc_end = tail_relocs[0] if tail_relocs else len(code_bytes)
     crc_len = min(max(crc_end - crc_start, 0), len(code_bytes) - crc_start, 255)
 
-    crc_window = bytes(code_bytes[i] for i in range(crc_start, crc_start + crc_len))
+    crc_window = code_bytes[crc_start : crc_start + crc_len]
     crc = _crc16_flirt(crc_window)
 
     total_size = len(code_bytes)
