@@ -39,7 +39,20 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import atheris  # type: ignore[import-untyped]
+try:
+    import atheris  # type: ignore[import-untyped]
+except ImportError:  # Hypothesis twin import in a fuzz-less env (bare pytest)
+
+    class _MissingAtheris:
+        @staticmethod
+        def Setup(*_args: object) -> None:
+            raise ImportError("atheris is required to fuzz; install --group fuzz")
+
+        @staticmethod
+        def Fuzz() -> None:
+            raise ImportError("atheris is required to fuzz; install --group fuzz")
+
+    atheris = _MissingAtheris()
 
 from rebrew.metadata import lazydoc, rendered_toml
 
@@ -102,7 +115,7 @@ def _assert_split_agrees(text: str, whole: dict[str, Any]) -> None:
             _same(doc.peek(key), value, f"$.{key}")
 
 
-def TestOneInput(data: bytes) -> None:
+def run_one_input(data: bytes) -> None:
     """Parity across tomllib / rendered_toml / lazydoc, or the exact error."""
     if len(data) > _MAX_BYTES:
         return
@@ -139,6 +152,11 @@ def TestOneInput(data: bytes) -> None:
     # Lazydoc views must agree with the whole-document parse.
     _same(lazydoc.loads(text), expected)
     _assert_split_agrees(text, expected)
+
+
+def TestOneInput(data: bytes) -> None:
+    """Atheris entry point; delegates to ``run_one_input``."""
+    run_one_input(data)
 
 
 if __name__ == "__main__":

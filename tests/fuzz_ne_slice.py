@@ -25,7 +25,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import itertools
 
-import atheris  # type: ignore[import-untyped]
+try:
+    import atheris  # type: ignore[import-untyped]
+except ImportError:  # Hypothesis twin import in a fuzz-less env (bare pytest)
+
+    class _MissingAtheris:
+        @staticmethod
+        def Setup(*_args: object) -> None:
+            raise ImportError("atheris is required to fuzz; install --group fuzz")
+
+        @staticmethod
+        def Fuzz() -> None:
+            raise ImportError("atheris is required to fuzz; install --group fuzz")
+
+    atheris = _MissingAtheris()
 
 from rebrew.formats.ne_loader import NeParseError, parse_segments, read_ne_header
 from rebrew.formats.ne_relocations import (
@@ -38,7 +51,7 @@ from rebrew.formats.ne_relocations import (
 _SOURCE_WIDTH = {0: 1, 2: 2, 3: 4, 5: 2}  # mirrors ne_relocations._SOURCE_WIDTH
 
 
-def TestOneInput(data: bytes) -> None:
+def run_one_input(data: bytes) -> None:
     """``build_ne_slice`` fails only with ``NeParseError``; an accepted
     slice keeps its geometry, accounts for every fixup site, leaves
     uncovered bytes untouched, and places only named stubs past the
@@ -98,6 +111,11 @@ def TestOneInput(data: bytes) -> None:
             sl.applied,
             sl.unapplied,
         )
+
+
+def TestOneInput(data: bytes) -> None:
+    """Atheris entry point; delegates to ``run_one_input``."""
+    run_one_input(data)
 
 
 if __name__ == "__main__":

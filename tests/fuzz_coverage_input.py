@@ -34,7 +34,20 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import atheris  # type: ignore[import-untyped]
+try:
+    import atheris  # type: ignore[import-untyped]
+except ImportError:  # Hypothesis twin import in a fuzz-less env (bare pytest)
+
+    class _MissingAtheris:
+        @staticmethod
+        def Setup(*_args: object) -> None:
+            raise ImportError("atheris is required to fuzz; install --group fuzz")
+
+        @staticmethod
+        def Fuzz() -> None:
+            raise ImportError("atheris is required to fuzz; install --group fuzz")
+
+    atheris = _MissingAtheris()
 
 from rebrew.coverage.input_contract import (
     CoverageInputError,
@@ -63,7 +76,7 @@ def _assert_records_roundtrip(value: Any) -> None:
     )
 
 
-def TestOneInput(data: bytes) -> None:
+def run_one_input(data: bytes) -> None:
     """Only failure mode is ``CoverageInputError``; accepted values round-trip.
 
     Pair assertions across the persistence boundary: canonical bytes
@@ -94,6 +107,11 @@ def TestOneInput(data: bytes) -> None:
         except CoverageInputError:
             return
         _assert_records_roundtrip(json.loads(body))
+
+
+def TestOneInput(data: bytes) -> None:
+    """Atheris entry point; delegates to ``run_one_input``."""
+    run_one_input(data)
 
 
 if __name__ == "__main__":

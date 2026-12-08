@@ -33,7 +33,20 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 
-import atheris  # type: ignore[import-untyped]
+try:
+    import atheris  # type: ignore[import-untyped]
+except ImportError:  # Hypothesis twin import in a fuzz-less env (bare pytest)
+
+    class _MissingAtheris:
+        @staticmethod
+        def Setup(*_args: object) -> None:
+            raise ImportError("atheris is required to fuzz; install --group fuzz")
+
+        @staticmethod
+        def Fuzz() -> None:
+            raise ImportError("atheris is required to fuzz; install --group fuzz")
+
+    atheris = _MissingAtheris()
 from bin_util import PROBE_TEXT_VA, make_pe
 
 from rebrew.binary.analysis import (
@@ -74,7 +87,7 @@ def _check_entries(entries: list[StringEntry], raw: bytes, va: int) -> None:
             assert raw[offset + 1 : offset + entry.size].decode("ascii", "replace") == entry.text
 
 
-def TestOneInput(data: bytes) -> None:
+def run_one_input(data: bytes) -> None:
     """The scanners must never raise; whatever they return is well-formed.
 
     Pair assertions across the trust boundary: an entry re-read at its
@@ -123,6 +136,11 @@ def TestOneInput(data: bytes) -> None:
         for va, xrefs in refs.items():
             assert [xref.from_va for xref in xrefs] == sorted(xref.from_va for xref in xrefs)
             assert all(xref.to_va == va for xref in xrefs)
+
+
+def TestOneInput(data: bytes) -> None:
+    """Atheris entry point; delegates to ``run_one_input``."""
+    run_one_input(data)
 
 
 if __name__ == "__main__":

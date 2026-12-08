@@ -29,7 +29,20 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import atheris  # type: ignore[import-untyped]
+try:
+    import atheris  # type: ignore[import-untyped]
+except ImportError:  # Hypothesis twin import in a fuzz-less env (bare pytest)
+
+    class _MissingAtheris:
+        @staticmethod
+        def Setup(*_args: object) -> None:
+            raise ImportError("atheris is required to fuzz; install --group fuzz")
+
+        @staticmethod
+        def Fuzz() -> None:
+            raise ImportError("atheris is required to fuzz; install --group fuzz")
+
+    atheris = _MissingAtheris()
 
 from rebrew.binary.pe_info import pe_info
 
@@ -47,7 +60,7 @@ def _run(blob: bytes) -> dict[str, object] | None:
             return None
 
 
-def TestOneInput(data: bytes) -> None:
+def run_one_input(data: bytes) -> None:
     """Only failure mode is ``ValueError``; a parsed payload carries the
     identity keys, reports the file's own size, round-trips through JSON,
     and is identical when the same bytes are parsed again.
@@ -73,6 +86,11 @@ def TestOneInput(data: bytes) -> None:
         payload.pop("binary")
         repeat.pop("binary")
     assert json.dumps(repeat, sort_keys=True) == json.dumps(payload, sort_keys=True)
+
+
+def TestOneInput(data: bytes) -> None:
+    """Atheris entry point; delegates to ``run_one_input``."""
+    run_one_input(data)
 
 
 if __name__ == "__main__":
