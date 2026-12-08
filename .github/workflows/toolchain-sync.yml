@@ -58,7 +58,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          result=$(uv run --frozen rebrew toolchain check-updates --json)
+          # Standard mode, as every Makefile recipe pins: an inherited
+          # PYTHONOPTIMIZE=1 would strip asserts from the shipped code
+          # this verdict reads, silently mixing build modes.
+          result=$(env -u PYTHONOPTIMIZE uv run --frozen rebrew toolchain check-updates --json)
           jq . <<< "$result"
           # The statuses a source may report and still pass. Keep in step
           # with rebrew.toolchain_cli's STATUS_* constants:

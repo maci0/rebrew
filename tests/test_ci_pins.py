@@ -3758,7 +3758,7 @@ unshare() {
         # The validator's argparse takes no positional arguments, so a hook
         # that passed filenames would fail on every run.
         assert re.search(
-            r"(?m)^\s*entry: uv run --frozen --managed-python --python 3\.15\.2 python tools/validate_skill_commands\.py\s*$",
+            r"(?m)^\s*entry: >-\s*\n\s*env -u PYTHONOPTIMIZE uv run --frozen --managed-python\s*\n\s*--python 3\.15\.2 python tools/validate_skill_commands\.py\s*$",
             hook,
         )
         config = yaml.safe_load(text)
@@ -4154,6 +4154,41 @@ unshare() {
                 if timed.search(line) and not (standard_pin.search(line) or exported_standard):
                     offenders.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
         assert not offenders, "optimized-mode profiling recipes:\n" + "\n".join(offenders)
+
+    def test_python_gate_entries_pin_standard_mode(self) -> None:
+        """Every Python-running gate entry drops ambient ``PYTHONOPTIMIZE``.
+
+        ``make check`` scrubs it before ``pre-commit run``, but a direct
+        ``pre-commit run`` / installed hook inherits the caller's export;
+        ``PYTHONOPTIMIZE=1`` then strips asserts and ``__debug__``
+        branches from the gate tools (detect_cycles, check_layering,
+        validate_skill_commands) — the same silent mode mix the Makefile
+        scrubs for its own recipes. The toolchain-sync workflow likewise
+        ran ``rebrew`` verdict code unscrubbed. Pin the scrub on each
+        entry so a new Python hook cannot reintroduce the mix silently.
+        """
+        import yaml
+
+        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        entries = [
+            hook["entry"]
+            for repo in config["repos"]
+            for hook in repo.get("hooks", [])
+            # `--managed-python` is a uv interpreter pin, not a Python
+            # invocation: ruff/agentskills are native binaries needing no
+            # scrub (see .pre-commit-config.yaml header). Match a real
+            # interpreter/tool invocation instead of any `python` substring.
+            if re.search(r"(?:^|[\s'\"])(?:python3?)\b", hook.get("entry", ""))
+        ]
+        assert entries, "no python entries scanned in .pre-commit-config.yaml"
+        for entry in entries:
+            if "make " in entry or "make --" in entry:
+                continue  # Makefile recipes scrub their own env.
+            assert "env -u PYTHONOPTIMIZE" in entry, entry
+        sync = SYNC_YML.read_text(encoding="utf-8")
+        for line in sync.splitlines():
+            if "uv run" in line and "rebrew" in line:
+                assert "env -u PYTHONOPTIMIZE" in line, line
 
     def test_shipped_c_compiles_unoptimized_in_a_gate(self) -> None:
         """The shipped C helper must build at -O0 in a gate, not only -O2.
@@ -5069,28 +5104,39 @@ class TestToolchainSync:
         if not shutil.which("jq"):
             pytest.skip("jq is required by the Ubuntu workflow")
         script = textwrap.dedent(SYNC_YML.read_text(encoding="utf-8").rsplit("run: |\n", 1)[1])
-        stub = """
-uv() {
-    [[ "$*" == 'run --frozen rebrew toolchain check-updates --json' ]] || return 99
-    printf 'source check invoked\\n' >&2
-    printf '%s\\n' "$CHECK_RESULT"
-}
-"""
-        result = subprocess.run(
-            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", stub + script],
-            env={
-                **os.environ,
-                "CHECK_RESULT": json.dumps(
-                    {"toolchains": {"compiler": status} if status else {}, "drifted": drifted}
-                ),
-            },
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-            check=False,
-        )
+        # The workflow wraps the call in `env -u PYTHONOPTIMIZE uv ...`,
+        # and `env` runs an executable, not a shell function (an exported
+        # function does not survive `env` either): shadow uv with a stub
+        # executable on PATH so the wrapped call still hits the stub.
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as scratch:
+            stub_path = Path(scratch) / "uv"
+            stub_path.write_text(
+                "#!/bin/sh\n"
+                "[ \"$*\" = 'run --frozen rebrew toolchain check-updates --json' ] || exit 99\n"
+                "printf 'source check invoked\\n' >&2\n"
+                "printf '%s\\n' \"$CHECK_RESULT\"\n",
+                encoding="utf-8",
+            )
+            stub_path.chmod(0o755)
+            path_env = scratch + os.pathsep + os.environ.get("PATH", "")
+            result = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                env={
+                    **os.environ,
+                    "PATH": path_env,
+                    "CHECK_RESULT": json.dumps(
+                        {"toolchains": {"compiler": status} if status else {}, "drifted": drifted}
+                    ),
+                },
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+                check=False,
+            )
         assert result.returncode == expected, result.stdout + result.stderr
         assert result.stderr.count("source check invoked") == 1
         if status is not None:

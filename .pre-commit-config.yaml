@@ -8,6 +8,13 @@
 # `default_install_hook_types` makes plain `pre-commit install`
 # (`make setup`) install the pre-push hook. Without this key only the
 # pre-commit type is installed, and the pytest and idempotency hooks below never run.
+# Every hook entry that runs Python drops ambient PYTHONOPTIMIZE
+# (`env -u PYTHONOPTIMIZE ...`): `make check` scrubs it before
+# `pre-commit run`, but a direct `pre-commit run` / installed hook
+# (the documented local path) inherits the caller's export, so
+# `PYTHONOPTIMIZE=1` would strip asserts and `__debug__` branches
+# from the gate tools — the same silent mode mix the Makefile scrubs.
+# Ruff/agentskills binaries are not Python, so they need no scrub.
 default_install_hook_types: [pre-commit, pre-push]
 
 repos:
@@ -90,14 +97,14 @@ repos:
 
       - id: import-cycles
         name: Detect module-level import cycles
-        entry: uv run --frozen --managed-python --python 3.15.2 python tools/detect_cycles.py
+        entry: env -u PYTHONOPTIMIZE uv run --frozen --managed-python --python 3.15.2 python tools/detect_cycles.py
         language: system
         pass_filenames: false
         always_run: true
 
       - id: import-layering
         name: Detect wrong-direction imports
-        entry: uv run --frozen --managed-python --python 3.15.2 python tools/check_layering.py
+        entry: env -u PYTHONOPTIMIZE uv run --frozen --managed-python --python 3.15.2 python tools/check_layering.py
         language: system
         pass_filenames: false
         always_run: true
@@ -227,7 +234,9 @@ repos:
         # pre-commit job skipped it and a stale flag in a SKILL.md passed
         # every gate. Files are not passed because the validator scans the
         # whole agent-skills tree itself.
-        entry: uv run --frozen --managed-python --python 3.15.2 python tools/validate_skill_commands.py
+        entry: >-
+          env -u PYTHONOPTIMIZE uv run --frozen --managed-python
+          --python 3.15.2 python tools/validate_skill_commands.py
         language: system
         pass_filenames: false
         always_run: true
