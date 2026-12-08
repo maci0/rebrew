@@ -280,21 +280,21 @@ select = [
     "PIE790", "PIE794", "PIE796", "PIE800", "PIE804", "PIE807", "PIE808", "PIE810",
     "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ANN204", "ANN205", "ANN206",
     "LOG001", "LOG002", "LOG004", "LOG007", "LOG009", "LOG014", "LOG015", "G010",
-    "ARG001", "ARG003", "ARG004", "ARG005",
+    "ARG001", "ARG002", "ARG003", "ARG004", "ARG005",
     "TC001", "TC002", "TC003", "TC004", "TC005", "TC006", "TC007", "TC010",
     "INT001", "INT002", "INT003", "ISC003", "EM103", "COM819",
     "PTH100", "PTH102", "PTH103", "PTH104", "PTH106", "PTH107", "PTH109",
     "PTH111", "PTH112", "PTH113", "PTH114", "PTH115", "PTH116", "PTH117", "PTH118",
     "PTH119", "PTH120", "PTH121", "PTH122", "PTH124", "PTH108", "PTH203", "PTH204", "PTH205",
     "PTH206", "PTH207", "PTH208", "PTH210", "PTH211", "PTH110", "PTH202",
-    "PT002", "PT003", "PT007", "PT008", "PT009", "PT010", "PT015", "PT016",
-    "PT020", "PT021", "PT022", "PT023", "PT024", "PT025", "PT026", "PT027",
+    "PT002", "PT003", "PT006", "PT007", "PT008", "PT009", "PT010", "PT011", "PT012", "PT015", "PT016",
+    "PT017", "PT019", "PT020", "PT021", "PT022", "PT023", "PT024", "PT025", "PT026", "PT027",
     "PT028", "PT031", "PT001", "PT013", "PT014",
     "D100", "D104", "D106", "D200", "D201", "D204", "D206", "D207", "D208", "D214",
     "D210", "D211", "D212", "D215", "D402", "D404", "D405", "D406", "D407",
     "D408", "D409", "D410",
     "D411", "D412", "D414", "D416", "D417", "D418", "D419", "COM818",
-    "N801", "N803", "N804", "N805", "N807", "N811", "N813", "N816", "N999",
+    "N801", "N803", "N804", "N805", "N807", "N811", "N812", "N813", "N814", "N816", "N817", "N999",
     "TD001", "TD002", "TD003", "TD004", "TD005", "TD006", "TD007", "TID251", "TID252", "TID253", "TID254", "FIX001", "FIX002", "FIX003", "FIX004",
     "PYI001", "PYI002", "PYI003", "PYI004", "PYI005", "PYI006", "PYI007", "PYI008",
     "PYI009", "PYI010", "PYI011", "PYI012", "PYI013", "PYI014", "PYI015", "PYI016",
@@ -313,7 +313,7 @@ select = [
     "C400", "C401", "C403", "C404", "C405", "C406", "C408", "C409", "C410", "C411",
     "C413", "C414", "C415", "C417", "C418", "C419", "C420",
     "PLW0244", "PLW3201", "RSE102", "PLC2801", "RUF056", "RUF070", "D421",
-    "PLR6104", "RUF059", "B903",
+    "PLR6104", "RUF059", "B903", "PLR0904",
     "DTZ005", "DTZ011", "RUF018", "SIM108", "SIM110",
     "ASYNC100", "ASYNC105", "ASYNC109", "ASYNC110", "ASYNC115", "ASYNC116", "ASYNC210",
     "ASYNC212", "ASYNC220", "ASYNC221", "ASYNC222", "ASYNC230", "ASYNC240", "ASYNC250",
@@ -345,8 +345,8 @@ ignore = ["E501", "B008", "B901"]
 # instead of leaving the code unselected keeps the shipped tree gated;
 # drop an entry as tests/ comes clean, mirroring the mypy allowlist ratchet.
 "tests/**" = [
-    "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ARG001", "ARG005", "ASYNC401", "B903", "D415",
-    "FURB148", "FURB152", "PLW1510", "PLW1514", "PTH108", "PT030", "PYI036", "RUF043", "RUF066", "RUF027", "RUF029", "RUF059", "S324", "TC002",
+    "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ARG001", "ARG002", "ARG005", "ASYNC401", "B903", "D415",
+    "FURB148", "FURB152", "N812", "N814", "N817", "PLR0904", "PLW1510", "PLW1514", "PTH108", "PT006", "PT011", "PT012", "PT017", "PT019", "PT030", "PYI036", "RUF043", "RUF066", "RUF027", "RUF029", "RUF059", "S324", "TC002",
 ]
 # archives.py matches raw NUL bytes (`b"\0|/\n"`); `rb"\0|/\n"` would match a
 # literal backslash-zero instead, so the unraw form is the correct one there.

@@ -741,7 +741,7 @@ class TestNamedScanBudget:
                 # Real edit landing mid-scan, after `other` was parsed for
                 # s_a: the stat-validated cache must re-read it for s_b.
                 other.write_text("#define EXTERNAL s_b\n")
-            return result  # type: ignore[return-value]
+            return result
 
         monkeypatch.setattr(inline_strings, "_parse_source", editing_parse)
         result = inline_strings.inline_named_strings(source, "s_", [other], True)
@@ -817,7 +817,7 @@ class TestOccurrenceIndex:
                 # Real edit mid-scan, after `other` was parsed once; stat
                 # validation must re-read it before s_3, not reuse text.
                 other.write_text("#define X s_3\n")
-            return result  # type: ignore[return-value]
+            return result
 
         monkeypatch.setattr(inline_strings, "_parse_source", editing_parse)
         result = inline_strings.inline_named_strings(source, "s_", [other], True)
