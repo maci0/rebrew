@@ -377,7 +377,7 @@ operand across the extended native window before writing metadata.
 | `--all` | flag | `False` | Every reversed .c file in the selected target. Does not select other targets. |
 | `--dir` | path | none | Restrict to this subdirectory of reversed_dir. Requires --all (exit 2 without it) |
 | `--module` | str | none | Restrict to one module (e.g. GAME). Requires --all (exit 2 without it) |
-| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4). Requires --all (exit 2 without it) |
+| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs). Requires --all (exit 2 without it) |
 | `--no-promote` | flag | `False` | Measure without metadata writes. Otherwise records STATUS and explicit --cflags/--toolchain/--size overrides for future runs. Use this when trying candidate settings |
 | `--force-status` | flag | `False` | Write the STATUS even where the promotion policy refuses it: unpark a SKIP function or replace a STUB with SIZE_MISMATCH (single-function only) |
 | `--fix-sizes` | flag | `False` | Fix stale SIZE metadata when all common bytes match: writes the compiled size into metadata and reclassifies as EXACT/RELOC.  No-op when the mismatch is a real byte difference |
@@ -585,7 +585,7 @@ Output prefixes for unambiguous parsing:
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `FILE` | path | none | Restrict to one source file (e.g. src/x/foo.c) for per-file CI gating |
-| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4) |
+| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs) |
 | `--compile-timeout` | int range (≥ 1) | none | Override the compile subprocess timeout in seconds for this invocation |
 | `--summary` / `-s` | flag | `False` | Show summary table with STATUS breakdown and match percentages |
 | `--compare` | flag | `False` | Compare against the saved baseline and detect regressions |
@@ -2415,7 +2415,7 @@ generation seed. See the [LLM budget settings](CONFIG.md#llm-seeding-llm).
 | `--lib` | path | none | Lib dir |
 | `--link` | str | none | Linker command (auto from project config) |
 | `--ldflags` | str | none | Linker flags |
-| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4) |
+| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs) |
 | `--ignore-lint` | flag | `False` | Continue even if source binding lint errors exist |
 | `--seed` | int | none | RNG seed for reproducible GA runs |
 | `--seed-file` | path (repeatable) | none | Extra .c file(s) to seed GA population from solved functions. Ignored if --no-seeds is also passed |
@@ -2451,7 +2451,7 @@ before compiling, so `failed` stays 0 on that preview.
 | `--mutation-focus` | register / equivalent / structural | none | Bias every selected function toward register, equivalent, or structural mutations. Suggested operators get 6x selection weight |
 | `--generations` / `-g` | int | `100` | Number of GA generations |
 | `--pop-size` / `-p` | int | `64` | Population size per generation |
-| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4) |
+| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs) |
 | `--skip-recent` | int | `0` | Skip stubs with a GA run record within the last N hours |
 | `--seed-solutions-file` | path | none | Additional GA run log for cross-project seeds (e.g. runs.jsonl) |
 | `--resume` | flag | `False` | Resume interrupted GA runs from their per-function checkpoints |
@@ -2489,7 +2489,7 @@ rebrew match flags src/game/f.c --tier quick --json
 | `--symbol` | str | none | Symbol to match (default: C definition or metadata) |
 | `--va` | str | none | Target VA in hex (default: from metadata) |
 | `--size` | int | none | Target size in bytes (default: stored SIZE) |
-| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4) |
+| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs) |
 | `--tier` | quick / targeted / normal / thorough / full | `targeted` | Flag sweep tier: quick, targeted, normal, thorough, or full |
 | `--ignore-lint` | flag | `False` | Continue even if source binding lint errors exist |
 | `--count` | flag | `False` | Print how many compiles the search would make, and compile nothing |
@@ -2513,7 +2513,7 @@ rebrew match toolchains src/game/f.c --toolchains msvc-6.0,msvc-7.0 --json
 | `--symbol` | str | none | Symbol to match (default: C definition or metadata) |
 | `--va` | str | none | Target VA in hex (default: from metadata) |
 | `--size` | int | none | Target size in bytes (default: stored SIZE) |
-| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4). Requires --flags |
+| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs). Requires --flags |
 | `--tier` | quick / targeted / normal / thorough / full | `targeted` | Flag sweep tier: quick, targeted, normal, thorough, or full. Requires --flags |
 | `--flags` | flag | `False` | Search flags for each compiler profile |
 | `--toolchains` | str | `""` | Comma-separated profiles or version prefixes to compare (e.g. msvc-6.0,7.0) |
@@ -2649,7 +2649,7 @@ file errors before any source edit; it cannot reuse the first function's identit
 | `--va` | str | none | Target VA in hex (default: from metadata) |
 | `--symbol` | str | none | COFF symbol (default: from metadata) |
 | `--rounds` | int | `4` | Sweep rounds (stops early on convergence) |
-| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4) |
+| `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4, clamped at load to available CPUs) |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Diagnose

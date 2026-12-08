@@ -72,7 +72,7 @@ for supported combinations, migrations, and backups.
 | `project_name` | `[project].name` | Project name (informational; defaults to `""`) |
 | `module` | `[targets.<name>].module` | Target namespace. See [module defaults and validation](#target-module-module). |
 | `target_binary` | `[targets.<name>].binary` | Resolved path to the target executable/DLL |
-| `default_jobs` | `[project].jobs` | Default parallelism for batch commands (default `4`) |
+| `default_jobs` | `[project].jobs` | Default parallelism for batch commands (default `4`, clamped at load to CPUs available to this process; an explicit `--jobs` is not clamped) |
 | `output_dir` | `[project].output_dir` | Default output directory for generated artifacts (`output`) |
 | `image_base` | Auto-detected from PE | `0x10000000` for example DLL |
 | `text_va` | Auto-detected from PE | `.text` section virtual address |
@@ -348,7 +348,7 @@ profile = "msvc-7.0"
 | `recompile_url` | `string` | `""` | Base URL of the recompile compile service (e.g. `http://localhost:8000`). When set (or `REBREW_RECOMPILE_URL`), every compile routes through `POST /api/v1/compile` instead of the local backend (docker by default): the same pinned images, with optional assembly output |
 | `recompile_emit_assembly` | `bool` | `false` | Request assembly output on remote compiles. Off by default; when on, every remote compile sends it (`rebrew match run --collect-pairs` is unrelated). Current Recompile treats training consent separately. A non-boolean value is refused by `rebrew cfg set` and raises `ConfigError` at load |
 | `recompile_retries` | `integer` | `2` | Number of ordinary retry attempts, clamped to 20. Capacity waits have a separate deadline. |
-| `recompile_concurrency` | `integer` | `2` | Maximum remote compiles in flight per process (minimum 1). |
+| `recompile_concurrency` | `integer` | `2` | Maximum remote compiles in flight per process (minimum 1; clamped at load to CPUs available to this process). |
 | `timeout` | `integer` | `60` | Compile subprocess timeout in seconds |
 
 A nonempty effective `recompile_url` conflicts with `unshare`, `edera`, and
