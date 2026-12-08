@@ -1,6 +1,6 @@
 # Rebrew Python API
 
-Install as a dependency (`uv add git+https://github.com/maci0/rebrew.git@v6.118.0` or
+Install as a dependency (`uv add git+https://github.com/maci0/rebrew.git@v6.119.0` or
 `pip install` from the same URL). Pin the tag: an unpinned git URL resolves the moving default branch. Import from the owning submodule.
 Selected entry points, including `load_config`, also load on first use from `rebrew`.
 

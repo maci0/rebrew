@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+## [6.119.0] - 2026-12-09
+
+- **Changed:** the `similarity` group and CI pin the sibling resembl checkout at v7.0.1 (was v6.0.0); `make clone-resembl` fetches it.
 - **Changed:** the type gate is `ty` instead of mypy: `make types` replaces `make mypy`, the pre-commit hook id is `ty`, and `[tool.ty]` in `pyproject.toml` replaces `[tool.mypy]` (same checked file list).
 - **Fixed:** `rebrew.metadata.rendered_toml.loads` rejects text that starts with a byte order mark, as `tomllib` does. `rtoml` skipped the BOM, so such a document parsed instead of raising `TOMLDecodeError`.
 - **Breaking:** the SQLite metadata store (`rebrew.metadata.sqlite`) is at schema version 8 (6.117.0 and 6.118.0 wrote 7): each row carries `content_sha256`, kept current by a trigger. A v1 to v7 database upgrades in place on first access, rows preserved. Downgrade note: 6.118.0 and earlier refuse a v8 database and a backup taken from one (`unsupported metadata schema 8`); to go back, restore a backup taken before the upgrade with that release.

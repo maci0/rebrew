@@ -8,7 +8,7 @@ the Ghidra CLI backend. Data-label pulls use ReVa MCP.
 Install the `binsync` extra in Rebrew's runtime environment. For a tool install:
 
 ```bash
-uv tool install --reinstall 'rebrew[binsync] @ git+https://github.com/maci0/rebrew.git@v6.118.0'
+uv tool install --reinstall 'rebrew[binsync] @ git+https://github.com/maci0/rebrew.git@v6.119.0'
 ```
 
 Contributor environments from `make setup` include the extra. The
