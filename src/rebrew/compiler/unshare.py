@@ -1082,7 +1082,10 @@ class _SessionWorker:
             try:
                 self._process.wait(timeout=_SESSION_STOP_TIMEOUT_S)
             except subprocess.TimeoutExpired:
-                self._process.kill()
+                # Group kill, not leader-only: a helper that spawned
+                # grandchildren (compilers in the sandbox) in its session
+                # would otherwise orphan them holding the bundle files.
+                kill_process_group(self._process)
                 # Bounded re-wait: an unkillable helper must not hang stop()
                 # (and pool close) forever after the first timeout already fired.
                 # Suppressed, not propagated: stop() is a teardown contract

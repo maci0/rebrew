@@ -661,7 +661,18 @@ def _ensure_xvfb_locked() -> str | None:
         if not _xvfb_atexit_registered:
             atexit.register(_release_owned_xvfb)
             _xvfb_atexit_registered = True
-        if not _wait_for_socket(display, proc=proc):
+        try:
+            came_up = _wait_for_socket(display, proc=proc)
+        except BaseException:
+            # An interrupt in the startup window: the atexit reaper only
+            # runs at exit, so a caller that survives (ops worker) would
+            # leak the child and its credential cookie until shutdown.
+            _shutdown_xvfb(proc)
+            with contextlib.suppress(ValueError):
+                _owned_xvfb.remove((proc, cookie))
+            _drop_cookie(cookie)
+            raise
+        if not came_up:
             # Same release path as the atexit hook: terminate AND wait, so a
             # server that died during startup is reaped instead of lingering
             # as a zombie for the rest of this process's lifetime.
