@@ -692,12 +692,46 @@ def _collectable_declared_tests(path: Path) -> set[str]:
     return found
 
 
+def _whole_module_importorskip_modules(path: Path) -> set[str]:
+    """Modules a whole-module ``pytest.importorskip`` gates *path* on.
+
+    Only a top-level (module-body) call collects zero when its extra is
+    absent; an ``importorskip`` inside a test body still collects that
+    test and skips at run time.
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    found: set[str] = set()
+    for node in tree.body:
+        value: ast.expr | None = None
+        if isinstance(node, ast.Expr | ast.Assign | ast.AnnAssign):
+            value = node.value
+        if not isinstance(value, ast.Call):
+            continue
+        call = value
+        func = call.func
+        if not (
+            isinstance(func, ast.Attribute)
+            and func.attr == "importorskip"
+            and isinstance(func.value, ast.Name)
+            and func.value.id == "pytest"
+            and call.args
+            and isinstance(call.args[0], ast.Constant)
+            and isinstance(call.args[0].value, str)
+        ):
+            continue
+        found.add(call.args[0].value)
+    return found
+
+
 def test_pytest_collection_contains_every_declared_test() -> None:
     # AST proves a def could be collected; --collect-only proves this
     # pytest + config actually lists it. A framework upgrade renaming
     # the collection rule would drop tests while the AST check stays
     # green. Whole-module importorskip files collect zero when their
-    # extra is absent: exempt (named gated skip, not a loss).
+    # extra is absent: exempt (named gated skip, not a loss). Any other
+    # file collecting zero -- a renamed ``python_files`` rule, a
+    # ``collect_ignore`` entry, a broken import -- fails named here,
+    # instead of exempting itself by vanishing.
     root = Path(__file__).resolve().parents[1]
     files = discover_test_files(root / "tests")
     declared: set[str] = set()
@@ -723,10 +757,32 @@ def test_pytest_collection_contains_every_declared_test() -> None:
             if len(parts) >= 2:
                 collected.add(parts[0].removeprefix("tests/") + "::" + "::".join(parts[1:]))
     missing = sorted(declared - collected)
+    missing_files = {nodeid.split("::", 1)[0] for nodeid in missing}
     collected_files = {nodeid.split("::", 1)[0] for nodeid in collected}
-    missing = [m for m in missing if m.split("::", 1)[0] in collected_files]
-    assert not missing, "declared tests absent from pytest --collect-only:\n" + "\n".join(
-        missing[:50]
+    # Exempt only a file that collected nothing *because* a whole-module
+    # importorskip named a module this venv lacks. A file that vanished
+    # for any other reason -- or a partially collected file -- names
+    # every missing test.
+    import importlib.util
+
+    exempt: set[str] = set()
+    for path in files:
+        if path.name in collected_files:
+            continue
+        gated = _whole_module_importorskip_modules(path)
+        if gated and all(importlib.util.find_spec(module) is None for module in gated):
+            exempt.add(path.name)
+    missing = [m for m in missing if m.split("::", 1)[0] not in exempt]
+    vanished = sorted(missing_files - collected_files - exempt)
+    assert not missing, (
+        "declared tests absent from pytest --collect-only:\n"
+        + "\n".join(missing[:50])
+        + (
+            "\nfiles collecting zero tests (no whole-module importorskip "
+            "for a missing extra):\n" + "\n".join(vanished)
+            if vanished
+            else ""
+        )
     )
 
 

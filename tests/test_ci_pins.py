@@ -4774,6 +4774,33 @@ unshare() {
         recipe = text.split("\nc-optimized-check:\n", 1)[1].split("\n\n", 1)[0]
         assert "-O2" in recipe
         assert "-D_FORTIFY_SOURCE=2" in recipe
+        # Every shipped flag, read from unshare.py's build list, must
+        # appear in the gate: a hardening flag dropped from the recipe
+        # (or added to the shipped build without reaching the gate)
+        # would otherwise pass on -O2/fortify alone while no longer
+        # exercising the shipped mode.
+        shipped_src = (ROOT / "src/rebrew/compiler/unshare.py").read_text(encoding="utf-8")
+        for flag in (
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fstack-protector-strong",
+            "-fPIE",
+            "-pie",
+            "-Wl,-z,relro,-z,now",
+            "-Wl,-z,noexecstack",
+            "-fcf-protection",
+            "-ffile-prefix-map=",
+            "-fdebug-prefix-map=",
+            "-fmacro-prefix-map=",
+            "-fno-ident",
+            "-Wdate-time",
+            "-Wl,--build-id=none",
+            "-s",
+        ):
+            assert f'"{flag}"' in shipped_src or f'"{flag}...' in shipped_src, flag
+            assert flag in recipe, f"shipped flag {flag} missing from c-optimized-check"
+        assert "pkg-config --cflags --libs json-c" in recipe
         assert "unshare_runner.c" in recipe
         assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe
         assert "-c" in recipe
@@ -5953,7 +5980,11 @@ class TestBenchBuildModeGate:
     _FIGURE = re.compile(
         r"(bench_(?:hotpaths|perf10_\w+|source_scans)\b|perf\s+(?:stat|record)\b|hyperfine\b|cProfile\b"
         r"|slipcover\b|coverage_shards\b"
-        r"|\bpython3?(?:\.\d+)*\s+-m\s+timeit\b|\btimeit\b[^`\n;|&]*?(?:rebrew|python))"
+        # Any ``timeit`` figure command, not only ``python -m timeit``:
+        # ``python -O -m timeit``, a path/versioned interpreter, and a
+        # ``uv run`` prefix all timed shipped code under -O while the
+        # old ``python -m timeit``-only shape never matched them.
+        r"|\btimeit\b)"
     )
     # Explicit ``-O``/``-OO`` (also bundled, e.g. ``-iO``): a ``-[OO]\b``
     # shape never matches ``-OO`` (no boundary between the two O's), so
@@ -6050,6 +6081,24 @@ class TestBenchBuildModeGate:
         # uv-run standard bench and the PYTHONOPTIMIZE=0 timeit stay
         # clean here too.
         assert len(offenders) == 4, offenders
+
+    def test_offenders_catch_bare_timeit_under_optimized_flags(self, tmp_path: Path) -> None:
+        # ``python -O -m timeit 'pass'`` timed shipped code under -O
+        # while the figure shape required ``python -m timeit``
+        # adjacently, so an optimized flag, a path/versioned
+        # interpreter, or a ``uv run`` prefix each slipped through.
+        # Any timeit spelling now counts; standard-mode ones stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "python -O -m timeit 'pass'\n"
+            ".venv/bin/python -O -m timeit 'pass'\n"
+            "uv run python -O -m timeit 'pass'\n"
+            "python -m timeit 'pass'\n"
+            "PYTHONOPTIMIZE=0 python -m timeit 'pass'\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 3, offenders
 
     def test_offenders_catch_slipcover_and_coverage_spellings(self, tmp_path: Path) -> None:
         # Coverage counts are figures a floor gate reads: a bare
