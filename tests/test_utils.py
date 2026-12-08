@@ -848,30 +848,6 @@ class TestSafeShlexSplit:
 
         assert safe_shlex_split('/O2 "unbalanced /Gd') == ["/O2", '"unbalanced', "/Gd"]
 
-    def test_windows_paths_keep_backslashes(self) -> None:
-        """POSIX shlex deletes backslashes; MSVC paths must survive on any host."""
-        from rebrew.utils import safe_shlex_split
-
-        assert safe_shlex_split(r"/I C:\sdk\include /O2") == ["/I", r"C:\sdk\include", "/O2"]
-        assert safe_shlex_split(r"-I..\include /O2") == [r"-I..\include", "/O2"]
-        assert safe_shlex_split(r"C:\tools\cl.exe /c ..\src\a.c") == [
-            r"C:\tools\cl.exe",
-            "/c",
-            r"..\src\a.c",
-        ]
-        assert safe_shlex_split(r'/I"C:\Program Files\sdk" /O2') == [
-            r"/IC:\Program Files\sdk",
-            "/O2",
-        ]
-
-    def test_windows_path_backslashes_kept(self) -> None:
-        """POSIX shlex eats backslash escapes; compiler flags carry Windows paths."""
-        from rebrew.utils import safe_shlex_split
-
-        assert safe_shlex_split(r"/I C:\Users\a\src /O2") == ["/I", r"C:\Users\a\src", "/O2"]
-        assert safe_shlex_split(r"/IC:\foo\bar.h") == [r"/IC:\foo\bar.h"]
-        assert safe_shlex_split(r'/O2 /I"C:\My Dir\inc"') == ["/O2", r"/IC:\My Dir\inc"]
-
     def test_escaped_space_and_backslash_still_collapse(self) -> None:
         from rebrew.utils import safe_shlex_split
 
@@ -928,16 +904,24 @@ class TestSafeShlexSplit:
         command = r"/I..\inc " + subprocess.list2cmdline(argv)
         assert safe_shlex_split(command) == [r"/I..\inc", *argv]
 
-    def test_windows_backslash_paths_survive(self) -> None:
+    @pytest.mark.parametrize(
+        ("command", "expected"),
+        [
+            (r"/I C:\sdk\include /O2", ["/I", r"C:\sdk\include", "/O2"]),
+            (r"/IC:\VC98\include", [r"/IC:\VC98\include"]),
+            (r"-I..\include /O2", [r"-I..\include", "/O2"]),
+            (r"C:\tools\cl.exe /c ..\src\a.c", [r"C:\tools\cl.exe", "/c", r"..\src\a.c"]),
+            (r"wine tools\msvc\CL.EXE", ["wine", r"tools\msvc\CL.EXE"]),
+            (r'/I"C:\Program Files\sdk" /O2', [r"/IC:\Program Files\sdk", "/O2"]),
+            (r'wine "tools/MS VC/CL.EXE"', ["wine", "tools/MS VC/CL.EXE"]),
+        ],
+    )
+    def test_windows_backslash_paths_survive(self, command: str, expected: list[str]) -> None:
         """POSIX shlex treats ``\\`` as an escape and eats every separator in a
         Windows-spelled compiler path or include; those tokens stay literal."""
         from rebrew.utils import safe_shlex_split
 
-        assert safe_shlex_split(r"wine C:\tools\CL.EXE /O2") == ["wine", r"C:\tools\CL.EXE", "/O2"]
-        assert safe_shlex_split(r"wine tools\msvc\CL.EXE") == ["wine", r"tools\msvc\CL.EXE"]
-        assert safe_shlex_split(r"/IC:\VC98\include") == [r"/IC:\VC98\include"]
-        assert safe_shlex_split(r'/I"C:\Program Files\include"') == [r"/IC:\Program Files\include"]
-        assert safe_shlex_split(r'wine "tools/MS VC/CL.EXE"') == ["wine", "tools/MS VC/CL.EXE"]
+        assert safe_shlex_split(command) == expected
 
 
 class TestWatchFiles:
