@@ -249,6 +249,64 @@ class TestGapTraceHelpers:
         same = [(0, b"\xc3", "ret", "")]
         assert first_fault(same, same) is None
 
+    def test_trace_gaps_reports_lcs_events_and_gap_shifts(self) -> None:
+        """``trace_gaps`` is the length-hypothesis instrument: a gap that
+        only fires on the first equal block (or never fires) hides the very
+        drift ``diagnose gap`` exists to name. Pin replace/delete/insert
+        shapes and the gap value at the shifted block, not just non-empty."""
+        from rebrew.compare.gap_trace import trace_gaps
+
+        def insn(off: int, key: bytes, mn: str, op: str = "") -> tuple[int, bytes, str, str]:
+            return (off, key, mn, op)
+
+        ref = [insn(0, b"\x90", "nop"), insn(1, b"\x40", "inc", "eax"), insn(2, b"\xc3", "ret")]
+        # Identical streams: one initial gap-0 event, no edits.
+        assert trace_gaps(ref, list(ref)) == [
+            {"type": "gap", "gap": 0, "ref_off": 0, "obj_off": 0, "mnemonic": "nop", "op_str": ""}
+        ]
+        # Both empty: no events at all.
+        assert trace_gaps([], []) == []
+        # Replace: same offsets, different key at index 1.
+        obj = [insn(0, b"\x90", "nop"), insn(1, b"\x48", "dec", "eax"), insn(2, b"\xc3", "ret")]
+        events = trace_gaps(ref, obj)
+        assert {
+            "type": "replace",
+            "ref_range": [1, 2],
+            "obj_range": [1, 2],
+            "ref_off": 1,
+            "obj_off": 1,
+        } in events
+        # Delete: object drops the inc, ret shifts from off 2 to off 2 (same VA window here keys align on ret).
+        obj_del = [insn(0, b"\x90", "nop"), insn(2, b"\xc3", "ret")]
+        events = trace_gaps(ref, obj_del)
+        assert {
+            "type": "delete",
+            "ref_range": [1, 2],
+            "obj_range": [1, 1],
+            "ref_off": 1,
+            "obj_off": 2,
+        } in events
+        # Insert of an extra nop shifts ret obj_off by +1: a gap event must name it.
+        ref_small = [insn(0, b"\x90", "nop"), insn(1, b"\xc3", "ret")]
+        obj_ins = [insn(0, b"\x90", "nop"), insn(1, b"\x90", "nop"), insn(2, b"\xc3", "ret")]
+        events = trace_gaps(ref_small, obj_ins)
+        assert {
+            "type": "insert",
+            "ref_range": [1, 1],
+            "obj_range": [1, 2],
+            "ref_off": 1,
+            "obj_off": 1,
+        } in events
+        gaps = [e for e in events if e["type"] == "gap"]
+        assert gaps[-1] == {
+            "type": "gap",
+            "gap": 1,
+            "ref_off": 1,
+            "obj_off": 2,
+            "mnemonic": "ret",
+            "op_str": "",
+        }
+
     def test_masked_key_plain(self) -> None:
         from rebrew.compare.gap_trace import _masked_key
 

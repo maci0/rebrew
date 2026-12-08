@@ -351,3 +351,41 @@ class TestCodeGeneratorFamilyEvidence:
             Path("/tmp/nonexistent-prog.exe"), exclude_ranges=[(0x1014, 0x10FF)]
         )
         assert info.codegen == "processor-pack"
+
+
+class TestCountConstHoists:
+    """The pre-6.0 constant-cache fingerprint: dropping the same-reg,
+    small-immediate, or 32-byte-window guard would count loop counters and
+    MSVC 6.0 ``mov [mem], imm32`` stores, flipping era detection."""
+
+    def test_empty_and_store_only(self) -> None:
+        from rebrew.toolchain_detect.codegen import count_const_hoists
+
+        assert count_const_hoists(b"") == 0
+        assert count_const_hoists(bytes.fromhex("895d00")) == 0
+
+    def test_hoist_pattern_counts(self) -> None:
+        from rebrew.toolchain_detect.codegen import count_const_hoists
+
+        # mov ebx, 0x1234 ; mov [ebp+0], ebx
+        code = bytes.fromhex("bb34120000") + bytes.fromhex("895d00")
+        assert count_const_hoists(code) == 1
+
+    def test_large_immediate_not_a_hoist(self) -> None:
+        from rebrew.toolchain_detect.codegen import count_const_hoists
+
+        # mov ebx, 0x12345678 (high bytes set): a pointer/address load.
+        code = bytes.fromhex("bb78563412") + bytes.fromhex("895d00")
+        assert count_const_hoists(code) == 0
+
+    def test_msvc6_immediate_store_not_a_hoist(self) -> None:
+        from rebrew.toolchain_detect.codegen import count_const_hoists
+
+        code = bytes.fromhex("bb34120000") + bytes.fromhex("c7050000000034120000")
+        assert count_const_hoists(code) == 0
+
+    def test_store_beyond_window_not_counted(self) -> None:
+        from rebrew.toolchain_detect.codegen import count_const_hoists
+
+        code = bytes.fromhex("bb34120000") + b"\x90" * 40 + bytes.fromhex("895d00")
+        assert count_const_hoists(code) == 0

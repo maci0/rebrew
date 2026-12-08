@@ -614,3 +614,48 @@ class TestValidateRemote:
         assert result.returncode == 0, result.stderr
         with pytest.raises(ValueError, match="invalid git remote"):
             fetch_peers(state, "--upload-pack=touch pwned")
+
+
+class TestValidateUser:
+    """``validate_user``/``resolve_user`` pick the BinSync branch rebrew
+    writes as: accepting ``a/b`` or ``__root__`` would split one user into
+    two branches or overwrite the root, and a typo'd name that git would
+    reject must fail here — before any branch is created — not mid-push."""
+
+    def test_valid_user_passes_through(self, tmp_path: Path) -> None:
+        from rebrew.binsync.repo import validate_user
+
+        assert validate_user("alice", tmp_path) == "alice"
+        assert validate_user("rebrew-2", tmp_path) == "rebrew-2"
+
+    @pytest.mark.parametrize("bad", ["", "a/b", "__root__", "a__root__b", "/lead", "trail/"])
+    def test_structurally_impossible_users_refused(self, tmp_path: Path, bad: str) -> None:
+        from rebrew.binsync.repo import validate_user
+
+        with pytest.raises(ValueError, match="invalid BinSync user"):
+            validate_user(bad, tmp_path)
+
+    @pytest.mark.parametrize(
+        "bad", ["bad name", "a..b", "x.lock", "a:b", "a~b", "a^b", "a?b", "a*b", "a[b"]
+    )
+    def test_git_illegal_branch_users_refused(self, tmp_path: Path, bad: str) -> None:
+        from rebrew.binsync.repo import validate_user
+
+        with pytest.raises(ValueError, match="is not a valid git branch name"):
+            validate_user(bad, tmp_path)
+
+    def test_resolve_user_precedence_and_validation(self, tmp_path: Path) -> None:
+        from types import SimpleNamespace
+
+        from rebrew.binsync.repo import DEFAULT_USER, resolve_user
+
+        cfg = SimpleNamespace(binsync_user="")
+        assert resolve_user(cfg, tmp_path) == DEFAULT_USER
+        assert resolve_user(cfg, tmp_path, explicit="bob") == "bob"
+        configured = SimpleNamespace(binsync_user="carol")
+        assert resolve_user(configured, tmp_path) == "carol"
+        # Explicit wins over configured; an invalid explicit name must
+        # refuse even when a valid configured name exists.
+        assert resolve_user(configured, tmp_path, explicit="bob") == "bob"
+        with pytest.raises(ValueError, match="invalid BinSync user"):
+            resolve_user(configured, tmp_path, explicit="a/b")

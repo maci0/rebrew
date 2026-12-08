@@ -7,7 +7,7 @@ import pytest
 
 from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 from rebrew.formats.binary_model import BinaryInfo
-from rebrew.formats.relocations import relocation_spans
+from rebrew.formats.relocations import pe_relocation_sites, relocation_spans, spans_in_range
 
 _FIXTURE = Path(__file__).parent / "fixtures" / "mini_pe.exe"
 
@@ -189,3 +189,43 @@ def _elf_image(tmp_path: Path, kind: lief.ELF.Relocation.TYPE) -> BinaryInfo:
     )
     binary.write(path)
     return load_binary(path)
+
+
+class TestSpansInRange:
+    """``spans_in_range`` is the bisection shortcut every span consumer
+    trusts: an off-by-one at either window edge, or a predecessor span
+    reaching into the window that bisection skips, silently masks or
+    invents relocated bytes in function comparisons."""
+
+    @staticmethod
+    def _query(spans: list[tuple[int, int]], va: int, size: int) -> list[int]:
+        return spans_in_range(spans, [a for a, _ in spans], va, size)
+
+    def test_window_inside_one_span(self) -> None:
+        assert self._query([(0x1000, 4)], 0x1000, 4) == [0, 1, 2, 3]
+
+    def test_span_before_window_reaches_in(self) -> None:
+        # Bisection lands on the first span start > va; the predecessor
+        # walk must still surface the span that starts before va.
+        assert self._query([(0xFF8, 16)], 0x1000, 4) == [0, 1, 2, 3]
+
+    def test_span_ending_exactly_at_window_start_is_excluded(self) -> None:
+        assert self._query([(0x1000, 4), (0x1010, 8)], 0x1004, 0xC) == []
+
+    def test_zero_size_window_is_empty(self) -> None:
+        assert self._query([(0x1000, 4)], 0x1000, 0) == []
+
+    def test_no_spans(self) -> None:
+        assert self._query([], 0x1000, 4) == []
+
+    def test_partial_overlap_at_both_edges(self) -> None:
+        spans = [(0x1000, 4), (0x1010, 8), (0x1020, 4)]
+        assert self._query(spans, 0x1002, 0x20) == [0, 1, 14, 15, 16, 17, 18, 19, 20, 21, 30, 31]
+
+    def test_overlapping_spans_dedup_offsets(self) -> None:
+        assert self._query([(0x1000, 8), (0x1002, 8)], 0x1000, 16) == list(range(10))
+
+    def test_sites_skip_absolute_and_name_type(self, tmp_path: Path) -> None:
+        info = _image(tmp_path, lief.PE.RelocationEntry.BASE_TYPES.HIGHLOW)
+        sites = pe_relocation_sites(load_binary(info.path))
+        assert sites == {info.image_base + 0x1004: "HIGHLOW"}

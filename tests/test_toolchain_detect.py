@@ -1060,3 +1060,32 @@ class TestDiecMalformedOutput:
         assert info is not None
         assert info.family == "unknown"
         assert info.confidence == "low"
+
+
+class TestLinkerEraHint:
+    """Version-prefix boundaries of the linker fallback: ``7.1`` must win
+    over the generic ``7.`` arm (order is the bug surface), and unknown
+    majors (``12.``) must stay silent rather than guessing an era that
+    then pins the wrong profile."""
+
+    def test_prefix_table(self) -> None:
+        from rebrew.toolchain_detect.diec import linker_era_hint
+
+        assert linker_era_hint("5.10.7303") == "MSVC 5.0"
+        assert linker_era_hint("5.11") == "MSVC 5.0"
+        assert linker_era_hint("5.12.1") == "MSVC 5.0"
+        assert linker_era_hint("5.13") == ""
+        assert linker_era_hint("6.00.8447") == "MSVC 6.0"
+        assert linker_era_hint("7.10") == "MSVC 7.1"
+        assert linker_era_hint("7.0") == "MSVC 7.0"
+        assert linker_era_hint("8.00") == "MSVC 8.0"
+        assert linker_era_hint("9.00") == "MSVC 9.0"
+        assert linker_era_hint("10.00") == "MSVC 10.0"
+        assert linker_era_hint("11.00") == "MSVC 11.0"
+
+    def test_unknown_and_empty_stay_silent(self) -> None:
+        from rebrew.toolchain_detect.diec import linker_era_hint
+
+        assert linker_era_hint("12.00") == ""
+        assert linker_era_hint("2.8") == ""
+        assert linker_era_hint("") == ""
