@@ -458,14 +458,43 @@ def inside_annotated_vas(
     """
     from rebrew.metadata.bindings import span_contains_factory
 
-    inside = span_contains_factory(
-        [
-            (va, va + int(str(info.get("size") or "0")))
-            for va, info in existing.items()
-            if str(info.get("size") or "").strip().isdecimal()
-        ]
-    )
-    return {f.va for f in funcs if f.va not in existing and inside(f.va)}
+    spans = [
+        (va, va + int(s))
+        for va, info in existing.items()
+        if (s := str(info.get("size") or "").strip()).isdecimal()
+    ]
+    if not spans:
+        return set()
+    probes = [f.va for f in funcs if f.va not in existing]
+    if not probes:
+        return set()
+    if len(spans) >= 4096 and len(probes) >= 1024:
+        try:
+            import itertools
+
+            import numpy as np
+
+            arr = np.fromiter(
+                itertools.chain.from_iterable(spans), dtype=np.int64, count=2 * len(spans)
+            ).reshape(-1, 2)
+            starts = arr[:, 0]
+            ends = arr[:, 1]
+            valid = ends > starts
+            if not np.any(valid):
+                return set()
+            starts = starts[valid]
+            ends = ends[valid]
+            order = np.argsort(starts, kind="quicksort")
+            starts = starts[order]
+            max_ends = np.maximum.accumulate(ends[order])
+            probe_arr = np.asarray(probes, dtype=np.int64)
+            idx = np.searchsorted(starts, probe_arr, side="right") - 1
+            hit = (idx >= 0) & (probe_arr < max_ends[np.maximum(idx, 0)])
+            return {int(v) for v in probe_arr[hit].tolist()}
+        except ImportError, OverflowError, ValueError:
+            pass
+    inside = span_contains_factory(spans)
+    return {va for va in probes if inside(va)}
 
 
 def scope_to_target(

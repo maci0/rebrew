@@ -1025,6 +1025,37 @@ def merge_claimed(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
     :func:`unclaimed` can bisect to the first overlapping claim instead of
     walking every earlier function in the section.
     """
+    n = len(claimed)
+    if n >= 4096:
+        try:
+            import itertools
+
+            import numpy as np
+
+            arr = np.fromiter(
+                itertools.chain.from_iterable(claimed), dtype=np.int64, count=2 * n
+            ).reshape(-1, 2)
+            starts = arr[:, 0]
+            ends = arr[:, 1]
+            valid = ends > starts
+            if not np.any(valid):
+                return []
+            starts = starts[valid]
+            ends = ends[valid]
+            order = np.argsort(starts, kind="quicksort")
+            starts = starts[order]
+            max_ends = np.maximum.accumulate(ends[order])
+            gap_idx = np.flatnonzero(starts[1:] > max_ends[:-1])
+            out_starts = np.empty(gap_idx.size + 1, dtype=np.int64)
+            out_ends = np.empty(gap_idx.size + 1, dtype=np.int64)
+            out_starts[0] = starts[0]
+            out_ends[-1] = max_ends[-1]
+            if gap_idx.size:
+                out_starts[1:] = starts[gap_idx + 1]
+                out_ends[:-1] = max_ends[gap_idx]
+            return list(zip(out_starts.tolist(), out_ends.tolist(), strict=True))
+        except ImportError, OverflowError, ValueError:
+            pass
     merged: list[tuple[int, int]] = []
     for lo, hi in sorted(claimed):
         if hi <= lo:
