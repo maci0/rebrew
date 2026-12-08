@@ -1426,6 +1426,83 @@ def test_project_root_cache_survives_scan_and_rechecks_backend(
     assert all(storage.metadata_store(path).name == "sqlite" for path in paths)
 
 
+def test_routed_store_handles_are_single_instance_under_concurrency(
+    tmp_path: Path,
+) -> None:
+    """Concurrent ``store()`` calls must not mint duplicate handles."""
+    import time
+
+    from rebrew.metadata.files import TomlStore
+    from rebrew.metadata.replication import RoutedStore
+
+    original_init = TomlStore.__init__
+    constructions = 0
+    constructions_lock = threading.Lock()
+
+    def counting_init(self: TomlStore, *args: Any, **kwargs: Any) -> None:
+        nonlocal constructions
+        with constructions_lock:
+            constructions += 1
+        time.sleep(0.02)
+        original_init(self, *args, **kwargs)
+
+    try:
+        TomlStore.__init__ = counting_init  # type: ignore[method-assign]
+        path = tmp_path / "rebrew-functions.toml"
+        routed = RoutedStore(path, tmp_path, ("toml",), ("toml",), {"toml": TomlStore})
+        barrier = threading.Barrier(16)
+
+        def resolve(_index: int) -> Any:
+            barrier.wait()
+            return routed.store("toml", routed.key)
+
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            handles = list(pool.map(resolve, range(64)))
+    finally:
+        TomlStore.__init__ = original_init  # type: ignore[method-assign]
+    assert len({id(handle) for handle in handles}) == 1
+    # One handle from RoutedStore.__init__ plus the single-flighted store() above.
+    assert constructions == 1
+
+
+def test_metadata_store_selection_is_single_instance_under_concurrency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concurrent ``metadata_store()`` for one routed path returns one store."""
+    import time
+
+    import rebrew.metadata.storage as storage
+
+    (tmp_path / "rebrew-project.toml").write_text(
+        '[metadata]\nread_backends = ["sqlite", "toml"]\nwrite_backends = ["sqlite", "toml"]\n'
+    )
+    original_routed = storage.RoutedStore
+    constructions = 0
+    constructions_lock = threading.Lock()
+
+    class SlowRouted(original_routed):  # type: ignore[valid-type, misc]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            nonlocal constructions
+            with constructions_lock:
+                constructions += 1
+            time.sleep(0.02)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(storage, "RoutedStore", SlowRouted)
+    storage._SELECTED_STORES.clear()
+    path = tmp_path / "rebrew-functions.toml"
+    barrier = threading.Barrier(8)
+
+    def resolve(_index: int) -> Any:
+        barrier.wait()
+        return storage.metadata_store(path)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        stores = list(pool.map(resolve, range(32)))
+    assert len({id(store) for store in stores}) == 1
+    assert constructions >= 1
+
+
 def test_project_root_cache_evicts_only_least_recently_used(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

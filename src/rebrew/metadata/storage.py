@@ -335,6 +335,13 @@ def metadata_store(
                 return selected_store
             store = _builtin_store(path, backend, project)
         with _SELECTED_STORES_LOCK:
+            selected = _SELECTED_STORES.get(path)
+            if (
+                selected is not None
+                and selected[0] == config_identity
+                and selected[1].root == project
+            ):
+                return selected[1]
             _SELECTED_STORES[path] = (config_identity, store)
         return store
     if backend is None:

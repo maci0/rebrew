@@ -713,6 +713,7 @@ class RoutedStore:
         self.read_backends, self.write_backends = read_backends, write_backends
         self.factories = factories
         self._handles: dict[tuple[str, str], MetadataStore] = {}
+        self._handles_lock = threading.Lock()
         self.name = read_backends[0]
         self.location = self.store(self.name, self.key).location
 
@@ -723,9 +724,13 @@ class RoutedStore:
             # These handles contain paths only. Each probe still reads the current fingerprint.
             index = (name, key)
             handle = self._handles.get(index)
-            if handle is None:
-                handle = self._handles[index] = factory(self.root / key, self.root)
-            return handle
+            if handle is not None:
+                return handle
+            with self._handles_lock:
+                handle = self._handles.get(index)
+                if handle is None:
+                    handle = self._handles[index] = factory(self.root / key, self.root)
+                return handle
         return factory(self.root / key, self.root)
 
     def state(self, name: str) -> MetadataStore:
