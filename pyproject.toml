@@ -643,6 +643,8 @@ files = [
     "tests/test_cli_watch_json.py",
     "tests/test_coff_reloc.py",
     "tests/test_compile_classify.py",
+    "tests/test_compile_context.py",
+    "tests/test_compile_extract_compare.py",
     "tests/test_context.py",
     "tests/test_cordis_docs.py",
     "tests/test_core.py",

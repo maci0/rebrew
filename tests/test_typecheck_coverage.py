@@ -59,6 +59,8 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_cmake_sources.py",
         "test_coff_reloc.py",
         "test_compile_classify.py",
+        "test_compile_context.py",
+        "test_compile_extract_compare.py",
         "test_context.py",
         "test_core.py",
         "test_cu_map_cli.py",
