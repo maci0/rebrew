@@ -137,6 +137,24 @@ class TestCallerSuppliedPrefixes:
         assert sweep_stale_temp_dirs(tmp_path, age_s=60) == []
         assert (work / "fresh").is_dir()
 
+    @pytest.mark.parametrize("bad_age", [float("nan"), float("inf"), -10**9])
+    def test_nonfinite_or_negative_age_keeps_fresh_sandbox(
+        self, tmp_path: Path, bad_age: float
+    ) -> None:
+        """NaN/negative thresholds must not sweep live sandboxes.
+
+        NaN makes ``age < threshold`` always False, so a NaN ``age_s``
+        swept every directory; a large negative threshold did the same
+        past the 1h tolerance floor. Both fall back to the default age.
+        """
+        from rebrew.compiler.temp_dirs import sweep_stale_temp_dirs
+
+        fresh = tmp_path / "rebrew_fresh"
+        fresh.mkdir()
+
+        assert sweep_stale_temp_dirs(tmp_path, age_s=bad_age) == []
+        assert fresh.is_dir()
+
     def test_caller_prefix_selects_what_is_removed(self, tmp_path: Path) -> None:
         from rebrew.compiler.temp_dirs import sweep_stale_temp_dirs
 

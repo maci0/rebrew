@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 lazy import contextlib
 lazy import logging
+lazy import math
 lazy import os
 lazy import re
 lazy import time
@@ -188,6 +189,17 @@ def sweep_stale_temp_dirs(
     """
     if now is None:
         now = time.time()
+    # A non-finite or negative threshold is not an age: NaN makes every
+    # comparison False and sweeps live sandboxes, and a large negative
+    # threshold does the same past the 1h tolerance floor below. Fall
+    # back to the default threshold instead of deleting today's work.
+    try:
+        _age_s = float(age_s)
+    except (TypeError, ValueError, OverflowError):
+        _age_s = float(STALE_TEMP_DIR_AGE_S)
+    if not math.isfinite(_age_s) or _age_s < 0:
+        _age_s = float(STALE_TEMP_DIR_AGE_S)
+    age_s = _age_s
     # Forward NTP steps can age live sandboxes past age_s. Backward steps
     # understate age and can future-date touched. Require wall-clock age
     # beyond age_s plus the plausible step and reject future newest mtimes.

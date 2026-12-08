@@ -242,6 +242,12 @@ def _best_matches(
     import numpy as np
 
     n_a, n_b = len(sigs_a), len(sigs_b)
+    if n_b == 0:
+        # No candidate to match: every A row reads as unmatched (index
+        # -1, score 0.0, like score_matrix's empty-B zeros) instead of
+        # dividing by n_b below. aggregate_similarity guards this
+        # earlier, but _best_matches is called directly in tests.
+        return np.full(n_a, -1, dtype=np.intp), np.zeros(n_a, dtype=float)
     ha, hb, na, nb, count_specs = _prepare_score_inputs(sigs_a, sigs_b)
     hb_t = hb.T
     best_idx = np.empty(n_a, dtype=np.intp)

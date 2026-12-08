@@ -52,6 +52,19 @@ class TestScoreMatrix:
 
     def test_empty_side(self) -> None:
         assert score_matrix([], [_sig(MOV_RET)]).shape == (0, 1)
+        assert score_matrix([_sig(MOV_RET)], []).shape == (1, 0)
+
+    def test_best_matches_empty_b(self) -> None:
+        """Empty B reads unmatched (-1/0.0), not a ZeroDivisionError."""
+        import numpy as np
+
+        import rebrew.binary.similarity as sim
+
+        idx, scores = sim._best_matches([_sig(MOV_RET), _sig(MOV_RET)], [])
+        assert idx.tolist() == [-1, -1]
+        assert scores.tolist() == [0.0, 0.0]
+        assert np.array_equal(sim._best_matches([], [_sig(MOV_RET)])[1], np.zeros(0))
+        assert np.array_equal(sim._best_matches([], [])[1], np.zeros(0))
 
     def test_blocked_rows_match_single_block_rows(self) -> None:
         """Blocked score_matrix rows equal the one-row (single-block) lanes.
