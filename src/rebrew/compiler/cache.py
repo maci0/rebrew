@@ -3,8 +3,8 @@
 Each docker-backed compile (and any native plugin toolchain without an
 image) costs hundreds of milliseconds of container/subprocess startup.
 During ``rebrew match batch`` (100 generations × 64 candidates × N functions by default) and
-``rebrew match flags`` (192 to ~100k flag combinations, since
-``_MAX_SWEEP_COMBOS`` caps the Cartesian product), the same
+``rebrew match flags`` (192 combinations at the ``quick`` tier for msvc-6.0, up to
+the ``_MAX_SWEEP_COMBOS`` cap after stride sampling), the same
 ``(source + flags)`` combination is frequently compiled multiple times.
 
 This module provides a persistent, thread-safe, disk-backed cache that

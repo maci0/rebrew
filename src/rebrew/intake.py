@@ -5,8 +5,9 @@ Takes a target binary and produces a working rebrew decomp project:
 1. Detect the compiler family (diec -> PDB -> PE metadata -> heuristics) and pick a matching
    ``[compiler] profile``.
 2. ``rebrew init`` with that profile.
-3. Copy the binary into ``original/`` and symlink the vendored toolchain
-   (from the rebrew repo's ``tools/`` when present).
+3. Copy the binary into ``original/`` and, when a vendored toolchain tree is
+   present, symlink it into ``tools/``; image-backed profiles run through
+   their container image instead.
 4. Enumerate functions via the discoverer plugins and
    write ``function_structure.json``.
 5. Document every function: a STUB .c + metadata blocker explaining the

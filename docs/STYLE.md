@@ -19,8 +19,8 @@ schema, and edge-case details. See the [documentation index](README.md).
 - Apply the [prose and comment rules](../AGENTS.md)
   whenever editing documentation.
 - Lead with the task or contract and its command, file, field, or result.
-- Use exact spellings for command names, options, fields, and paths. Mark
-  placeholders and show the prerequisites for runnable examples.
+  Use exact spellings for command names, options, fields, and paths; mark
+  placeholders and show prerequisites for runnable examples.
 - Link to flag and lint-code tables. Explain only what the next step requires.
 - Keep published changelog entries and historical ADRs as dated records.
   Label proposed commands and historical examples where readers might try
