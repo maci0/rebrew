@@ -84,7 +84,10 @@ class TestDisassembleToNasm:
     def test_roundtrip_simple(self) -> None:
         src, stats = disassemble_to_nasm(_CODE, 0x1000, "my_func")
         assert stats["total_instructions"] == 6
-        assert stats["nasm_ok"] >= 5  # most instructions survive NASM
+        # Exact split for this corpus on the pinned nasm: `mov ebp, esp`
+        # (0x8bec) is the one db fallback; the other five emit as NASM.
+        assert stats["nasm_ok"] == 5
+        assert stats["db_fallbacks"] == 1
         # Every instruction is accounted for as NASM or a db fallback —
         # a dropped instruction (neither emitted) passes the >= check.
         assert stats["nasm_ok"] + stats["db_fallbacks"] == stats["total_instructions"]

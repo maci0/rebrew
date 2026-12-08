@@ -231,7 +231,7 @@ def test_stored_address_is_not_parsed_again(
         "/* ADDRESS: GAME 0x402000 */\nint only_in_source;\n", encoding="utf-8"
     )
     names = build_name_to_va(load_config(root=tmp_path), annotations=[])
-    assert calls["n"] >= 1
+    assert calls["n"] == 1
     assert names.get("only_in_source") == 0x402000
 
 
@@ -279,7 +279,7 @@ def test_stored_address_is_not_reread(tmp_path: Path, monkeypatch: pytest.Monkey
     data_toml.write_text(data_toml.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     data_scan._NAME_COVER_CACHE.clear()
     assert build_name_to_va(cfg, annotations=[]).get("shared_value") == 0x401000
-    assert reads["n"] >= 1
+    assert reads["n"] == 1
 
     reads["n"] = 0
     data_scan._NAME_COVER_CACHE.clear()
@@ -295,11 +295,11 @@ def test_stored_address_is_not_reread(tmp_path: Path, monkeypatch: pytest.Monkey
     names = build_name_to_va(cfg, annotations=[])
     assert names.get("shared_value") == 0x401000
     assert names.get("extra_value") == 0x402000
-    assert reads["n"] >= 1
+    assert reads["n"] == 1
 
     reads["n"] = 0
     data_scan.scan_globals(src, cfg)
-    assert reads["n"] >= 1
+    assert reads["n"] == 1
 
 
 def test_function_catalog_scan_is_marker_scoped(

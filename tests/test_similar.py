@@ -324,8 +324,8 @@ def test_inventory_loads_are_bounded(tmp_path: Path) -> None:
     with patch.object(binary_loader, "load_binary", wraps=binary_loader.load_binary) as loads:
         side = similarity._load_side(binary, listing, "CS_ARCH_X86", "CS_MODE_32")
         assert len(side) == len(rows) and all(r["signature"] for r in side)
-        assert loads.call_count <= 1
+        assert loads.call_count == 1
         loads.reset_mock()
         results = similar_mod.find_similar(cfg, 0x401000)
         assert results and results[0]["name"].startswith("row")
-        assert loads.call_count <= 2  # registry extent checks and signature extraction
+        assert loads.call_count == 1
