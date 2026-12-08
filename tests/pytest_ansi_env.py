@@ -48,12 +48,14 @@ needs another cache home sets ``XDG_CACHE_HOME`` itself.
 from __future__ import annotations
 
 import gc
+import logging
 import os
 import tempfile
 import uuid
 from pathlib import Path
 from typing import Any, override
-lazy from collections.abc import Iterator
+lazy import time
+lazy from collections.abc import Callable, Iterator
 
 import pytest
 
@@ -158,16 +160,44 @@ def _forget_decompiler_states() -> None:
         decompiler._states.clear()
 
 
-def pytest_runtest_setup(item: Any) -> None:
+#: Root handlers' formatters as the running test found them, and each
+#: formatter's clock and date format, which ``configure_logging`` also sets.
+_log_formatters: list[tuple[logging.Handler, logging.Formatter | None]] = []
+_log_clocks: list[
+    tuple[logging.Formatter, Callable[[float | None], time.struct_time], str | None]
+] = []
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
     """Start every test with no decompiler probe cached; see the module docstring."""
     del item
     _forget_decompiler_states()
+    _log_formatters[:] = [(handler, handler.formatter) for handler in logging.root.handlers]
+    _log_clocks[:] = [
+        (formatter, formatter.converter, formatter.datefmt)
+        for _handler, formatter in _log_formatters
+        if formatter is not None
+    ]
 
 
-def pytest_runtest_teardown(item: Any, nextitem: Any) -> None:
-    """Leave no decompiler probe a test faked to the next one."""
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> None:
+    """Leave no decompiler probe and no CLI log formatter to the next test.
+
+    ``rebrew.cli.configure_logging`` swaps every root handler's formatter for
+    the redacting one. pytest's capture handlers live for the session, so the
+    swap would redact ``/home/<user>`` out of every later test's ``caplog``.
+    """
     del item, nextitem
     _forget_decompiler_states()
+    for handler, formatter in _log_formatters:
+        handler.setFormatter(formatter)
+    for formatter, converter, datefmt in _log_clocks:
+        formatter.converter = converter
+        formatter.datefmt = datefmt
+    _log_formatters.clear()
+    _log_clocks.clear()
 
 
 #: LIEF's entry points that take a path or a buffer, by module attribute path.
