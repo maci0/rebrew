@@ -52,8 +52,9 @@ def pair_data_operands(
     import capstone
     from capstone import x86
 
-    md = capstone.Cs(cs_arch, cs_mode)
-    md.detail = True
+    from rebrew.binary.analysis import capstone_handle
+
+    md = capstone_handle(cs_arch, cs_mode, detail=True)
     ins_a = list(md.disasm(code_a, va_a))
     ins_b = list(md.disasm(code_b, va_b))
     if (

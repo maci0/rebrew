@@ -172,9 +172,9 @@ def scan_call_targets(
 
     Returns ``{caller_va: {callee_vas}}`` for callees present in the registry.
     """
-    try:
-        from capstone import Cs
-    except ImportError:
+    import importlib.util
+
+    if importlib.util.find_spec("capstone") is None:
         return {}
 
     if cfg is not None:
@@ -182,7 +182,10 @@ def scan_call_targets(
         mode = cfg.capstone_mode
     else:
         arch, mode = capstone_config_for(info)
-    md = Cs(arch, mode)
+    from rebrew.binary.analysis import capstone_handle
+
+    md = capstone_handle(arch, mode, detail=False)
+    disasm_lite = getattr(md, "disasm_lite", None)
 
     registry_vas = set(registry.keys())
     call_map: dict[int, set[int]] = {}
@@ -196,10 +199,16 @@ def scan_call_targets(
             continue
 
         targets: set[int] = set()
-        for insn in md.disasm(code, va):
-            target = direct_call_target(insn.mnemonic, insn.op_str)
-            if target is not None and target in registry_vas and target != va:
-                targets.add(target)
+        if disasm_lite is not None:
+            for _addr, _size, mnem, op_str in disasm_lite(code, va):
+                target = direct_call_target(mnem, op_str)
+                if target is not None and target in registry_vas and target != va:
+                    targets.add(target)
+        else:
+            for insn in md.disasm(code, va):
+                target = direct_call_target(insn.mnemonic, insn.op_str)
+                if target is not None and target in registry_vas and target != va:
+                    targets.add(target)
         if targets:
             call_map[va] = targets
 

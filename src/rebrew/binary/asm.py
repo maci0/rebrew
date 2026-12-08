@@ -414,7 +414,9 @@ def detect_function_pattern(cfg: ProjectConfig, va: int) -> str | None:
             return None
         import capstone
 
-        md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+        from rebrew.binary.analysis import capstone_handle
+
+        md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_32, detail=False)
         insns = list(md.disasm(raw, va))
         if not insns:
             return None
