@@ -161,10 +161,11 @@ a 31,203,863-byte function store, 888,631 bytes of data metadata and a
 in the local `holiday-rebrew-migration` fixtures. For CLI replay,
 set `PYTHONHASHSEED=0`, compare the same executable with `PYTHONPATH` pointing
 to the baseline archive or current `src`, and alternate order. Profile a
-separate run with `python -O -m cProfile -o /tmp/status.prof` or
-`/tmp/ne.prof` before the CLI script (`-O` must precede `-m`: after the
-script name cProfile rejects it, and without it the profile measures the
-standard interpreter, not the shipped optimized mode). Record wall with a monotonic clock
+separate run in the shipped standard mode with
+`python -m cProfile -o /tmp/status.prof` or `/tmp/ne.prof` before the CLI
+script, with `PYTHONOPTIMIZE` unset (`python -O` strips asserts repo-wide,
+so an `-O` profile measures a different program than the shipped standard
+interpreter; the `tools/bench_*` runners refuse it outright). Record wall with a monotonic clock
 and child CPU, peak RSS, filesystem blocks and context switches with
 `os.wait4`.
 

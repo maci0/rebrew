@@ -3595,6 +3595,43 @@ unshare() {
         ) < pre_commit_job.index("\n          make check")
         assert "bash tools/ci_apt_install.sh clang-tidy" in pre_commit_job
 
+    def test_profiling_recipes_use_shipped_standard_mode(self) -> None:
+        """Docs must not prescribe ``python -O`` for profiles/benchmarks.
+
+        The shipped interpreter is standard mode (asserts live); ``-O``
+        strips them repo-wide, so an ``-O`` cProfile measures a different
+        program. Every ``tools/bench_*`` runner refuses ``-O`` outright
+        and labels ``build_mode`` beside its figures; a docs recipe
+        prescribing ``python -O -m cProfile`` as shipped-mode profiling
+        would send the next measurement to the wrong mode with no gate
+        to catch it. Scan the build files and docs that carry recipes
+        (not prose mentions of ``-O`` in the refusal text itself).
+        """
+        surfaces = [
+            MAKEFILE,
+            CI_YML,
+            SYNC_YML,
+            *(ROOT / "docs").rglob("*.md"),
+            *(ROOT / "tools").glob("bench_*.py"),
+        ]
+        # A recipe is a command line: ``python -O`` / ``python3 -O`` /
+        # ``PYTHONOPTIMIZE=1 python`` before ``-m cProfile``, a bench
+        # runner, or the ``rebrew`` entry point. The refusal/scan text
+        # in this test and the runners names ``-O`` without invoking it
+        # as a profiling command, so match the invocation shape only.
+        recipe = re.compile(
+            r"python3?\s+-O[O]?\s+(?:-m\s+cProfile|.*(?:bench_|cProfile|\.venv/bin/rebrew))"
+            r"|PYTHONOPTIMIZE\s*=\s*[12]\s+python3?\s+.*(?:cProfile|bench_|\.venv/bin/rebrew)"
+        )
+        offenders = []
+        for path in surfaces:
+            if not path.is_file():
+                continue
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if recipe.search(line):
+                    offenders.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
+        assert not offenders, "optimized-mode profiling recipes:\n" + "\n".join(offenders)
+
     def test_shipped_c_compiles_unoptimized_in_a_gate(self) -> None:
         """The shipped C helper must build at -O0 in a gate, not only -O2.
 
