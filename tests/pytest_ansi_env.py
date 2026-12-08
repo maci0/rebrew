@@ -53,7 +53,7 @@ import os
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Any, override
+from typing import Any, cast, override
 lazy import time
 lazy from collections.abc import Callable, Iterator
 
@@ -84,6 +84,18 @@ _SERIAL_FLAGS = frozenset({"--collect-only", "--pdb", "--trace"})
 _GC_YOUNG_THRESHOLD = 20_000
 
 
+_REAL_FSYNC = os.fsync
+
+
+def _test_fsync(fd: Any, /) -> None:
+    """Validate *fd* without stalling on ephemeral ``tmp_path`` disk flushes.
+
+    Tests that spy on or monkeypatch ``os.fsync`` still intercept every call;
+    set ``REBREW_TEST_REAL_FSYNC=1`` to keep real kernel flushes.
+    """
+    os.fstat(fd if isinstance(fd, int) else fd.fileno())
+
+
 def pytest_configure(config: Any) -> None:
     """Refuse an optimized (`-O`) run: its asserts are stripped, so green is vacuous."""
     import sys
@@ -94,6 +106,8 @@ def pytest_configure(config: Any) -> None:
             " re-run without -O / PYTHONOPTIMIZE)",
             returncode=2,
         )
+    if os.environ.get("REBREW_TEST_REAL_FSYNC") != "1":
+        os.fsync = cast("Any", _test_fsync)
     _refuse_lief_bytes()
     _warn_missing_test_extras(config)
     os.environ["NO_COLOR"] = "1"
@@ -113,6 +127,7 @@ def pytest_unconfigure() -> None:
     Frozen objects are never collected, not even at exit, so LIEF's nanobind types and
     functions stayed alive and nanobind printed a "leaked" report after every run.
     """
+    os.fsync = _REAL_FSYNC
     gc.unfreeze()
 
 
