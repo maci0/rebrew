@@ -468,6 +468,24 @@ def test_generate_toolchain_file(tmp_path: Path) -> None:
     assert 'CMAKE_C_OUTPUT_EXTENSION ".obj"' in common
 
 
+def test_checked_in_cmake_toolchain_matches_generator(tmp_path: Path) -> None:
+    """The committed cmake/ files are the generator's output, byte for byte.
+
+    `cmake/` ships in the repo (and in BUILD_INPUTS, so a hand edit refreshes
+    dist/); a generator edit that does not regenerate them would leave the
+    documented `cmake -B build --toolchain cmake/...` path running the old
+    rules while every test above passes against the new text.
+    """
+    checked_in = Path(__file__).resolve().parent.parent / "cmake"
+    generate_toolchain_file(TOOLCHAINS["msvc-6.0"], tmp_path)
+    for name in (
+        "toolchain-msvc-6.0-docker.cmake",
+        "toolchain-rebrew-msvc.cmake",
+        "rules-rebrew-msvc.cmake",
+    ):
+        assert (checked_in / name).read_bytes() == (tmp_path / name).read_bytes(), name
+
+
 def test_generated_toolchain_binds_one_installation(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
