@@ -3,7 +3,7 @@
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
 	warn-yamllint warn-biome biome-format-check warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check \
-	warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-git warn-git warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec \
+	warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-git warn-git warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains \
 	vnu biome rust \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
 	smoke-wheel \
@@ -723,6 +723,18 @@ warn-diec:
 	  echo "SKIPPED-diec: diec not on PATH (Detect It Easy tests skip; tests/test_toolchain_detect.py)"; \
 	fi
 
+# The toolchain catalog, vendored MSVC 1.52 and Delphi image cases skip
+# without the sibling recompile-toolchains checkout (or its images).
+# CI clones only resembl, so the CI test job names the same skip up front;
+# local full gates name it here instead of leaving only the -rs lines.
+warn-toolchains:
+	@set -eu; \
+	tc_dir="$${REBREW_TOOLCHAINS_DIR:-../recompile-toolchains}"; \
+	tc_dir=$$(eval echo "$$tc_dir"); \
+	if [ ! -f "$$tc_dir/sources.json" ]; then \
+	  echo "SKIPPED-toolchains: no recompile-toolchains checkout at $$tc_dir (toolchain catalog, MSVC 1.52 and Delphi image tests skip; tests/test_toolchain.py, tests/test_msvc16.py, tests/test_delphi16.py)"; \
+	fi
+
 # The dashboard JavaScript hook skips formatting and lint checks when Biome is absent.
 warn-biome:
 	@set -eu; \
@@ -961,7 +973,7 @@ warn-test-extras: ensure-uv
 doctor:
 	@set -u; \
 	rc=0; setup_rc=0; uv_rc=0; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc warn-vnu warn-java warn-curl warn-tar warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc warn-vnu warn-java warn-curl warn-tar warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv $(UV_VERSION) on PATH (CI pin)" ;; \
@@ -994,6 +1006,7 @@ doctor:
 	    warn-mingw) label='MinGW gcc on PATH (MinGW-dependent tests)' ;; \
 	    warn-openssl) label='openssl on PATH (tests/test_ops.py)' ;; \
 	    warn-diec) label='diec on PATH (Detect It Easy tests; tests/test_toolchain_detect.py)' ;; \
+	    warn-toolchains) label='recompile-toolchains checkout (toolchain catalog, MSVC 1.52, Delphi image tests)' ;; \
 	    ensure-extras) label="venv extras (angr with bundled Claripy, rapidfuzz/resembl, m2c)" ;; \
 	  esac; \
 	  case $$check in \
@@ -1057,7 +1070,7 @@ doctor:
 # The gen-fixtures + idempotency gates run after the suite so a green
 # `make test` matches CI's test job (coverage owns the floor there;
 # `make coverage` still runs only the suite under slipcover).
-test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-cmake warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-git ensure-uv ensure-test-extras
+test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-cmake warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-git ensure-uv ensure-test-extras
 	mkdir -p build/coverage
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u RUSTFLAGS -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_CONFIG -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
@@ -1143,7 +1156,7 @@ test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-cla
 # previous run in build/coverage (shard records plus `make test`'s
 # junit-test.xml, consumed after reading) and clears the shard ones.
 COVERAGE_TIMINGS_DIR ?=
-coverage: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-cmake warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-git ensure-uv ensure-test-extras
+coverage: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-cmake warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-git ensure-uv ensure-test-extras
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u RUSTFLAGS -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_CONFIG -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/coverage_shards.py --fail-under $(COV_FLOOR) $(if $(COVERAGE_TIMINGS_DIR),--timings-dir $(COVERAGE_TIMINGS_DIR),)
