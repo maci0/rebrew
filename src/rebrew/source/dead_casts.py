@@ -776,7 +776,7 @@ def _plan(
     sites = constants or array_bounds
     names = _constant_sites(raw, sites) if sites else None
     contexts: dict[tuple[str, ...], set[str]] = {}
-    resolved_source = source.resolve()
+    resolved_source = resolved_path(source)
     # One resolve per config root, not one per (config, root) inside the
     # generator re-evaluated per element; roots repeat across configs only
     # via shared_dir, so cache by path.
@@ -785,7 +785,7 @@ def _plan(
     def _resolve_root(path: Path) -> Path:
         hit = _resolved_roots.get(path)
         if hit is None:
-            hit = path.resolve()
+            hit = resolved_path(path)
             _resolved_roots[path] = hit
         return hit
 
@@ -1030,8 +1030,9 @@ def _review(
     project = require_config(json_mode=json_output)
     applied = False
     try:
-        source = source.resolve()
-        if not source.is_relative_to(project.root.resolve()) or source.suffix.lower() != ".c":
+        source = resolved_path(source)
+        resolved_root = resolved_path(project.root)
+        if not source.is_relative_to(resolved_root) or source.suffix.lower() != ".c":
             raise ValueError("select a project-local .c file")
         if copies and (expected_digest is not None or constants or array_bounds or link_check):
             raise ValueError("--copies is a standalone report and cannot be applied")
@@ -1064,7 +1065,7 @@ def _review(
             policy = b"\0verify" if verify else b""
             if simplify:
                 inputs = {
-                    "source": source.relative_to(project.root.resolve()).as_posix(),
+                    "source": source.relative_to(resolved_root).as_posix(),
                     "compiler_contexts": [list(flags) for flags in plan.contexts],
                     "functions": sorted((target, symbol) for _, target, symbol in plan.required),
                 }
@@ -1121,7 +1122,7 @@ def _review(
             ]
         diff = rewrite_diff(
             source,
-            project.root.resolve(),
+            resolved_root,
             raw.decode(encoding, errors="backslashreplace"),
             candidate.decode(encoding, errors="backslashreplace"),
         )

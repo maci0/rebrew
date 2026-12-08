@@ -45,6 +45,7 @@ lazy from rebrew.utils import (
     preset_module_key,
     read_json_text,
     read_source_text,
+    resolved_path,
     split_source_lines,
 )
 
@@ -374,10 +375,10 @@ def _obsolete_body(
         return None
     root = cfg.root if current.get("kind") == "LIBRARY" else cfg.metadata_dir
     old: Path = (root / current["file"]).absolute()
-    resolved = old.resolve()
+    resolved = resolved_path(old)
     if resolved == source or old.is_symlink() or not old.is_file():
         return None
-    if not resolved.is_relative_to(cfg.root.resolve()):
+    if not resolved.is_relative_to(resolved_path(cfg.root)):
         return None
     rows = [
         row
@@ -388,10 +389,10 @@ def _obsolete_body(
     ] + list(load_data_metadata(cfg.metadata_dir, deepcopy=False).values())
     for row in rows:
         base = cfg.root if row.get("kind") == "LIBRARY" else cfg.metadata_dir
-        if row.get("file") and (base / row["file"]).resolve() == resolved:
+        if row.get("file") and resolved_path(base / row["file"]) == resolved:
             return None
     if any(
-        (cfg.metadata_dir / row.file).resolve() == resolved
+        resolved_path(cfg.metadata_dir / row.file) == resolved
         for row in load_source_files(cfg.metadata_dir)
     ):
         return None
@@ -443,13 +444,13 @@ def _change(
             if text != parsed_text or not file_bytes_equal(path, raw):
                 raise ValueError(f"binding review input changed while parsing: {path}")
         digest = hashlib.sha256(raw).hexdigest()
-        if inputs.setdefault(path.resolve(), digest) != digest:
+        if inputs.setdefault(resolved_path(path), digest) != digest:
             raise ValueError(f"binding review input changed while parsing: {path}")
 
     pin(cfg.target_binary)
     if source is not None:
-        source = source.resolve()
-        if not source.is_relative_to(cfg.root.resolve()):
+        source = resolved_path(source)
+        if not source.is_relative_to(resolved_path(cfg.root)):
             raise ValueError("replacement source must be inside the project")
         replacement_text, replacement_encoding = read_source_text(source)
         text = replacement_text
@@ -466,7 +467,7 @@ def _change(
             or "FUNCTION"
         )
         discovered_sources = list(iter_sources(cfg.reversed_dir, cfg))
-        game_source = any(p.resolve() == source for p in discovered_sources)
+        game_source = any(resolved_path(p) == source for p in discovered_sources)
         if kind == "LIBRARY" and not current.get("kind") and game_source:
             # A retired library claim rebound to the target's own source is game code.
             kind = "FUNCTION"
@@ -563,14 +564,14 @@ def _change(
     foreign_paths: set[Path] = set()
     if new_key is not None:
         _own, foreign = collect_target_sources(cfg, module, sources=sources)
-        foreign_paths = {path.resolve() for path in foreign}
+        foreign_paths = {resolved_path(path) for path in foreign}
     for path in sources:
         text, _ = read_source_text(path)
-        # ``Path.resolve()`` stats the filesystem; the prototype check is
+        # ``resolved_path`` memoizes on lstat; the prototype check is
         # the only consumer, so resolve only on the replacement path.
         if new_key is not None and identity is not None:
-            resolved_path = path.resolve()
-            if resolved_path != source and resolved_path not in foreign_paths:
+            resolved = resolved_path(path)
+            if resolved != source and resolved not in foreign_paths:
                 _refuse_conflicting_prototype(text, identity["name"], new_key, path, cfg)
         if not old_name or old_name not in text:
             continue
@@ -588,7 +589,7 @@ def _change(
         other = get_entry(cfg.metadata_dir, counterpart_va, module)
         if other.get("file"):
             root = cfg.root if other.get("kind") == "LIBRARY" else cfg.metadata_dir
-            counterpart = (root / other["file"]).resolve()
+            counterpart = resolved_path(root / other["file"])
             text, _ = read_source_text(counterpart)
             if str(other.get("name") or "") not in function_definition_hashes(text):
                 raise ValueError("counterpart no longer has its recorded unique definition")
@@ -672,8 +673,8 @@ def _change(
         from rebrew.source.discovery import iter_sources_and_headers
         from rebrew.source.rename_ops import check_rename_inputs
 
-        discovered = {p.resolve() for p in iter_sources_and_headers(cfg.reversed_dir, cfg)}
-        expected_discovery = discovered - ({removed.resolve()} if removed else set())
+        discovered = {resolved_path(p) for p in iter_sources_and_headers(cfg.reversed_dir, cfg)}
+        expected_discovery = discovered - ({resolved_path(removed)} if removed else set())
 
         def validate() -> None:
             if retarget_plan is not None:
@@ -684,13 +685,13 @@ def _change(
                 if path.name in managed_metadata_filenames():
                     continue
                 if input_digest(path) != coordinated.get(
-                    str(path.resolve())
+                    str(resolved_path(path))
                 ) or path_identity_digest(path) != coordinated.get(
                     "path-identity:" + str(path.absolute())
                 ):
                     raise ValueError(f"binding input changed during publication: {path}")
             if {
-                p.resolve() for p in iter_sources_and_headers(cfg.reversed_dir, cfg)
+                resolved_path(p) for p in iter_sources_and_headers(cfg.reversed_dir, cfg)
             } != expected_discovery:
                 raise ValueError("binding source discovery changed during publication")
 

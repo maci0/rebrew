@@ -299,10 +299,10 @@ def contract_contexts(
                     )
             for path in sorted({source, *headers}):
                 # Headers repeat across every source that includes them;
-                # resolve() stats each component, so memoize per path.
+                # resolved_path memoizes on lstat, so reuse it per path.
                 resolved = resolved_cache.get(path)
                 if resolved is None:
-                    resolved = path.resolve()
+                    resolved = resolved_path(path)
                     resolved_cache[path] = resolved
                 contexts.setdefault(resolved, set()).add(source)
     return contexts, unknown
@@ -637,7 +637,7 @@ def _audit_contracts(
                 include = node.child_by_field_name("path")
                 if include is not None and include.type == "string_literal":
                     spelling = parsed.node_text(include)[1:-1]
-                    included = (path.parent / spelling).resolve()
+                    included = resolved_path(path.parent / spelling)
                     if included in contexts and path in contexts[included]:
                         direct_includes.setdefault(
                             (str(path), str(included)), node.start_point[0] + 1
@@ -931,11 +931,11 @@ def _reconcile_contract(
     ambiguous sites are refused; caller expressions are reported for verification.
     No byte-match status is manufactured by this source-only operation.
     """
-    root = cfgs[0].root.resolve() if cfgs else None
-    if root is None or any(cfg.root.resolve() != root for cfg in cfgs):
+    root = resolved_path(cfgs[0].root) if cfgs else None
+    if root is None or any(resolved_path(cfg.root) != root for cfg in cfgs):
         raise ValueError("contract reconciliation requires one project")
     linked = reviewed_link_check(root, link_check, verify)
-    header = (root / header).resolve()
+    header = resolved_path(root / header)
     if not header.is_relative_to(root) or not header.is_file() or header.suffix.lower() != ".h":
         raise ValueError("canonical header must be an existing project .h file")
     canonical_sites = _functions(header, header, prototype.rstrip(";") + ";")
@@ -979,7 +979,7 @@ def _reconcile_contract(
     for header_site in _functions(header, header, header_text):
         if header_site.name == name:
             sites[(header_site.file, header_site.start, header_site.end)] = asdict(header_site)
-    if any(not Path(site["file"]).resolve().is_relative_to(root) for site in sites.values()):
+    if any(not resolved_path(Path(site["file"])).is_relative_to(root) for site in sites.values()):
         raise ValueError("contract reconciliation cannot edit external headers or sources")
     if not sites or not any(site["definition"] for site in sites.values()):
         raise ValueError("no selected definition-owned contract")

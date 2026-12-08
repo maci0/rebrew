@@ -397,7 +397,7 @@ def _collect_input_files(
     """
     expected_exts = set(source_exts(cfg)) or {".c"}
     lowered_exts = {fold_suffix(e) for e in expected_exts}
-    resolved_exclude = exclude.resolve() if exclude is not None else None
+    resolved_exclude = resolved_path(exclude) if exclude is not None else None
     files: list[Path] = []
     seen: set[Path] = set()
 
@@ -405,7 +405,7 @@ def _collect_input_files(
         p = Path(raw)
         if p.is_dir():
             for src in iter_sources(p, cfg):
-                if resolved_exclude is not None and src.resolve() == resolved_exclude:
+                if resolved_exclude is not None and resolved_path(src) == resolved_exclude:
                     continue
                 if src not in seen:
                     seen.add(src)
@@ -702,7 +702,7 @@ def _read_layouts(
         syntax = address_comments_for_file(file_path)
         try:
             text, enc = (
-                readings[file_path.resolve()]
+                readings[resolved_path(file_path)]
                 if readings is not None
                 else read_source_text(file_path)
             )
@@ -725,7 +725,7 @@ def _read_layouts(
                         validation_lines[anchor.line - 1] = "\n"
             source_bindings("".join(validation_lines), file_path, None, None, meta)
             raw, spans = source_layout(
-                guarded_masks[file_path.resolve()] if guarded_masks is not None else text
+                guarded_masks[resolved_path(file_path)] if guarded_masks is not None else text
             )
         except (ImportError, ValueError) as exc:
             error_exit(
@@ -1268,7 +1268,7 @@ def _delete_inputs(
 
     failures: list[str] = []
     for file_path in input_files:
-        if file_path.resolve() == output_path.resolve():
+        if resolved_path(file_path) == resolved_path(output_path):
             continue
         try:
             file_path.unlink(missing_ok=True)
@@ -1426,7 +1426,7 @@ def _merge_include_inputs(
         raise ValueError("selected target disappeared; reload before review")
     if matching and matching[0].as_dict() != cfg.as_dict():
         raise ValueError("target configuration is stale; reload before review")
-    selected = {path.resolve() for path in input_files}
+    selected = {resolved_path(path) for path in input_files}
     watched: set[Path] = set()
     observed_inputs: dict[str, str] = {}
     shadows: list[tuple[str, str, tuple[str, ...]]] = []
@@ -1584,7 +1584,7 @@ def _merge_definitions(
                 or path_identity_digest(config_path) != config_before[1]
             ):
                 raise ValueError("project config changed while planning merge")
-            readings = {path.resolve(): read_source_text(path) for path in input_files}
+            readings = {resolved_path(path): read_source_text(path) for path in input_files}
             for path, (text, encoding) in readings.items():
                 if (
                     hashlib.sha256(text.encode(encoding)).hexdigest()
@@ -1592,7 +1592,7 @@ def _merge_definitions(
                 ):
                     raise ValueError(f"{path} changed or cannot round-trip; review a new preview")
             source_texts = {
-                identity_file(path, meta): readings[path.resolve()][0] for path in input_files
+                identity_file(path, meta): readings[resolved_path(path)][0] for path in input_files
             }
         except (OSError, ValueError) as exc:
             error_exit(
@@ -1625,8 +1625,8 @@ def _merge_definitions(
         try:
             review = review_organization(
                 configurations,
-                [path.resolve() for path in input_files],
-                destination=output_path.resolve(),
+                [resolved_path(path) for path in input_files],
+                destination=resolved_path(output_path),
                 shared=shared,
             )
             if review["problems"] or review["unknown"]:
@@ -1665,9 +1665,9 @@ def _merge_definitions(
         providers = {layout.rel: set() for layout in layouts}
         for context in configurations:
             selected, _foreign = collect_target_sources(context, context.module)
-            selected_paths = {path.resolve() for path in selected}
+            selected_paths = {resolved_path(path) for path in selected}
             for layout in layouts:
-                if (Path(meta) / layout.rel).resolve() in selected_paths:
+                if resolved_path(Path(meta) / layout.rel) in selected_paths:
                     providers[layout.rel].add(str(context.target_name or context.module))
     if guarded_interleave:
         from rebrew.source.guarded_merge import interleave_guarded, validate_guarded_flags
@@ -1676,7 +1676,10 @@ def _merge_definitions(
             assert providers is not None
             wrapped = interleave_guarded(
                 layouts,
-                {layout.rel: wrappers[(Path(meta) / layout.rel).resolve()] for layout in layouts},
+                {
+                    layout.rel: wrappers[resolved_path(Path(meta) / layout.rel)]
+                    for layout in layouts
+                },
                 providers,
                 shared=shared,
             )
@@ -1782,7 +1785,7 @@ def _merge_definitions(
                 json.dumps(
                     {
                         "inputs": transaction_inputs,
-                        "output": str(output_path.resolve()),
+                        "output": str(resolved_path(output_path)),
                         "merged": hashlib.sha256(merged_text.encode(out_encoding)).hexdigest(),
                         "delete": delete,
                         "shared": shared,
@@ -1882,7 +1885,7 @@ def _merge_definitions(
                         "path-identity:" + str(absolute)
                     ):
                         raise ValueError(f"{path}: include path changed during merge")
-                    resolved = path.resolve()
+                    resolved = resolved_path(path)
                     digest = (
                         metadata_store(resolved).digest()
                         if resolved.name in managed_metadata_filenames()
