@@ -1357,6 +1357,68 @@ class TestFlagSweepIncludeDirs:
         assert done == sorted(combos, reverse=True)
         assert [flags for _score, flags in results] == sorted(combos)
 
+    def test_threaded_sweep_matches_serial_and_runs_every_combo_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Banded sweep equals the one-worker sweep, combo for combo.
+
+        ``flag_sweep`` fans combos over ``interruptible_pool`` keeping at
+        most ``n_jobs`` in flight; a combo dropped, duplicated, or scored
+        under a sibling's flags would silently lose a candidate.  With
+        more combos than workers the threaded sorted results must equal
+        the serial ones exactly, every combo must run exactly once per
+        run, and the threaded run must really use worker threads (else
+        it compares the serial path with itself).
+        """
+        import threading
+
+        from rebrew.matcher.compiler import flag_sweep, generate_flag_combinations
+
+        combos = generate_flag_combinations(tier="quick")
+        assert len(combos) > 3
+        seen: list[str] = []
+        seen_lock = threading.Lock()
+        worker_threads: set[int] = set()
+        main_thread = threading.get_ident()
+
+        def _fake_build(src: str, cl: str, inc: str, flags: str, *a: Any, **k: Any) -> Any:
+            combo = flags.removeprefix("/O2 ")
+            with seen_lock:
+                seen.append(combo)
+                worker_threads.add(threading.get_ident())
+            # Vary the bytes by combo so scores differ per flags string.
+            return SimpleNamespace(
+                ok=True, obj_bytes=b"\x55\x8b\xec\x5d\xc3" + combo.encode(), reloc_offsets=None
+            )
+
+        monkeypatch.setattr("rebrew.matcher.compiler.build_candidate_obj_only", _fake_build)
+        threaded = flag_sweep(
+            "int f(void){return 0;}",
+            b"\x55\x8b\xec\x5d\xc3",
+            "cl",
+            "",
+            "/O2",
+            "_f",
+            n_jobs=3,
+            tier="quick",
+        )
+        assert sorted(seen) == sorted(combos)
+        assert len(seen) == len(combos)
+        assert worker_threads - {main_thread}
+        seen.clear()
+        serial = flag_sweep(
+            "int f(void){return 0;}",
+            b"\x55\x8b\xec\x5d\xc3",
+            "cl",
+            "",
+            "/O2",
+            "_f",
+            n_jobs=1,
+            tier="quick",
+        )
+        assert sorted(seen) == sorted(combos)
+        assert threaded == serial
+
     def test_n_jobs_zero_clamps_to_one(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
