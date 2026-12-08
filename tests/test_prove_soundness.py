@@ -462,3 +462,56 @@ class TestRelocCallReturnsFollowTheArguments:
             timeout=60,
         )
         assert proven, message
+
+    @staticmethod
+    def _buffer_wrapper(value: int) -> bytes:
+        # sub esp, 4; mov dword [esp], value; push esp; call <external>;
+        # add esp, 8; ret
+        return (
+            bytes.fromhex("83ec04c70424")
+            + value.to_bytes(4, "little")
+            + bytes.fromhex("54e80001000083c408c3")
+        )
+
+    def test_the_same_buffer_address_with_other_contents_is_not_proven(self) -> None:
+        """Equal pointer arguments do not make equal calls (D-engines14-805).
+
+        Both functions pass the address of their local to ``_g@4``, which
+        may read it; the locals hold 1 and 2, so the calls may return
+        different values.
+        """
+        proven, message = prove_mod.prove_equivalence(
+            self._buffer_wrapper(1),
+            self._buffer_wrapper(2),
+            {12: "_g@4"},
+            "int __cdecl f(void)",
+            timeout=60,
+        )
+        assert not proven and "EAX differs" in message, message
+
+    @pytest.mark.parametrize(("first", "second"), [(1, 2), (1, 1)])
+    def test_a_global_stored_before_the_call_keys_its_return(self, first: int, second: int) -> None:
+        """``_g@0`` may read a global the functions stored before calling it."""
+
+        def blob(value: int) -> bytes:
+            # mov dword [0x3000], value; call <external>; ret
+            return (
+                bytes.fromhex("c70500300000")
+                + value.to_bytes(4, "little")
+                + bytes.fromhex("e800010000c3")
+            )
+
+        proven, message = prove_mod.prove_equivalence(
+            blob(first), blob(second), {11: "_g@0"}, "int __cdecl f(void)", timeout=60
+        )
+        assert proven == (first == second), message
+
+    def test_the_same_buffer_address_with_equal_contents_is_proven(self) -> None:
+        proven, message = prove_mod.prove_equivalence(
+            self._buffer_wrapper(1),
+            self._buffer_wrapper(1),
+            {12: "_g@4"},
+            "int __cdecl f(void)",
+            timeout=60,
+        )
+        assert proven, message

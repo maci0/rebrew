@@ -40,8 +40,11 @@ errors and unsupported signatures prevent promotion. An unmodeled import
 returns a fresh value on each call and side; inspect the import if that value
 affects the result. A reloc call to a stdcall `_Name@N` symbol returns one
 value shared by the two functions' paired calls when their N bytes of stack
-arguments are equal; any other reloc call returns a fresh value per call, like
-an import.
+arguments are equal and so is the memory each function stored that the callee
+could read: every store outside the stack, and the live frame when an argument
+points into it or memory outside the stack was stored to. Two calls passing
+the same buffer address with different contents get different values. Any
+other reloc call returns a fresh value per call, like an import.
 
 Integer returns compare AL, AX, EAX or EDX:EAX according to width.
 `long long` / `__int64` / `int64_t` / `uint64_t` use EDX:EAX.

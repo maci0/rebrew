@@ -370,6 +370,17 @@ _MAX_STDCALL_ARG_BYTES = 0xFFFF
 _FIXED_WIDTH_INT_RE = re.compile(r"(u?)int(8|16|32|64)_t")
 _SCOPED_NAME_RE = re.compile(r"(?:[A-Za-z_]\w*::)+")
 
+#: ``esp`` at function entry; the incoming arguments sit above it.
+_STACK_TOP = 0x7FFF0000
+#: Lowest stack address: the default 1 MiB Win32 stack reserve below the top.
+_STACK_FLOOR = _STACK_TOP - 0x100000
+#: Most addresses one symbolic store may reach before the memory a stub can
+#: read counts as unbounded.
+_MAX_WRITE_TARGETS = 64
+#: ``state.globals`` key of the ``(address, width)`` ranges the function
+#: stored to, or None once a store could not be bounded.
+_WRITTEN_KEY = "rebrew_prove_written"
+
 
 def _extract_func_declarator(declarator: Any) -> tuple[Any | None, bool]:
     """Walk *declarator* to find the function's own ``function_declarator``.
@@ -873,6 +884,72 @@ def _fingerprint_args(solver: Any, args: tuple[Any, ...]) -> str:
     return "|".join(parts)
 
 
+def _record_write(state: Any) -> None:
+    """``mem_write`` breakpoint: add the store's byte range to the state's record."""
+    written = state.globals.get(_WRITTEN_KEY, ())
+    event = state.inspect.attrs
+    condition = event.mem_write_condition
+    if written is None or (condition is not None and state.solver.is_false(condition)):
+        return
+    length = event.mem_write_length
+    if length is None:
+        length = len(event.mem_write_expr) // state.arch.byte_width
+    address = event.mem_write_address
+    widths = [length] if isinstance(length, int) else state.solver.eval_upto(length, 2)
+    targets = (
+        [address]
+        if isinstance(address, int)
+        else state.solver.eval_upto(address, _MAX_WRITE_TARGETS + 1)
+    )
+    if len(widths) != 1 or len(targets) > _MAX_WRITE_TARGETS:
+        state.globals[_WRITTEN_KEY] = None
+        return
+    state.globals[_WRITTEN_KEY] = written + tuple((t, widths[0]) for t in targets)
+
+
+def _fingerprint_memory(state: Any, args: tuple[Any, ...]) -> str | None:
+    """Fingerprint the stored bytes a stub called with *args* could read.
+
+    Memory nothing stored to is the initial state, the same in both
+    functions, so only stored bytes can differ: every store outside the
+    stack, and the live frame above the return address when an argument
+    points into it or a store outside the stack could hold such a pointer.
+    The dead stack below the call is never read. None when a store could
+    not be bounded or ``esp`` is symbolic.
+    """
+    from angr import claripy
+
+    written = state.globals.get(_WRITTEN_KEY, ())
+    if written is None or state.regs.esp.symbolic:
+        return None
+    live = state.solver.eval(state.regs.esp) + 4
+    stored = {(address + i) & 0xFFFFFFFF for address, width in written for i in range(width)}
+    outside = [b for b in stored if b < _STACK_FLOOR]
+
+    def into_frame(arg: Any) -> bool:
+        # A concrete subterm at or above the frame may be its address
+        # (``esp`` is concrete, so ``&buf[i]`` keeps one).
+        pending = [arg]
+        while pending:
+            node = pending.pop()
+            if not node.symbolic:
+                if state.solver.eval(node) >= live:
+                    return True
+            else:
+                pending.extend(child for child in node.args if isinstance(child, claripy.ast.BV))
+        return False
+
+    frame = [b for b in stored if b >= live] if outside or any(map(into_frame, args)) else []
+    runs: list[tuple[int, int]] = []
+    for b in sorted(outside + frame):
+        if runs and runs[-1][0] + runs[-1][1] == b:
+            runs[-1] = (runs[-1][0], runs[-1][1] + 1)
+        else:
+            runs.append((b, 1))
+    contents = tuple(state.memory.load(start, width) for start, width in runs)
+    return f"{runs!r}:{_fingerprint_args(state.solver, contents)}"
+
+
 def prove_equivalence(
     original_bytes: bytes,
     compiled_bytes: bytes,
@@ -1032,7 +1109,6 @@ def prove_equivalence(
         and registers to prevent symbolic pollution from globals, statics, and
         scratch registers.
         """
-        STACK_TOP = 0x7FFF0000
         convention = cc_cls(proj.arch)
         state: angr.SimState[Any, Any] = proj.factory.call_state(  # type: ignore[no-untyped-call]
             0,
@@ -1040,7 +1116,7 @@ def prove_equivalence(
             cc=convention,
             prototype=arg_proto,
             ret_addr=_RETURN_SENTINEL,
-            stack_base=STACK_TOP,
+            stack_base=_STACK_TOP,
             add_options={
                 angr.options.ZERO_FILL_UNCONSTRAINED_MEMORY,
                 angr.options.ZERO_FILL_UNCONSTRAINED_REGISTERS,
@@ -1050,7 +1126,7 @@ def prove_equivalence(
         if widened:
             locations = convention.arg_locs(arg_proto)
             for i, word in widened.items():
-                locations[i].refine(4, arch=proj.arch).set_value(state, word, stack_base=STACK_TOP)
+                locations[i].refine(4, arch=proj.arch).set_value(state, word, stack_base=_STACK_TOP)
         state.regs.ebp = state.regs.esp
         return state
 
@@ -1196,13 +1272,18 @@ def prove_equivalence(
     # which needs the callee's argument size: only a stdcall ``_Name@N``
     # symbol states it.  Any other call returns a fresh value in each
     # function, like an import, since a key without the arguments would equate
-    # calls that pass different ones (D-engines10-045).
-    shared_stub_returns: dict[tuple[int, str], Any] = {}
+    # calls that pass different ones (D-engines10-045).  Equal arguments are
+    # not enough: two calls passing the same buffer address with different
+    # contents may return different values, so the key also holds the stored
+    # memory the callee could read (:func:`_fingerprint_memory`), and a call
+    # whose readable memory cannot be bounded returns a fresh value
+    # (D-engines14-805).
+    shared_stub_returns: dict[tuple[int, str, str], Any] = {}
 
     class SharedReturnStub(angr.SimProcedure):
-        """SimProcedure returning a shared 32-bit BV per (stub, stack arguments).
+        """SimProcedure returning a shared 32-bit BV per (stub, stack arguments, memory).
 
-        Concrete args hash by value, symbolic ones by formula structure
+        Concrete values hash by value, symbolic ones by formula structure
         (:func:`_fingerprint_args`).
         """
 
@@ -1217,7 +1298,10 @@ def prove_equivalence(
                 self.state.memory.load(esp + 4 * (1 + i), 4, endness="Iend_LE")
                 for i in range(stub_arg_words[stub_addr])
             )
-            key = (stub_addr, _fingerprint_args(self.state.solver, stack_args))
+            memory = _fingerprint_memory(self.state, stack_args)
+            if memory is None:
+                return self.state.solver.BVS("external_ret", 32)
+            key = (stub_addr, _fingerprint_args(self.state.solver, stack_args), memory)
             bv = shared_stub_returns.get(key)
             if bv is None:
                 bv = claripy.BVS(f"shared_ret_0x{stub_addr:x}", 32)
@@ -1305,6 +1389,16 @@ def prove_equivalence(
 
     if write_observations is not None:
         write_observations.attach(state_orig, state_comp)
+    if stub_arg_words:
+        # After the setup stores, which both states share, so only the
+        # function's own stores are recorded.  Before the store, as in
+        # prove_writes: after it angr may have pinned a symbolic address.
+        for state in (state_orig, state_comp):
+            state.inspect.b(
+                angr.state_plugins.inspect.EventType.MEM_WRITE,
+                when=angr.BP_BEFORE,
+                action=_record_write,
+            )
 
     try:
         states_orig, incomplete_orig = _run_simulation(
