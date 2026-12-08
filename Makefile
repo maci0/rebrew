@@ -976,7 +976,7 @@ doctor:
 	  echo '  make setup            # locked sync (extras + similarity + m2c) + pre-commit hooks'; \
 	  echo 'Then re-run make doctor, which then reports the host tools alone.'; \
 	else \
-	  echo 'environment ready: run make setup, then make test-one T=tests/test_annotation_roundtrip.py'; \
+	  echo 'environment ready: run make test-one T=<file-or-node-id> (e.g. tests/test_annotation_roundtrip.py); make setup is unnecessary until extras are missing'; \
 	fi
 
 # Run tests.  Match CI: a TTY / FORCE_COLOR / GITHUB_ACTIONS makes Rich/typer
