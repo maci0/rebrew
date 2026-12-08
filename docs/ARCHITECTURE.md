@@ -81,11 +81,11 @@ Choose the tool by the unit you want to compare.
 | Question | Command or implementation | What it compares |
 | --- | --- | --- |
 | Which functions resemble this one? | `rebrew similarity function` | Mnemonic histogram, call and branch counts, and byte size for each candidate in the target. |
-| Where do two functions agree? | `rebrew similarity function --submatch` | Ordered runs of matching normalized instructions. Worst-case work is quadratic in the lengths of the two instruction streams. |
-| Which functions have identical normalized instructions? | `rebrew similarity function --cluster` | One sequence digest per candidate in the target. |
-| How similar are two binaries? | `rebrew similarity binary` | Section and structural summaries across two images. |
-| How similar are two control-flow graphs? | `binary/cfg_ged.py` (`cfg_similarity`) | Greedy mnemonic-histogram block matching plus Jaccard edge similarity (0–100). |
-| How similar are these compiled buffers? | `matcher/scoring.py` | An optional pairwise structural score from Resembl. |
+| Where do two functions agree? | `rebrew similarity function --submatch` | Ordered runs of matching normalized instructions. Worst-case work is quadratic in the two instruction counts; a pair over 5,000 instructions on either side is refused. |
+| Which functions have identical normalized instructions? | `rebrew similarity function --cluster` | Groups of functions in the target whose normalized instruction sequence is identical, largest first (skipped count reported past 4,000 candidates). |
+| How similar are two binaries? | `rebrew similarity binary` | For each function in the first binary, its best structural match in the second (mnemonic-histogram cosine plus call/branch agreement, 0–100); reports the byte-weighted mean and the lowest-scoring matches. |
+| How similar are two control-flow graphs? | `binary/cfg_ged.py` (`cfg_similarity`) | Greedy block matching plus Jaccard edge similarity (0–100). |
+| How similar are these compiled buffers? | `matcher/scoring.py` (`code_similarity`) | Optional Resembl structural score (0–100) over normalized assembly tokens; byte-identical buffers score 100 without importing Resembl. `score_candidate` in the same module instead scores GA candidates with byte, relocation, mnemonic, and prologue metrics, without Resembl. |
 | Which libraries are candidate matches? | `library/identify.py`, `library/crt_match.py`, `library/flirt.py`, `library/match.py` | Compare functions with reference sources, signatures, or archive member bodies. |
 
 For searches across a persistent corpus, see
@@ -97,8 +97,9 @@ For searches across a persistent corpus, see
    anchors to canonical metadata.
 2. `compile_and_compare()` builds the selected source, extracts the function,
    and compares it with the original bytes. It returns a `CompareResult`.
-3. `test` and `verify` persist accepted results through the verdict writers.
-   Blocker commands use the ordinary metadata field writers.
+3. Byte-verdict writers (`test`, `verify`, matching intake) persist accepted
+   results; `prove` records `PROVEN` through the same writer, replaced by the
+   next byte verdict. Blocker commands use the ordinary metadata field writers.
 
 See [compile backends](TOOLCHAIN.md#compile-backends) for execution and
 [metadata ownership](METADATA.md#who-owns-which-fact) for the writer contract.

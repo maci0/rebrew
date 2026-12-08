@@ -96,8 +96,9 @@ count complete matching-window spans, including the tail, once per byte.
 The project-only BSS generator truncates overlapping metadata rows into a
 server-specific storage recipe. The audit left its emitted storage intact.
 
-Rebrew validation passed 11,891 tests (42
-optional/integration skips) at 88% coverage, plus lint, types, cycles/layering, CLI contracts and fixture drift.
-Wheel/sdist equivalence, isolated wheel smoke, distribution provenance and the
-116-component SBOM passed. For the current release checks, see
+At that October 2026 validation, Rebrew passed its full suite plus lint, types,
+cycles/layering, CLI contracts and fixture drift; the coverage floor then
+was 88% (`COV_FLOOR` is now 85 in the Makefile). Wheel/sdist equivalence,
+isolated wheel smoke, and distribution provenance passed then, with a
+122-component SBOM. For the current release checks, see
 [`make build-repro` and package CI](CI.md#package-ci-this-repo).

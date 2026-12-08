@@ -2,7 +2,9 @@
 
 The backend names each call ``rebrew.<op>`` with a JSON request and reads a
 JSON reply (contract: the backend's ``internal/engines/rebrew`` package and its
-generated ``contracts/dispatch/rebrew.schema.json``).  One dispatcher serves two
+generated ``contracts/dispatch/rebrew.schema.json`` in the backend repository;
+this repository generates the same schema at
+``tests/fixtures/dispatch/rebrew.schema.json``).  One dispatcher serves two
 transports:
 
 ``rebrew ops call <op>`` reads the request on stdin and writes the reply on
