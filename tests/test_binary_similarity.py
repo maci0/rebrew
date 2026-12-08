@@ -264,11 +264,33 @@ class TestAggregateSimilarity:
         from rebrew.binary.similarity import _count_agreement, _pair_ratio
 
         vals = [0.0, 1.0, 2.0, 5.0, -1.0, float("nan"), float("inf")]
-        for size in (3, 120):
-            a = np.array([vals[i % len(vals)] for i in range(size)], dtype=float)
-            b = np.array([vals[(i + 3) % len(vals)] for i in range(size)], dtype=float)
+        # 100x100 sits exactly at _COUNT_TABLE_MIN_CELLS; 99x102 below it.
+        for size_a, size_b in ((3, 3), (99, 102), (100, 100), (120, 120)):
+            a = np.array([vals[i % len(vals)] for i in range(size_a)], dtype=float)
+            b = np.array([vals[(i + 3) % len(vals)] for i in range(size_b)], dtype=float)
             want = 0.2 * _pair_ratio(a[:, None], b[None, :]) * 100.0
-            assert np.array_equal(_count_agreement(a, b), want)
+            assert np.array_equal(_count_agreement(a, b), want), (size_a, size_b)
+        # The table path must actually run at the threshold size: a
+        # one-cell table gather proves the lanes above compared two
+        # direct forms with themselves.
+        import rebrew.binary.similarity as sim
+
+        widths: list[tuple] = []
+        real_ratio = sim._pair_ratio
+
+        def _spy(left, right):
+            widths.append((left.shape, right.shape))
+            return real_ratio(left, right)
+
+        orig_ratio = sim._pair_ratio
+        sim._pair_ratio = _spy  # type: ignore[misc]
+        try:
+            a = np.array([vals[i % len(vals)] for i in range(100)], dtype=float)
+            b = np.array([vals[(i + 3) % len(vals)] for i in range(100)], dtype=float)
+            _count_agreement(a, b)
+        finally:
+            sim._pair_ratio = orig_ratio  # type: ignore[misc]
+        assert widths == [((7, 1), (1, 7))], widths
 
     def test_score_matrix_histogram_lanes_match_scalar_cosine(self) -> None:
         """Every histogram lane must match the scalar cosine form exactly.

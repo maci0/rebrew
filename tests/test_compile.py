@@ -2390,6 +2390,90 @@ class TestPinnedImageExecution:
         assert stored
         assert all(value == b"batch" for value in stored.values())
 
+    def test_threaded_groups_each_run_exactly_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every flag group runs once with default_jobs=2; odd group counts too.
+
+        ``precompile_batch`` fans groups out over ``interruptible_pool`` and
+        merges ``as_completed`` results by ``id(entry)``; a group dropped,
+        duplicated, or published under a sibling group's id would silently
+        lose or misattribute objects.  Five groups on two workers (more
+        groups than workers) plus a repeat pass prove the threaded path ran
+        and no id leaked between passes.
+        """
+        import threading
+
+        from rebrew.compiler.compile import precompile_batch
+
+        rev = tmp_path / "reversed"
+        rev.mkdir()
+        # Five flag groups of two distinct files each (a group batches only
+        # with at least two staged sources).
+        names = [f"g{i}.c" for i in range(10)]
+        for name in names:
+            (rev / name).write_text(f"int {name[0]}(void){{return 1;}}\n", encoding="utf-8")
+        ran: list[tuple[str, ...]] = []
+        ran_lock = threading.Lock()
+        worker_threads: set[int] = set()
+
+        def _batch(spec, src_names, flags, workdir, mounts, timeout, image_id=None):
+            del spec, flags, mounts, timeout, image_id
+            with ran_lock:
+                ran.append(tuple(src_names))
+                worker_threads.add(threading.get_ident())
+            out = {}
+            for src in src_names:
+                obj = workdir / (Path(src).stem + ".o")
+                obj.write_bytes(b"batch-" + Path(src).stem.encode())
+                out[src] = str(obj)
+            return out, ""
+
+        monkeypatch.setattr("rebrew.compiler.compile.cached_image_digest", lambda *_a, **_k: _ID_A)
+        monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _batch)
+        monkeypatch.setattr("rebrew.compiler.compile.recompile_url", lambda cfg: None)
+        monkeypatch.setattr(
+            "rebrew.compiler.compile.toolchain_registry",
+            SimpleNamespace(
+                TOOLCHAINS={
+                    "mingw-16.2.0": SimpleNamespace(
+                        name="mingw-16.2.0",
+                        image="rebrew/mingw:16.2.0-win32",
+                        effective_arg_style="posix",
+                        flags_style="posix",
+                    )
+                }
+            ),
+        )
+        monkeypatch.setattr(
+            "rebrew.compiler.overrides.resolve_compile_overrides",
+            lambda cfg, parent, tc, cflags, module: ("mingw-16.2.0", cflags),
+        )
+        for _pass in range(2):
+            ran.clear()
+            worker_threads.clear()
+            entries = [
+                SimpleNamespace(filepath=name, toolchain="", cflags=f"/DGRP{i // 2}", module="")
+                for i, name in enumerate(names)
+            ]
+            cfg = SimpleNamespace(
+                reversed_dir=rev,
+                root=tmp_path,
+                compiler_profile="mingw-16.2.0",
+                compiler_includes="",
+                base_cflags="",
+                compile_timeout=60,
+                default_jobs=2,
+            )
+            out = precompile_batch(cfg, entries, cache=None)
+            assert len(out) == len(entries), out
+            assert sorted(ran) == sorted(
+                (names[2 * i], names[2 * i + 1]) for i in range(5)
+            )
+            assert len(worker_threads) >= 2, worker_threads
+            for entry in entries:
+                assert Path(out[id(entry)]).is_file()
+
     def test_batch_discards_tree_changed_during_staging(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
