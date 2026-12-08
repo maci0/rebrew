@@ -221,7 +221,7 @@ def _child_cpu_counted() -> bool:
         import resource
 
         resource.getrusage(resource.RUSAGE_CHILDREN)
-    except (ImportError, OSError, ValueError, AttributeError):
+    except ImportError, OSError, ValueError, AttributeError:
         _child_cpu_counted_cache = False
         print(
             "warning: child CPU not counted (resource/RUSAGE_CHILDREN unavailable);"

@@ -279,7 +279,6 @@ def test_replay_rechecks_inputs_after_staging(
     project: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project.invoke()
-    stale = project.output.read_bytes()
     assert project.cache.count == 1
     restore = cmake_cache.atomic_write_bytes
 
@@ -293,9 +292,9 @@ def test_replay_rechecks_inputs_after_staging(
     # are the ones restored after a redundant recompile: the output must
     # be regenerated from the changed header and the cache republished.
     assert len(project.state.calls) == 2
-    expected = b"obj:" + hashlib.sha256(
-        project.source.read_bytes() + project.header.read_bytes()
-    ).digest()
+    expected = (
+        b"obj:" + hashlib.sha256(project.source.read_bytes() + project.header.read_bytes()).digest()
+    )
     assert project.output.read_bytes() == expected
     assert project.cache.count == 1
     assert project.invoke() == 0
@@ -409,9 +408,9 @@ def test_corrupted_record_degrades_to_compile(
 ) -> None:
     project.invoke()
     stale = project.output.read_bytes()
-    expected = b"obj:" + hashlib.sha256(
-        project.source.read_bytes() + project.header.read_bytes()
-    ).digest()
+    expected = (
+        b"obj:" + hashlib.sha256(project.source.read_bytes() + project.header.read_bytes()).digest()
+    )
     assert stale == expected
     monkeypatch.setattr(project.cache, "get", lambda _: b'{"object":"bad"}')
     assert project.invoke() == 0

@@ -76,6 +76,8 @@ class TestMeasurement:
                 {
                     "benchmark_sha256": "fp",
                     "build_mode": bench.BUILD_MODE,
+                    "clock": bench.CLOCK,
+                    "child_cpu_counted": not bench._child_cpu_counted(),
                     "native_threads": 1,
                     "platform": _platform.platform(),
                     "python": sys.version,
@@ -134,10 +136,18 @@ class TestMeasurement:
         import platform as _platform
 
         assert "rusage_children" in bench.CLOCK or "NOT counted" in bench.CLOCK
-        self_row = {"cpu_seconds_median": 2.0, "cpu_samples": [1.9, 2.0, 2.1],
-                    "wall_seconds_median": 4.0, "wall_samples": [3.9, 4.0, 4.1]}
+        self_row = {
+            "cpu_seconds_median": 2.0,
+            "cpu_samples": [1.9, 2.0, 2.1],
+            "wall_seconds_median": 4.0,
+            "wall_samples": [3.9, 4.0, 4.1],
+        }
         rows = {"unit": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
-        for bad_clock in ("process_time_ns", "process_time_ns (cpu, primary), perf_counter_ns (wall, regression veto)", None):
+        for bad_clock in (
+            "process_time_ns",
+            "process_time_ns (cpu, primary), perf_counter_ns (wall, regression veto)",
+            None,
+        ):
             before = {
                 "benchmark_sha256": "fp",
                 "build_mode": bench.BUILD_MODE,
