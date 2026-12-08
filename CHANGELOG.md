@@ -184,6 +184,7 @@
 - **Fixed:** `rebrew.metadata.storage` re-exports `TomlStore` explicitly, so `metadata.document`'s import of it type-checks.
 - **Fixed:** a metadata store reached through a symlinked directory is read from the directory's current target again. The memoized resolution keyed only on the store link's own `lstat`, so after the directory symlink was retargeted to a tree with a hardlinked store link (same inode), `load_metadata_doc` kept reading the old store.
 - **Breaking:** `rebrew.source.selection.SourceBinding` is removed, and with it `source.selection.SourceBinding.name` and the other fields; import `SourceBinding` from `rebrew.metadata.bindings`, which defines it.
+- **Fixed:** opening a `pgsql` metadata store works again. The settings cache passed a whole `os.stat_result` to the racy-mtime check, which raised `TypeError` whenever `rebrew-project.toml` existed.
 
 ## [6.118.0] - 2026-12-08
 

@@ -256,7 +256,7 @@ def _load_pgsql_identity(location: Path) -> tuple[str, str]:
         st = None
     cache_key = (
         (str(location), st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
-        if st is not None and not is_racy_stat(st)
+        if st is not None and not is_racy_stat(st.st_mtime_ns)
         else None
     )
     if cache_key is not None:
