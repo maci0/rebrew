@@ -6096,7 +6096,15 @@ class TestBenchBuildModeGate:
             figure = self._FIGURE.search(line)
             if figure is None:
                 continue
-            if self._EXPLICIT_OPT.search(line) or self._OPT_BEFORE_FIGURE.search(
+            # Explicit ``-O`` counts only in the command prefix before
+            # the figure token: docs lines append explanatory prose
+            # naming ``python -O`` after a standard-pinned recipe
+            # (``env -u PYTHONOPTIMIZE python -m cProfile ...`` +
+            # "``python -O`` strips asserts"), and that prose is not a
+            # command. Scanning the whole line flagged the pinned
+            # recipe; scanning only the prefix keeps the refusal
+            # (``env -u PYTHONOPTIMIZE python -O ...``) caught.
+            if self._EXPLICIT_OPT.search(line[: figure.start()]) or self._OPT_BEFORE_FIGURE.search(
                 line[: figure.start()]
             ):
                 hits.append(f"{path}:{lineno}: {line.strip()}")
@@ -6220,6 +6228,19 @@ class TestBenchBuildModeGate:
             *sorted((ROOT / ".github" / "workflows").glob("*.yml")),
             *sorted((ROOT / "tools").glob("*.py")),
             *sorted((ROOT / "tools").glob("*.sh")),
+            # Docs recipes wrap perf/hyperfine/cProfile around the
+            # ``rebrew`` entry point with no bench-runner refusal in
+            # between: an ambient ``PYTHONOPTIMIZE=1`` (or explicit
+            # ``-O``) would strip asserts and record optimized-mode
+            # figures as shipped-mode. The sibling profiling-recipes
+            # gate already scans these surfaces for the same mix;
+            # this gate's figure scan must cover them too, or a docs
+            # recipe can prescribe the wrong mode unnoticed.
+            ROOT / "README.md",
+            ROOT / "CONTRIBUTING.md",
+            ROOT / "pyproject.toml",
+            *sorted((ROOT / "docs").rglob("*.md")),
+            *sorted((ROOT / "src/rebrew/agent-skills").rglob("*.md")),
         ]
         offenders: list[str] = []
         for path in dict.fromkeys(paths):
