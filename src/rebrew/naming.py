@@ -186,9 +186,9 @@ def normalize_name(name: str) -> str:
 
 # Patterns for extracting byte delta from BLOCKER annotations
 # Matches: "2B diff", "24B diff:", "1B diff:", "(2B diff)"
-_DELTA_PATTERN_DIFF = re.compile(r"(\d+)\s*B?\s*(?:byte[s]?)?\s*diff", re.IGNORECASE)
+_DELTA_PATTERN_DIFF = re.compile(r"(?<!\d)(\d++)\s*+B?\s*+(?:byte[s]?)?\s*+diff", re.IGNORECASE)
 # Matches: "XB vs YB" → delta = abs(X - Y)
-_DELTA_PATTERN_VS = re.compile(r"(\d+)\s*B\s*vs\s*(\d+)\s*B", re.IGNORECASE)
+_DELTA_PATTERN_VS = re.compile(r"(?<!\d)(\d++)\s*+B\s*+vs\s*+(\d++)\s*+B", re.IGNORECASE)
 #: A byte delta past 2**63 names no real function extent; checking digit
 #: count first keeps ``int()`` off unbounded strings (conversion raises past
 #: the interpreter limit on a hand-edited blocker annotation).
