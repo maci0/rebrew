@@ -555,7 +555,9 @@ def generate_flag_combinations(tier: str = "targeted", profile: str = "msvc-6.0"
     # Sample large products deterministically without materializing them.
     total = math.prod(len(a) for a in axes)
     if total > _MAX_SWEEP_COMBOS:
-        step = max(1, math.ceil(total / _MAX_SWEEP_COMBOS))
+        # Integer ceil: ``total / MAX`` in float raises OverflowError once
+        # the product passes float range, and rounds the stride at scale.
+        step = max(1, -(-total // _MAX_SWEEP_COMBOS))
         # A stride coprime to every axis length avoids sampling a single
         # parity of a toggle such as /Op.
         axis_lcm = 1

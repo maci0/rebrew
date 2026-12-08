@@ -505,9 +505,30 @@ def collect_prover_candidates(
                 match_pct = 100.0
             else:
                 match_pct = float(match_pct)
-            est_diff = size * (100.0 - match_pct) / 100.0
-            if est_diff > PROVE_MAX_DIFF_BYTES:
-                continue
+            # Exact integer gate when the cached counts survive: the float
+            # percent carries representation error across the cap (2/3*100
+            # on a 24B function estimates 8.000000000000002 diff bytes and
+            # skipped a function at exactly the 8-byte cap). Cross-multiply
+            # ``size * miss / total > cap``; fall back to the float estimate
+            # for percent-only rows. A count above total reads as no miss,
+            # like the clamped percent above.
+            _mc_gate = getattr(cached, "match_count", None) if cached else None
+            _tot_gate = getattr(cached, "total", None) if cached else None
+            if (
+                isinstance(_mc_gate, int)
+                and not isinstance(_mc_gate, bool)
+                and isinstance(_tot_gate, int)
+                and not isinstance(_tot_gate, bool)
+                and _tot_gate > 0
+                and match_pct > 0.0
+            ):
+                _miss = max(0, _tot_gate - _mc_gate)
+                if size * _miss > PROVE_MAX_DIFF_BYTES * _tot_gate:
+                    continue
+            else:
+                est_diff = size * (100.0 - match_pct) / 100.0
+                if est_diff > PROVE_MAX_DIFF_BYTES:
+                    continue
 
         # Exact integer threshold when the cached counts survive: the float
         # percent rounds a just-below-3/5 ratio up to 60.0 (the classifier's
