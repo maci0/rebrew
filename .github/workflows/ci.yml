@@ -180,7 +180,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
-      # The nine steps below are gated to the pinned 3.15.2 leg (eight plain
+      # The ten steps below are gated to the pinned 3.15.2 leg (nine plain
       # gates plus the timings upload's `always() &&` gate). On any other
       # leg they are skipped by the runner before a job starts, which prints
       # nothing: name the skip and its reason here so a widened matrix cannot
@@ -191,10 +191,10 @@ jobs:
           MATRIX_PYTHON_VERSION: ${{ matrix.python-version }}
         run: |
           set -euo pipefail
-          echo "SKIPPED-CI-COVERAGE-GATE: nine steps gated to python 3.15.2"
+          echo "SKIPPED-CI-COVERAGE-GATE: ten steps gated to python 3.15.2"
           echo "(vnu cache and install, jq install and per-test timings lookup,"
-          echo "make coverage, per-test timings upload, fixture freshness,"
-          echo "idempotency sweep)"
+          echo "timings restore and its report, make coverage, per-test timings"
+          echo "upload, fixture freshness, idempotency sweep)"
           echo "do not run on python"
           echo "${MATRIX_PYTHON_VERSION}; the 3.15.2 leg runs them"
       - name: Cache vnu

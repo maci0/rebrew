@@ -1035,7 +1035,10 @@ class TestCiPins:
             step for step in steps if step["name"].startswith("Report coverage steps skipped")
         )
         assert notice["if"] == "matrix.python-version != '3.15.2'"
-        assert "SKIPPED-CI-COVERAGE-GATE:" in notice["run"]
+        assert "SKIPPED-CI-COVERAGE-GATE: ten steps" in notice["run"]
+        # The notice must name the restore steps too: a lookup-only list
+        # reads as if the restore/report ran on this leg.
+        assert "timings restore and its report" in notice["run"]
         assert "${{" not in notice["run"], notice["run"]
         assert notice["env"]["MATRIX_PYTHON_VERSION"] == "${{ matrix.python-version }}"
         gated = [
@@ -3378,6 +3381,10 @@ unshare() {
         assert 'missing=""' in recipe
         assert 'missing="pytest"' in recipe
         assert "SKIPPED-pre-push: $$missing" in recipe
+        # The hint must not claim `make test` exercises idempotency-check:
+        # it does not (CI runs it as its own step), so following it left
+        # that half of the named skip unexercised.
+        assert "'make idempotency-check' to exercise idempotency-check" in recipe
         assert 'if [ "$${SKIP:-}" ]; then :;' not in recipe
 
     def test_test_one_keeps_per_test_times(self) -> None:
