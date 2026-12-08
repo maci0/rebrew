@@ -1061,6 +1061,7 @@ def sync_health(
     }
     stale_verification: list[str] = []
     stale_origins: list[dict[str, str]] = []
+    from rebrew.compiler.overrides import batch_override_scope
     from rebrew.metadata.data import data_definition_hash
     from rebrew.source.discovery import contained_path, source_roots
     from rebrew.verify.hash import compiler_config_hash, entry_fingerprint, source_hash
@@ -1070,58 +1071,69 @@ def sync_health(
         "data": None,
     }
     indexed: dict[int, object] | None = None
-    for key, values in local.items():
-        parsed = _sync_identity(key)
-        if parsed is None:
-            continue
-        kind, module, va = parsed
-        entry = _sync_metadata_entry(kind, (module, va), cfg.metadata_dir, caches)
-        for field, origin in (entry.get("origins") or {}).items():
-            if (
-                isinstance(origin, dict)
-                and origin.get("value_hash")
-                and origin["value_hash"] != sync_value_hash(field, values.get(field), kind=kind)
-            ):
-                stale_origins.append({"identity": key, "field": field})
-        evidence = entry.get("verification")
-        if not isinstance(evidence, dict) or not evidence:
-            continue
-        stale = evidence.get("status") != entry.get("status")
-        if kind == "global" and evidence.get("definition_hash"):
-            stale |= evidence["definition_hash"] != data_definition_hash(
-                module, va, entry, arch=getattr(cfg, "arch", "x86_32")
-            )
-        elif evidence.get("source_hash"):
-            if indexed is None:
-                indexed, _ = index_local_and_catalog(cfg)
-            annotation = indexed.get(va)
-            fingerprint = entry_fingerprint(cfg, annotation) if annotation is not None else None
-            if fingerprint is None:
-                stale = True
-            else:
-                current = {
-                    "source_hash": fingerprint.source_hash,
-                    "headers_hash": fingerprint.headers_fp,
-                    "toolchain": fingerprint.toolchain,
-                    "cflags": fingerprint.cflags,
-                    "reference_size": str(fingerprint.size),
-                    "compiler_hash": compiler_config_hash(cfg),
-                    "defines": msgspec.json.encode(
-                        sorted(getattr(cfg, "defines", None) or [])
-                    ).decode("utf-8"),
-                }
-                stale |= any(
-                    evidence[field] != value
-                    for field, value in current.items()
-                    if field in evidence
+    compiler_hash_val: str | None = None
+    defines_json_val: str | None = None
+    roots_val: tuple[Path, ...] | None = None
+    with batch_override_scope():
+        for key, values in local.items():
+            parsed = _sync_identity(key)
+            if parsed is None:
+                continue
+            kind, module, va = parsed
+            entry = _sync_metadata_entry(kind, (module, va), cfg.metadata_dir, caches)
+            for field, origin in (entry.get("origins") or {}).items():
+                if (
+                    isinstance(origin, dict)
+                    and origin.get("value_hash")
+                    and origin["value_hash"] != sync_value_hash(field, values.get(field), kind=kind)
+                ):
+                    stale_origins.append({"identity": key, "field": field})
+            evidence = entry.get("verification")
+            if not isinstance(evidence, dict) or not evidence:
+                continue
+            stale = evidence.get("status") != entry.get("status")
+            if kind == "global" and evidence.get("definition_hash"):
+                stale |= evidence["definition_hash"] != data_definition_hash(
+                    module, va, entry, arch=getattr(cfg, "arch", "x86_32")
                 )
-            path = contained_path(source_roots(cfg), getattr(annotation, "filepath", ""))
-            try:
-                stale |= path is None or source_hash(path) != evidence["source_hash"]
-            except OSError:
-                stale = True
-        if stale:
-            stale_verification.append(key)
+            elif evidence.get("source_hash"):
+                if indexed is None:
+                    indexed, _ = index_local_and_catalog(cfg)
+                    compiler_hash_val = compiler_config_hash(cfg)
+                    defines_json_val = msgspec.json.encode(
+                        sorted(getattr(cfg, "defines", None) or [])
+                    ).decode("utf-8")
+                    roots_val = source_roots(cfg)
+                annotation = indexed.get(va)
+                fingerprint = entry_fingerprint(cfg, annotation) if annotation is not None else None
+                if fingerprint is None:
+                    stale = True
+                else:
+                    current = {
+                        "source_hash": fingerprint.source_hash,
+                        "headers_hash": fingerprint.headers_fp,
+                        "toolchain": fingerprint.toolchain,
+                        "cflags": fingerprint.cflags,
+                        "reference_size": str(fingerprint.size),
+                        "compiler_hash": compiler_hash_val,
+                        "defines": defines_json_val,
+                    }
+                    stale |= any(
+                        evidence[field] != value
+                        for field, value in current.items()
+                        if field in evidence
+                    )
+                assert roots_val is not None
+                path = contained_path(roots_val, getattr(annotation, "filepath", ""))
+                if path is None:
+                    stale = True
+                elif fingerprint is None:
+                    try:
+                        stale |= source_hash(path) != evidence["source_hash"]
+                    except OSError:
+                        stale = True
+            if stale:
+                stale_verification.append(key)
     return {
         "issues": issues,
         "stale_verification": stale_verification,

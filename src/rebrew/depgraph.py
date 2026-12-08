@@ -182,6 +182,9 @@ def _dot_label(label: str) -> str:
     return label.replace("\\", "\\\\").replace('"', '\\"').replace("\r", " ").replace("\n", " ")
 
 
+_EXTERN_FUNC_CANDIDATE_RE = re.compile(r"\bextern\b[^;]*\(")
+
+
 def _extract_callees(c_path: Path, text: str | None = None) -> list[str]:
     """Extract function names from extern declarations in a .c file.
 
@@ -199,6 +202,13 @@ def _extract_callees(c_path: Path, text: str | None = None) -> list[str]:
             # the graph rather than as an unreadable one.
             log.warning("no callee edges for unreadable source %s: %s", c_path, exc)
             return []
+
+    if (
+        "extern" not in text
+        or "(" not in text
+        or ('"C"' not in text and _EXTERN_FUNC_CANDIDATE_RE.search(text) is None)
+    ):
+        return []
 
     from rebrew.c_syntax.parser import find_extern_function_names
 

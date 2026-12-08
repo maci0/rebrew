@@ -893,12 +893,7 @@ def _text_gap_ranges(
         return None
     # The union of the spans, sorted and disjoint, so each section takes only the
     # spans it overlaps by bisection: an NE target has one code section per segment.
-    merged: list[list[int]] = []
-    for va, size in sorted((va, size) for va, size in spans if size > 0):
-        if merged and va <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], va + size)
-        else:
-            merged.append([va, va + size])
+    merged = merge_claimed([(va, va + size) for va, size in spans if size > 0])
     starts = [lo for lo, _hi in merged]
     ends = [hi for _lo, hi in merged]
     # The sibling half: gap fill is the configured arch's preset table

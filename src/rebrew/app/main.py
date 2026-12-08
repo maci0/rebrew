@@ -421,6 +421,61 @@ def _asks_only_version(argv: list[str]) -> bool:
     return asked
 
 
+def _asks_only_root_help(argv: list[str]) -> bool:
+    """Whether *argv* only renders top-level root help (no command or version).
+
+    Bare ``rebrew`` (``no_args_is_help=True``) and ``rebrew [root-opts] --help``
+    display only the root options and the command summary table. Mounting
+    lightweight metadata-only stubs from ``cli_components()`` renders the
+    identical help page without importing ~147 built-in command modules.
+    """
+    if not argv:
+        return True
+    asked = False
+    tokens = iter(argv)
+    for token in tokens:
+        if token in ("--help", "-h"):
+            asked = True
+        elif token in ("--version", "-V"):
+            return False
+        elif token in _ROOT_VALUE_OPTIONS:
+            if next(tokens, None) not in _OUTPUT_FORMATS:
+                return False
+        elif token.startswith("--output="):
+            if token.removeprefix("--output=") not in _OUTPUT_FORMATS:
+                return False
+        elif not _inline_root_option(token):
+            return False
+    return asked
+
+
+def _root_help_app() -> typer.Typer:
+    """A root Typer with metadata-only stubs for every registered command."""
+    root = _new_root()
+    components, warnings = cli_components()
+    for warning in warnings:
+        console.print(f"[yellow]warning:[/yellow] {warning}")
+
+    def _noop() -> None:
+        return None
+
+    for comp in components:
+        if comp.is_group:
+            root.add_typer(
+                typer.Typer(help=comp.help),
+                name=comp.name,
+                help=comp.help,
+                rich_help_panel=comp.panel,
+            )
+        else:
+            root.command(
+                name=comp.name,
+                help=comp.help,
+                rich_help_panel=comp.panel,
+            )(_noop)
+    return root
+
+
 def _invoked_domain_subcommand(
     argv: list[str], component: CliComponent
 ) -> tuple[str, CliComponent] | None:
@@ -573,6 +628,7 @@ def main() -> None:
     component = _invoked_builtin(sys.argv[1:])
     domain_sub = _invoked_domain_subcommand(sys.argv[1:], component) if component else None
     version_only = not component and _asks_only_version(sys.argv[1:])
+    root_help_only = not component and not version_only and _asks_only_root_help(sys.argv[1:])
     # _fiber holds the single command's scope until the command returns. The
     # module attribute (not a global lookup) reaches the lazy `app`.
     entry, _fiber = (
@@ -582,13 +638,15 @@ def main() -> None:
         if component
         else (_new_root(), None)
         if version_only
+        else (_root_help_app(), None)
+        if root_help_only
         else (sys.modules[__name__].app, None)
     )
     # Freeze the startup graph before commands allocate their working data.
     _freeze_startup_objects()
     gc.set_threshold(_GC_YOUNG_THRESHOLD, *gc.get_threshold()[1:])
     with _traced_command():
-        run_cli(entry, skip_metadata=version_only)
+        run_cli(entry, skip_metadata=version_only or root_help_only)
 
 
 if __name__ == "__main__":

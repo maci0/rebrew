@@ -145,6 +145,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "c_syntax.types",
             "catalog",
             "cli",
+            "compiler.overrides",
             "config",
             "cross_import",
             "data.scan",
