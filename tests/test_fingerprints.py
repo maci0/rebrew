@@ -334,6 +334,27 @@ class TestShannonEntropy:
             want = round(-sum((c / total) * math.log2(c / total) for c in counts.values()), 4)
             assert round(_shannon_entropy(data), 4) == want, total
 
+    def test_chunked_numpy_branch_matches_scalar_reference(self) -> None:
+        # > _CHUNK_SIZE (1 MiB) takes the per-chunk bincount lanes; compare to
+        # the scalar form lane-for-lane. The tail past the last full chunk
+        # carries a distinct alphabet, so dropping or double-counting the
+        # partial chunk moves the entropy far past the reporting rounding
+        # (the cases above stay under one chunk).
+        import math
+        import random
+        from collections import Counter
+
+        import rebrew.binary.fingerprints as fingerprints
+        from rebrew.binary.fingerprints import _shannon_entropy
+
+        rng = random.Random(2024)
+        chunk = fingerprints._CHUNK_SIZE
+        data = (b"AB" * (chunk // 2 + 100_000)) + bytes(rng.randrange(256) for _ in range(100_000))
+        assert len(data) > chunk
+        total = len(data)
+        want = round(-sum((c / total) * math.log2(c / total) for c in Counter(data).values()), 4)
+        assert round(_shannon_entropy(data), 4) == want
+
 
 class TestSectionEntropies:
     def test_mini_pe_text_section(self) -> None:

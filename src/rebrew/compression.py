@@ -38,9 +38,11 @@ def precompress(raw: bytes, encoding: WireEncoding) -> bytes | None:
         from compression import zstd
 
         if len(raw) >= 1_048_576:
-            import os
+            # Affinity-aware sizing (``utils.available_cpus``): a pinned
+            # process must not feed zstd more workers than cores it may use.
+            from rebrew.utils import available_cpus
 
-            workers = min(os.process_cpu_count() or 1, 8)
+            workers = min(available_cpus(), 8)
             compressed = zstd.compress(
                 raw,
                 options={
