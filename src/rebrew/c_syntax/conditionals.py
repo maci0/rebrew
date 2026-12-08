@@ -5,6 +5,7 @@ AST parsing, and supplies each alternative so inventories retain source facts.
 """
 
 import re
+import threading
 from dataclasses import dataclass, field
 lazy from collections.abc import Callable, Iterator
 lazy from typing import Any
@@ -94,11 +95,20 @@ def conditional_fragments(
     return sorted(fragments, key=lambda group: group.start), sorted(regions)
 
 
-def _lexical_view(raw: bytes, tree: Any) -> tuple[bytearray, list[tuple[int, int, bytes]]]:
+_LEXICAL_VIEW_LOCAL = threading.local()
+
+
+def _lexical_view(raw: bytes, tree: Any) -> tuple[bytes, tuple[tuple[int, int, bytes], ...]]:
     """Blank comments, literals and directive lines selected from *tree*.
 
     Returns the blanked copy and each directive's ``(start, end, keyword)``.
+    Callers treat the result as read-only; a 1-slot thread-local memo shares
+    one sweep when ``conditional_fragments`` and ``top_level_blocks`` both
+    inspect the same parsed file.
     """
+    cached = getattr(_LEXICAL_VIEW_LOCAL, "entry", None)
+    if cached is not None and cached[0] is tree and cached[1] == raw:
+        return cached[2], cached[3]
     lexical = bytearray(raw)
     pending = [tree.root_node]
     while pending:
@@ -123,7 +133,10 @@ def _lexical_view(raw: bytes, tree: Any) -> tuple[bytearray, list[tuple[int, int
         consumed = end
         directives.append((match.start(), end, match[1]))
         lexical[match.start() : end] = raw[match.start() : end].translate(_MASK)
-    return lexical, directives
+    result_lex = bytes(lexical)
+    result_dirs = tuple(directives)
+    _LEXICAL_VIEW_LOCAL.entry = (tree, raw, result_lex, result_dirs)
+    return result_lex, result_dirs
 
 
 def top_level_blocks(raw: bytes, tree: Any) -> list[tuple[int, int]]:

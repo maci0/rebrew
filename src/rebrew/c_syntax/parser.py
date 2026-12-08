@@ -1426,6 +1426,14 @@ def _plain_header_macro(root: Any, name: bytes) -> bool:
     ``#define local static`` and an undefined ``ZEXPORT`` are header macros.
     ``#define local static +`` is not, and does not make the definition bounded.
     """
+    raw = root.text
+    if (
+        raw is not None
+        and b"\\\n" not in raw
+        and b"\\\r\n" not in raw
+        and re.search(rb"#[ \t]*define[ \t]+" + re.escape(name) + rb"\b", raw) is None
+    ):
+        return True
     pending = [root]
     while pending:
         current = pending.pop()
