@@ -3871,6 +3871,19 @@ unshare() {
         )
         assert "yamllint" in pre_commit_job
         assert pre_commit_job.index("yamllint") < pre_commit_job.index("\n          make check")
+        # .yamllint.yml IS yaml-typed, so this hook receives it, but only as
+        # data: an unknown rule key or bad-typed rule value passes that
+        # check (exit 0) and fails only when a later run loads the file as
+        # config (exit 255), so a broken rule set would reach CI. The
+        # yamllint-config hook names the file and runs yamllint with it as
+        # config; this pin fails if the pattern or the -c run drops out.
+        yml_hook = text.split("- id: yamllint-config\n", 1)[1].split("- id:", 1)[0]
+        assert r"files: ^\.yamllint\.yml$" in yml_hook, (
+            "yamllint-config hook files must name .yamllint.yml (the rule set lives there)"
+        )
+        assert "yamllint --strict -c .yamllint.yml .yamllint.yml" in yml_hook, (
+            "yamllint-config must run yamllint with the config as config, on itself"
+        )
 
     def test_make_check_names_skipped_hooks_and_c_checks(self) -> None:
         """A skip inside `make check` prints what it skipped and why.

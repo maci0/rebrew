@@ -151,6 +151,22 @@ repos:
         # Same binary fuzz seed as check-yaml: yamllint crashes decoding it.
         exclude: ^tests/fixtures/review_fixes/garbage\.yaml$
 
+      # .yamllint.yml is the rule set the hook above runs under, but as a
+      # YAML file it is only linted as data: an unknown rule key or a
+      # bad-typed rule value passes that data check (exit 0) and only
+      # fails when a later run loads it as config (exit 255). This hook
+      # runs yamllint with the config as config on a config edit, so a
+      # broken rule set fails here, mirroring the shellcheckrc hook.
+      - id: yamllint-config
+        name: yamllint config (.yamllint.yml)
+        entry: >-
+          bash -c 'command -v yamllint 2>/dev/null ||
+          { echo "SKIPPED-yaml: not on PATH (CI installs it)"; exit 0; };
+          exec yamllint --strict -c .yamllint.yml .yamllint.yml' --
+        language: system
+        pass_filenames: false
+        files: ^\.yamllint\.yml$
+
       # Dashboard interaction tests are the repo's only JS; biome is the
       # de-facto linter/formatter for that tree. Same skip-if-absent shape
       # as shellcheck/yamllint: CI's pre-commit job installs biome, and
