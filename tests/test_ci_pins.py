@@ -3858,21 +3858,28 @@ unshare() {
 
         Ambient leak: explicit ``-O`` is the loud case; an exported
         ``PYTHONOPTIMIZE=1`` silently optimizes any recipe that does not
-        drop it. ``perf stat -- <.venv/bin/python|rebrew>``, hyperfine
-        of the ``rebrew`` entry point, and ``-m cProfile`` inherit it
-        with no runner refusal between recipe and figure, so those
-        lines must pin standard mode on the line itself
-        (``PYTHONOPTIMIZE=0`` / ``env -u PYTHONOPTIMIZE``). Bench and
-        pytest runners refuse ``-O`` fail-closed, so their lines need
-        no pin; prose mentions of ``perf stat`` with no timed command
-        after ``--`` are not recipes.
+        drop it. ``perf stat``/``perf record``, hyperfine of the
+        ``rebrew`` entry point, and ``-m cProfile`` inherit it with no
+        runner refusal between recipe and figure, so those lines must
+        pin standard mode on the line itself (``PYTHONOPTIMIZE=0`` /
+        ``env -u PYTHONOPTIMIZE``, in any position of an ``env`` chain
+        or assignment list, or inside hyperfine's quoted command).
+        Bench and pytest runners refuse ``-O`` fail-closed, so their
+        lines need no pin; prose mentions of ``perf stat`` naming no
+        command are not recipes. An ``export ... PYTHONOPTIMIZE=0``
+        above a loop counts for the loop body only until a later
+        ``export ... PYTHONOPTIMIZE=[12]`` assignment replaces it.
         """
         surfaces = [
             MAKEFILE,
             CI_YML,
             SYNC_YML,
+            UV_ENV_ACTION,
+            ROOT / "README.md",
+            ROOT / "CONTRIBUTING.md",
             *(ROOT / "docs").rglob("*.md"),
             *(ROOT / "tools").glob("bench_*.py"),
+            *(ROOT / "tools").glob("ci_*.sh"),
         ]
         # A recipe is a command line: ``python -O`` / ``python3 -O`` /
         # ``PYTHONOPTIMIZE=1 python`` before ``-m cProfile``, a bench
@@ -3885,19 +3892,27 @@ unshare() {
         )
         # Silent-mix recipes: a timed/profiled command whose figure a
         # gate or record takes, with no fail-closed runner in between.
-        # ``perf stat ... -- <cmd>`` names its command after ``--``;
+        # ``perf stat``/``perf record`` name their command after ``--``
+        # or as the first operand (``perf stat -e ... <cmd>``);
         # hyperfine carries it as a quoted argument; cProfile is the
         # ``-m cProfile`` module invocation. A backslash-continued
         # recipe pins mode on its first line, so the check joins
         # continuations and an ``export ... PYTHONOPTIMIZE=0`` above
         # the loop counts for the loop body (see ``pinned`` below).
         timed = re.compile(
-            r"perf\s+stat\b[^`]*--\s*(?:taskset\s+(?:-\S+\s+)*\S+\s+)?(?:env\s+\S+\s+)?"
-            r"(?:\S*/(?:python3?|pytest|rebrew)\b|rebrew\b)"
+            r"perf\s+(?:stat|record)\b[^`]*?"
+            r"(?:--\s*|(?<=\s)(?:-\S+\s+)*?(?:taskset\s+(?:-\S+\s+)*\S+\s+)?"
+            r"(?:\S*/(?:python3?|pytest|rebrew)\b|rebrew\b|python3?\b))"
             r"|\bhyperfine\b[^`]*?(?:rebrew|python)"
             r"|-m\s+cProfile\b"
         )
-        standard_pin = re.compile(r"(?:^|[\s`])(?:PYTHONOPTIMIZE=0\b|env\s+-u\s+PYTHONOPTIMIZE\b)")
+        # A pin in any ``env`` chain slot (``env -u FOO -u PYTHONOPTIMIZE``,
+        # ``env FOO=1 PYTHONOPTIMIZE=0``), any assignment position, or
+        # inside hyperfine's quoted command (``"PYTHONOPTIMIZE=0 ...rebrew"``).
+        standard_pin = re.compile(
+            r"PYTHONOPTIMIZE\s*=\s*0\b|env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b"
+        )
+        optimized_assign = re.compile(r"PYTHONOPTIMIZE\s*=\s*[12]\b")
         offenders = []
         for path in surfaces:
             if not path.is_file():
@@ -3921,10 +3936,14 @@ unshare() {
                 joined.append((start, buf))
             exported_standard = False
             for lineno, line in joined:
+                # A later optimized assignment replaces an earlier
+                # standard export for every recipe after it.
+                if re.search(r"^\s*export\b", line) and optimized_assign.search(line):
+                    exported_standard = False
                 if recipe.search(line):
                     offenders.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
                     continue
-                if re.search(r"^\s*export\b.*PYTHONOPTIMIZE=0\b", line):
+                if re.search(r"^\s*export\b.*PYTHONOPTIMIZE\s*=\s*0\b", line):
                     exported_standard = True
                     continue
                 if timed.search(line) and not (standard_pin.search(line) or exported_standard):

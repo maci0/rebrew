@@ -2147,7 +2147,8 @@ ran on the same host during the measurement.
 
 cProfile charges a fixed cost per Python call, so it overstated call-heavy
 helpers (`clone_plain`, the asm token grouping) and could not show cyclic GC
-at all. `perf record` with `python -X perf` found GC at about 17% of `lint`'s
+at all. `PYTHONOPTIMIZE=0 perf record -o /tmp/lint.data -- .venv/bin/rebrew lint --json`
+with `python -X perf` found GC at about 17% of `lint`'s
 samples. Each candidate below was re-timed without a profiler before it was
 kept.
 
