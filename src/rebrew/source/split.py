@@ -670,15 +670,29 @@ def _already_split_va(
         return None
     if out_path.resolve() == source_path.resolve() or not out_path.is_file():
         return None
-    try:
-        text, _encoding = read_source_text(out_path)
-        _raw, spans = source_layout(text)
-    except OSError, ValueError, ImportError:
-        return None
     names = row_labels(entry)
-    if not any(span.kind == "function" and span.name in names for span in spans):
+    if not _defines_function(out_path, names):
+        return None
+    # The default output directory is named after the source, which ties the
+    # output to it; an explicit one does not, so then only the backup a split
+    # leaves of a consumed source shows that this source held the function.
+    if output_dir is not None and not _defines_function(
+        source_path.with_suffix(source_path.suffix + ".bak"), names
+    ):
         return None
     return out_path, symbol
+
+
+def _defines_function(path: Path, names: set[str]) -> bool:
+    """Whether *path* is a readable source defining a function named in *names*."""
+    if not path.is_file():
+        return False
+    try:
+        text, _encoding = read_source_text(path)
+        _raw, spans = source_layout(text)
+    except OSError, ValueError, ImportError:
+        return False
+    return any(span.kind == "function" and span.name in names for span in spans)
 
 
 def _already_split_all(

@@ -742,6 +742,41 @@ class TestSplitCliErrors:
         assert data["files"][0]["retargeted"] == []
         assert (tmp_path / "multi_c" / "func_a.c").read_bytes() == out_before
 
+    def test_va_rerun_with_output_dir_and_a_mistyped_source_is_not_found(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """With ``-o`` nothing ties the existing output to a source that never existed."""
+        monkeypatch.setattr(
+            "rebrew.source.split.require_config",
+            lambda target=None, json_mode=False: _make_cfg(tmp_path),
+        )
+        _write(tmp_path / "multi.c", _multi_two())
+        out = tmp_path / "out"
+        args = ["--va", "0x10001000", "--json", "--force", "-o", str(out)]
+        first = runner.invoke(app, [*args, str(tmp_path / "multi.c")])
+        assert first.exit_code == 0, first.output
+        rerun = runner.invoke(app, [*args, str(tmp_path / "no_such_file.c")])
+        assert rerun.exit_code == 2, rerun.output
+        assert "Source file not found" in rerun.output
+
+    def test_va_rerun_on_a_source_that_defines_the_function_again_splits_it(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """A restored source still holds the function: the split has not landed."""
+        monkeypatch.setattr(
+            "rebrew.source.split.require_config",
+            lambda target=None, json_mode=False: _make_cfg(tmp_path),
+        )
+        src = tmp_path / "multi.c"
+        _write(src, _multi_two())
+        args = ["--va", "0x10001000", "--json", "--force", str(src)]
+        assert runner.invoke(app, args).exit_code == 0
+        _write(src, _multi_two())
+        rerun = runner.invoke(app, args)
+        assert rerun.exit_code == 0, rerun.output
+        assert "already_split" not in cli_payload(rerun)
+        assert "_func_a" not in src.read_text()
+
     def test_va_rerun_without_force_converges(self, tmp_path: Path, monkeypatch: Any) -> None:
         """The no-op rerun needs no --force: it writes nothing."""
         monkeypatch.setattr(

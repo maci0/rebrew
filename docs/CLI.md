@@ -1979,7 +1979,7 @@ anchors remain declaration-bound; no legacy blocks are read.
 
 With `--va`, extract a **single function** into its own file (into a subdirectory named after the source file, such as `multi_c/`) and remove it from the original. This also rewrites the source, so a non-interactive run passes `--force`. A piped answer does not approve the prompt. `--dry-run` previews the move and writes nothing. This is useful for isolating a function to iterate on independently.
 
-A rerun of a split that already landed writes nothing; its JSON adds `already_split: true`, and each `files` row lists `retargeted: []`. The ops `retained_source_operation` split answers the same member.
+A rerun of a split that already landed writes nothing; its JSON adds `already_split: true`, and each `files` row lists `retargeted: []`. The ops `retained_source_operation` split answers the same member. The existing output must be tied to the named source: by the default output directory, which is named after it, or, with `--output`, by the `<source>.bak` a split leaves of a consumed source; otherwise the rerun reports a missing source as "Source file not found".
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
