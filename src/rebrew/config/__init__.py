@@ -12,7 +12,7 @@ Usage in any tool::
     bin_path = cfg.target_binary         # Path object
     src_dir  = cfg.reversed_dir          # Path object
     arch     = cfg.arch                  # "x86_32"
-    base     = cfg.image_base            # int, e.g. 0x10000000
+    base     = cfg.image_base            # int (0 when undetected)
 
 To load a specific target::
 

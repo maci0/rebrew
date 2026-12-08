@@ -646,6 +646,34 @@ class TestGhidraBackend:
         assert payload["params"]["arguments"]["programPath"] == "/LEGO1.DLL"
         assert payload["params"]["arguments"]["functionNameOrAddress"] == "0x0000ABCD"
 
+    def test_configured_program_path_is_used_when_omitted(self, tmp_path) -> None:
+        import json
+        from types import SimpleNamespace
+
+        mock_client = _mock_httpx_client(_mcp_result(json.dumps("int x;")))
+
+        with (
+            patch(
+                "rebrew.decompiler.importlib.import_module",
+                side_effect=_make_sync_import_mock(),
+            ),
+            patch("httpx.Client", return_value=mock_client),
+            patch(
+                "rebrew.config.load_config",
+                return_value=SimpleNamespace(ghidra_program_path="/srv/target.dll"),
+            ) as load_config,
+        ):
+            result = fetch_ghidra(tmp_path / "target.dll", 0x1000, root=tmp_path)
+
+        assert result == "int x;"
+        load_config.assert_called_once_with(root=tmp_path)
+        tool_call = next(
+            c
+            for c in mock_client.post.call_args_list
+            if c.kwargs.get("json", {}).get("method") == "tools/call"
+        )
+        assert tool_call.kwargs["json"]["params"]["arguments"]["programPath"] == "/srv/target.dll"
+
     def test_dispatch_passes_endpoint_for_ghidra(self) -> None:
         mock_fn = MagicMock(return_value="int x;")
         with patch.dict("rebrew.decompiler._BACKEND_MAP", {"ghidra": mock_fn}):

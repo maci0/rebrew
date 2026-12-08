@@ -74,7 +74,7 @@ for supported combinations, migrations, and backups.
 | `target_binary` | `[targets.<name>].binary` | Resolved path to the target executable/DLL |
 | `default_jobs` | `[project].jobs` | Default parallelism for batch commands (default `4`, clamped at load to CPUs available to this process; an explicit `--jobs` is not clamped) |
 | `output_dir` | `[project].output_dir` | Default output directory for generated artifacts (`output`) |
-| `image_base` | Auto-detected from PE | `0x10000000` for example DLL |
+| `image_base` | Auto-detected from PE header (0 when undetected) | — |
 | `text_va` | Auto-detected from PE | `.text` section virtual address |
 | `reversed_dir` | `[targets.<name>].reversed_dir` | Source directory (default: `src/<target>`) |
 | `bin_dir` | `[targets.<name>].bin_dir` | Build artifact directory (default: `bin/<target>`) |

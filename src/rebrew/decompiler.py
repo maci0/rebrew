@@ -786,7 +786,12 @@ def fetch_ghidra(
     )
     program_path: str | None = kwargs.get("program_path")
 
-    if program_path is None:
+    if not program_path:
+        root_kw = kwargs.get("root")
+        program_path = _configured_program_path(
+            binary, root=root_kw if isinstance(root_kw, Path) else None
+        )
+    if not program_path:
         program_path = f"/{binary.name}"
 
     try:
@@ -1364,6 +1369,24 @@ def cli_backend_state(name: str) -> BackendState:
     return backend_state(name, endpoint=configured_ghidra_endpoint() or ghidra.DEFAULT_MCP_ENDPOINT)
 
 
+def _configured_program_path(binary: Path, root: Path | None = None) -> str:
+    """Configured ``ghidra_program_path`` for *binary*, or ``""`` when unset/unloadable.
+
+    Callers pass a binary path without a loaded config, so resolve through
+    the project at *root* (or *binary*'s parent).  Best-effort: any load
+    failure falls back to the derived ``/<binary name>`` path in
+    :func:`fetch_ghidra`.
+    """
+    from rebrew.config import load_config
+
+    try:
+        cfg = load_config(root=root if root is not None else binary.parent)
+    except Exception:  # Best-effort fallback; caller derives the path
+        return ""
+    configured = getattr(cfg, "ghidra_program_path", "")
+    return configured if isinstance(configured, str) else ""
+
+
 def configured_ghidra_endpoint() -> str | None:
     """The Ghidra MCP endpoint :data:`~rebrew.config.GHIDRA_MCP_ENDPOINT_ENV` names, or ``None``.
 
@@ -1508,6 +1531,8 @@ def fetch_decompilation(
         root: Project root directory.
         endpoint: ReVa MCP endpoint URL (used by ``ghidra`` backend only).
         program_path: Ghidra project path for the binary within ReVa MCP.
+            ``None``/empty falls back to the project config's
+            ``ghidra_program_path`` at *root*, then ``/<binary name>``.
 
     Returns:
         A tuple of ``(decompiled_code, backend_name)`` where backend_name is
