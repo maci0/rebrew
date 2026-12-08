@@ -54,7 +54,10 @@ def _exception_classes() -> list[tuple[Path, ast.ClassDef]]:
     """
     all_classes: list[tuple[Path, ast.ClassDef]] = []
     for path in sorted(_package_root().rglob("*.py")):
-        tree = ast.parse(path.read_text(), filename=str(path))
+        text = path.read_text()
+        if "class " not in text:
+            continue
+        tree = ast.parse(text, filename=str(path))
         for node in iter_statements(tree):
             if isinstance(node, ast.ClassDef):
                 all_classes.append((path, node))

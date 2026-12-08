@@ -149,8 +149,11 @@ def _isolated_cache_home(tmp_path_factory: pytest.TempPathFactory) -> Iterator[N
 
 
 def _forget_decompiler_states() -> None:
-    from rebrew import decompiler
+    import sys
 
+    decompiler = sys.modules.get("rebrew.decompiler")
+    if decompiler is None:
+        return
     with decompiler._states_lock:
         decompiler._states.clear()
 
@@ -179,16 +182,16 @@ _LIEF_ENTRY_POINTS = (
     ("", "is_macho"),
 )
 
+_LIEF_WRAPPED = False
 
-def _refuse_lief_bytes() -> None:
-    """Guard selected LIEF functions when the immediate caller is in Rebrew.
 
-    Tests can still pass fixture bytes directly.
-    """
+def _wrap_lief_module(lief: Any) -> None:
+    global _LIEF_WRAPPED
+    if _LIEF_WRAPPED:
+        return
+    _LIEF_WRAPPED = True
     import sys
     from pathlib import Path
-
-    import lief
 
     import rebrew
 
@@ -209,6 +212,48 @@ def _refuse_lief_bytes() -> None:
             return _real(source, *args, **kwargs)
 
         setattr(module, name, guarded)
+
+
+def _refuse_lief_bytes() -> None:
+    """Guard selected LIEF functions when the immediate caller is in Rebrew.
+
+    Tests can still pass fixture bytes directly.  Defers importing ``lief``
+    until a test actually imports it, saving ~635 ms on every non-LIEF pytest
+    process while applying the identical guard before any call runs.
+    """
+    import importlib.abc
+    import sys
+
+    loaded = sys.modules.get("lief")
+    if loaded is not None:
+        _wrap_lief_module(loaded)
+        return
+
+    class _LiefGuardFinder(importlib.abc.MetaPathFinder):
+        def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
+            if fullname != "lief":
+                return None
+            sys.meta_path.remove(self)
+            spec = importlib.util.find_spec(fullname)
+            if spec is None or spec.loader is None:
+                return spec
+            orig_loader = spec.loader
+
+            class _WrappingLoader(importlib.abc.Loader):
+                def create_module(self, s: Any) -> Any:
+                    return orig_loader.create_module(s)
+
+                def exec_module(self, module: Any) -> None:
+                    orig_loader.exec_module(module)
+                    _wrap_lief_module(module)
+
+            spec.loader = _WrappingLoader()
+            return spec
+
+    if not any(type(f).__name__ == "_LiefGuardFinder" for f in sys.meta_path):
+        import importlib.util
+
+        sys.meta_path.insert(0, _LiefGuardFinder())
 
 
 #: Missing-extra groups by the module a gated test probes for.

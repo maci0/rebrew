@@ -126,6 +126,7 @@ BUILD_REPRO_DIR ?= .scratch/rebuild
 # `rebrew build cmake-toolchain` (buildsys/cmake_tc.py, under src/): editing
 # the generator refreshes them via src/, and editing one by hand must also
 # refresh dist/, or sdist-check/build-repro could verify stale artifacts.
+ifneq ($(filter build sdist-check build-repro verify-dist smoke-wheel pr-check dist/rebrew.buildinfo,$(MAKECMDGOALS)),)
 BUILD_INPUT_DIRS := $(shell find src -type d \
 	-not -path '*/__pycache__*' -not -path '*.egg-info*' | LC_ALL=C sort)
 BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.lock \
@@ -134,6 +135,7 @@ BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.loc
 	.gitattributes \
 	README.md CHANGELOG.md SECURITY.md LICENSE LICENSE.containerd NOTICE \
 	$(shell find src -type f -not -path '*/__pycache__/*' -not -path '*.egg-info/*' | LC_ALL=C sort)
+endif
 
 # Reproducible package builds: honor SOURCE_DATE_EPOCH when set; otherwise use
 # the committer timestamp (or 0 for a non-git tree). `make build` rewrites the

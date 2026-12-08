@@ -707,8 +707,11 @@ _GATE_HELPERS = frozenset({"importorskip", "find_spec"})
 
 def _gated_module_names(path: Path) -> frozenset[str]:
     """Module names *path* gates tests on, from ``importorskip``/``find_spec`` literals."""
+    text = path.read_text(encoding="utf-8")
+    if not any(helper in text for helper in _GATE_HELPERS):
+        return frozenset()
     found: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+    for node in ast.walk(ast.parse(text, filename=str(path))):
         if not isinstance(node, ast.Call):
             continue
         func = node.func
