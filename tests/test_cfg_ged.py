@@ -573,6 +573,26 @@ class TestCfgSimilarity:
                 target_code, candidate_code, 0x1000
             )
 
+        # Varied large graphs (>16 blocks/side, the vector branch) with
+        # several block shapes: identical blocks alone cannot catch a
+        # greedy/availability or vocabulary drift, since every lane ties.
+        chunks = [
+            bytes.fromhex("85 c0 74 02 40 48"),
+            bytes.fromhex("b8 01 00 00 00 83 c0 01"),
+            bytes.fromhex("83 f8 01 74 07 b8 02 00 00 00"),
+        ]
+        varied_t = b"".join(chunks[i % 3] for i in range(40)) + b"\xc3"
+        varied_c = b"".join(chunks[(i + 1) % 3] for i in range(35)) + b"\xc3"
+        for target_code, candidate_code in (
+            (varied_t, varied_c),
+            (varied_c, varied_t),
+            (varied_t, LOOP),
+            (LOOP, varied_t),
+        ):
+            assert cfg_similarity(target_code, candidate_code, 0x1000) == _scalar(
+                target_code, candidate_code, 0x1000
+            ), (len(target_code), len(candidate_code))
+
     def test_large_graph_peak_allocation(self) -> None:
         target = bytes.fromhex("85 c0 74 02 40 48") * 256 + b"\xc3"
         candidate = bytes.fromhex("85 c9 75 02 41 49") * 256 + b"\xc3"
