@@ -1376,6 +1376,34 @@ binary = "test.exe"
         assert cfg.cache_size_limit_mib == MAX_CACHE_SIZE_LIMIT_MIB
         assert cfg.cache_size_limit <= 2**63 - 1
 
+    def test_load_config_caps_default_jobs_at_affinity(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``load_config`` clamps default jobs/recompile to CPUs the process may run on.
+
+        A pinned process (``taskset``/cgroup cpuset) must not spawn more
+        pool bands than its cores from the configured default: with
+        affinity reporting 2, a ``jobs = 8`` project loads at 2, while
+        the explicit ``--jobs`` path still wins at its call site.
+        """
+        from rebrew.config import project as project_mod
+
+        monkeypatch.setattr(project_mod, "_available_cpus", lambda: 2)
+        toml = """\
+[project]
+default_target = "main"
+jobs = 8
+
+[compiler]
+recompile_concurrency = 8
+
+[targets.main]
+binary = "test.exe"
+"""
+        cfg = load_config(_make_project(tmp_path, toml))
+        assert cfg.default_jobs == 2
+        assert cfg.recompile_concurrency == 2
+
     def test_handbuilt_oversized_limits_rejected(self, tmp_path: Path) -> None:
         """``ProjectConfig.validate`` rejects oversized values built in code."""
         cfg = ProjectConfig(root=tmp_path, default_jobs=10**400)
