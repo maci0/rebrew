@@ -110,22 +110,18 @@ def _pair_ratio(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.where(a == b, 1.0, out)
 
 
-def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> np.ndarray:
-    """The full N×M similarity score matrix (0-100) between two signature lists.
-
-    Each signature is ``{"histogram": {mnemonic: count}, "calls": int,
-    "branches": int}``.  Scores mirror the size-less branch of
-    :func:`rebrew.compare.similar.similarity_score` (60% histogram cosine + 20% call
-    agreement + 20% branch agreement; that function adds a 20% size term when
-    both sizes are known, which this matrix cannot — it takes no sizes).  The
-    arithmetic is the same; only the layout differs: computed vectorised with
-    one shared mnemonic vocabulary, normalised histogram rows, and a single
-    matrix product for all cosine pairs.
-    """
+def _prepare_score_inputs(
+    sigs_a: list[dict[str, Any]],
+    sigs_b: list[dict[str, Any]],
+) -> tuple[
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    list[tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]],
+]:
+    """Encode signature lists into scaled histogram matrices, norms, and count specs."""
     import numpy as np  # Defer to save ~60 ms on non-similarity startup.
-
-    if not sigs_a or not sigs_b:
-        return np.zeros((len(sigs_a), len(sigs_b)), dtype=float)
 
     vocab = sorted(
         {m for s in sigs_a for m in s["histogram"]} | {m for s in sigs_b for m in s["histogram"]}
@@ -160,10 +156,6 @@ def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> 
             np.divide(hist, scale, out=hist, where=scale > 0)
     na = np.linalg.norm(ha, axis=1)
     nb = np.linalg.norm(hb, axis=1)
-    # In place from here: each N×M temporary is megabytes at ~2000 functions.
-    # Rows with a zero norm have an all-zero product row, so skipping their
-    # division leaves the 0.0 cosine the masked divide used to write.
-    cos: np.ndarray = ha @ hb.T
     counts = [
         (
             np.array(
@@ -195,29 +187,107 @@ def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> 
             count_specs.append((left, right, ub_val, ib_val))
         else:
             count_specs.append((left, right, None, None))
+    return ha, hb, na, nb, count_specs
+
+
+def _score_block(
+    block: np.ndarray,
+    na_rows: np.ndarray,
+    nb: np.ndarray,
+    rows: slice,
+    count_specs: list[tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]],
+) -> None:
+    """Finish one row-block of raw dot products into rounded 0-100 scores in place."""
+    import numpy as np
+
+    norms = np.multiply.outer(na_rows, nb)
+    np.divide(block, norms, out=block, where=norms > 0)
+    np.clip(block, 0.0, 1.0, out=block)
+    # Preserve operation order and rounding at the report's threshold edges.
+    block *= 0.6
+    block *= 100.0
+    use_fast = _count_agreement is _DEFAULT_COUNT_AGREEMENT
+    for left, right, ub_opt, ib_opt in count_specs:
+        if use_fast and ub_opt is not None and ib_opt is not None:
+            block += _count_agreement_precomputed(left[rows], right, ub_opt, ib_opt)
+        else:
+            block += _count_agreement(left[rows], right)
+    np.round(block, _SCORE_NOISE_DECIMALS, out=block)
+
+
+def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> np.ndarray:
+    """The full N×M similarity score matrix (0-100) between two signature lists.
+
+    Each signature is ``{"histogram": {mnemonic: count}, "calls": int,
+    "branches": int}``.  Scores mirror the size-less branch of
+    :func:`rebrew.compare.similar.similarity_score` (60% histogram cosine + 20% call
+    agreement + 20% branch agreement; that function adds a 20% size term when
+    both sizes are known, which this matrix cannot — it takes no sizes).  The
+    arithmetic is the same; only the layout differs: computed vectorised with
+    one shared mnemonic vocabulary, normalised histogram rows, and a single
+    matrix product for all cosine pairs.
+    """
+    import numpy as np  # Defer to save ~60 ms on non-similarity startup.
+
+    if not sigs_a or not sigs_b:
+        return np.zeros((len(sigs_a), len(sigs_b)), dtype=float)
+
+    ha, hb, na, nb, count_specs = _prepare_score_inputs(sigs_a, sigs_b)
+    # In place from here: each N×M temporary is megabytes at ~2000 functions.
+    # Rows with a zero norm have an all-zero product row, so skipping their
+    # division leaves the 0.0 cosine the masked divide used to write.
+    cos: np.ndarray = ha @ hb.T
     rows_per_block = max(1, _SCORE_BLOCK_CELLS // len(sigs_b))
     for start in range(0, len(sigs_a), rows_per_block):
         rows = slice(start, start + rows_per_block)
-        block = cos[rows]
-        norms = np.multiply.outer(na[rows], nb)
-        np.divide(block, norms, out=block, where=norms > 0)
-        np.clip(block, 0.0, 1.0, out=block)
-        # Preserve operation order and rounding at the report's threshold edges.
-        block *= 0.6
-        block *= 100.0
-        for left, right, ub_opt, ib_opt in count_specs:
-            block += _count_agreement(left[rows], right, ub=ub_opt, ib=ib_opt)
-        np.round(block, _SCORE_NOISE_DECIMALS, out=block)
+        _score_block(cos[rows], na[rows], nb, rows, count_specs)
     return cos
 
 
-def _count_agreement(
-    a: np.ndarray,
-    b: np.ndarray,
-    *,
-    ub: np.ndarray | None = None,
-    ib: np.ndarray | None = None,
+def _best_matches(
+    sigs_a: list[dict[str, Any]],
+    sigs_b: list[dict[str, Any]],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Stream row blocks to find each A function's best B match in O(N + M + block) RAM."""
+    import numpy as np
+
+    n_a, n_b = len(sigs_a), len(sigs_b)
+    ha, hb, na, nb, count_specs = _prepare_score_inputs(sigs_a, sigs_b)
+    hb_t = hb.T
+    best_idx = np.empty(n_a, dtype=np.intp)
+    best_scores = np.empty(n_a, dtype=float)
+    rows_per_block = max(1, _SCORE_BLOCK_CELLS // n_b)
+    for start in range(0, n_a, rows_per_block):
+        stop = min(n_a, start + rows_per_block)
+        rows = slice(start, stop)
+        block: np.ndarray = ha[rows] @ hb_t
+        _score_block(block, na[rows], nb, rows, count_specs)
+        # A corrupt signature can still leave a non-finite cell (cosine overflow
+        # on a 1e308 count); argmax would pick it as the best match and poison
+        # overall/mean. Read non-finite cells as 0.0 like the scalar lanes.
+        np.nan_to_num(block, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+        idx = np.argmax(block, axis=1)
+        best_idx[rows] = idx
+        best_scores[rows] = block[np.arange(stop - start), idx]
+    return best_idx, best_scores
+
+
+def _count_agreement_precomputed(
+    a: np.ndarray, b: np.ndarray, ub: np.ndarray, ib: np.ndarray
 ) -> np.ndarray:
+    """Variant of :func:`_count_agreement` reusing precomputed unique values for *b*."""
+    import numpy as np
+
+    if a.size * b.size >= _COUNT_TABLE_MIN_CELLS:
+        ua, ia = np.unique(a, return_inverse=True)
+        if ua.size * ub.size * _COUNT_TABLE_MIN_REUSE <= a.size * b.size:
+            table: np.ndarray = 0.2 * _pair_ratio(ua[:, None], ub[None, :]) * 100.0
+            gathered: np.ndarray = table[ia[:, None], ib[None, :]]
+            return gathered
+    return 0.2 * _pair_ratio(a[:, None], b[None, :]) * 100.0
+
+
+def _count_agreement(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """The N×M ``0.2 * ratio * 100`` term of two count vectors.
 
     Counts repeat heavily (a handful of distinct call and branch counts per
@@ -229,15 +299,15 @@ def _count_agreement(
 
     if a.size * b.size >= _COUNT_TABLE_MIN_CELLS:
         ua, ia = np.unique(a, return_inverse=True)
-        if ub is None or ib is None:
-            ub_arr, ib_arr = np.unique(b, return_inverse=True)
-        else:
-            ub_arr, ib_arr = ub, ib
-        if ua.size * ub_arr.size * _COUNT_TABLE_MIN_REUSE <= a.size * b.size:
-            table: np.ndarray = 0.2 * _pair_ratio(ua[:, None], ub_arr[None, :]) * 100.0
-            gathered: np.ndarray = table[ia[:, None], ib_arr[None, :]]
+        ub, ib = np.unique(b, return_inverse=True)
+        if ua.size * ub.size * _COUNT_TABLE_MIN_REUSE <= a.size * b.size:
+            table: np.ndarray = 0.2 * _pair_ratio(ua[:, None], ub[None, :]) * 100.0
+            gathered: np.ndarray = table[ia[:, None], ib[None, :]]
             return gathered
     return 0.2 * _pair_ratio(a[:, None], b[None, :]) * 100.0
+
+
+_DEFAULT_COUNT_AGREEMENT = _count_agreement
 
 
 def aggregate_similarity(
@@ -291,13 +361,7 @@ def aggregate_similarity(
             "low": [],
         }
 
-    scores = score_matrix(sig_a, sig_b)
-    # A corrupt signature can still leave a non-finite cell (cosine overflow
-    # on a 1e308 count); argmax would pick it as the best match and poison
-    # overall/mean. Read non-finite cells as 0.0 like the scalar lanes.
-    scores = np.where(np.isfinite(scores), scores, 0.0)
-    best_idx = np.argmax(scores, axis=1)
-    best_scores = scores[np.arange(n_a), best_idx]
+    best_idx, best_scores = _best_matches(sig_a, sig_b)
 
     # Scale weights by the largest size: float(huge-int) raises, and two
     # huge sizes summed in float overflow to inf/inf = NaN overall.
