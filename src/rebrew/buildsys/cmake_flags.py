@@ -120,50 +120,53 @@ def collect(
             continue
         candidates.append((src, resolved_src))
     resolved_by_src = dict(candidates)
-    for src, parsed in iter_source_bindings(
-        [src for src, _ in candidates],
-        metadata_dir=metadata_dir,
-        project_root=project_root,
-        inventory_only=True,
-        function_entries=function_entries,
-    ):
-        resolved_src = resolved_by_src[src]
-        entries = [
-            e
-            for e in parsed
-            if preset_module_key(e.module) == target_key
-            and (not e.kind or e.kind.upper() in CODE_KINDS)
-        ]
-        if not entries:
-            continue
-        seen: list[tuple[str, str]] = []
-        for entry in entries:
-            tc, flags = resolve_compile_overrides_cached(
-                cfg, src.parent, entry.toolchain or None, entry.cflags or None, entry.module
+    from rebrew.compiler.overrides import batch_override_scope
+
+    with batch_override_scope():
+        for src, parsed in iter_source_bindings(
+            [src for src, _ in candidates],
+            metadata_dir=metadata_dir,
+            project_root=project_root,
+            inventory_only=True,
+            function_entries=function_entries,
+        ):
+            resolved_src = resolved_by_src[src]
+            entries = [
+                e
+                for e in parsed
+                if preset_module_key(e.module) == target_key
+                and (not e.kind or e.kind.upper() in CODE_KINDS)
+            ]
+            if not entries:
+                continue
+            seen: list[tuple[str, str]] = []
+            for entry in entries:
+                tc, flags = resolve_compile_overrides_cached(
+                    cfg, src.parent, entry.toolchain or None, entry.cflags or None, entry.module
+                )
+                # A per-function `toolchain` pin rides in COMPILE_FLAGS as the
+                # pseudo-flag `rebrew build driver` selects the compiler from (and
+                # `rebrew test` reads back from the build tree).
+                if tc:
+                    flags = f"/REBREW_TOOLCHAIN:{tc} {flags}".strip()
+                seen.append((entry.symbol or f"0x{entry.va:08x}", flags))
+            distinct = {codegen_cflags_key(f) for _, f in seen}
+            if len(distinct) > 1:
+                detail = "; ".join(f"{n} = '{f}'" for n, f in seen)
+                problems.append(f"{src.relative_to(cfg.root)}: {detail}")
+                continue
+            # Drop and report per-function flag defines. The selected target's
+            # configured defines are emitted separately as COMPILE_DEFINITIONS.
+            dropped = set().union(*(_defines(f) for _, f in seen))
+            if dropped:
+                notes.append(
+                    f"{src.relative_to(cfg.root)}: define(s) "
+                    f"{' '.join(sorted(dropped))} not emitted (the shipped "
+                    f"build does not define them)"
+                )
+            files[resolved_src] = " ".join(
+                t for t in seen[0][1].split() if not t.startswith(("/D", "-D"))
             )
-            # A per-function `toolchain` pin rides in COMPILE_FLAGS as the
-            # pseudo-flag `rebrew build driver` selects the compiler from (and
-            # `rebrew test` reads back from the build tree).
-            if tc:
-                flags = f"/REBREW_TOOLCHAIN:{tc} {flags}".strip()
-            seen.append((entry.symbol or f"0x{entry.va:08x}", flags))
-        distinct = {codegen_cflags_key(f) for _, f in seen}
-        if len(distinct) > 1:
-            detail = "; ".join(f"{n} = '{f}'" for n, f in seen)
-            problems.append(f"{src.relative_to(cfg.root)}: {detail}")
-            continue
-        # Drop and report per-function flag defines. The selected target's
-        # configured defines are emitted separately as COMPILE_DEFINITIONS.
-        dropped = set().union(*(_defines(f) for _, f in seen))
-        if dropped:
-            notes.append(
-                f"{src.relative_to(cfg.root)}: define(s) "
-                f"{' '.join(sorted(dropped))} not emitted (the shipped "
-                f"build does not define them)"
-            )
-        files[resolved_src] = " ".join(
-            t for t in seen[0][1].split() if not t.startswith(("/D", "-D"))
-        )
     return files, problems, notes
 
 

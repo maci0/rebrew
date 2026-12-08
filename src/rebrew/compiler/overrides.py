@@ -9,12 +9,32 @@ layer for a pure config decision.
 
 from __future__ import annotations
 
+import contextlib
+from contextvars import ContextVar
+lazy from collections.abc import Generator
 lazy from pathlib import Path
 lazy from typing import Any
 
 from rebrew.utils import BoundedLRU
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.utils import preset_module_key
+
+_BATCH_LIB_FP: ContextVar[dict[tuple[str, str], Any] | None] = ContextVar(
+    "_BATCH_LIB_FP", default=None
+)
+
+
+@contextlib.contextmanager
+def batch_override_scope() -> Generator[None]:
+    """Memoize ``library_override_fingerprint`` per directory for a read-only batch."""
+    if _BATCH_LIB_FP.get() is not None:
+        yield
+        return
+    token = _BATCH_LIB_FP.set({})
+    try:
+        yield
+    finally:
+        _BATCH_LIB_FP.reset(token)
 
 
 def resolve_cflags(
@@ -177,6 +197,20 @@ def _override_memo_key(
     """
     from rebrew.metadata.functions import library_override_fingerprint, library_presets_generation
 
+    root = getattr(cfg, "root", None)
+    if toolchain and cflags:
+        lib_fp: Any = None
+    else:
+        batch = _BATCH_LIB_FP.get()
+        if batch is not None:
+            bkey = (str(source_dir), "" if root is None else str(root))
+            if bkey in batch:
+                lib_fp = batch[bkey]
+            else:
+                lib_fp = library_override_fingerprint(source_dir, root)
+                batch[bkey] = lib_fp
+        else:
+            lib_fp = library_override_fingerprint(source_dir, root)
     return (
         str(getattr(cfg, "root", "")),
         str(getattr(cfg, "target_name", "")),
@@ -189,7 +223,7 @@ def _override_memo_key(
         bool(getattr(cfg, "cflags_explicit", False)),
         bool(getattr(cfg, "posix_style", False)),
         str(getattr(cfg, "cflags_presets", {}).get(preset_module_key(module), "")),
-        library_override_fingerprint(source_dir, getattr(cfg, "root", None)),
+        lib_fp,
         library_presets_generation(),
     )
 
