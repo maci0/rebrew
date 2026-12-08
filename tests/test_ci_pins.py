@@ -3990,6 +3990,24 @@ unshare() {
             assert hooks[hook_id].get("types_or") == ["python", "pyi"], hook_id
             assert "types" not in hooks[hook_id], hook_id
 
+    def test_ruff_format_hook_checks_without_rewriting(self) -> None:
+        """``ruff-format`` hook must check like CI, not rewrite in place.
+
+        CI's lint job runs ``make format-check`` (``ruff format --check``),
+        which fails without mutating the tree. The hook spelled a bare
+        ``ruff format``, so ``make check``/pre-commit rewrote drifted files
+        and failed with "files were modified by this hook" while the same
+        tree passed on rerun — a first-run local failure CI never sees,
+        and dirty state between runs. The fix is ``make format``; the hook
+        only reports, like the ``ruff-config`` hook's ``--check`` half.
+        """
+        import yaml
+
+        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        hooks = {h["id"]: h for r in config["repos"] for h in r["hooks"]}
+        entry = " ".join(hooks["ruff-format"]["entry"].split())
+        assert "ruff format --check" in entry, entry[-200:]
+
     def test_shellcheck_hook_is_installed_before_it_runs(self) -> None:
         """The hook exits 0 without shellcheck, so CI must install it or the gate is silent."""
         text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")

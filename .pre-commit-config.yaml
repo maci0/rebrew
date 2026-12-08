@@ -124,7 +124,7 @@ repos:
           UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES
           -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS
           -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE uv run --frozen --managed-python
-          --python 3.15.2 --no-default-groups --group dev ruff format
+          --python 3.15.2 --no-default-groups --group dev ruff format --check
         language: system
         types_or: [python, pyi]
 
