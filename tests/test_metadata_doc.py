@@ -305,6 +305,13 @@ class TestParseMetadataDocValidation:
             'format = 3\n["GAME.0x00001000"]\nname = "f"\nkind = "FUNCTION"\n',
             encoding="utf-8",
         )
+        # Age the file past the racy window so its fingerprint carries no
+        # content hash and the reader must take the digest path under test
+        # (a fresh file keys both cache layers on the fingerprint hash).
+        import os
+
+        aged = store_path.stat()
+        os.utime(store_path, ns=(aged.st_atime_ns, aged.st_mtime_ns - int(10 * 1e9)))
         real_store = metadata_store(store_path.resolve())
 
         class _FailingDigest:

@@ -390,19 +390,35 @@ def load_metadata_doc(
     # An aged file's stat cannot tell a same-size rewrite with a restored
     # mtime from the bytes a cached parse was made from (the fingerprint
     # only hashes racy files), so both cache layers key on the store digest
-    # beside the fingerprint.  A fingerprint already carrying a content
-    # digest (a racy stat) needs no separate one.  A missing digest (the
-    # store could not be read) leaves both layers cold for this read.
-    try:
-        digest = store.digest()
-    except Exception as exc:  # a digest failure must not break the read
-        logger.warning(
-            "metadata digest failed for %s; doc caches bypassed for this read: %s: %s",
-            path,
-            type(exc).__name__,
-            exc,
-        )
-        digest = None
+    # beside the fingerprint.  A fingerprint whose parts already carry a
+    # content hash (every member racy) keys cache layers on those hashes
+    # instead of re-hashing the whole store on every cached read; hashing
+    # again there measured ~half the cost of a cache hit on a large store.
+    # A missing digest (the store could not be read) leaves both layers
+    # cold for this read.
+
+    def _fp_digest() -> str | None:
+        hashes: list[str] = []
+        for part in current_fp:
+            if len(part) < 6:
+                return None
+            hashes.append(part[5])
+        if not hashes or "unreadable" in hashes:
+            return None
+        return "\0".join(hashes)
+
+    digest = _fp_digest()
+    if digest is None:
+        try:
+            digest = store.digest()
+        except Exception as exc:  # a digest failure must not break the read
+            logger.warning(
+                "metadata digest failed for %s; doc caches bypassed for this read: %s: %s",
+                path,
+                type(exc).__name__,
+                exc,
+            )
+            digest = None
     # Cache entries are keyed on the fingerprint plus the digest part (see
     # the store below), so the hit test builds the same composite key.  The
     # digest rides as a one-str part; the cast admits it past the element
