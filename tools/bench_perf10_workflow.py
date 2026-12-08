@@ -545,7 +545,13 @@ def main(argv: list[str] | None = None) -> int:
         )
     from tools.bench_hotpaths import compare_exit_code
 
-    fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    # ``compare_verdict``/``validate_compare_baseline`` come from bench_hotpaths:
+    # hashing only this file would accept a baseline timed under a different
+    # timed region or verdict rule as the same workload.
+    _fp = hashlib.sha256()
+    _fp.update(Path(__file__).read_bytes())
+    _fp.update(Path(__file__).with_name("bench_hotpaths.py").read_bytes())
+    fingerprint = _fp.hexdigest()
     saved: dict[str, Any] | None = None
     if args.compare:
         from tools.bench_hotpaths import validate_compare_baseline

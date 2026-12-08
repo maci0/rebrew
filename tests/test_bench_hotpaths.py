@@ -773,3 +773,83 @@ class TestCompareExitCode:
         # ``main`` returns the exit code (``__main__`` raises
         # ``SystemExit(main())``); a regression verdict must make it 1.
         assert bench.main() == 1
+
+
+class TestDelegatedRunnerFingerprints:
+    # perf10 runners delegate the timed region and verdict to
+    # bench_hotpaths (``measure``/``compare_verdict``/
+    # ``validate_compare_baseline``). Hashing only their own file let a
+    # baseline timed under a different verdict rule validate as the same
+    # workload; the fingerprint must cover both files, as
+    # bench_source_scans already does.
+    @staticmethod
+    def _expected(own: Path) -> str:
+        import hashlib
+
+        fp = hashlib.sha256()
+        fp.update(own.read_bytes())
+        fp.update(own.with_name("bench_hotpaths.py").read_bytes())
+        return fp.hexdigest()
+
+    def test_perf10_workload_tuple_runners_hash_both_files(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import json as _json
+
+        from tools import bench_perf10_formats, bench_perf10_matcher, bench_perf10_metadata
+
+        # metadata: empty bench table emits an empty report document.
+        saved_benches = dict(bench_perf10_metadata._BENCHES)
+        bench_perf10_metadata._BENCHES.clear()
+        try:
+            monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+            assert bench_perf10_metadata.main() == 0
+            doc = _json.loads(capsys.readouterr().out)
+            assert doc["benchmark_sha256"] == self._expected(
+                Path(bench_perf10_metadata.__file__ or "")
+            )
+        finally:
+            bench_perf10_metadata._BENCHES.update(saved_benches)
+
+        # matcher: empty workload tuple, JSON document on stdout.
+        saved_workloads = bench_perf10_matcher.WORKLOADS
+        bench_perf10_matcher.WORKLOADS = ()
+        try:
+            monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+            assert bench_perf10_matcher.main(["--json"]) == 0
+            doc = _json.loads(capsys.readouterr().out)
+            assert doc["benchmark_sha256"] == self._expected(
+                Path(bench_perf10_matcher.__file__ or "")
+            )
+        finally:
+            bench_perf10_matcher.WORKLOADS = saved_workloads
+
+        # formats: stub both bench builders to one minimal row each.
+        monkeypatch.setattr(
+            bench_perf10_formats, "_bench_archive", lambda work: {"workload": "archive"}
+        )
+        monkeypatch.setattr(
+            bench_perf10_formats, "_bench_omf16", lambda work: {"workload": "omf16"}
+        )
+        monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+        assert bench_perf10_formats.main() == 0
+        doc = _json.loads(capsys.readouterr().out)
+        assert doc["benchmark_sha256"] == self._expected(Path(bench_perf10_formats.__file__ or ""))
+
+    def test_perf10_workloads_dict_runners_hash_both_files(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import json as _json
+
+        from tools import bench_perf10_analysis, bench_perf10_workflow
+
+        for mod in (bench_perf10_analysis, bench_perf10_workflow):
+            saved = dict(mod.WORKLOADS)
+            mod.WORKLOADS.clear()
+            try:
+                monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+                assert mod.main() == 0
+                doc = _json.loads(capsys.readouterr().out)
+                assert doc["benchmark_sha256"] == self._expected(Path(mod.__file__ or ""))
+            finally:
+                mod.WORKLOADS.update(saved)

@@ -327,8 +327,12 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
         # an emptied timed repeat instead of reading it as a speedup.
         wl["verify"](result)
         assert _canonical_digest(result) == digest, f"{wl['name']}: result changed between runs"
-    cpu_median = int(statistics.median(cpu))
-    wall_median = int(statistics.median(wall))
+    # No ``int()`` cast: with an even sample count the median is the mean
+    # of the two middle samples, and truncating it would disagree with
+    # ``statistics.median(samples)`` -- the stored median must recompute
+    # from the stored samples or compare validation refuses it.
+    cpu_median = statistics.median(cpu)
+    wall_median = statistics.median(wall)
     if (
         cpu_median <= 0
         or wall_median <= 0
@@ -377,7 +381,13 @@ def main(argv: list[str] | None = None) -> int:
         )
     from tools.bench_hotpaths import compare_exit_code
 
-    fingerprint = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    # ``compare_verdict``/``validate_compare_baseline`` come from bench_hotpaths:
+    # hashing only this file would accept a baseline timed under a different
+    # timed region or verdict rule as the same workload.
+    _fp = hashlib.sha256()
+    _fp.update(Path(__file__).read_bytes())
+    _fp.update(Path(__file__).with_name("bench_hotpaths.py").read_bytes())
+    fingerprint = _fp.hexdigest()
     saved: dict[str, Any] | None = None
     if args.compare:
         from tools.bench_hotpaths import validate_compare_baseline
