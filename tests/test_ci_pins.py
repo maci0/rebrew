@@ -1292,6 +1292,12 @@ class TestCiPins:
             encoding="utf-8",
         )
         curl.chmod(0o755)
+        # Stub the retry backoff: the real helper sleeps 5s+10s between
+        # attempts, which dominated this file's runtime (cf. the sleep
+        # stubs in the apt/uv-sync tests below).
+        nap = tmp_path / "sleep"
+        nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        nap.chmod(0o755)
         for prerequisite in ("tar", "java"):
             (tmp_path / prerequisite).symlink_to("/bin/false")
         env = {
@@ -1340,6 +1346,10 @@ class TestCiPins:
             encoding="utf-8",
         )
         curl.chmod(0o755)
+        # Stub the retry backoff, as above: 5s+10s of real sleeps per run.
+        nap = tmp_path / "sleep"
+        nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        nap.chmod(0o755)
         for prerequisite in ("tar", "java"):
             (tmp_path / prerequisite).symlink_to("/bin/false")
         env = {
