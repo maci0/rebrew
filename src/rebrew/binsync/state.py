@@ -32,6 +32,7 @@ lazy from rebrew.utils import (
     preset_module_key,
     read_toml_text,
     try_parse_int,
+    warnings_filters_locked,
 )
 
 log = logging.getLogger(__name__)
@@ -333,7 +334,7 @@ def index_local_and_catalog(
 
     catalog_sizes: dict[int, int] = {}
     try:
-        with warnings.catch_warnings():
+        with warnings_filters_locked(), warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
             funcs = cached_function_list(cfg)
         registry = build_function_registry(funcs, cfg, cfg.target_binary)

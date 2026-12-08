@@ -90,7 +90,13 @@ lazy from rebrew.metadata.bindings import (
     resolve_symbol,
 )
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import parse_int_literal, safe_shlex_split, try_parse_int, untrusted_ident
+lazy from rebrew.utils import (
+    parse_int_literal,
+    safe_shlex_split,
+    try_parse_int,
+    untrusted_ident,
+    warnings_filters_locked,
+)
 lazy from rebrew.workspace.status import NEAR_MATCH_CANDIDATE_STATUSES
 
 log = logging.getLogger(__name__)
@@ -1256,7 +1262,7 @@ def prove_equivalence(
         else:
             ret_proc_orig = SharedReturnStub()
             ret_proc_comp = SharedReturnStub()
-        with warnings.catch_warnings():
+        with warnings_filters_locked(), warnings.catch_warnings():
             warnings.simplefilter("ignore")
             try:
                 proj_comp.hook(stub_addr, ret_proc_comp, length=1)
@@ -1267,7 +1273,7 @@ def prove_equivalence(
     # Hook the return sentinel address so states that reach it land in
     # deadended (clean termination) instead of unconstrained.
     _path_terminator = angr.SIM_PROCEDURES["stubs"]["PathTerminator"]
-    with warnings.catch_warnings():
+    with warnings_filters_locked(), warnings.catch_warnings():
         warnings.simplefilter("ignore")
         try:
             proj_comp.hook(_RETURN_SENTINEL, _path_terminator(), length=0)

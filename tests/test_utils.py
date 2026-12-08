@@ -48,6 +48,7 @@ from rebrew.utils import (
     retry_log_detail,
     run_process_group,
     strip_bidi_format,
+    warnings_filters_locked,
     within_char_limit,
 )
 
@@ -234,6 +235,57 @@ def test_is_racy_stat_concurrent_step_never_certifies_fresh_file(
     anchor = utils._RACY_ANCHOR
     assert anchor is not None
     assert abs((real_wall() - anchor[0]) - (real_mono() - anchor[1])) < 10**9
+
+
+def test_warnings_filters_locked_serializes_overlapping_blocks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A peer block must not enter (and restore its snapshot) mid-block.
+
+    Without the shared lock, thread B entering after thread A, then A
+    setting ``ignore`` on B's filter list and B exiting (restoring its
+    pre-A snapshot), leaks A's warning to ``showwarning``.  With the
+    lock B blocks until A exits, so A's ``ignore`` holds throughout.
+    """
+    import warnings
+
+    shown: list[str] = []
+    monkeypatch.setattr(
+        warnings,
+        "showwarning",
+        lambda message, category, filename, lineno, file=None, line=None: shown.append(
+            str(message)
+        ),
+    )
+    a_inside = threading.Event()
+    b_attempting = threading.Event()
+    order: list[str] = []
+
+    def _a() -> None:
+        with warnings_filters_locked(), warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            order.append("a-enter")
+            a_inside.set()
+            assert b_attempting.wait(timeout=5)
+            warnings.warn("a-should-be-ignored", UserWarning, stacklevel=1)
+            order.append("a-exit")
+
+    def _b() -> None:
+        assert a_inside.wait(timeout=5)
+        b_attempting.set()
+        with warnings_filters_locked(), warnings.catch_warnings():
+            order.append("b-enter")
+            warnings.simplefilter("always", UserWarning)
+            warnings.warn("b-always", UserWarning, stacklevel=1)
+
+    threads = [threading.Thread(target=_a), threading.Thread(target=_b)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+    assert order == ["a-enter", "a-exit", "b-enter"]
+    assert shown == ["b-always"]
 
 
 def test_container_runtime_empty_treated_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:

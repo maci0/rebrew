@@ -2052,6 +2052,23 @@ def load_tomllib(path: Path) -> dict[str, Any]:
 #: ``metadata_fingerprint``).  Bounded FIFO like that cache.
 _TOML_CACHE_MAX = 64
 _TOML_CACHE_LOCK = threading.Lock()
+
+#: Serializes every ``warnings.catch_warnings`` block in this package.
+#: ``warnings.filters`` and ``showwarning`` are process-global, so two
+#: overlapping blocks restore each other's snapshots and one thread's
+#: ``simplefilter`` is silently lost (or its warnings escape) for the
+#: other.  Reentrant because a block may nest (e.g. a catalog read inside
+#: an outer suppression) on the same thread; distinct threads serialize.
+_WARNINGS_FILTERS_LOCK = threading.RLock()
+
+
+@contextlib.contextmanager
+def warnings_filters_locked() -> Generator[None]:
+    """Hold :data:`_WARNINGS_FILTERS_LOCK` for one ``catch_warnings`` block."""
+    with _WARNINGS_FILTERS_LOCK:
+        yield
+
+
 _TOML_CACHE: OrderedDict[Path, tuple[tuple[int, int, int, int], str, dict[str, Any]]] = (
     OrderedDict()
 )

@@ -49,6 +49,7 @@ lazy from rebrew.utils import (
     parse_int_literal,
     strip_body,
     try_parse_int,
+    warnings_filters_locked,
 )
 
 app = typer.Typer(
@@ -437,7 +438,7 @@ def export_state(
 
         from rebrew.catalog import build_function_registry, cached_function_list
 
-        with warnings.catch_warnings():
+        with warnings_filters_locked(), warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
             funcs = cached_function_list(cfg)
         bin_path = cfg.target_binary
