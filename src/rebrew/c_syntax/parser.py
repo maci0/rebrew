@@ -3066,28 +3066,61 @@ def _msvc_asm_token_groups(masked: str) -> Iterator[list[tuple[str, int, int, in
         return
     tree, data = parse_c_source(masked)
     tokens: list[tuple[str, int, int, int]] = []
-    row = 0
     # Error-free top-level declarations without ``_asm`` have balanced braces
     # and cannot open an __asm statement; skipping them avoids tokenizing
-    # unrelated functions in large TUs.
+    # unrelated functions in large TUs.  The same holds for interior subtrees
+    # outside an active ``__asm`` block or single-line ``__asm`` row.
     stack = [
         child
         for child in reversed(tree.root_node.children)
         if child.child_count == 0
         or child.has_error
         or child.type == "ERROR"
-        or b"_asm" in data[child.start_byte : child.end_byte]
+        or data.find(b"_asm", child.start_byte, child.end_byte) >= 0
     ]
+    opaque_kinds = _OPAQUE_TOKENS
+    asm_kw_bytes = _ASM_KEYWORDS_BYTES
+    tokens_append = tokens.append
+    stack_pop = stack.pop
+    stack_extend = stack.extend
+    after_asm = False
+    last_asm_row = -1
+    asm_brace_depth = 0
     while stack:
-        node = stack.pop()
+        node = stack_pop()
         kind = node.type
-        opaque = kind in ("comment", "string_literal", "char_literal", "preproc_arg")
+        opaque = kind in opaque_kinds
         if opaque or node.child_count == 0:
             if not node.is_missing:
                 row = node.start_point[0]
-                tokens.append((kind, node.start_byte, node.end_byte, row))
+                tokens_append((kind, node.start_byte, node.end_byte, row))
+                if not opaque:
+                    if kind == "{":
+                        if after_asm:
+                            asm_brace_depth = 1
+                            after_asm = False
+                        elif asm_brace_depth > 0:
+                            asm_brace_depth += 1
+                    elif kind == "}":
+                        if asm_brace_depth > 0:
+                            asm_brace_depth -= 1
+                        after_asm = False
+                    elif data[node.start_byte : node.end_byte] in asm_kw_bytes:
+                        after_asm = True
+                        last_asm_row = row
+                    elif after_asm:
+                        after_asm = False
             continue
-        stack.extend(reversed(node.children))
+        if (
+            asm_brace_depth == 0
+            and not after_asm
+            and node.start_point[0] != last_asm_row
+            and not node.has_error
+            and kind != "ERROR"
+            and data.find(b"_asm", node.start_byte, node.end_byte) < 0
+        ):
+            continue
+        stack_extend(reversed(node.children))
     closing = _closing_braces(tokens)
     i = 0
     while i < len(tokens):

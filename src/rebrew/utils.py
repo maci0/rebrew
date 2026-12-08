@@ -777,9 +777,7 @@ def clip_spans_batch(starts: list[int], vas: list[int], sizes: list[int]) -> lis
     n = len(vas)
     if n == 0:
         return []
-    import sys
-
-    if starts and (n >= 100_000 or (n >= _MERGED_SPAN_NP_THRESHOLD and "numpy" in sys.modules)):
+    if n >= _MERGED_SPAN_NP_THRESHOLD and starts:
         with _MERGED_SPAN_NP_LOCK:
             if not _MERGED_SPAN_NP_CHECKED:
                 try:
@@ -1277,7 +1275,17 @@ def resolved_path(path: Path) -> Path:
     hit = _RESOLVED_PATHS.get(key)
     if hit is not None:
         return hit
-    resolved = path.resolve()
+    import stat
+
+    if (
+        not stat.S_ISLNK(st.st_mode)
+        and path.name
+        and path.name not in (".", "..")
+        and path.parent != path
+    ):
+        resolved = resolved_path(path.parent) / path.name
+    else:
+        resolved = path.resolve()
     _RESOLVED_PATHS.put(key, resolved)
     return resolved
 

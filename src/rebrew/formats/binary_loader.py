@@ -34,7 +34,6 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn, overload
 lazy import hashlib
 lazy import importlib.metadata
 lazy import io
-lazy import json
 lazy from contextvars import Token
 lazy from dataclasses import asdict
 
@@ -958,10 +957,10 @@ def _load_regular(path: Path, fmt: str, resolved: str, size: int) -> BinaryInfo:
     # while LIEF runs. A cache miss uses the original LIEF format selection.
     info = _parse_regular(path, fmt, data)
     if info.format == "pe":
+        import msgspec
+
         layout = asdict(info)
-        payload = json.dumps([key, {name: layout[name] for name in _PE_LAYOUT_FIELDS}]).encode(
-            "utf-8"
-        )
+        payload = msgspec.json.encode([key, {name: layout[name] for name in _PE_LAYOUT_FIELDS}])
         if len(payload) + 32 <= _PE_LAYOUT_CACHE_LIMIT:
             with contextlib.suppress(OSError):
                 atomic_write_bytes(
@@ -973,12 +972,14 @@ def _load_regular(path: Path, fmt: str, resolved: str, size: int) -> BinaryInfo:
 def _read_pe_layout(entry: Path, key: list[str], path: Path) -> BinaryInfo | None:
     """Decode a complete, checksummed cache entry or force a fresh parse."""
     try:
+        import msgspec
+
         with entry.open("rb") as stream:
             blob = stream.read(_PE_LAYOUT_CACHE_LIMIT + 1)
         checksum, payload = blob[:32], blob[32:]
         if len(blob) > _PE_LAYOUT_CACHE_LIMIT or checksum != hashlib.sha256(payload).digest():
             return None
-        stored_key, layout = json.loads(payload)
+        stored_key, layout = msgspec.json.decode(payload)
         if (
             stored_key != key
             or not isinstance(layout, dict)
