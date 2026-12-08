@@ -1056,7 +1056,9 @@ classic 16-bit profiles use the `archaic-toolchains` archives described under
 sources its `toolchain build`/`vendor` from a checkout of that repo: the
 sibling directory by default, overridable via `REBREW_TOOLCHAINS_DIR` (a
 missing checkout errors with
-`git clone https://github.com/maci0/recompile-toolchains ../recompile-toolchains`).
+`git clone https://github.com/maci0/recompile-toolchains ../recompile-toolchains`;
+a git checkout not at the vendored release tag `v<TOOLCHAINS_RELEASE>` is
+refused until checked out at that tag).
 Any tool (e.g. a `recompile`-style compiler-as-a-service) can build or
 pull these images without rebrew itself.
 

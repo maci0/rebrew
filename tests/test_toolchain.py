@@ -650,13 +650,17 @@ class TestRunToolchain:
             "-w",
             "/work",
         ]
-        assert calls[0][name_at + 6 : name_at + 9] == [
+        # LC_ALL=C is pinned unconditionally (image_compile_env); with no epoch
+        # it is the only -e pair before --entrypoint.
+        assert calls[0][name_at + 6 : name_at + 11] == [
+            "-e",
+            "LC_ALL=C",
             "--entrypoint",
             "/usr/local/bin/cl",
             "--",
         ]
-        assert calls[0][name_at + 9] == "rebrew/t:latest"
-        assert calls[0][name_at + 10 :] == ["/c", "f.c"]
+        assert calls[0][name_at + 11] == "rebrew/t:latest"
+        assert calls[0][name_at + 12 :] == ["/c", "f.c"]
 
     def test_docker_extra_mounts_are_read_only(self, tmp_path: Path, monkeypatch) -> None:
         """Include trees (the project root included) are mounted read-only so
@@ -2000,6 +2004,60 @@ class TestToolchainsRepoResolver:
         monkeypatch.setenv("REBREW_TOOLCHAINS_DIR", str(tmp_path / "nope"))
         with pytest.raises(ToolchainError, match="recompile-toolchains"):
             require_toolchains_repo()
+
+    def _git_checkout(self, tmp_path: Path, *, at_release: bool) -> Path:
+        """A minimal git checkout of the toolchains tree at HEAD."""
+        from rebrew.compiler.toolchain_data import TOOLCHAINS_RELEASE
+
+        repo = tmp_path / "recompile-toolchains"
+        repo.mkdir()
+        env = {
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@t",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@t",
+        }
+
+        def git(*args: str) -> None:
+            subprocess.run(
+                ["git", "-C", str(repo), *args], check=True, env={**env, "PATH": "/usr/bin:/bin"}
+            )
+
+        git("init", "-q")
+        (repo / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+        git("add", ".")
+        git("commit", "-qm", "tree")
+        if at_release:
+            git("tag", "-a", f"v{TOOLCHAINS_RELEASE}", "-m", "release")
+        return repo
+
+    def test_require_git_checkout_off_release_raises(self, tmp_path: Path, monkeypatch) -> None:
+        """A git checkout at any other commit is refused: its Dockerfiles
+        would otherwise stamp different bytes under the same image tag."""
+        from rebrew.compiler.toolchain import ToolchainError, require_toolchains_repo
+
+        monkeypatch.setenv(
+            "REBREW_TOOLCHAINS_DIR", str(self._git_checkout(tmp_path, at_release=False))
+        )
+        with pytest.raises(ToolchainError, match="not at release"):
+            require_toolchains_repo()
+
+    def test_require_git_checkout_at_release_passes(self, tmp_path: Path, monkeypatch) -> None:
+        from rebrew.compiler.toolchain import require_toolchains_repo
+
+        repo = self._git_checkout(tmp_path, at_release=True)
+        monkeypatch.setenv("REBREW_TOOLCHAINS_DIR", str(repo))
+        assert require_toolchains_repo() == repo
+
+    def test_require_plain_dir_passes(self, tmp_path: Path, monkeypatch) -> None:
+        """A non-git directory (a release tarball unpack) carries no commit
+        to check and passes on the directory check alone."""
+        from rebrew.compiler.toolchain import require_toolchains_repo
+
+        repo = tmp_path / "recompile-toolchains"
+        repo.mkdir()
+        monkeypatch.setenv("REBREW_TOOLCHAINS_DIR", str(repo))
+        assert require_toolchains_repo() == repo
 
 
 class TestDockerfileSanity:

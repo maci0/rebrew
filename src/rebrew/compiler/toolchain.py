@@ -43,7 +43,11 @@ lazy from pathlib import Path, PurePosixPath
 lazy from types import MappingProxyType
 
 from rebrew.errors import RebrewError
-lazy from rebrew.compiler.toolchain_data import BUILTIN_TOOLCHAINS, IMAGE_ENTRYPOINTS
+lazy from rebrew.compiler.toolchain_data import (
+    BUILTIN_TOOLCHAINS,
+    IMAGE_ENTRYPOINTS,
+    TOOLCHAINS_RELEASE,
+)
 lazy from rebrew.compiler.toolchain_paths import TOOLCHAINS_REPO_URL, toolchains_repo
 lazy from rebrew.compiler.toolchain_spec import (
     ToolchainSpec,
@@ -184,11 +188,19 @@ class RunResult:
 
 
 def require_toolchains_repo() -> Path:
-    """The toolchains checkout, or an actionable error when missing.
+    """The toolchains checkout, at the vendored release, or an actionable error.
 
     Only commands that actually consume the build source (``rebrew
     toolchain build``/``vendor``/``update``) call this — plain
-    registry/status commands never touch the checkout."""
+    registry/status commands never touch the checkout.
+
+    A checkout that is a git repository must sit at ``v<TOOLCHAINS_RELEASE>``:
+    the Dockerfiles and wrappers under it are part of the image build, so
+    building from whatever commit happens to be checked out would stamp
+    different bytes under the same image tag, while the vendored manifest's
+    source pins are verified against :data:`TOOLCHAINS_RELEASE`'s manifest
+    hash. A directory with no ``.git`` (a release tarball unpack) carries no
+    commit to check and passes on the directory check alone."""
     repo = toolchains_repo()
     if not repo.is_dir():
         raise ToolchainError(
@@ -197,6 +209,46 @@ def require_toolchains_repo() -> Path:
             "into ../recompile-toolchains, or set REBREW_TOOLCHAINS_DIR=<path>)",
             kind="missing",
         )
+    if (repo / ".git").exists():
+        # Plain `git` argv, never a shell, and the caller's GIT_* scrub is
+        # irrelevant here: `git -C <repo>` names the tree explicitly, so an
+        # exported GIT_DIR from a hook cannot retarget the probe.
+        tag = f"v{TOOLCHAINS_RELEASE}"
+        try:
+            result = run_process_group(
+                [
+                    "git",
+                    "-C",
+                    str(repo),
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    f"refs/tags/{tag}^{{commit}}",
+                ],
+                timeout=30,
+                capture_output=True,
+                text=True,
+            )
+            pinned = result.stdout.strip() if result.returncode == 0 else ""
+            head = ""
+            if pinned:
+                head_result = run_process_group(
+                    ["git", "-C", str(repo), "rev-parse", "HEAD"],
+                    timeout=30,
+                    capture_output=True,
+                    text=True,
+                )
+                head = head_result.stdout.strip() if head_result.returncode == 0 else ""
+        except OSError, subprocess.SubprocessError:
+            pinned, head = "", ""
+        if not pinned or pinned != head:
+            raise ToolchainError(
+                f"recompile-toolchains checkout at {repo} is not at release v{TOOLCHAINS_RELEASE} "
+                f"(HEAD {head or 'unreadable'}, tag {tag} resolves to {pinned or 'unreadable'}) — "
+                f"check out {tag} (git -C {repo} checkout {tag}) or point "
+                "REBREW_TOOLCHAINS_DIR at a checkout of it",
+                kind="validation",
+            )
     return repo
 
 
