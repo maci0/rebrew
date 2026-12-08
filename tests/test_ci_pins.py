@@ -781,7 +781,7 @@ class TestCiPins:
 
         makefile = MAKEFILE.read_text(encoding="utf-8")
         assert (
-            "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity $(UV_SYNC_EXTRA)"
+            "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c $(UV_SYNC_EXTRA)"
             in makefile
         )
         assert "UV_SYNC_FLAGS" not in makefile
@@ -3273,14 +3273,18 @@ unshare() {
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "command -v git" in text
         assert "command -v curl" in text
+        assert "command -v tar" in text
         assert "ensure-git" in _makefile_prereqs("clone-resembl")
         assert "ensure-git" in _makefile_prereqs("setup")
         assert "warn-curl" in _makefile_prereqs("biome")
         assert "warn-curl" in _makefile_prereqs("vnu")
         assert "warn-curl" in _makefile_prereqs("setup")
+        assert "warn-tar" in _makefile_prereqs("vnu")
+        assert "warn-tar" in _makefile_prereqs("setup")
         doctor_line = next(line for line in text.splitlines() if "for check in" in line)
         assert "ensure-git" in doctor_line
         assert "warn-curl" in doctor_line
+        assert "warn-tar" in doctor_line
 
     def test_doctor_covers_every_preflight(self) -> None:
         """``make doctor`` is the one-shot version of the per-target preflights.
@@ -4608,7 +4612,7 @@ class TestCiUvSync:
         # The setup recipe pins the reproducible env (`env -u ...`), so the
         # helper invocation is a wrapped line, not a line start.
         assert any(
-            "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity" in line
+            "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c" in line
             for line in commands
         ), commands
         assert not [line for line in commands if line.startswith("uv sync")], commands
@@ -4848,8 +4852,8 @@ class TestRequireExtras:
             )
             assert f"{level}: no " in result.stdout
             assert "so the 'prove' and 'binsync'" in result.stdout
-            assert "extras and 'similarity' group cannot be checked." in result.stdout
-            assert "uv sync --locked --all-extras --group similarity" in result.stdout
+            assert "extras, 'similarity' and 'm2c' groups cannot be checked." in result.stdout
+            assert "uv sync --locked --all-extras --group similarity --group m2c" in result.stdout
             assert "python3" not in result.stdout
             assert not calls.exists()
             assert not python3_calls.exists()
@@ -4909,11 +4913,16 @@ class TestRequireExtras:
 
         def find_spec(name: str) -> object | None:
             probed.append(name)
-            return object() if name in {"angr", "declib", "rapidfuzz", "resembl"} else None
+            return object() if name in {"angr", "declib", "rapidfuzz", "resembl", "m2c"} else None
 
         monkeypatch.setattr("importlib.util.find_spec", find_spec)
         assert require_extras.main() == 0
-        assert probed == ["angr", "declib", "rapidfuzz", "resembl"]
+        assert probed == [
+            "angr",
+            "declib",
+            "rapidfuzz",
+            "resembl",
+        ]  # default context is mypy: m2c is not probed there
 
     def test_binsync_group_is_named_when_its_the_only_gap(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -4927,6 +4936,21 @@ class TestRequireExtras:
         out = capsys.readouterr().out
         assert "'binsync' extra (declib)" in out
         assert "binsync tests skip" in out
+
+    def test_m2c_group_is_named_when_its_the_only_test_gap(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # CI's test job syncs --group m2c; without it test_m2c_end_to_end
+        # skips locally while `make test` stays green. mypy permits its
+        # absence (dynamic find_spec), so the probe gates it only for test.
+        monkeypatch.setattr(require_extras, "_venv_dir", lambda: tmp_path)
+        monkeypatch.setattr(require_extras, "_satisfied", lambda modules: "m2c" not in modules)
+        assert require_extras.main([str(tmp_path / "resembl"), "--context=mypy"]) == 0
+        capsys.readouterr()
+        assert require_extras.main([str(tmp_path / "resembl"), "--context=test"]) == 1
+        out = capsys.readouterr().out
+        assert "'m2c' group" in out
+        assert "--group m2c" in out
 
     def test_probe_resolves_without_importing(self) -> None:
         """find_spec, not import: mypy only needs the package to resolve, and
@@ -4955,6 +4979,6 @@ class TestRequireExtras:
         assert (
             "WARNING: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'" in block
         )
-        assert block.count("extras and 'similarity' group cannot be checked.") == 3
-        assert block.count("uv sync --locked --all-extras --group similarity") == 3
+        assert block.count("extras, 'similarity' and 'm2c' groups cannot be checked.") == 3
+        assert block.count("uv sync --locked --all-extras --group similarity --group m2c") == 3
         assert block.count("exit 1") == 2

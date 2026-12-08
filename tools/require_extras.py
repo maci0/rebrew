@@ -40,6 +40,7 @@ class _Group(NamedTuple):
     why: dict[str, str]
     fix: str
     sibling_hint: str = ""
+    contexts: tuple[str, ...] = CONTEXTS
 
 
 # Checked in order: the `prove` extra first, so a venv missing both is told
@@ -60,7 +61,7 @@ _GROUPS: tuple[_Group, ...] = (
                 " coverage CI's test job runs (CI syncs --all-extras)"
             ),
         },
-        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run.",
+        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run.",
     ),
     _Group(
         modules=("declib",),
@@ -74,7 +75,7 @@ _GROUPS: tuple[_Group, ...] = (
                 " coverage CI's test job runs (CI syncs --all-extras)"
             ),
         },
-        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run.",
+        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run.",
     ),
     _Group(
         modules=("rapidfuzz", "resembl"),
@@ -86,8 +87,23 @@ _GROUPS: tuple[_Group, ...] = (
                 " coverage CI's test job runs (CI syncs --group similarity)"
             ),
         },
-        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run.",
+        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run.",
         sibling_hint=" 'make clone-resembl' fetches the pinned ref.",
+    ),
+    _Group(
+        modules=("m2c",),
+        label="'m2c' group (m2c)",
+        why={
+            "mypy": (
+                "mypy permits its absence (dynamic find_spec), but CI's test job syncs --group m2c"
+            ),
+            "test": (
+                "the m2c end-to-end test skips without it, so a green run here is not the"
+                " coverage CI's test job runs (CI syncs --group m2c)"
+            ),
+        },
+        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run.",
+        contexts=("test",),
     ),
 )
 
@@ -142,7 +158,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     rc = 0 if soft else 1
 
     # Without the sibling checkout the suggested full sync (`make setup`:
-    # `--all-extras --group similarity`) cannot succeed: the similarity
+    # `--all-extras --group similarity --group m2c`) cannot succeed: the similarity
     # group resolves the `../resembl` path dep. A default-groups sync
     # needs no sibling, but it also installs neither group this probe
     # checks, so name the clone before the fix in every failure branch.
@@ -159,7 +175,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"{level}: {venv} does not exist, so no optional group is installed.")
         print(
             "CI installs the 'prove' and 'binsync' extras and the 'similarity'"
-            " group for lint and tests."
+            " and 'm2c' groups for lint and tests."
         )
         if sibling_missing:
             print(clone_hint)
@@ -167,6 +183,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return rc
 
     for group in _GROUPS:
+        if context not in group.contexts:
+            continue
         if _satisfied(group.modules):
             continue
         print(f"{level}: {venv} is missing dependencies for the {group.label}.")

@@ -146,8 +146,8 @@ published globals around every test in that module.
 - Matching helper and CLI tests can stub compile dependencies. Toolchain
   round-trip tests exercise the real compile and comparison when the required
   image is available and skip otherwise.
-- `make setup` (`uv sync --locked --all-extras --group similarity`) installs
-  `rebrew[prove]` for real angr tests. Keep ordinary discovery, matching and
+- `make setup` (`uv sync --locked --all-extras --group similarity --group m2c`) installs
+  `rebrew[prove]` for real angr tests and the m2c decompiler CI's test job uses. Keep ordinary discovery, matching and
   decompilation independent of this extra. Gate tests requiring angr on its
   availability. Proof tests can inject states through `_run_simulation` to
   exercise `_compare_state_pairs` without executing a binary.

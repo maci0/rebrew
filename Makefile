@@ -3,7 +3,7 @@
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
 	warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check \
-	warn-vnu warn-java warn-curl ensure-git \
+	warn-vnu warn-java warn-curl warn-tar ensure-git \
 	vnu biome rust \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
 	smoke-wheel \
@@ -32,14 +32,15 @@ SHELL := /bin/sh
 # so an interrupted build cannot read as up to date on the next run.
 .DELETE_ON_ERROR:
 
-# Lockfile-pinned deps. `make setup` inlines `--locked --all-extras --group similarity`;
+# Lockfile-pinned deps. `make setup` inlines `--locked --all-extras --group similarity --group m2c`;
 # append extras/groups via UV_SYNC_EXTRA (never by overriding the flags).
 # --locked, not --frozen: --frozen only skips the lock update, it never checks
 # that uv.lock still matches pyproject.toml, so a dependency edited without
 # `uv lock` installs the previous set and every gate below then runs against an
 # environment the manifest does not describe.  --locked fails that instead.
 # --group similarity pulls the sibling resembl path dep (not a PyPI extra);
-# --group m2c is opt-in (git-only decompiler) — add it when exercising fetch_m2c.
+# --group m2c is git-only (decompiler) and installed by setup so local
+# `make test` matches CI's test job.
 # Keep in step with the `resembl-ref` / `resembl-sha` / `uv-version` input
 # defaults in .github/actions/uv-env/action.yml (CI's single pin site) and the
 # resembl version recorded in uv.lock (path dep).  `make setup` prints the
@@ -191,7 +192,7 @@ UV_RUN_TOOLS := uv run --no-project $(UV_RUN_MANAGED) --python $(PYTHON_PIN)
 help:
 	@printf '%s\n' \
 		'  make doctor             # check setup, test and lint prerequisites' \
-		'  make setup              # uv sync (locked + extras + similarity) + pre-commit/pre-push hooks' \
+		'  make setup              # uv sync (locked + extras + similarity + m2c) + pre-commit/pre-push hooks' \
 		'  make add-dep ADD_DEP_SPEC=<spec>  # uv add --bounds major <spec> (pyproject.toml + uv.lock), then the license-table step' \
 		'  make clone-resembl      # clone sibling resembl pin into ../resembl (required for uv sync)' \
 		'  make vnu                # install the pinned W3C validator and print the PATH line for it' \
@@ -600,7 +601,7 @@ warn-java:
 # sha256 pins are asserted there, and a second copy of them here is the drift
 # the pin exists to prevent.  Nothing is installed implicitly — a contributor
 # opts in by running the target.
-vnu: ensure-bash warn-java warn-curl
+vnu: ensure-bash warn-java warn-curl warn-tar
 	@set -eu; \
 	dir=$$(bash tools/ci_install_vnu.sh); \
 	echo "vnu installed; add this to your shell to run the HTML gate:"; \
@@ -637,6 +638,15 @@ warn-curl:
 	  echo "Install it before those targets: e.g. apt install curl / pacman -S curl / dnf install curl"; \
 	fi
 
+# `make vnu` extracts the validator tarball with tar; without it the helper
+# fails mid-install. Warn only, like curl: doctor/setup name it up front.
+warn-tar:
+	@set -eu; \
+	if ! command -v tar >/dev/null 2>&1; then \
+	  echo "WARNING: tar not on PATH; 'make vnu' extracts the pinned validator tarball with it."; \
+	  echo "Install it before that target: e.g. apt install tar / pacman -S tar / dnf install tar"; \
+	fi
+
 # Clone sibling resembl pin matching CI and uv.lock into ../resembl
 clone-resembl: ensure-bash ensure-git
 	@set -eu; \
@@ -647,10 +657,10 @@ clone-resembl: ensure-bash ensure-git
 # GIT_DIR must not change what the locked sync builds (python-flirt compiles
 # from source here), and TZ/LC_ALL/HASHSEED stay pinned so a rebuilt helper
 # cache matches CI's.
-setup: ensure-resembl ensure-bash ensure-git warn-nasm warn-bun warn-patch warn-unshare-build ensure-rust warn-java warn-curl warn-uv-version
+setup: ensure-resembl ensure-bash ensure-git warn-nasm warn-bun warn-patch warn-unshare-build ensure-rust warn-java warn-curl warn-tar warn-uv-version
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		bash tools/ci_uv_sync.sh --locked --all-extras --group similarity $(UV_SYNC_EXTRA)
+		bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c $(UV_SYNC_EXTRA)
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		uv run --frozen --no-default-groups pre-commit install
@@ -707,8 +717,8 @@ ensure-extras: ensure-uv
 	    uv run --frozen --no-sync python tools/require_extras.py --context=mypy $(RESEMBL_DIR); \
 	else \
 	  echo "ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'"; \
-	  echo "extras and 'similarity' group cannot be checked."; \
-	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run."; \
+	  echo "extras, 'similarity' and 'm2c' groups cannot be checked."; \
+	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run."; \
 	  exit 1; \
 	fi
 
@@ -717,7 +727,7 @@ ensure-extras: ensure-uv
 # groups and never the optional extras) has neither group, so the prove and
 # similarity tests skip and `make test` / `make coverage` report a green suite
 # that never exercised the code CI's test job runs.  CI syncs
-# --all-extras --group similarity, so refusing here is parity, not strictness.
+# --all-extras --group similarity --group m2c, so refusing here is parity, not strictness.
 ensure-test-extras: ensure-uv
 	@if [ -d "$${UV_PROJECT_ENVIRONMENT:-.venv}" ]; then \
 	  env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
@@ -725,8 +735,8 @@ ensure-test-extras: ensure-uv
 	    uv run --frozen --no-sync python tools/require_extras.py --context=test $(RESEMBL_DIR); \
 	else \
 	  echo "ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'"; \
-	  echo "extras and 'similarity' group cannot be checked."; \
-	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run."; \
+	  echo "extras, 'similarity' and 'm2c' groups cannot be checked."; \
+	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run."; \
 	  exit 1; \
 	fi
 
@@ -740,8 +750,8 @@ warn-test-extras: ensure-uv
 	    uv run --frozen --no-sync python tools/require_extras.py --context=test --soft $(RESEMBL_DIR); \
 	else \
 	  echo "WARNING: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'"; \
-	  echo "extras and 'similarity' group cannot be checked."; \
-	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run."; \
+	  echo "extras, 'similarity' and 'm2c' groups cannot be checked."; \
+	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity --group m2c', then re-run."; \
 	fi
 
 # Whole-environment preflight. Installs nothing and leaves .venv intact.
@@ -750,7 +760,7 @@ warn-test-extras: ensure-uv
 doctor:
 	@set -u; \
 	rc=0; setup_rc=0; uv_rc=0; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy warn-vnu warn-java warn-curl ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy warn-vnu warn-java warn-curl warn-tar ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv $(UV_VERSION) on PATH (CI pin)" ;; \
@@ -771,7 +781,8 @@ doctor:
 	    warn-vnu) label='vnu on PATH (W3C validation of the HTML surfaces)' ;; \
 	    warn-java) label='java on PATH (JDK for make vnu)' ;; \
 	    warn-curl) label='curl on PATH (make biome, make vnu downloads)' ;; \
-	    ensure-extras) label="venv extras (angr with bundled Claripy, rapidfuzz/resembl)" ;; \
+	    warn-tar) label='tar on PATH (make vnu archive extraction)' ;; \
+	    ensure-extras) label="venv extras (angr with bundled Claripy, rapidfuzz/resembl, m2c)" ;; \
 	  esac; \
 	  case $$check in \
 	    ensure-resembl|ensure-extras) bucket=setup ;; \
@@ -813,7 +824,7 @@ doctor:
 	  echo 'host tools ok: the sibling resembl checkout and the venv extras are what the'; \
 	  echo 'bootstrap steps install, so this host is ready for them:'; \
 	  echo "  make clone-resembl    # sibling resembl at $(RESEMBL_DIR)"; \
-	  echo '  make setup            # locked sync (extras + similarity) + pre-commit hooks'; \
+	  echo '  make setup            # locked sync (extras + similarity + m2c) + pre-commit hooks'; \
 	  echo 'Then re-run make doctor, which then reports the host tools alone.'; \
 	else \
 	  echo 'environment ready: run make setup, then make test-one T=tests/test_annotation_roundtrip.py'; \

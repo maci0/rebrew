@@ -264,7 +264,7 @@ def _warn_missing_test_extras(config: Any) -> None:
         return
     by_module = {module: (label, skip) for module, label, skip in _MISSING_GROUPS}
     fix = (
-        "Run 'make setup' (or 'uv sync --locked --all-extras --group similarity'),"
+        "Run 'make setup' (or 'uv sync --locked --all-extras --group similarity --group m2c'),"
         " then re-run; 'make test' refuses this venv instead of warning."
     )
     if _full_suite(config):
