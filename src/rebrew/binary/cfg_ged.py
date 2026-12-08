@@ -941,13 +941,16 @@ def cfg_similarity(
             c_flat = [r * dim + c_idx for r, c_idx in zip(c_rows, c_cols, strict=True)]
             mt = np.bincount(t_flat, minlength=n_t * dim).reshape(n_t, dim).astype(np.float64)
             mc = np.bincount(c_flat, minlength=n_c * dim).reshape(n_c, dim).astype(np.float64)
-            # Pre-normalize rows before the matmul so mt @ mc.T is already cosine
-            # similarity — avoids allocating the N x M np.outer(nt, nc) denominator.
+            # Cosine from the un-normalised histograms, divided once like
+            # the scalar lane: pre-normalising each row and letting BLAS
+            # reassociate the dot moved some cosines by 1 ulp, which flips
+            # a near-tie in the greedy match below and with it the edge map.
             nt = np.linalg.norm(mt, axis=1)
             nc = np.linalg.norm(mc, axis=1)
-            mt /= np.where(nt > 0.0, nt, 1.0)[:, None]
-            mc /= np.where(nc > 0.0, nc, 1.0)[:, None]
             sim_mat = mt @ mc.T
+            denom = np.outer(nt, nc)
+            np.divide(sim_mat, denom, out=sim_mat, where=denom > 0)
+            sim_mat[~(denom > 0)] = 0.0
             np.clip(sim_mat, 0.0, 1.0, out=sim_mat)
 
         # 1D contiguous mask avoids strided sim_mat[:, best_c] = 0.0 column writes.

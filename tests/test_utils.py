@@ -2372,6 +2372,49 @@ class TestMergedSpanBytes:
         assert merged_span_bytes(spans, (0x1000, 0x10)) == 0x10
         assert merged_span_bytes(spans, (0x2000, 0x10)) == 0
 
+    def test_numpy_lanes_match_scalar_on_random_spans(self) -> None:
+        """At/above the numpy threshold the lanes equal the scalar merge.
+
+        ``merged_span_bytes`` switches to numpy accumulates at 4096 spans;
+        the scalar reference below is the plain sort-and-merge. Random
+        overlapping, inverted and negative-start spans at both sides of
+        the threshold, with and without a section clip, must agree
+        exactly — a lane drift here miscounts accounted bytes.
+        """
+        import random
+
+        def _scalar(ranges, section=None):
+            if section is not None:
+                va, size = section
+                limit = va + size
+                spans = [
+                    (s, e) for s, e in ((max(a, va), min(b, limit)) for a, b in ranges) if e > s
+                ]
+            else:
+                spans = [r for r in ranges if r[1] > r[0]]
+            if not spans:
+                return 0
+            spans.sort()
+            cur_start, cur_end = spans[0]
+            total = 0
+            for start, end in spans[1:]:
+                if start <= cur_end:
+                    cur_end = max(cur_end, end)
+                else:
+                    total += cur_end - cur_start
+                    cur_start, cur_end = start, end
+            return total + (cur_end - cur_start)
+
+        rng = random.Random(1)
+        for n in (4096, 4097, 5000, 10000):
+            for _ in range(6):
+                ranges = []
+                for _i in range(n):
+                    start = rng.randint(-100, 100000)
+                    ranges.append((start, start + rng.randint(-10, 5000)))
+                for section in (None, (0, 50000), (1000, 20000)):
+                    assert merged_span_bytes(ranges, section) == _scalar(ranges, section)
+
 
 class TestSourceLines:
     def test_only_newline_ends_a_line(self) -> None:

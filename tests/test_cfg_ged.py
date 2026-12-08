@@ -593,6 +593,38 @@ class TestCfgSimilarity:
                 target_code, candidate_code, 0x1000
             ), (len(target_code), len(candidate_code))
 
+        # Random multi-block graphs (vector branch, >16 blocks/side) whose
+        # blocks repeat mnemonics: near-tie cosines are where a reassociated
+        # dot (pre-normalised rows through BLAS) flipped the greedy match —
+        # and with it the edge map — by 1 ulp. Hand-picked shapes above tie
+        # exactly, so they never exercised that boundary.
+        import random
+
+        pool = [
+            b"\x90",
+            b"\x31\xc0",
+            b"\x89\xd8",
+            b"\x01\xd8",
+            b"\x83\xc0\x01",
+            b"\x8b\xc6",
+            b"\x99",
+            b"\x0f\xb6\xc6",
+        ]
+        rng = random.Random(5)
+
+        def _rand_code(nblocks: int) -> bytes:
+            out = bytearray()
+            for _ in range(nblocks):
+                for _ in range(rng.randint(2, 12)):
+                    out += rng.choice(pool)
+                out += b"\xc3" if rng.random() < 0.8 else b"\xeb\x00"
+            return bytes(out)
+
+        for _ in range(120):
+            nblocks = rng.randint(17, 26)
+            left, right = _rand_code(nblocks), _rand_code(nblocks)
+            assert cfg_similarity(left, right) == _scalar(left, right, 0)
+
     def test_large_graph_peak_allocation(self) -> None:
         target = bytes.fromhex("85 c0 74 02 40 48") * 256 + b"\xc3"
         candidate = bytes.fromhex("85 c9 75 02 41 49") * 256 + b"\xc3"

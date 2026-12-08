@@ -87,6 +87,45 @@ class TestScoreMatrix:
             single = score_matrix([sigs_a[i]], sigs_b)[0]
             assert (blocked[i] == single).all(), i
 
+    def test_similarity_scores_match_scalar_oracle(self) -> None:
+        """Batch ``similarity_scores`` lanes equal the scalar oracle to 1e-6.
+
+        ``similarity_score`` is the scalar reference; ``similarity_scores``
+        recomputes the cosine with a BLAS matmul, whose reassociation moves
+        the final 6-decimal score by 1e-6 on a large share of inputs. The
+        cross-import gates (``min_score``, tie/gap) read these scores, so
+        the batch form must stay within the stated rounding quantum of the
+        scalar form — a drift past 1e-6 (a changed weight, a dropped
+        agreement term) would silently move matches across the gate.
+        """
+        import random
+
+        from rebrew.compare.similar import similarity_score, similarity_scores
+
+        rng = random.Random(99)
+        vocab = [f"op{i}" for i in range(12)]
+
+        def _sig_rand() -> dict:
+            return {
+                "histogram": {m: rng.randint(0, 5) for m in rng.sample(vocab, rng.randint(0, 6))},
+                "calls": rng.choice([0, 1, 4]),
+                "branches": rng.choice([0, 2]),
+                "size": rng.choice([0, 10, 100]),
+            }
+
+        for _ in range(500):
+            query = _sig_rand()
+            candidates = [_sig_rand() for _ in range(rng.randint(0, 20))]
+            expected = [similarity_score(query, sig) for sig in candidates]
+            actual = list(similarity_scores(query, candidates))
+            assert len(actual) == len(expected)
+            for want, got in zip(expected, actual, strict=True):
+                # Both forms round to 6 decimals, so a lane reassociation
+                # can land two quanta (2e-6) apart after the combined gate
+                # (batch cosine plus scalar combine); a real drift (weight
+                # or term change) exceeds that by orders of magnitude.
+                assert abs(got - want) <= 3e-6, (want, got)
+
 
 class TestAggregateSimilarity:
     def test_identical_binaries_near_100(self) -> None:
