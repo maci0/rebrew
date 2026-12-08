@@ -143,32 +143,65 @@ def _is_call_target(binary: Path, va: int) -> bool:
     Non-x86 or unreadable images answer False.
     """
     import capstone
-    from capstone import x86
+    import numpy as np
 
+    from rebrew.binary.analysis import capstone_handle
     from rebrew.formats.binary_loader import capstone_config_for, load_binary
 
     try:
         info = load_binary(binary)
     except OSError, ValueError:
         return False
-    if not str(info.arch).startswith("x86"):
+    arch_str = str(info.arch)
+    if not arch_str.startswith("x86"):
         return False
-    md = capstone.Cs(*capstone_config_for(info))
-    md.detail = True
+    cs_arch, cs_mode = capstone_config_for(info)
+    is_16 = cs_mode == capstone.CS_MODE_16
+    addr_mask = 0xFFFFFFFFFFFFFFFF if cs_mode == capstone.CS_MODE_64 else 0xFFFFFFFF
+    va_masked = va & addr_mask
+    md = capstone_handle(cs_arch, cs_mode, detail=False)
+    chunk_size = 65536
+
     for section in info.sections.values():
         if not section.is_code_section:
             continue
-        data = info.data[
-            section.file_offset : section.file_offset + min(section.raw_size, section.size)
-        ]
-        for ins in md.disasm(data, section.va):
-            if (
-                ins.id == x86.X86_INS_CALL
-                and len(ins.operands) == 1
-                and ins.operands[0].type == x86.X86_OP_IMM
-                and ins.operands[0].imm == va
-            ):
-                return True
+        sec_len = min(section.raw_size, section.size)
+        if sec_len < 3:
+            continue
+        data = info.data[section.file_offset : section.file_offset + sec_len]
+        if not is_16:
+            if sec_len < 5:
+                continue
+            arr = np.frombuffer(data, dtype=np.uint8)
+            e8_pos = np.flatnonzero(arr[:-4] == 0xE8)
+            if e8_pos.size == 0:
+                continue
+            # Compute rel32 target for every 0xE8 byte in C/NumPy.
+            rel_bytes = np.lib.stride_tricks.sliding_window_view(arr, 4)[e8_pos + 1]
+            rels = rel_bytes.copy().view("<i4").ravel().astype(np.int64)
+            targets = (section.va + e8_pos.astype(np.int64) + 5 + rels) & addr_mask
+            if not np.any(targets == va_masked):
+                continue
+        # Verify at true instruction boundaries via chunked disasm_lite (bounded RAM).
+        mv = memoryview(data)
+        pos = 0
+        while pos < sec_len:
+            end = min(pos + chunk_size, sec_len)
+            is_final = end >= sec_len
+            next_pos = end
+            for addr, size, mnem, op_str in md.disasm_lite(mv[pos:end], section.va + pos):
+                off = int(addr) - section.va
+                if not is_final and off + 15 > end:
+                    next_pos = off
+                    break
+                if mnem == "call" and op_str.startswith("0x"):
+                    try:
+                        if int(op_str, 16) == va:
+                            return True
+                    except ValueError:
+                        pass
+                next_pos = off + int(size)
+            pos = end if next_pos <= pos else next_pos
     return False
 
 

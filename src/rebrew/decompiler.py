@@ -1037,12 +1037,12 @@ def _render_m2c_asm(info: Any, va: int, raw: bytes) -> str | None:
     """
     import capstone
 
+    from rebrew.binary.analysis import capstone_handle
     from rebrew.formats.binary_loader import capstone_config_for
+    from rebrew.utils import parse_int_literal
 
     cs_arch, mode = capstone_config_for(info)
-    md = capstone.Cs(cs_arch, mode)
-    md.detail = True
-    md.skipdata = False
+    md = capstone_handle(cs_arch, mode, detail=True, skipdata=False)
     insns = list(md.disasm(raw, va))
     if not insns:
         return None
@@ -1070,8 +1070,6 @@ def _render_m2c_asm(info: Any, va: int, raw: bytes) -> str | None:
             parts = [part.strip() for part in ops.split(",")]
             for i in range(len(parts) - 1, -1, -1):
                 try:
-                    from rebrew.utils import parse_int_literal
-
                     val = parse_int_literal(parts[i])
                 except ValueError:
                     continue

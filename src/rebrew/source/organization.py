@@ -22,7 +22,6 @@ lazy from rebrew.formats.pe_headers import SECTION_ENTRY_SIZE, pe_layout
 lazy from rebrew.metadata.bindings import FUNCTION_KINDS, iter_source_bindings
 lazy from rebrew.metadata.storage import input_exists, metadata_store_paths, snapshot_input
 lazy from rebrew.source.c_rename import ParsedSource
-lazy from rebrew.source.c_rename import definitions as source_definitions
 lazy from rebrew.source.contracts import contract_contexts
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.source.selection import collect_target_sources
@@ -107,6 +106,7 @@ def review_organization(
         text = raw.decode(detect_source_encoding(raw))
         signatures = function_signatures(text)
         spans = function_definition_spans(text)
+        text_bytes = text.encode("utf-8", errors="surrogateescape")
         seen: set[str] = set()
         ids = []
         for name, start, end in spans:
@@ -114,7 +114,7 @@ def review_organization(
             if name in seen:
                 problems.append({"kind": "duplicate_definition", "file": str(path), "name": name})
             seen.add(name)
-            body = text.encode("utf-8", errors="surrogateescape")[start:end]
+            body = text_bytes[start:end]
             digest = hashlib.sha256(body).hexdigest()
             if identifier in definitions and definitions[identifier]["body_hash"] != digest:
                 problems.append({"kind": "different_shared_bodies", "definition": identifier})
@@ -136,9 +136,12 @@ def review_organization(
             unknown.append(
                 {"file": str(path), "reason": "C syntax contains parse errors or missing tokens"}
             )
+        from rebrew.source.c_rename import all_definitions_by_name
+
+        source_defs_by_name = all_definitions_by_name(parsed_source)
         for variable in find_extern_variables(text, include_definitions=True):
             if variable.is_definition:
-                owner_definitions = source_definitions(parsed_source, variable.name)
+                owner_definitions = source_defs_by_name.get(variable.name, ())
                 storage.append(
                     {
                         "name": variable.name,
@@ -212,8 +215,11 @@ def review_organization(
                 for variable in find_extern_variables(text, include_definitions=True)
                 if variable.is_definition
             } | set(function_signatures(text))
+            from rebrew.source.c_rename import all_definitions_by_name
+
+            header_defs_by_name = all_definitions_by_name(parsed_header)
             for name in sorted(local_names):
-                for owner in source_definitions(parsed_header, name):
+                for owner in header_defs_by_name.get(name, ()):
                     if owner.static:
                         item = {
                             "name": name,

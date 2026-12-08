@@ -101,8 +101,25 @@ def _insn_text_by_va(info: BinaryInfo, wanted: set[int]) -> dict[int, str]:
                 if (insns := iter_instructions(info, va, 5))
             }
         return {}
+    if info.arch != "xtensa":
+        from rebrew.binary.analysis import capstone_for
+
+        raw_len = min(text.raw_size, text.size)
+        raw = info.data[text.file_offset : text.file_offset + raw_len]
+        mv = memoryview(raw)
+        md = capstone_for(info, detail=False)
+        out: dict[int, str] = {}
+        for va in wanted:
+            off = va - text.va
+            if 0 <= off < raw_len:
+                for _addr, _size, mnem, op_str in md.disasm_lite(
+                    mv[off : min(off + 15, raw_len)], va, count=1
+                ):
+                    out[va] = f"{mnem} {op_str}".strip() if op_str else mnem
+                    break
+        return out
     last = max(wanted)
-    out: dict[int, str] = {}
+    out = {}
     for insn in iter_instruction_stream(info, text.va, text.size):
         if insn.va in wanted:
             out[insn.va] = instruction_text(insn)

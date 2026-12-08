@@ -210,8 +210,9 @@ def _collect_far_calls(binary: Path) -> list[dict[str, Any]] | None:
     seg_count = info.ne_header.segment_count
     import capstone
 
-    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
-    md.detail = True
+    from rebrew.binary.analysis import capstone_handle
+
+    md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_16, detail=False)
     targets: Counter[tuple[int, int]] = Counter()
     for name in ne_code_segments(info):
         rng = section_range(info, name)
@@ -219,10 +220,14 @@ def _collect_far_calls(binary: Path) -> list[dict[str, Any]] | None:
             continue
         va, size = rng
         raw = extract_bytes(info, va, size)
-        for insn in md.disasm(raw[2:], va + 2):  # skip Borland marker
-            if insn.mnemonic == "lcall" and len(insn.operands) >= 2:
-                seg = int(insn.operands[0].imm)
-                off = int(insn.operands[1].imm)
+        for _addr, _size, mnem, op_str in md.disasm_lite(raw[2:], va + 2):  # skip Borland marker
+            if mnem == "lcall" and "," in op_str:
+                seg_s, off_s = op_str.split(",", 1)
+                try:
+                    seg = int(seg_s.strip(), 0)
+                    off = int(off_s.strip(), 0)
+                except ValueError:
+                    continue
                 targets[(seg, off)] += 1
     out = []
     for (seg, off), count in targets.most_common(60):

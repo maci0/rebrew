@@ -187,17 +187,20 @@ def disasm_bytes(code_bytes: bytes, va: int, cfg: ProjectConfig | None = None) -
         )
 
     try:
-        from capstone import CS_ARCH_X86, CS_MODE_32, Cs
+        from capstone import CS_ARCH_X86, CS_MODE_32
     except ImportError as exc:
         raise CapstoneUnavailable("capstone not installed") from exc
 
+    from rebrew.binary.analysis import capstone_handle
+
     arch = cfg.capstone_arch if cfg is not None else CS_ARCH_X86
     mode = cfg.capstone_mode if cfg is not None else CS_MODE_32
-    md = Cs(arch, mode)
+    md = capstone_handle(arch, mode, detail=False)
     lines = []
-    for insn in md.disasm(code_bytes, va):
-        hex_bytes = insn.bytes.hex()
-        lines.append(f"  {insn.address:08X}  {hex_bytes:20s}  {insn.mnemonic:6s} {insn.op_str}")
+    for addr, size, mnem, op_str in md.disasm_lite(code_bytes, va):
+        off = addr - va
+        hex_bytes = code_bytes[off : off + size].hex()
+        lines.append(f"  {addr:08X}  {hex_bytes:20s}  {mnem:6s} {op_str}")
     return "\n".join(lines)
 
 

@@ -74,6 +74,7 @@ lazy from rebrew.utils import (
 #: ``push bp/ebp; mov bp/ebp, sp/esp`` prologue bytes scanned for in the
 #: linear sweep (16-bit and 32-bit forms share the same opcode pair).
 _PROLOGUE_RE = re.compile(rb"\x55\x8b\xec")
+_NOP_RUN_RE = re.compile(rb"\x90[\x90\xcc]+")
 _PADDING_RUN_RE = re.compile(rb"[\xcc\x90]+")
 
 _EPILOG = (
@@ -882,25 +883,20 @@ def _mz_capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     if va_base <= entry < va_base + len(raw):
         starts.add(entry)
     # Bytes after padding runs (nop alignment)
-    i = 0
     n = len(raw)
-    while i < n - 1:
-        if raw[i] == 0x90:
-            j = i
-            while j < n and raw[j] in (0x90, 0xCC):
-                j += 1
-            if j - i >= 2 and j < n:
-                starts.add(va_base + j)
-            i = j
-        else:
-            i += 1
+    for m in _NOP_RUN_RE.finditer(raw):
+        end = m.end()
+        if end < n:
+            starts.add(va_base + end)
     for m in _PROLOGUE_RE.finditer(raw):
         starts.add(va_base + m.start())
     # Direct-call targets (e8 rel16) inside the region
     try:
         import capstone
 
-        md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+        from rebrew.binary.analysis import capstone_handle
+
+        md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_16, detail=False)
     except Exception:
         logger.debug(
             "16-bit capstone unavailable; direct-call targets in %d bytes at 0x%x skipped",
@@ -910,10 +906,10 @@ def _mz_capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
         )
         md = None
     if md is not None:
-        for insn in md.disasm(raw, va_base):
-            if insn.mnemonic == "call" and insn.op_str.startswith("0x"):
+        for _addr, _size, mnem, op_str in md.disasm_lite(raw, va_base):
+            if mnem == "call" and op_str.startswith("0x"):
                 try:
-                    tgt = int(insn.op_str, 16)
+                    tgt = int(op_str, 16)
                 except ValueError:
                     continue
                 if va_base <= tgt < va_base + n:
