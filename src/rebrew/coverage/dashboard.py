@@ -1152,11 +1152,16 @@ class Dashboard:
         if self.portable:
             stamp = _coverage_etag(self.source)
         else:
-            try:
-                versions = load_project_coverage(self.source).versions
-            except ProjectCoverageError as exc:
-                raise CoverageTomlError(str(exc)) from exc
-            stamp = hashlib.sha256(repr(versions).encode()).hexdigest()
+            # Reuse the view pinned for this request when there is one: the
+            # handler reads the ETag before the query, so without this every
+            # request loaded live coverage twice (once here, once in handle).
+            view = _CURRENT_PROJECT.get()
+            if view is None:
+                try:
+                    view = load_project_coverage(self.source)
+                except ProjectCoverageError as exc:
+                    raise CoverageTomlError(str(exc)) from exc
+            stamp = hashlib.sha256(repr(view.versions).encode()).hexdigest()
         return f'W/"{stamp}{scope}"'
 
     def handle(self, method: str, path: str, query: dict[str, list[str]]) -> tuple[int, str, str]:
@@ -2034,20 +2039,26 @@ class _Handler(BaseHTTPRequestHandler):
         route_started = time.perf_counter()
         etag = ""  # read only on the 304 and 200 paths, which compute it first
         try:
-            # A live project whose inputs went unreadable fails here, so the
-            # tag shares the route's 500 database_error mapping below.
-            etag = self.dashboard.response_etag(self.path)
-            # The target probe reads the coverage documents, so it shares the
-            # 500 guard below.
-            if (
-                method in ("GET", "HEAD")
-                and parsed.path in _ROUTES
-                and _if_none_match(self.headers.get("If-None-Match", ""), etag)
-                and self.dashboard.has_representation(parsed.path, query)
-            ):
-                status, content_type, body = HTTPStatus.NOT_MODIFIED, "", ""
-            else:
-                status, content_type, body = self.dashboard.handle(method, self.path, query)
+            # One pinned view spans the ETag and the query: the ETag read
+            # loads live coverage once, ``handle`` reuses that pin, and a
+            # rebuild between them cannot tag an old body with a new ETag
+            # (or vice versa).  ``_snapshot_scope`` is nestable, so routes
+            # that open their own scope reuse this pin.
+            with self.dashboard._snapshot_scope():
+                # A live project whose inputs went unreadable fails here, so the
+                # tag shares the route's 500 database_error mapping below.
+                etag = self.dashboard.response_etag(self.path)
+                # The target probe reads the coverage documents, so it shares the
+                # 500 guard below.
+                if (
+                    method in ("GET", "HEAD")
+                    and parsed.path in _ROUTES
+                    and _if_none_match(self.headers.get("If-None-Match", ""), etag)
+                    and self.dashboard.has_representation(parsed.path, query)
+                ):
+                    status, content_type, body = HTTPStatus.NOT_MODIFIED, "", ""
+                else:
+                    status, content_type, body = self.dashboard.handle(method, self.path, query)
         except CoverageTomlError as exc:
             # An empty or unreadable coverage source returns 500 database_error.
             # Individual unreadable targets can be skipped. Log details

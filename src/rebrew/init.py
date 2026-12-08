@@ -7,6 +7,7 @@ Usage:
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 lazy import hashlib
@@ -259,6 +260,28 @@ def _iter_skill_tree_files(root: Path) -> list[Path]:
     return found
 
 
+#: Packaged skill bytes, read once per process: ``agent_skill_files`` runs
+#: on every lint scaffold check and every refresh, and the packaged tree
+#: (23 files, ~244K) does not change under a running process.  User
+#: ``REBREW_SKILLS_DIR`` overlays are still read fresh on every call, so an
+#: edited community skill is picked up without a restart.  Guarded by a
+#: lock because lint may check targets concurrently.
+_PACKAGED_SKILL_CACHE_LOCK = threading.Lock()
+_PACKAGED_SKILL_CACHE: dict[str, bytes] | None = None
+
+
+def _packaged_skill_files() -> dict[str, bytes]:
+    """Packaged skill bytes by relative path, memoized for this process."""
+    global _PACKAGED_SKILL_CACHE
+    with _PACKAGED_SKILL_CACHE_LOCK:
+        if _PACKAGED_SKILL_CACHE is None:
+            _PACKAGED_SKILL_CACHE = {
+                src.relative_to(_AGENT_SKILLS_SRC).as_posix(): src.read_bytes()
+                for src in _iter_skill_tree_files(_require_packaged_asset(_AGENT_SKILLS_SRC))
+            }
+        return dict(_PACKAGED_SKILL_CACHE)
+
+
 def agent_skill_files(target_name: str) -> dict[str, bytes]:
     """Expected ``.agents/skills`` contents: relative path -> bytes.
 
@@ -271,9 +294,7 @@ def agent_skill_files(target_name: str) -> dict[str, bytes]:
     packaged one — the same overlay semantics ``rebrew skills list`` serves),
     then the ``<target>`` substitution over ``.md`` files.  One source of truth
     for the initial copy and a later refresh/check."""
-    files: dict[str, bytes] = {}
-    for src in _iter_skill_tree_files(_require_packaged_asset(_AGENT_SKILLS_SRC)):
-        files[src.relative_to(_AGENT_SKILLS_SRC).as_posix()] = src.read_bytes()
+    files: dict[str, bytes] = _packaged_skill_files()
 
     from rebrew.skills import parse_frontmatter, read_skill_md, safe_skill_name, user_skills_dir
 
@@ -1078,11 +1099,13 @@ def _refresh_agents(
     stale = _stale_scaffold_files(cwd, expected, manifest)
 
     if check or dry_run:
-        drift: list[dict[str, str]] = [
-            {"path": rel, "reason": "missing" if not (cwd / rel).is_file() else "differs"}
-            for rel, want in expected.items()
-            if not (cwd / rel).is_file() or (cwd / rel).read_bytes() != want
-        ]
+        drift: list[dict[str, str]] = []
+        for rel, want in expected.items():
+            path = cwd / rel
+            if not path.is_file():
+                drift.append({"path": rel, "reason": "missing"})
+            elif path.read_bytes() != want:
+                drift.append({"path": rel, "reason": "differs"})
         drift += [{"path": rel, "reason": reason} for rel, reason in stale]
         if json_output:
             report: dict[str, Any] = {"drift": drift, "count": len(drift)}

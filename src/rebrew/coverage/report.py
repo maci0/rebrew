@@ -1613,15 +1613,24 @@ def _render_graph(
                 cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=scanned), inventory
             )
             sizes = {int(item["va"]): int(item["size"]) for item in inventory}
+            # Resolve each distinct path once: ``Path.resolve()`` stats the
+            # filesystem, and nodes repeat files across many functions.
+            resolved: dict[str, Path] = {}
+
+            def _resolved(rel: str) -> Path:
+                hit = resolved.get(rel)
+                if hit is None:
+                    hit = (cfg.reversed_dir / rel).resolve()
+                    resolved[rel] = hit
+                return hit
+
             allowed = {
-                (entry.va, (cfg.reversed_dir / entry.filepath).resolve())
-                for entry in entries
-                if not entry.is_data
+                (entry.va, _resolved(entry.filepath)) for entry in entries if not entry.is_data
             }
             nodes = {
                 key: node
                 for key, node in nodes.items()
-                if (node["va"], (cfg.reversed_dir / node["file"]).resolve()) in allowed
+                if (node["va"], _resolved(node["file"])) in allowed
             }
             for node in nodes.values():
                 va = node["va"]
