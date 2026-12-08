@@ -2991,6 +2991,44 @@ class TestNativeTailAccounting:
             claimed += [(0, 10), (10, 20), (5, 5), (20, 15), (0, 10)]
             assert merge_claimed(claimed) == _scalar(claimed)
 
+    def test_numpy_lanes_forced_when_numpy_imported(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The lane gate needs numpy imported; forcing it must keep the scalar merge.
+
+        ``merge_claimed`` takes the NumPy lanes only when numpy is
+        already in ``sys.modules`` (or at 100k claims), so the threshold
+        test above runs the scalar merge against itself in a worker
+        where nothing imported numpy. Importing numpy first forces the
+        lanes; the scalar oracle must still agree exactly. The import
+        assert proves the lanes ran (a drift in the argsort /
+        prefix-max gap lanes would miscount claimed tail bytes).
+        """
+        import random
+        import sys
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setitem(sys.modules, "numpy", np)
+
+        from rebrew.status.collect import merge_claimed
+
+        def _scalar(claimed: list[tuple[int, int]]) -> list[tuple[int, int]]:
+            spans = sorted(r for r in claimed if r[1] > r[0])
+            out: list[tuple[int, int]] = []
+            for start, end in spans:
+                if out and start <= out[-1][1]:
+                    out[-1] = (out[-1][0], max(out[-1][1], end))
+                else:
+                    out.append((start, end))
+            return out
+
+        rng = random.Random(41)
+        for n in (4096, 5000, 10000):
+            claimed = [(s := rng.randint(0, 100_000), s + rng.randint(-5, 5000)) for _ in range(n)]
+            claimed += [(0, 10), (10, 20), (5, 5), (20, 15), (0, 10)]
+            assert "numpy" in sys.modules
+            assert merge_claimed(claimed) == _scalar(claimed)
+
     def test_claims_touching_the_span_are_not_inside_it(self) -> None:
         from rebrew.status.collect import merge_claimed, unclaimed
 

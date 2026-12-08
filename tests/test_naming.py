@@ -390,6 +390,45 @@ class TestInsideAnnotatedVasLanes:
             want = {p for p in probes if any(s < p < e for s, e in spans)}
             assert inside_annotated_vas(funcs, existing) == want
 
+    def test_numpy_lanes_forced_when_numpy_imported(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The lane gate needs numpy imported; forcing it must keep the scalar result.
+
+        ``inside_annotated_vas`` takes the NumPy lanes only when numpy is
+        already in ``sys.modules`` (or at 100k spans), so the threshold
+        test above runs the scalar predicate against itself in a worker
+        where nothing imported numpy. Importing numpy first forces the
+        lanes; the scalar oracle must still agree exactly. The import
+        assert proves the lanes ran (a drift in the searchsorted /
+        prefix-max lanes would drop or invent pseudo-functions).
+        """
+        import random
+        import sys
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setitem(sys.modules, "numpy", np)
+
+        from rebrew.naming import inside_annotated_vas
+
+        rng = random.Random(31)
+        for n_spans in (4096, 5000):
+            existing: dict[int, dict[str, str]] = {}
+            for _ in range(n_spans):
+                va = rng.randint(0, 100_000)
+                existing[va] = {"size": str(rng.randint(-5, 5000))}
+            existing[900_000] = {"size": "100"}
+            funcs = [SimpleNamespace(va=rng.randint(0, 100_000)) for _ in range(2000)]
+            funcs += [SimpleNamespace(va=v) for v in list(existing)[:50]]
+            funcs += [SimpleNamespace(va=900_100), SimpleNamespace(va=900_099)]
+            spans = [
+                (va, va + int(info["size"]))
+                for va, info in existing.items()
+                if info["size"].strip().isdecimal()
+            ]
+            probes = {f.va for f in funcs if f.va not in existing}
+            want = {p for p in probes if any(s < p < e for s, e in spans)}
+            assert "numpy" in sys.modules
+            assert inside_annotated_vas(funcs, existing) == want
+
 
 class TestUnmatchableStopsAtFunctionEnd:
     def test_next_functions_bytes_do_not_mark_this_one(self, monkeypatch) -> None:
