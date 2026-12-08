@@ -10,6 +10,11 @@
 # Exit 1 if update/install exhausts MAX_ATTEMPTS or a required capability stays unavailable.
 # Bare names resolve through APT_PINS (noble, ubuntu-24.04) so a mirror update
 # cannot silently move the host toolchain; `pkg=version` overrides the pin.
+# A pin names one package; `default-jdk` is a metapackage whose payload
+# (openjdk-21) floats under a fixed metapackage version, so its APT_PINS row
+# expands (APT_PINS_EXTRA) to the payload packages at exact versions and
+# APT_PINS_VERIFIED names the payload dpkg-query must confirm. Every other
+# pin's payload is the named package itself.
 set -euo pipefail
 declare -A APT_PINS=(
   [nasm]=2.16.01-1build1 [patch]=2.7.6-7build3 [build-essential]=12.10ubuntu1
@@ -18,6 +23,15 @@ declare -A APT_PINS=(
   [shellcheck]=0.9.0-1 [yamllint]=1.33.0-1 [jq]=1.7.1-3ubuntu0.24.04.3 [gh]=2.45.0-1ubuntu0.3
   [ant]=1.10.14-1 [cmake]=3.28.3-1build7 [binutils]=2.42-4ubuntu2.11
 )
+# openjdk-21-jdk depends on openjdk-21-jdk-headless and openjdk-21-jre at the
+# same version, so pinning those three pins the payload; the metapackage
+# itself also installs at its pin. Bump payload and metapackage together.
+declare -A APT_PINS_EXTRA=(
+  [default-jdk]="openjdk-21-jdk=21.0.13.1+2-1~24.04.1 openjdk-21-jdk-headless=21.0.13.1+2-1~24.04.1 openjdk-21-jre=21.0.13.1+2-1~24.04.1"
+)
+declare -A APT_PINS_VERIFIED=(
+  [default-jdk]="openjdk-21-jdk"
+)
 pinned() {
   local n="${1%%=*}"
   if [[ "${1}" == *=* ]]; then printf '%s' "${1}";
@@ -25,6 +39,19 @@ pinned() {
   else
     echo "no APT_PINS entry for ${n}; refusing a floating apt install (add a noble pin)" >&2
     return 1
+  fi
+}
+# Install specs for one request: the named package at its pin, plus any
+# APT_PINS_EXTRA payload pins. An explicit `pkg=version` request installs
+# only itself (the caller's override is the whole request).
+pinned_specs() {
+  local n="${1%%=*}"
+  # shellcheck disable=SC2310  # caller handles the failure (refuses floating).
+  pinned "${1}" || return 1
+  if [[ "${1}" == *=* ]]; then return 0; fi
+  if [[ -n "${APT_PINS_EXTRA[${n}]:-}" ]]; then
+    # shellcheck disable=SC2086  # word-splitting is the expansion.
+    printf ' %s' ${APT_PINS_EXTRA[${n}]}
   fi
 }
 
@@ -95,13 +122,31 @@ package_available() {
 # has no row for the package: an unreported version is not the pin, and apt
 # either installs it or fails the step naming the package.
 version_matches_pin() {
-  local pkg="$1" spec="$2" want have
+  local pkg="$1" spec="$2" want have verify
   # shellcheck disable=SC2310
   want="$(pinned "${spec}")" || return 1
   command -v dpkg-query >/dev/null 2>&1 || return 1
   have="$(dpkg-query -W -f='${Version}' "${pkg}" 2>/dev/null)" || return 1
-  [[ "${want}" == "${pkg}=${have}" ]]
+  [[ "${want}" == "${pkg}=${have}" ]] || return 1
+  # A metapackage request is only at its pin when its payload is too:
+  # default-jdk at 2:1.21-75+exp1 floats openjdk-21-jdk from 21.0.3 to
+  # 21.0.13.1 without moving, so the payload row decides. Bare requests
+  # verify against APT_PINS_EXTRA; an explicit `pkg=version` has no extra.
+  if [[ "${spec}" != *=* ]] && [[ -n "${APT_PINS_VERIFIED[${pkg}]:-}" ]]; then
+    verify="${APT_PINS_VERIFIED[${pkg}]}"
+    have="$(dpkg-query -W -f='${Version}' "${verify}" 2>/dev/null)" || return 1
+    [[ " ${APT_PINS_EXTRA[${pkg}]} " == *" ${verify}=${have} "* ]] || return 1
+  fi
 }
+
+# Validate every request pins before trusting the available fast path: a
+# bare name with no APT_PINS row must fail even when a binary happens to be
+# on PATH (an unpinned presence is not accepted), and the error names the
+# floating request before apt runs.
+for spec in "$@"; do
+  # shellcheck disable=SC2310  # refusal must exit, not fall through to apt.
+  pinned "${spec}" >/dev/null || exit 1
+done
 
 missing=()
 for spec in "$@"; do
@@ -109,7 +154,9 @@ for spec in "$@"; do
   # This predicate intentionally returns false for an unavailable capability.
   # shellcheck disable=SC2310
   if ! package_available "${pkg}" || ! version_matches_pin "${pkg}" "${spec}"; then
-    missing+=("$(pinned "${spec}")")
+    # shellcheck disable=SC2207,SC2086,SC2312  # pinned_specs word-splits into specs.
+    read -ra specs <<<"$(pinned_specs "${spec}")"
+    missing+=("${specs[@]}")
   fi
 done
 if [[ ${#missing[@]} -eq 0 ]]; then
@@ -169,6 +216,9 @@ if command -v dpkg-query >/dev/null 2>&1; then
 fi
 
 for pkg in "${bare[@]}"; do
+  # Payload packages (openjdk-21-jdk for default-jdk) provide no namesake
+  # executable; the requested package was checked above.
+  case " ${*:--} " in *" ${pkg} "*) ;; *) continue ;; esac
   # This predicate intentionally returns false for an unavailable capability.
   # shellcheck disable=SC2310
   if ! package_available "${pkg}"; then

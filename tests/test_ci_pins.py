@@ -4909,6 +4909,24 @@ class TestCiAptInstall:
         assert "apt lists fresh (<60 min): reusing without update" in text
         assert "-mmin -60" in text
 
+    def test_default_jdk_pin_covers_the_openjdk_payload(self) -> None:
+        """default-jdk is a metapackage: its pin alone floats the payload.
+
+        ``default-jdk=2:1.21-75+exp1`` resolves openjdk-21-jdk at whatever
+        noble-updates is current (21.0.3 -> 21.0.13.1 without the pin
+        moving), so the helper must install and verify the payload
+        packages at exact versions and refuse the available fast path when
+        the payload row is off-pin.
+        """
+        text = self.HELPER.read_text(encoding="utf-8")
+        assert "[default-jdk]=2:1.21-75+exp1" in text
+        assert "openjdk-21-jdk=21.0.13.1+2-1~24.04.1" in text
+        assert "openjdk-21-jdk-headless=21.0.13.1+2-1~24.04.1" in text
+        assert "openjdk-21-jre=21.0.13.1+2-1~24.04.1" in text
+        assert '[default-jdk]="openjdk-21-jdk"' in text
+        assert "APT_PINS_EXTRA" in text
+        assert "pinned_specs" in text
+
     def test_helper_names_a_missing_privilege_or_package_manager(self) -> None:
         """A host without apt-get (or sudo, when not root) fails every retry
         identically, so the loop burns its backoff and exits naming a dead
@@ -5124,7 +5142,23 @@ class TestCiAptInstall:
                 "default-jdk": "2:1.21-75+exp1",
             }
             dpkg = bindir / "dpkg-query"
-            dpkg.write_text(f"#!/bin/sh\nprintf '{pins[package]}\\n'\n", encoding="utf-8")
+            # default-jdk is a metapackage: the helper also verifies the
+            # openjdk-21-jdk payload row at its pinned version, so the stub
+            # answers per-package (metapackage pin for other packages).
+            if package == "default-jdk":
+                dpkg.write_text(
+                    "#!/bin/sh\n"
+                    'for a in "$@"; do last="$a"; done\n'
+                    'case "$last" in\n'
+                    "  openjdk-21-jdk) printf '21.0.13.1+2-1~24.04.1\\n' ;;\n"
+                    "  *) printf '2:1.21-75+exp1\\n' ;;\n"
+                    "esac\n",
+                    encoding="utf-8",
+                )
+            else:
+                dpkg.write_text(
+                    f"#!/bin/sh\nprintf '{pins[package]}\\n'\n", encoding="utf-8"
+                )
             dpkg.chmod(0o755)
         apt = bindir / "apt-get"
         apt.write_text(
