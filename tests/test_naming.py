@@ -430,6 +430,42 @@ class TestInsideAnnotatedVasLanes:
             assert inside_annotated_vas(funcs, existing) == want
 
 
+class TestClipToNextStartLanes:
+    def test_batch_lanes_match_scalar_clip_on_random_inventory(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """At/above 4096 funcs with numpy imported, ``_clip_to_next_start`` equals scalar ``clip_span``.
+
+        The gate delegates to ``clip_spans_batch`` (tested in isolation);
+        a drift in the gate's va/size lists or the in-place assign would
+        clip inventoried sizes wrong while the batch test stays green.
+        Overlapping, inverted (negative) and duplicate-VA entries and
+        annotated-only starts must agree exactly.
+        """
+        import random
+        import sys
+
+        np = pytest.importorskip("numpy")
+        import rebrew.naming as naming_mod
+        from rebrew.utils import clip_span
+
+        monkeypatch.setitem(sys.modules, "numpy", np)
+        rng = random.Random(41)
+        for n in (4096, 5000):
+            funcs = [
+                SimpleNamespace(va=rng.randint(0, 100_000), size=rng.randint(-5, 5000))
+                for _ in range(n)
+            ]
+            # Duplicate VA: both entries clip at the same next start.
+            funcs[1].va = funcs[0].va
+            annotated = {rng.randint(0, 100_000) for _ in range(100)}
+            starts = sorted({f.va for f in funcs} | annotated)
+            want = [clip_span(starts, f.va, max(f.size, 0)) for f in funcs]
+            assert "numpy" in sys.modules
+            naming_mod._clip_to_next_start(funcs, annotated)
+            assert [f.size for f in funcs] == want
+
+
 class TestUnmatchableStopsAtFunctionEnd:
     def test_next_functions_bytes_do_not_mark_this_one(self, monkeypatch) -> None:
         """`raw` is max(size, 8) bytes; scanning past `size` let the NEXT
