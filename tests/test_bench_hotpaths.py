@@ -2006,13 +2006,15 @@ class TestDelegatedRunnerFingerprints:
         # verdict-less run instead of emitting an empty report).
         saved_benches = dict(bench_perf10_metadata._BENCHES)
         bench_perf10_metadata._BENCHES.clear()
+        _meta_digest = bench_perf10_metadata.EXPECTED_DIGEST["metadata_cold_load_validate"]
         bench_perf10_metadata._BENCHES["unit"] = lambda: {
-            "output_sha256": "unit-output",
+            "output_sha256": _meta_digest,
             "cpu_seconds_median": 0.001,
             "wall_seconds_median": 0.001,
             "cpu_samples": [0.001, 0.001, 0.001],
             "wall_samples": [0.001, 0.001, 0.001],
         }
+        monkeypatch.setattr(bench_perf10_metadata, "EXPECTED_DIGEST", {"unit": _meta_digest})
         try:
             monkeypatch.setattr(sys, "argv", ["bench", "--json"])
             assert bench_perf10_metadata.main() == 0
@@ -2053,7 +2055,7 @@ class TestDelegatedRunnerFingerprints:
 
         # formats: stub both bench builders to one minimal row each.
         _minimal = {
-            "output_sha256": "unit-output",
+            "output_sha256": bench_perf10_formats.EXPECTED_DIGEST["archive_members"],
             "cpu_median_seconds": 0.001,
             "wall_median_seconds": 0.001,
             "cpu_samples_seconds": [0.001, 0.001, 0.001],
@@ -2062,10 +2064,16 @@ class TestDelegatedRunnerFingerprints:
         monkeypatch.setattr(
             bench_perf10_formats,
             "_bench_archive",
-            lambda work: {"workload": "archive", **_minimal},
+            lambda work: {"workload": "archive_members", **_minimal},
         )
         monkeypatch.setattr(
-            bench_perf10_formats, "_bench_omf16", lambda work: {"workload": "omf16", **_minimal}
+            bench_perf10_formats,
+            "_bench_omf16",
+            lambda work: {
+                "workload": "omf16_relocs",
+                **_minimal,
+                "output_sha256": bench_perf10_formats.EXPECTED_DIGEST["omf16_relocs"],
+            },
         )
         monkeypatch.setattr(sys, "argv", ["bench", "--json"])
         assert bench_perf10_formats.main() == 0

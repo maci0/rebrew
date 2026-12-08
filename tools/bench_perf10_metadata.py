@@ -60,6 +60,14 @@ SAMPLES = 9
 for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[_var] = "1"
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
+# Absolute output pins (sha256 of the canonical seeded fixture digests;
+# see EXPECTED_DIGEST in bench_perf10_matcher). Without a pin a renamed
+# workload key or a wrong fixture digest passed plain runs and could
+# only be refused by a later ``--compare`` against a stale baseline.
+EXPECTED_DIGEST = {
+    "metadata_cold_load_validate": "0a3402803d2794b81e514674e0cf3cd385df24d8812a9bae23e32c0d736536b2",
+    "binding_resolution_inventory": "c3322695d265e3265406162d02d662b0806b14f0fdeb0ab6ade94685d5fa3bb0",
+}
 MODULES = ("SERVER", "CLIENT", "TOOLS")
 STATUSES = ("EXACT", "RELOC", "NEAR_MATCHING", "STUB", "PROVEN")
 CFLAGS = ("/O2 /Gd", "/O1 /Gr", "/Ox /Gz /MT")
@@ -448,7 +456,8 @@ def main() -> int:
                 fingerprint=fingerprint,
                 workload_names=_BENCHES,
                 rows=rows,
-            )  # outputs checked after timing (fixture digests built there)
+                outputs=dict(EXPECTED_DIGEST),
+            )
         except ValueError as exc:
             parser.error(str(exc))
     report: dict[str, Any] = {
@@ -480,6 +489,7 @@ def main() -> int:
                 )
                 for name, row in report["workloads"].items()
             },
+            outputs=dict(EXPECTED_DIGEST),
             require_timing=True,
         )
     except ValueError as exc:

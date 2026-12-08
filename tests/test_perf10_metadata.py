@@ -18,21 +18,67 @@ from tools import bench_perf10_metadata as bench
 def test_main_refuses_current_row_with_unrecomputable_median(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def fake() -> dict[str, Any]:
-        return {
-            "cpu_seconds_median": 0.01,
-            "cpu_samples": [10.0, 10.0, 10.0],
-            "wall_seconds_median": 0.01,
-            "wall_samples": [10.0, 10.0, 10.0],
-            "output_sha256": "x",
-        }
+    def fake(digest: str) -> Any:
+        def _fake() -> dict[str, Any]:
+            return {
+                "cpu_seconds_median": 0.01,
+                "cpu_samples": [10.0, 10.0, 10.0],
+                "wall_seconds_median": 0.01,
+                "wall_samples": [10.0, 10.0, 10.0],
+                "output_sha256": digest,
+            }
 
-    monkeypatch.setattr(bench, "_BENCHES", {"metadata_cold_load_validate": fake})
+        return _fake
+
+    monkeypatch.setattr(
+        bench,
+        "_BENCHES",
+        {
+            "metadata_cold_load_validate": fake(
+                bench.EXPECTED_DIGEST["metadata_cold_load_validate"]
+            ),
+            "binding_resolution_inventory": fake(
+                bench.EXPECTED_DIGEST["binding_resolution_inventory"]
+            ),
+        },
+    )
     monkeypatch.setattr(sys, "argv", ["bench", "--json"])
     with pytest.raises(SystemExit) as exc:
         bench.main()
     assert exc.value.code == 2
     assert "samples do not recompute its median" in capsys.readouterr().err
+
+
+def test_main_refuses_unpinned_current_output(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake(digest: str) -> Any:
+        def _fake() -> dict[str, Any]:
+            return {
+                "cpu_seconds_median": 1.0,
+                "cpu_samples": [0.9, 1.0, 1.1],
+                "wall_seconds_median": 1.0,
+                "wall_samples": [0.9, 1.0, 1.1],
+                "output_sha256": digest,
+            }
+
+        return _fake
+
+    monkeypatch.setattr(
+        bench,
+        "_BENCHES",
+        {
+            "metadata_cold_load_validate": fake("deadbeef"),
+            "binding_resolution_inventory": fake(
+                bench.EXPECTED_DIGEST["binding_resolution_inventory"]
+            ),
+        },
+    )
+    monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        bench.main()
+    assert exc.value.code == 2
+    assert "pinned output_sha256" in capsys.readouterr().err
 
 
 def test_main_compare_exits_nonzero_on_planted_slowdown(
@@ -47,20 +93,44 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
     tight_old = [0.9, 1.0, 1.1]
     tight_new = [1.9, 2.0, 2.1]
 
-    def fake() -> dict[str, Any]:
-        return {
-            "cpu_seconds_median": 2.0,
-            "cpu_samples": tight_new,
-            "wall_seconds_median": 2.0,
-            "wall_samples": tight_new,
-            "output_sha256": "x",
-        }
+    def fake(digest: str) -> Any:
+        def _fake() -> dict[str, Any]:
+            return {
+                "cpu_seconds_median": 2.0,
+                "cpu_samples": tight_new,
+                "wall_seconds_median": 2.0,
+                "wall_samples": tight_new,
+                "output_sha256": digest,
+            }
 
-    monkeypatch.setattr(bench, "_BENCHES", {"metadata_cold_load_validate": fake})
+        return _fake
+
+    monkeypatch.setattr(
+        bench,
+        "_BENCHES",
+        {
+            "metadata_cold_load_validate": fake(
+                bench.EXPECTED_DIGEST["metadata_cold_load_validate"]
+            ),
+            "binding_resolution_inventory": fake(
+                bench.EXPECTED_DIGEST["binding_resolution_inventory"]
+            ),
+        },
+    )
     own = Path(bench.__file__ or "")
     fp = hashlib.sha256()
     fp.update(own.read_bytes())
     fp.update(own.with_name("bench_hotpaths.py").read_bytes())
+
+    def _row(digest: str) -> dict[str, Any]:
+        return {
+            "cpu_seconds_median": 1.0,
+            "cpu_samples": tight_old,
+            "wall_seconds_median": 1.0,
+            "wall_samples": tight_old,
+            "output_sha256": digest,
+        }
+
     baseline = {
         "benchmark_sha256": fp.hexdigest(),
         "build_mode": bench.BUILD_MODE,
@@ -72,13 +142,12 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
         "platform": _platform.platform(),
         "python": sys.version,
         "workloads": {
-            "metadata_cold_load_validate": {
-                "cpu_seconds_median": 1.0,
-                "cpu_samples": tight_old,
-                "wall_seconds_median": 1.0,
-                "wall_samples": tight_old,
-                "output_sha256": "x",
-            }
+            "metadata_cold_load_validate": _row(
+                bench.EXPECTED_DIGEST["metadata_cold_load_validate"]
+            ),
+            "binding_resolution_inventory": _row(
+                bench.EXPECTED_DIGEST["binding_resolution_inventory"]
+            ),
         },
     }
     report = tmp_path / "baseline.json"
@@ -331,6 +400,22 @@ class TestBenchmarkWorkloads:
         monkeypatch.setattr(bench, "LOAD_DROPIN_ROWS", 10)
         monkeypatch.setattr(bench, "LOAD_SOURCE_DEFINITIONS", 5)
         monkeypatch.setattr(bench, "BIND_SOURCES", 12)
+        # Shrunk fixtures digest differently: pin to this test's fixtures.
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as _tmp:
+            _load = bench.build_load_fixture(Path(_tmp))
+            _broot = Path(_tmp) / "b"
+            _broot.mkdir()
+            _bind, _ = bench.build_binding_fixture(_broot)
+        monkeypatch.setattr(
+            bench,
+            "EXPECTED_DIGEST",
+            {
+                "metadata_cold_load_validate": _load.expected["digest"],
+                "binding_resolution_inventory": _bind.expected["digest"],
+            },
+        )
         monkeypatch.setattr("sys.argv", ["bench", "--json"])
         assert bench.main() == 0
         report = json.loads(capsys.readouterr().out)

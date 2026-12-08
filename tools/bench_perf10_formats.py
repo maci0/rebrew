@@ -77,6 +77,16 @@ _OMF_EPILOGUE = b"\x5d\xc3"  # pop bp; ret
 _OMF_FILLER_OPS = (b"\x33\xc0", b"\x40", b"\x50", b"\x58", b"\x03\xc1", b"\x8b\xd8")
 _OMF_BAD_BYTES = frozenset((0xE8, 0xE9))  # byte-scanned as rel16, so kept out of operands
 
+WORKLOAD_NAMES = ("archive_members", "omf16_relocs")
+# Absolute output pins (sha256 of the canonical seeded output; see
+# EXPECTED_DIGEST in bench_perf10_matcher). Without a pin a renamed
+# workload row passed plain runs and crashed ``--compare`` on a missing
+# baseline key instead of refusing cleanly.
+EXPECTED_DIGEST = {
+    "archive_members": "72f628f02405a7084fe6224f8bbcd70b2b5867001c30732aa94359dea7700bfc",
+    "omf16_relocs": "f2f0df8a28592f556aa5982dd36c7cc384136f261f80d5fa83ee9da1ac748e75",
+}
+
 
 # --- archive fixture ------------------------------------------------------
 
@@ -407,9 +417,10 @@ def main() -> int:
             validate_compare_baseline(
                 before,
                 fingerprint=fingerprint,
-                workload_names=("archive_members", "omf16_relocs"),
+                workload_names=WORKLOAD_NAMES,
                 rows=rows,
-            )  # outputs checked after timing (fixtures built there)
+                outputs=dict(EXPECTED_DIGEST),
+            )
         except ValueError as exc:
             parser.error(str(exc))
     scratch = _REPO_ROOT / ".scratch"
@@ -419,8 +430,16 @@ def main() -> int:
         _rows = (_bench_archive(work), _bench_omf16(work))
         # A repeated workload name collapses the dict: fewer results
         # than cases would emit a short report a gate reads as a pass.
-        if len(_rows) != len({w["workload"] for w in _rows}):
+        # A renamed row likewise emits a short, misnamed report whose
+        # later ``--compare`` crashes on the missing baseline key.
+        _names = [w["workload"] for w in _rows]
+        if len(_rows) != len(set(_names)):
             parser.error("duplicate workload name; refusing a short report")
+        if set(_names) != set(WORKLOAD_NAMES):
+            parser.error(
+                f"workload names {sorted(set(_names))} differ from {sorted(WORKLOAD_NAMES)};"
+                " refusing a short or misnamed report"
+            )
         results = {w["workload"]: w for w in _rows}
     from tools.bench_hotpaths import validate_current_rows
 
@@ -436,6 +455,7 @@ def main() -> int:
                 )
                 for name, row in results.items()
             },
+            outputs=dict(EXPECTED_DIGEST),
             require_timing=True,
         )
     except ValueError as exc:
