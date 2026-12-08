@@ -1148,7 +1148,11 @@ def bench_diff_structural() -> dict[str, Any]:
     # shortcut that returns canned totals on *every* run (warm-up
     # included), because the canned shape was the reference. The pin
     # below is measured from the real scorer on this seeded input.
-    _expected_diff = "0b1232d97db5398236c92f25077024ac9752ed75511cb3c202de241b142fc585"
+    # Re-pinned: stored structural ratios now floor
+    # (``floor_places``, 71b0461c5) instead of rounding to nearest --
+    # a semantics change, not drift. Cross-checked: rounding the same
+    # ratios reproduces the previous pin 0b1232... bit-exact.
+    _expected_diff = "837a07b3b56284101c10d7f2cefb3eea2248f152456be3cf58569ac80692d3e1"
     for run_index in range(6):
         chunk = sink[run_index * 2 * len(candidates) : (run_index + 1) * 2 * len(candidates)]
         assert _output_sha256(_diff_structural_canonical(chunk)) == _expected_diff, (
