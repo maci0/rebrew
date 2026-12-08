@@ -7977,7 +7977,8 @@ Op details the contract leaves open:
   422 `project-import-refused` naming the entry or setting; a
   `rebrew-project.toml` rebrew cannot read is 400 `invalid-project-config`, as for
   `rebrew.project_targets` and retained snapshots; a capture over the
-  readset bounds is 422 `readset-too-large`.
+  readset bounds is 422 `readset-too-large`; a failed write on the worker
+  while unpacking (a full disk, a quota, `EACCES`, `EIO`) is 500 `engine-error`.
   Unpacked files are written 0644 and directories with the worker's default
   mode; no mode, owner or link from the archive is kept. Replacing an existing
   project requires atomic directory exchange support on the workspace filesystem.

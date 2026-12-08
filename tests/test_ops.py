@@ -8119,6 +8119,29 @@ class TestImportArchive:
             config.workspace / "projects" / "scopes" / hashlib.sha256(b"imported").hexdigest()
         ).exists()
 
+    @pytest.mark.parametrize("code", ["ENOSPC", "EACCES", "EIO"])
+    def test_a_failed_write_on_the_worker_is_a_server_error(
+        self,
+        analysed_project: tuple[WorkerConfig, Path, Path],
+        monkeypatch: pytest.MonkeyPatch,
+        code: str,
+    ) -> None:
+        """A full disk or a fault writing a good archive's member is not the upload's damage."""
+        import errno
+
+        _in_process(monkeypatch, "rebrew.import_archive")
+        config, filestore, project = analysed_project
+        real_open = Path.open
+
+        def failing_open(path: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+            if mode == "xb":
+                raise OSError(getattr(errno, code), os.strerror(getattr(errno, code)))
+            return real_open(path, mode, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", failing_open)
+        status, reply = _import(config, filestore, _tar_bytes(_project_members(project)))
+        assert (status, reply["error"]) == (500, "engine-error"), reply
+
     def test_refuses_more_entries_than_the_bound(
         self, analysed_project: tuple[WorkerConfig, Path, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
