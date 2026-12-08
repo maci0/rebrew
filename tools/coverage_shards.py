@@ -398,6 +398,15 @@ def main() -> int:
         if args.timings_dir is not None
         else out_dir
     )
+    if args.timings_dir is not None and not timings_dir.is_dir():
+        # An explicit dir CI restored records into: unreadable must refuse,
+        # not fall back to byte-size balancing. A missing dir here means
+        # the restore/upload contract broke; silently degrading hides it
+        # for every later run. (No flag = local first run: size fallback.)
+        parser.error(
+            f"--timings-dir {timings_dir} does not exist; refusing to balance "
+            "by byte size alone (omit the flag for a first/local run)"
+        )
     weights = recorded_weights(root, timings_dir)
     for stale in out_dir.glob("shard-*"):
         stale.unlink()

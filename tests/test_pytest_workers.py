@@ -150,6 +150,31 @@ class TestSuiteWorkers:
         pytest_load_initial_conftests(_early(["tests/"], xdist=False), None, args)
         assert args == ["tests/", "-q"]
 
+    def test_full_suite_serial_fallback_is_named(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # No xdist (or a one-CPU host) leaves the full suite serial; the
+        # injection used to return silently, so a green serial run read
+        # as the parallel full suite. Name the skip; a subset stays quiet.
+        import pytest_ansi_env
+
+        _quiet(monkeypatch)
+        args = ["tests/", "-q"]
+        pytest_load_initial_conftests(_early(["tests/"], xdist=False), None, args)
+        assert args == ["tests/", "-q"]
+        assert "SKIPPED-xdist:" in capsys.readouterr().out
+
+        monkeypatch.setattr(pytest_ansi_env, "_cpu_count", lambda: 1)
+        args = ["tests/", "-q"]
+        pytest_load_initial_conftests(_early(["tests/"]), None, args)
+        assert args == ["tests/", "-q"]
+        assert "SKIPPED-xdist:" in capsys.readouterr().out
+
+        args = ["tests/test_core.py", "-q"]
+        pytest_load_initial_conftests(_early(["tests/test_core.py"], xdist=False), None, args)
+        assert args == ["tests/test_core.py", "-q"]
+        assert capsys.readouterr().out == ""
+
 
 class TestMissingExtrasWarning:
     """Bare pytest without CI extras never reads as a full green run."""

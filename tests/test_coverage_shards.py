@@ -596,6 +596,7 @@ def test_main_clears_stale_out_dir_records_with_a_timings_dir(
     root = tmp_path
     (root / "tests").mkdir()
     (root / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    (root / "prev").mkdir()
     out_dir = root / "build" / "coverage"
     out_dir.mkdir(parents=True)
     stale = (
@@ -636,6 +637,41 @@ def test_main_clears_stale_out_dir_records_with_a_timings_dir(
     assert shards_mod.main() != 0
     assert "shard 0 wrote no junit record" in capsys.readouterr().err
     assert not (out_dir / "junit-0.xml").exists()
+
+
+def test_main_refuses_missing_explicit_timings_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # An explicit --timings-dir (CI restored records) that does not exist
+    # must refuse, not silently balance by byte size: a broken restore
+    # would hide behind a green size-balanced run forever. No flag at
+    # all keeps the local first-run size fallback.
+    import tools.coverage_shards as shards_mod
+
+    root = tmp_path
+    (root / "tests").mkdir()
+    (root / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    out_dir = root / "build" / "coverage"
+    monkeypatch.setattr(shards_mod, "_project_root", lambda: root)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "coverage_shards.py",
+            "--fail-under",
+            "0",
+            "--shards",
+            "1",
+            "--out-dir",
+            str(out_dir),
+            "--timings-dir",
+            str(root / "prev"),
+        ],
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        shards_mod.main()
+    assert excinfo.value.code != 0
+    assert "--timings-dir" in capsys.readouterr().err
 
 
 def test_shard_bound_stays_below_the_ci_job_timeout() -> None:

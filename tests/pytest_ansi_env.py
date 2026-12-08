@@ -480,6 +480,11 @@ def _full_suite(early_config: Any) -> bool:
     return True
 
 
+def _cpu_count() -> int:
+    """Logical CPUs visible to this process (0 when the count is unknown)."""
+    return os.cpu_count() or 0
+
+
 def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str]) -> None:
     """Inject ``-n auto --dist worksteal`` for the full suite once xdist has registered ``-n``.
 
@@ -487,6 +492,9 @@ def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str
     normalize to ``tests``. Selection by ``-k`` or ``-m`` can still qualify.
     Skip workers, SlipCover runs, explicit worker options or xdist disablement,
     and invocations with ``--collect-only``, ``--pdb`` or ``--trace``.
+    A full-suite run that stays serial for a machine reason (no xdist, or
+    fewer than two CPUs) names that skip: a silent serial run reads as the
+    parallel full suite while taking the serial wall time.
     """
     del parser
     if os.environ.get("PYTEST_XDIST_WORKER") or os.environ.get("SLIPCOVER_ENABLED"):
@@ -498,6 +506,17 @@ def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str
     if not _full_suite(early_config):
         return
     if not early_config.pluginmanager.has_plugin("xdist"):
+        print(
+            "SKIPPED-xdist: xdist not available; full suite runs serially"
+            " (install the dev group for the parallel run)"
+        )
+        return
+    cpus = _cpu_count()
+    if 0 < cpus < 2:
+        print(
+            f"SKIPPED-xdist: only {cpus} CPU visible; full suite runs serially"
+            " (worksteal injection needs at least 2 CPUs)"
+        )
         return
     # Leading, so a --dist the caller passes still wins.
     args[:0] = ["-n", "auto", "--dist", "worksteal"]
