@@ -5,7 +5,7 @@ similarity to the target, and mutates source to improve byte matches.
 
 Modules: see `ls` (roles in docstrings).
 
-Externals (the only allowed imports from other Rebrew packages): `compare.coff_reloc`, `compiler.cache`, `compiler.compile`, `compiler.temp_dirs`, `compiler.toolchain`, `compiler.toolchain_spec`, `config`, `errors`, `flag_data`, `flags`, `formats.binary_loader`, `formats.omf16`, `formats.xtensa`, `metadata.sqlite`, `registry`, `utils`. Enforced in `tools/check_layering.py`.
+Externals (the only allowed imports from other Rebrew packages): `compare.coff_reloc`, `compiler.cache`, `compiler.compile`, `compiler.temp_dirs`, `compiler.toolchain`, `compiler.toolchain_spec`, `config`, `errors`, `flag_data`, `flags`, `formats.binary_loader`, `formats.omf16`, `formats.xtensa`, `metadata.locking`, `metadata.sqlite`, `registry`, `utils`. Enforced in `tools/check_layering.py`.
 
 ## Data flow (GA path)
 

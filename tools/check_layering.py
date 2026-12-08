@@ -557,6 +557,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "formats.binary_loader",
             "formats.omf16",
             "formats.xtensa",
+            "metadata.locking",
             "metadata.sqlite",
             "registry",
             "utils",
