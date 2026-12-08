@@ -1393,7 +1393,7 @@ class TestPullToolchain:
         bridge and INCLUDE/LIB derivation work for all of them.  (mingw-16.2.0's
         image is wine-driven too but holds a single gcc, no CL/LINK/LIB
         tools, so it declares no tool_root — the bridge refuses it, see
-        tests/test_cmake_tc.py.)"""
+        tests/test_cmake_tc.py.)."""
         from rebrew.compiler.toolchain import TOOLCHAINS
 
         missing = [

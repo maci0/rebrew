@@ -435,7 +435,7 @@ def _opcode_index(insn_bytes: bytes) -> int:
 
 
 def _has_disp32(insn_bytes: bytes) -> bool:
-    """Cheap superset test: could this instruction carry a 32-bit displacement?
+    """Cheap superset test: whether this instruction could carry a 32-bit displacement.
 
     Mirrors the ModR/M/SIB conditions under which capstone reports
     ``disp_size == 4``: mod=10 (disp32), mod=00 with rm=101 (absolute disp32),

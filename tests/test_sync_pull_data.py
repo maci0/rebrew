@@ -3,7 +3,7 @@
 import json
 import re
 import sys
-from types import SimpleNamespace
+from types import SimpleNamespace, TracebackType
 from typing import Any, Self
 
 from rebrew.ghidra.commands import pull_data
@@ -17,7 +17,12 @@ class _FakeClient:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         return None
 
     def post(self, *args: Any, **kwargs: Any) -> Any:

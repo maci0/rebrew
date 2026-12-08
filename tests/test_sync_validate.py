@@ -1,7 +1,7 @@
 """Tests for rebrew sync validation and config loading."""
 
 from pathlib import Path
-from types import SimpleNamespace
+from types import SimpleNamespace, TracebackType
 from typing import Any, Self, cast
 
 from rebrew.config import ProjectConfig, load_config
@@ -16,7 +16,12 @@ class _FakeClient:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         return None
 
 

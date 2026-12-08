@@ -2490,7 +2490,7 @@ class TestUrlBinaries:
             def __enter__(self) -> Any:
                 return self
 
-            def __exit__(self, *args: Any) -> None:
+            def __exit__(self, *args: object) -> None:
                 return None
 
         def _fake_client(*args: Any, **kwargs: Any) -> Any:
@@ -2501,7 +2501,7 @@ class TestUrlBinaries:
                 def __enter__(self) -> Any:
                     return self
 
-                def __exit__(self, *args: Any) -> None:
+                def __exit__(self, *args: object) -> None:
                     return None
 
                 def stream(self, method: str, url: str, **kw: Any) -> Any:

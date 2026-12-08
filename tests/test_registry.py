@@ -872,12 +872,12 @@ class TestCliRegistry:
 
         @fresh.command(name="test")
         def _packaged_test() -> None:
-            """packaged command"""
+            """Packaged command."""
             ran.append("packaged")
 
         @fresh.command(name="other")
         def _other() -> None:
-            """keeps the app a multi-command group"""
+            """Keeps the app a multi-command group."""
 
         monkeypatch.setattr(
             "rebrew.registry.entry_points",

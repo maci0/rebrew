@@ -1,4 +1,4 @@
-"""residue.py — how far is the build from byte identity, after postlink?
+"""residue.py — how far is the build from byte identity, after postlink.
 
 When a layout package is present, apply its postlink fixers in memory
 before comparing each section with the reference. With no package, warn

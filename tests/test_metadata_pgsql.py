@@ -549,7 +549,7 @@ class TestPgsqlConfig:
             def __enter__(self) -> Any:
                 return None
 
-            def __exit__(self, *args: Any) -> None:
+            def __exit__(self, *args: object) -> None:
                 return None
 
         class _Connection:

@@ -572,7 +572,7 @@ def test_obj_helpers_robust_on_malformed(
     data: tuple[bytes, str, int, list[tuple[str, int]]],
 ) -> None:
     """Fuzz: truncated/corrupted .obj blobs must never make the extraction
-    helpers raise, and whatever they return keeps the documented shape:
+    helpers raise, and whatever they return keeps the documented shape.
 
     - every string key is one the caller asked for;
     - string content is non-empty with at most one NUL, at the end (the

@@ -43,7 +43,7 @@ class TestVersionTables:
     def test_rich_build_profiles_sp_levels(self) -> None:
         """The VC 6.0 SP builds are distinct compilers in the Rich header.
         (Empirically dumped from the rebrew images: 8168 RTM, 8447 SP3,
-        8966 SP5, 9782 SP6.)"""
+        8966 SP5, 9782 SP6.)."""
         # 8168 is the C1 build for VC6 RTM through SP2 (SP3 bumped it to
         # 8447) — every profile carrying that build can byte-match.
         assert "msvc-6.0" in RICH_BUILD_PROFILES[8168]

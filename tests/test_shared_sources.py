@@ -470,7 +470,7 @@ class TestDefinesCompile:
         a posix-style plugin toolchain without one would get the MSVC combo
         fallback (every combo invalid for that compiler); it must refuse
         loudly instead of silently wasting compiles.  (gcc/clang/mingw-16.2.0 now
-        sweep normally — they ship posix flag axes.)"""
+        sweep normally — they ship posix flag axes.)."""
         import pytest
 
         from rebrew.matcher.compiler import flag_sweep

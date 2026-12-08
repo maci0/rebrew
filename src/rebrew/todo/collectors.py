@@ -913,7 +913,7 @@ def collect_data_drift(
 
 
 def zero_fill_tail_checker(cfg: ProjectConfig) -> Callable[[dict[str, Any]], bool]:
-    """Return a predicate: does this metadata symbol live in a zero-fill tail?
+    """Return a predicate: whether this metadata symbol lives in a zero-fill tail.
 
     A section's bytes past ``raw_size`` exist in memory but not in the file, so
     the loader zero-fills them and ``section_symbol_bytes`` deliberately skips
@@ -1052,7 +1052,7 @@ def postlink_rewritten_checker(
     *,
     find_built_image_fn: Callable[[Path, str, Path | None], Path | None] | None = None,
 ) -> Callable[[int, int], bool]:
-    """Return a predicate: did a postlink fixer rewrite this span's bytes?
+    """Return a predicate: whether a postlink fixer rewrote this span's bytes.
 
     True when the shipped image's bytes at ``[va, va + size)`` differ from the
     pre-postlink ``raw_link`` image, i.e. the deliverable carries bytes the

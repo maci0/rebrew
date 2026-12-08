@@ -2071,7 +2071,7 @@ class TestBackendState:
                 self._inner.acquire()
                 return self
 
-            def __exit__(self, *_args: Any) -> None:
+            def __exit__(self, *_args: object) -> None:
                 self._inner.release()
 
         lock = ObservedLock()

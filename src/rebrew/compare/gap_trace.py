@@ -1,4 +1,4 @@
-"""gap_trace.py — where does a function lose (or gain) length vs the reference?
+"""gap_trace.py — where a function loses (or gains) length vs the reference.
 
 Aligns the two instruction streams and prints our offset minus the
 reference's at the start of each equal block.  The running gap is the

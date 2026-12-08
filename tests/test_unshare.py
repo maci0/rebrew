@@ -2290,7 +2290,7 @@ class TestAnswerReceiveTimeout:
             def __enter__(self) -> Self:
                 return self
 
-            def __exit__(self, *args: Any) -> None:
+            def __exit__(self, *args: object) -> None:
                 return None
 
             def settimeout(self, value: float | None) -> None:
