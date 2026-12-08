@@ -639,7 +639,9 @@ def include_fingerprint(include_dir: str) -> str:
             h.update(f"\0outside-root\0{p_str}\0".encode("utf-8", errors="surrogateescape"))
             continue
         try:
-            content = path.read_bytes()
+            # Streamed digest: read_bytes() pinned each header whole only to hash it.
+            with path.open("rb") as stream:
+                content_digest = hashlib.file_digest(stream, "sha256").digest()
             after = path.stat()
         except OSError:
             h.update(f"\0unreadable\0{rel}\0".encode("utf-8", errors="surrogateescape"))
@@ -652,7 +654,7 @@ def include_fingerprint(include_dir: str) -> str:
         ):
             h.update(os.urandom(16))
         h.update(f"{rel}\0{st.st_size}\0".encode("utf-8", errors="surrogateescape"))
-        h.update(hashlib.sha256(content).digest())
+        h.update(content_digest)
     return h.hexdigest()
 
 

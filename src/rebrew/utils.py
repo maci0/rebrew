@@ -2161,6 +2161,19 @@ def encode_source_text(text: str, encoding: str) -> bytes:
         return text.encode(encoding, errors="replace")
 
 
+def _file_bytes_equal(path: Path, data: bytes) -> bool:
+    """Chunked ``path.read_bytes() == data`` without pinning a second full copy."""
+    offset = 0
+    with path.open("rb") as stream:
+        while True:
+            chunk = stream.read(1024 * 1024)
+            if not chunk:
+                return offset == len(data)
+            if chunk != data[offset : offset + len(chunk)]:
+                return False
+            offset += len(chunk)
+
+
 def atomic_write_bytes(
     filepath: Path,
     data: bytes,
@@ -2194,7 +2207,7 @@ def atomic_write_bytes(
             # write never reads the destination back.  Report and cache blobs
             # change length as a rule, and each rewrite paid a full old-file
             # read just to discover that.
-            if filepath.stat().st_size == len(data) and filepath.read_bytes() == data:
+            if filepath.stat().st_size == len(data) and _file_bytes_equal(filepath, data):
                 _set_mode_quietly(filepath, mode)
                 return
         except OSError:

@@ -17,6 +17,7 @@ lazy from rebrew.utils import (
     file_lock,
     parse_int_literal,
     replace_lone_surrogates,
+    sha256_file,
 )
 lazy from rebrew.workspace.status import MATCHED_STATUSES, canonical_status
 
@@ -218,8 +219,8 @@ def repair_inventory_extents(
         inventory_stat = inventory.stat()
         binary_stat = cfg.target_binary.stat()
         raw = inventory.read_bytes()
-        binary_raw = cfg.target_binary.read_bytes()
-        binary_hash = hashlib.sha256(binary_raw).hexdigest()
+        # Streamed: read_bytes() pinned the whole image in memory only to hash it.
+        binary_hash = sha256_file(cfg.target_binary)
         inventory_hash = hashlib.sha256(raw).hexdigest()
         # ``replace_lone_surrogates``: a non-UTF-8 path component arrives as
         # surrogateescape code points that ``msgspec`` refuses; the digest
@@ -310,7 +311,7 @@ def repair_inventory_extents(
                 and section.va <= va
                 and va + size <= section.va + min(section.size, section.raw_size)
                 and section.file_offset >= 0
-                and section.file_offset + (va - section.va) + size <= len(binary_raw)
+                and section.file_offset + (va - section.va) + size <= len(binary.data)
             ]
             return len(sections) == 1
 
@@ -497,7 +498,7 @@ def repair_inventory_extents(
 
         if (
             inventory.read_bytes() != raw
-            or cfg.target_binary.read_bytes() != binary_raw
+            or sha256_file(cfg.target_binary) != binary_hash
             or identity(inventory.stat()) != identity(inventory_stat)
             or identity(cfg.target_binary.stat()) != identity(binary_stat)
         ):
