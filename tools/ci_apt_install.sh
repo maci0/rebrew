@@ -123,7 +123,7 @@ package_available() {
 # either installs it or fails the step naming the package.
 version_matches_pin() {
   local pkg="$1" spec="$2" want have verify
-  # shellcheck disable=SC2310
+  # shellcheck disable=SC2310 # caller handles failure (returns 1 on unpinned).
   want="$(pinned "${spec}")" || return 1
   command -v dpkg-query >/dev/null 2>&1 || return 1
   have="$(dpkg-query -W -f='${Version}' "${pkg}" 2>/dev/null)" || return 1
@@ -152,7 +152,7 @@ missing=()
 for spec in "$@"; do
   pkg="${spec%%=*}"
   # This predicate intentionally returns false for an unavailable capability.
-  # shellcheck disable=SC2310
+  # shellcheck disable=SC2310 # predicate returns false for unavailable capability.
   if ! package_available "${pkg}" || ! version_matches_pin "${pkg}" "${spec}"; then
     # shellcheck disable=SC2207,SC2086,SC2312  # pinned_specs word-splits into specs.
     read -ra specs <<<"$(pinned_specs "${spec}")"
@@ -207,7 +207,7 @@ retry "apt-get install ${missing[*]}" run_root env DEBIAN_FRONTEND=noninteractiv
 # Record installed versions with dpkg-query to distinguish rebuilds. Fail if apt
 # installed a package dpkg cannot report: every shipped tool needs a record.
 bare=("${missing[@]%%=*}")
-# shellcheck disable=SC2016,SC2310
+# shellcheck disable=SC2016,SC2310 # dpkg-query format is literal; failure exits via || handler.
 if command -v dpkg-query >/dev/null 2>&1; then
   run_root dpkg-query -W -f='${Package}=${Version}\n' "${bare[@]}" || {
     echo "installed but dpkg-query cannot report versions for: ${bare[*]}" >&2
@@ -220,7 +220,7 @@ for pkg in "${bare[@]}"; do
   # executable; the requested package was checked above.
   case " ${*:--} " in *" ${pkg} "*) ;; *) continue ;; esac
   # This predicate intentionally returns false for an unavailable capability.
-  # shellcheck disable=SC2310
+  # shellcheck disable=SC2310 # predicate returns false for unavailable capability.
   if ! package_available "${pkg}"; then
     echo "apt-get reported success but ${pkg} is still unavailable" >&2
     exit 1

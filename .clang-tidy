@@ -60,6 +60,10 @@
 # zero-finding (2026-12) and stay enabled; insecureAPI.strcpy (strcat,
 # length-checked above) and DeprecatedOrUnsafeBufferHandling still fire
 # on the bounded idiom and stay off.
+# misc-* (except include-cleaner, which fires on json-c umbrella headers),
+# google-*, llvm-*, android-*, abseil-*, fuchsia-* and mpi-*/objc-*/openmp-*
+# verified zero-finding (2026-12): the misc tail and otherwise-unlisted
+# families are now on so a future defect there fails the gate.
 Checks: >
   clang-analyzer-*,-clang-analyzer-security.insecureAPI.*,
   bugprone-*,
@@ -193,7 +197,16 @@ Checks: >
   google-readability-namespace-comments,
   readability-container-contains,
   hicpp-function-size,
-  hicpp-ignored-remove-result
+  hicpp-ignored-remove-result,
+  misc-*,-misc-include-cleaner,
+  google-*,
+  llvm-*,
+  android-*,
+  abseil-*,
+  fuchsia-*,
+  mpi-*,
+  objc-*,
+  openmp-*
 WarningsAsErrors: '*'
 # The gate derives its file set from `find src -name '*.c'` (Makefile), so a
 # second shipped .c must be analysed too: filter on the src/ tree, not on

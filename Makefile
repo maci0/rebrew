@@ -1209,7 +1209,7 @@ c-optimized-check:
 	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
 	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
 	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
-	        cc -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
+	        cc -O2 -Wall -Wextra -Wshadow -Wformat=2 -Wpedantic -Wdouble-promotion -Wstrict-prototypes -Wold-style-definition -Wnull-dereference -Wcast-align -Wstrict-overflow=5 -Wvla -Wwrite-strings -Wfloat-equal -Wredundant-decls -Wunused-macros -Wmissing-declarations -Wmissing-prototypes -Wimplicit-fallthrough -Wunreachable-code -Waggregate-return -Wpadded -Wpacked -Wnested-externs -Woverlength-strings -Wconversion -Wsign-conversion -Wstrict-aliasing=2 -Wtautological-compare -Wtype-limits -Wsign-compare -Wfloat-conversion -Wmissing-field-initializers -Wswitch-enum -Wformat-nonliteral -Wformat-security -Wnonnull -Wsequence-point -Wduplicate-decl-specifier -Wempty-body -Wenum-compare -Winit-self -Wmissing-braces -Wuninitialized -Wreturn-local-addr -Wformat-overflow -Wformat-truncation -Wswitch -Wswitch-default -Wbad-function-cast -Wmain -Wpointer-arith -Wsizeof-pointer-memaccess -Wshift-negative-value -Wmisleading-indentation -Woverride-init -Wunused-parameter -Wunused-variable -Wunused-function -Wunused-but-set-variable -Wunused-but-set-parameter -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
 	        -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
 	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. \
 	        -fno-ident -Wdate-time -Wl,--build-id=none -s -std=c11 \
@@ -1223,7 +1223,7 @@ c-optimized-check:
 	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
 	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
 	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
-	        cc -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -fcf-protection \
+	        cc -O2 -Wall -Wextra -Wshadow -Wformat=2 -Wpedantic -Wdouble-promotion -Wstrict-prototypes -Wold-style-definition -Wnull-dereference -Wcast-align -Wstrict-overflow=5 -Wvla -Wwrite-strings -Wfloat-equal -Wredundant-decls -Wunused-macros -Wmissing-declarations -Wmissing-prototypes -Wimplicit-fallthrough -Wunreachable-code -Waggregate-return -Wpadded -Wpacked -Wnested-externs -Woverlength-strings -Wconversion -Wsign-conversion -Wstrict-aliasing=2 -Wtautological-compare -Wtype-limits -Wsign-compare -Wfloat-conversion -Wmissing-field-initializers -Wswitch-enum -Wformat-nonliteral -Wformat-security -Wnonnull -Wsequence-point -Wduplicate-decl-specifier -Wempty-body -Wenum-compare -Winit-self -Wmissing-braces -Wuninitialized -Wreturn-local-addr -Wformat-overflow -Wformat-truncation -Wswitch -Wswitch-default -Wbad-function-cast -Wmain -Wpointer-arith -Wsizeof-pointer-memaccess -Wshift-negative-value -Wmisleading-indentation -Woverride-init -Wunused-parameter -Wunused-variable -Wunused-function -Wunused-but-set-variable -Wunused-but-set-parameter -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -fcf-protection \
 	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. \
 	        -fno-ident -Wdate-time -std=c11 -c \
 	        "$$c_src" -o "$$tmp/$$(basename "$$c_src" .c).o" \
@@ -1265,7 +1265,7 @@ c-sanitizer-check:
 	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
 	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
 	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
-	        gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 \
+	        gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 -Wall -Wextra -Wshadow -Wformat=2 -Wpedantic -Wdouble-promotion -Wstrict-prototypes -Wold-style-definition -Wnull-dereference -Wcast-align -Wstrict-overflow=5 -Wvla -Wwrite-strings -Wfloat-equal -Wredundant-decls -Wunused-macros -Wmissing-declarations -Wmissing-prototypes -Wimplicit-fallthrough -Wunreachable-code -Waggregate-return -Wpadded -Wpacked -Wnested-externs -Woverlength-strings -Wconversion -Wsign-conversion -Wstrict-aliasing=2 -Wtautological-compare -Wtype-limits -Wsign-compare -Wfloat-conversion -Wmissing-field-initializers -Wswitch-enum -Wformat-nonliteral -Wformat-security -Wnonnull -Wsequence-point -Wduplicate-decl-specifier -Wempty-body -Wenum-compare -Winit-self -Wmissing-braces -Wuninitialized -Wreturn-local-addr -Wformat-overflow -Wformat-truncation -Wswitch -Wswitch-default -Wbad-function-cast -Wmain -Wpointer-arith -Wsizeof-pointer-memaccess -Wshift-negative-value -Wmisleading-indentation -Woverride-init -Wunused-parameter -Wunused-variable -Wunused-function -Wunused-but-set-variable -Wunused-but-set-parameter -Werror \
 	        -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
 	        -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
 	        -fno-ident -Wdate-time -Wl,--build-id=none \
@@ -1282,7 +1282,7 @@ c-sanitizer-check:
 	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
 	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
 	        LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
-	        gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 \
+	        gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 -Wall -Wextra -Wshadow -Wformat=2 -Wpedantic -Wdouble-promotion -Wstrict-prototypes -Wold-style-definition -Wnull-dereference -Wcast-align -Wstrict-overflow=5 -Wvla -Wwrite-strings -Wfloat-equal -Wredundant-decls -Wunused-macros -Wmissing-declarations -Wmissing-prototypes -Wimplicit-fallthrough -Wunreachable-code -Waggregate-return -Wpadded -Wpacked -Wnested-externs -Woverlength-strings -Wconversion -Wsign-conversion -Wstrict-aliasing=2 -Wtautological-compare -Wtype-limits -Wsign-compare -Wfloat-conversion -Wmissing-field-initializers -Wswitch-enum -Wformat-nonliteral -Wformat-security -Wnonnull -Wsequence-point -Wduplicate-decl-specifier -Wempty-body -Wenum-compare -Winit-self -Wmissing-braces -Wuninitialized -Wreturn-local-addr -Wformat-overflow -Wformat-truncation -Wswitch -Wswitch-default -Wbad-function-cast -Wmain -Wpointer-arith -Wsizeof-pointer-memaccess -Wshift-negative-value -Wmisleading-indentation -Woverride-init -Wunused-parameter -Wunused-variable -Wunused-function -Wunused-but-set-variable -Wunused-but-set-parameter -Werror \
 	        -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
 	        -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
 	        -fno-ident -Wdate-time -Wl,--build-id=none \

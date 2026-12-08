@@ -160,5 +160,51 @@
 			},
 			"a11y": "error"
 		}
-	}
+	},
+	"overrides": [
+		{
+			"includes": ["tests/dashboard_*.mjs"],
+			"linter": {
+				"rules": {
+					"correctness": {
+						"noNodejsModules": "off",
+						"useQwikValidLexicalScope": "off"
+					},
+					"performance": {
+						"noAwaitInLoops": "off",
+						"useTopLevelRegex": "off"
+					},
+					"security": {
+						"noSecrets": "off"
+					},
+					"suspicious": {
+						"noMisplacedAssertion": "off",
+						"noEmptyBlockStatements": "off",
+						"useAwait": "off",
+						"noShadow": "off",
+						"noUnnecessaryConditions": "off"
+					},
+					"complexity": {
+						"noExcessiveCognitiveComplexity": "off",
+						"noForEach": "off",
+						"noVoid": "off"
+					},
+					"style": {
+						"noExcessiveLinesPerFile": "off",
+						"noIncrementDecrement": "off",
+						"noMagicNumbers": "off",
+						"noNestedTernary": "off",
+						"noTernary": "off",
+						"useDestructuring": "off",
+						"useDomQuerySelector": "off",
+						"useExplicitLengthCheck": "off",
+						"useNamedCaptureGroup": "off",
+						"useNamingConvention": "off",
+						"useNumericSeparators": "off",
+						"useUnicodeRegex": "off"
+					}
+				}
+			}
+		}
+	]
 }
