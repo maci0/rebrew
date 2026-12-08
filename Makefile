@@ -1031,7 +1031,7 @@ warn-test-extras: ensure-uv
 # Missing ../resembl or venv extras alone exit 0 and name the setup targets.
 doctor:
 	@set -u; \
-	rc=0; setup_rc=0; uv_rc=0; \
+	rc=0; setup_rc=0; uv_rc=0; resembl_rc=0; extras_rc=0; \
 	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git warn-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc ensure-local-gates warn-vnu warn-java warn-curl warn-tar warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
@@ -1080,7 +1080,8 @@ doctor:
 	    warn-uv-version|ensure-resembl|ensure-extras) \
 	      if [ $$uv_rc -ne 0 ]; then \
 	        case $$check in \
-	          ensure-resembl|ensure-extras) setup_rc=1 ;; \
+	          ensure-resembl) setup_rc=1; resembl_rc=1 ;; \
+	          ensure-extras) setup_rc=1; extras_rc=1 ;; \
 	          *) rc=1 ;; \
 	        esac; \
 	        printf 'SKIP  %s (needs uv; re-run make doctor once uv is installed)\n' "$$label"; \
@@ -1098,6 +1099,8 @@ doctor:
 	  fi; \
 	  if [ $$st -ne 0 ]; then \
 	    if [ "$$bucket" = host ]; then rc=1; else setup_rc=1; fi; \
+	    if [ $$check = ensure-resembl ]; then resembl_rc=1; fi; \
+	    if [ $$check = ensure-extras ]; then extras_rc=1; fi; \
 	  fi; \
 	done; \
 	if [ $$rc -ne 0 ]; then \
@@ -1108,8 +1111,12 @@ doctor:
 	if [ $$setup_rc -ne 0 ]; then \
 	  echo 'host tools ok: the sibling resembl checkout and the venv extras are what the'; \
 	  echo 'bootstrap steps install, so this host is ready for them:'; \
-	  echo "  make clone-resembl    # sibling resembl at $(RESEMBL_DIR)"; \
-	  echo '  make setup            # locked sync (extras + similarity + m2c) + pre-commit hooks'; \
+	  if [ "$$resembl_rc" -ne 0 ]; then \
+	    echo "  make clone-resembl    # sibling resembl at $(RESEMBL_DIR)"; \
+	  fi; \
+	  if [ "$$extras_rc" -ne 0 ]; then \
+	    echo '  make setup            # locked sync (extras + similarity + m2c) + pre-commit hooks'; \
+	  fi; \
 	  echo 'Then re-run make doctor, which then reports the host tools alone.'; \
 	else \
 	  echo 'environment ready: run make test-one T=<file-or-node-id> (e.g. tests/test_annotation_roundtrip.py); make setup is unnecessary until extras are missing'; \
