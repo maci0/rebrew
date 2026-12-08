@@ -40,6 +40,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     file_lock,
     is_racy_stat,
+    load_tomllib,
     read_json_text,
     read_toml_text,
     sha256_file,
@@ -1245,7 +1246,7 @@ def save_verify_cache(
             previous_path = cache_path_for(cfg, for_read=True)
         if preserve_keys and previous_path.exists():
             try:
-                previous = _decode_nulls(tomllib.loads(read_toml_text(previous_path)))
+                previous = _decode_nulls(load_tomllib(previous_path))
             except (OSError, tomllib.TOMLDecodeError, TypeError, ValueError) as exc:
                 logger.warning(
                     "Could not read verify cache %s to preserve %d excluded "
@@ -1326,7 +1327,7 @@ def load_baseline(cfg: ProjectConfig) -> tuple[dict[str, Any] | None, str | None
     if not path.exists():
         return None, f"No previous verify baseline at {path}; skipping diff"
     try:
-        loaded = _decode_nulls(tomllib.loads(read_toml_text(path)))
+        loaded = _decode_nulls(load_tomllib(path))
     except (OSError, tomllib.TOMLDecodeError) as exc:
         # A TOML document is always a table, so a malformed file is the only
         # way this fails; the caller gets a warning and no gate.

@@ -51,7 +51,7 @@ lazy from rebrew.utils import (
     clip_span,
     file_lock,
     floor_pct,
-    read_toml_text,
+    load_tomllib,
     toml_safe,
 )
 lazy from rebrew.workspace.status import MATCHED_STATUSES
@@ -655,7 +655,7 @@ def _read_previous(path: Path) -> dict[str, Any]:
     the one that went through a file.
     """
     try:
-        return tomllib.loads(read_toml_text(path))
+        return load_tomllib(path)
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
@@ -1403,14 +1403,12 @@ def _read_document(path: Path, target: str) -> CoverageSnapshot:
     if path.is_symlink():
         raise CoverageTomlError(f"{path}: snapshot is a symlink")
     try:
-        text = read_toml_text(path)
-    except (OSError, UnicodeError) as exc:
-        raise CoverageTomlError(f"{path}: cannot read ({exc})") from exc
-    try:
-        doc = tomllib.loads(text)
+        doc = load_tomllib(path)
     except tomllib.TOMLDecodeError as exc:
         # A file torn by anything other than atomic_write_text lands here too.
         raise CoverageTomlError(f"{path}: malformed TOML ({exc})") from exc
+    except (OSError, UnicodeError) as exc:
+        raise CoverageTomlError(f"{path}: cannot read ({exc})") from exc
     return snapshot_from_document(path, doc, target)
 
 
