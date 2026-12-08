@@ -443,6 +443,9 @@ def _probe_capabilities() -> Supervision:
     return supervision
 
 
+_capabilities_lock = threading.Lock()
+
+
 def capabilities() -> Supervision:
     """What this host can do for a supervised call, probed once per process.
 
@@ -457,12 +460,18 @@ def capabilities() -> Supervision:
     that found real limits, or a server that answered without the preload, is
     memoized: a preload set after the server started is never picked up.
     """
-    result = _probe_capabilities()
-    if result.lacking:
-        clear = getattr(_probe_capabilities, "cache_clear", None)
-        if clear is not None:
-            clear()
-    return result
+    # One lock around the probe + conditional clear: concurrent first calls
+    # on handler threads otherwise each probe (``lru_cache`` deduplicates only
+    # calls that overlap inside it, and a clearing thread evicts the entry the
+    # next thread just filled), and a straggler's delayed clear can evict a
+    # newer good probe, re-probing a held fork server on the next call.
+    with _capabilities_lock:
+        result = _probe_capabilities()
+        if result.lacking:
+            clear = getattr(_probe_capabilities, "cache_clear", None)
+            if clear is not None:
+                clear()
+        return result
 
 
 def _monotonic() -> float:

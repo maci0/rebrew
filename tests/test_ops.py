@@ -4031,6 +4031,57 @@ class TestReconstructionOps:
         assert supervise.capabilities().preloaded
         assert calls["n"] == 2
 
+    def test_concurrent_capabilities_probe_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Concurrent first calls share one probe generation.
+
+        Regression: the probe and its conditional ``cache_clear`` ran outside
+        any lock, so handler threads each probed (``lru_cache`` deduplicates
+        only overlapping calls) and a straggler's delayed clear evicted a
+        newer good probe, forcing a re-probe of a held fork server.
+        """
+        import functools
+        import threading
+
+        from rebrew.ops import supervise
+
+        transient = supervise.Supervision(
+            preloaded=False, lacking=("the probe child sent no preload answer",)
+        )
+        good = supervise.Supervision(preloaded=True)
+        answers = [transient, good]
+        calls = {"n": 0}
+        entered = threading.Event()
+
+        def _fake_probe() -> supervise.Supervision:
+            calls["n"] += 1
+            entered.set()
+            return answers.pop(0)
+
+        monkeypatch.setattr(
+            supervise, "_probe_capabilities", functools.lru_cache(maxsize=1)(_fake_probe)
+        )
+        results: list[supervise.Supervision] = []
+        errors: list[BaseException] = []
+
+        def _worker() -> None:
+            try:
+                results.append(supervise.capabilities())
+            except BaseException as exc:  # surfaced by the assertion below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_worker) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        assert entered.wait(timeout=10)
+        for thread in threads:
+            thread.join(timeout=30)
+        assert all(not thread.is_alive() for thread in threads)
+        assert errors == []
+        # One transient probe (cleared), then one good probe held for all:
+        # never more than the two generations.
+        assert calls["n"] == 2
+        assert [r.preloaded for r in results].count(True) >= 1
+
     def test_received_returns_none_past_deadline_without_blocking(self) -> None:
         """A probe child that never sends (wedged, alive) must time out, not park recv()."""
         import time
