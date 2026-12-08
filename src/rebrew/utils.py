@@ -92,18 +92,27 @@ logger = logging.getLogger(__name__)
 #: exception tuple at import dragged httpx (~70ms) into every ``rebrew``
 #: startup, including commands that never touch the network.
 _NEVER_SENT_HTTP_CACHE: tuple[type[BaseException], ...] | None = None
+#: Serializes the lazy build in :func:`_never_sent_http`: parallel workers
+#: (LLM seeding, decomp.me retries) all reach it before any of them caches,
+#: and an unlocked check-then-set publishes racing tuples. Harmless today
+#: (identical values); locked so the memo stays one object under free-threading.
+_NEVER_SENT_HTTP_LOCK = threading.Lock()
 
 
 def _never_sent_http() -> tuple[type[BaseException], ...]:
     global _NEVER_SENT_HTTP_CACHE
-    if _NEVER_SENT_HTTP_CACHE is None:
-        _NEVER_SENT_HTTP_CACHE = (
-            httpx.ConnectError,
-            httpx.ConnectTimeout,
-            httpx.PoolTimeout,
-            httpx.ProxyError,
-        )
-    return _NEVER_SENT_HTTP_CACHE
+    cached = _NEVER_SENT_HTTP_CACHE
+    if cached is not None:
+        return cached
+    with _NEVER_SENT_HTTP_LOCK:
+        if _NEVER_SENT_HTTP_CACHE is None:
+            _NEVER_SENT_HTTP_CACHE = (
+                httpx.ConnectError,
+                httpx.ConnectTimeout,
+                httpx.PoolTimeout,
+                httpx.ProxyError,
+            )
+        return _NEVER_SENT_HTTP_CACHE
 
 
 #: A C89 identifier: ASCII only.  ``str.isidentifier()`` follows Python's
