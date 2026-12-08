@@ -148,6 +148,27 @@ class TestBenchmarkInputs:
         assert bench._make_decomps(random.Random(7)) == bench._make_decomps(random.Random(7))
         assert len(bench._make_decomps(random.Random(7))) == bench.DECOMP_FUNCS
 
+    def test_depgraph_reset_clears_anchor_cache_per_sample(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Cold claim needs the anchor cache dropped too: parse-only clears
+        # left repeats reading anchor hits (92ms vs 117ms full clear), so
+        # an anchor-bind regression passed flat. Reset must clear anchors
+        # before every timed sample.
+        import rebrew.metadata.anchors as anchors_mod
+
+        calls = {"n": 0}
+        orig = anchors_mod.clear_anchor_cache
+
+        def counting() -> None:
+            calls["n"] += 1
+            orig()
+
+        monkeypatch.setattr(anchors_mod, "clear_anchor_cache", counting)
+        monkeypatch.setattr(bench, "measure", _once)
+        bench.bench_depgraph_build()
+        assert calls["n"] == bench.REPEAT
+
     def test_workloads_hit_expected_results(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(bench, "measure", _once)
         dep = bench.bench_depgraph_build()

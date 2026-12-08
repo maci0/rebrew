@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from tools.bench_hotpaths import CLOCK as CLOCK
 from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
+from tools.bench_hotpaths import _clear_parse_caches as _clear_parse_caches
 from tools.bench_hotpaths import measure as _measure
 
 SEED = 20260629
@@ -131,24 +132,23 @@ def bench_depgraph_build() -> dict[str, Any]:
         assert got == tuple(expected), (got, expected)
 
         def reset() -> None:
-            # Cold per sample: without this, repeats time parse-memo hits
-            # (build_graph re-parses the same bytes; measured 312ms cold vs
-            # 77ms warm) and a parse regression reads as flat. Refuse a build
-            # whose memo clear is absent: a missing clear would silently
-            # time warm memo hits under the cold claim below.
-            from rebrew.c_syntax.parser import clear_parse_caches
-            from rebrew.utils import clear_source_text_memo
-
-            if not callable(clear_parse_caches) or not callable(clear_source_text_memo):
+            # Cold per sample via the shared full clear: parse memos alone
+            # leave the anchor cache (and metadata/source-text memos) warm
+            # across repeats — ``build_graph`` binds anchors from them — so
+            # a regression there read flat under the cold claim (measured
+            # 92ms with the partial clear vs 117ms with the full one).
+            # Refuse a build whose clear is absent: timing warm hits under
+            # the cold claim would pass a regression unseen.
+            if not callable(_clear_parse_caches):
                 raise RuntimeError("cache clear missing: refusing warm-as-cold timing")
-            clear_parse_caches()
-            clear_source_text_memo()
+            _clear_parse_caches()
 
         out = measure(
             run,
             reset=reset,
-            cache_state="cold per sample: parse and source-text memos dropped before every "
-            "timed run; tree-sitter parser and capstone handles stay primed; "
+            cache_state="cold per sample: parse, anchor, source-text and metadata memos "
+            "dropped before every timed run (bench_hotpaths._clear_parse_caches); "
+            "tree-sitter parser and capstone handles stay primed; "
             "every timed result kept in a sink and counted",
         )
         # One pre-check run above + one warm-up + REPEAT timed runs inside
