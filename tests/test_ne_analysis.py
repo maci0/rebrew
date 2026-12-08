@@ -85,6 +85,17 @@ class TestNeComparison:
         with pytest.raises(ValueError, match="positive"):
             WindowIndex(b"abc", 0)
 
+    def test_empty_image_and_short_batch_never_match(self) -> None:
+        """An empty image indexes nothing; a data batch shorter than the
+        window has no starts — both lanes stay zero length / all-zero."""
+        empty = WindowIndex(b"", 1)
+        assert empty.starts(b"aa") == b"\x00\x00"
+        assert empty.starts(b"") == b""
+        short = WindowIndex(b"abcabc", 3)
+        assert short.starts(b"ab") == b""
+        assert short.starts(b"abc") == b"\x01"
+        assert covered_bytes(b"", empty) == 0
+
     @given(
         image=st.binary(max_size=96).map(lambda raw: bytes(b % 3 for b in raw)),
         data=st.binary(max_size=96).map(lambda raw: bytes(b % 3 for b in raw)),

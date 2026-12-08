@@ -53,6 +53,42 @@ class TestScoreMatrix:
     def test_empty_side(self) -> None:
         assert score_matrix([], [_sig(MOV_RET)]).shape == (0, 1)
 
+    def test_blocked_rows_match_single_block_rows(self) -> None:
+        """Blocked score_matrix rows equal the one-row (single-block) lanes.
+
+        The block loop splits *sigs_a* at ``_SCORE_BLOCK_CELLS // len(b)`` rows;
+        a row computed in a later block must carry the same bits as the same
+        row computed alone, including at the block boundary (first row of
+        block 2) and the last row. Zero-count histograms and disjoint
+        vocabularies ride along so empty lanes cannot hide a shift.
+        """
+        import random
+
+        import rebrew.binary.similarity as sim
+
+        rng = random.Random(11)
+        vocab = [f"op{i}" for i in range(20)]
+
+        def _one() -> dict:
+            return {
+                "histogram": {
+                    m: rng.randint(0, 3) for m in rng.sample(vocab, rng.randint(0, 8))
+                },
+                "calls": rng.randint(0, 4),
+                "branches": rng.randint(0, 4),
+            }
+
+        rows, cols = 300, 120
+        sigs_a = [_one() for _ in range(rows)]
+        sigs_b = [_one() for _ in range(cols)]
+        blocked = score_matrix(sigs_a, sigs_b)
+        assert blocked.shape == (rows, cols)
+        per_block = max(1, sim._SCORE_BLOCK_CELLS // cols)
+        probes = {0, 1, per_block - 1, per_block, per_block + 1, rows - 1}
+        for i in sorted(p for p in probes if 0 <= p < rows):
+            single = score_matrix([sigs_a[i]], sigs_b)[0]
+            assert (blocked[i] == single).all(), i
+
 
 class TestAggregateSimilarity:
     def test_identical_binaries_near_100(self) -> None:
