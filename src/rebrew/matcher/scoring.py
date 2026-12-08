@@ -7,6 +7,7 @@ Uses capstone for x86 disassembly and numpy for vectorized byte comparison.
 
 import threading
 from collections import OrderedDict
+from fractions import Fraction
 lazy from collections.abc import Callable
 lazy from io import StringIO
 lazy from typing import TYPE_CHECKING, Any
@@ -49,10 +50,12 @@ _DEFAULT_CS_MODE = capstone.CS_MODE_32
 #: (:func:`rebrew.utils.floor_places`), never rounded to nearest, so
 #: ``9999/20000`` reads ``0.4999`` (below the cut, matching the sweep
 #: decision) and ``19999/20000`` reads ``0.9999``, never a false ``1.0``
-#: for sequences that differ.  The counts are in the record, so a
-#: consumer can recompute the flag exactly; the stored ratio is display
-#: only and must stay on the same side of every cut as the raw ratio.
-_FLAG_SENSITIVE_STRUCTURAL = 0.5
+#: for sequences that differ.  The structural counts are in the record,
+#: so a consumer can recompute that leg exactly.  The mnemonic leg cannot
+#: be recomputed from the record: a raw ratio just above its cut floors
+#: onto it (``0.80004`` is stored as ``0.8``).  The stored ratios are
+#: display only.
+_FLAG_SENSITIVE_STRUCTURAL = Fraction(1, 2)
 _FLAG_SENSITIVE_MNEMONIC = 0.8
 
 
@@ -1263,18 +1266,17 @@ def structural_similarity(
     # Floored, never rounded to nearest: round(9999/20000, 4) == 0.5 reads
     # a below-cut structural share as at-cut (contradicting flag_sensitive
     # below), and round(19999/20000, 4) == 1.0 claims identical mnemonics
-    # for sequences differing in one instruction. Flooring keeps the
-    # stored ratio on the same side of the 0.5/0.8/1.0 cuts as the raw
-    # ratio, like every other stored percent in rebrew.
+    # for sequences differing in one instruction. Flooring never lifts a
+    # stored ratio above a cut its raw ratio is below, like every other
+    # stored percent in rebrew.
     mnemonic_stored = floor_places(mnemonic_ratio, 4)
     structural_stored = floor_places(structural_ratio, 4)
 
-    # Decide on the exact values, not the stored ratios (defense in
-    # depth: even floored, the stored 4dp value loses the exact count):
-    # Structural is exact integer counts (structural/total < 1/2  <=>
-    # 2*structural < total); the mnemonic leg uses the raw ratio,
-    # matching presence.classify's exact-count rule.
-    structural_below_cut = total > 0 and 2 * structural < total
+    # Decide on the exact values, not the stored ratios: a raw ratio just
+    # above a cut floors onto it (0.80004 is stored as 0.8). Structural
+    # compares exact integer counts as a Fraction; the mnemonic leg uses
+    # the raw ratio, matching presence.classify's exact-count rule.
+    structural_below_cut = total > 0 and Fraction(structural, total) < _FLAG_SENSITIVE_STRUCTURAL
     # Sweep only when structure is close but not identical: register-only or
     # wildly different mnemonics won't be fixed by flags alone.
     flag_sensitive = (

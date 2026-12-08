@@ -771,6 +771,21 @@ class TestStructuralSimilarity:
         assert sim.structural_ratio == 0.0
         assert sim.mnemonic_match_ratio == 0.9999
 
+    def test_flag_sensitive_structural_cut_is_the_named_constant(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # 3 of 10 instructions differ structurally (mov eax, 1 vs mov eax, 2)
+        # with every mnemonic equal: under the 1/2 cut, above a 1/4 cut.
+        from fractions import Fraction
+
+        target = b"\x90" * 7 + b"\xb8\x01\x00\x00\x00" * 3
+        cand = b"\x90" * 7 + b"\xb8\x02\x00\x00\x00" * 3
+        sim = structural_similarity(target, cand)
+        assert (sim.structural, sim.total_insns) == (3, 10)
+        assert sim.flag_sensitive is True
+        monkeypatch.setattr(scoring, "_FLAG_SENSITIVE_STRUCTURAL", Fraction(1, 4))
+        assert structural_similarity(target, cand).flag_sensitive is False
+
     def test_flag_sensitive_moderate_structural(self) -> None:
         # 7 identical nops + 3 structurally different: inc eax (40) vs dec eax (48)
         # These have different opcodes AND the register mask groups them differently
