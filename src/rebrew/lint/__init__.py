@@ -114,6 +114,7 @@ def lint_file(
     seen_globals: dict[str, tuple[str, int, bool]] | None = None,
     preloaded_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
+    preloaded_data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
     preloaded_historical_sources: set[Path] | None = None,
     preloaded_source_files: frozenset[str] | None = None,
     preloaded_provenance: dict[str, list[Any]] | None = None,
@@ -132,6 +133,7 @@ def lint_file(
         seen_globals=seen_globals,
         preloaded_metadata=preloaded_metadata,
         preloaded_data_metadata=preloaded_data_metadata,
+        preloaded_data_index=preloaded_data_index,
         preloaded_historical_sources=preloaded_historical_sources,
         preloaded_source_files=preloaded_source_files,
         preloaded_provenance=preloaded_provenance,
@@ -312,11 +314,17 @@ def main(
     historical_sources: set[Path] | None = None
     source_files: frozenset[str] | None = None
     provenance_by_file: dict[str, list[Any]] | None = None
+    data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None
     if cfg is not None:
         from rebrew.metadata.binding_history import historical_source_paths
+        from rebrew.metadata.data import data_file_index
         from rebrew.metadata.source_provenance import load_source_files, load_source_provenance
 
         assert metadata_directory is not None
+        if _preloaded_data_metadata is not None:
+            data_index = data_file_index(
+                metadata_directory, copy=False, data_entries=_preloaded_data_metadata
+            )
         historical_sources = historical_source_paths(
             _preloaded_metadata or {}, metadata_directory, cfg.root
         )
@@ -404,6 +412,7 @@ def main(
             seen_globals=seen_globals,
             preloaded_metadata=_preloaded_metadata,
             preloaded_data_metadata=_preloaded_data_metadata,
+            preloaded_data_index=data_index,
             preloaded_historical_sources=historical_sources,
             preloaded_source_files=source_files,
             preloaded_provenance=provenance_by_file,
@@ -511,8 +520,8 @@ def main(
             *_check_W031_type_metadata(cfg),
             *_check_W036_stray_metadata_store(cfg),
             *_check_W034_identity_paths(cfg, raw_docs=raw_docs),
-            *_check_W035_unknown_modules(cfg),
-            *_check_W038_data_row_overlap(cfg),
+            *_check_W035_unknown_modules(cfg, preloaded_metadata=_preloaded_metadata),
+            *_check_W038_data_row_overlap(cfg, preloaded_data_metadata=_preloaded_data_metadata),
             *_check_W033_agent_scaffold(cfg),
         ):
             all_results.append(artifact_result)

@@ -933,6 +933,19 @@ def check_W022_zero_init_bss(
     if source is not None:
         if "=" not in source or "0" not in source:
             return
+        # File-scope zero initializers only occur at brace depth 0. Skip
+        # tree-sitter parsing when every '=' in stripped code sits inside a
+        # function body (90%+ of translation units).
+        depth = 0
+        has_top_eq = False
+        for line in code_lines:
+            if "=" in line and (depth == 0 or "}" in line):
+                has_top_eq = True
+                break
+            if "{" in line or "}" in line:
+                depth = max(depth + line.count("{") - line.count("}"), 0)
+        if not has_top_eq:
+            return
         text = source
     else:
         text = "\n".join(code_lines)
@@ -1102,6 +1115,7 @@ def lint_file(
     seen_globals: dict[str, tuple[str, int, bool]] | None = None,
     preloaded_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
+    preloaded_data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
     preloaded_historical_sources: set[Path] | None = None,
     preloaded_source_files: frozenset[str] | None = None,
     preloaded_provenance: dict[str, list[Any]] | None = None,
@@ -1128,6 +1142,7 @@ def lint_file(
                       and initialized ownership for W021. Will be mutated.
         preloaded_metadata: Pre-loaded metadata dict (avoids per-file I/O in batch).
         preloaded_data_metadata: Pre-loaded data metadata dict (avoids per-file I/O in batch).
+        preloaded_data_index: Pre-indexed data rows keyed by normalized relative path.
         preloaded_historical_sources: Resolved retired paths shared by a batch.
         preloaded_source_files: Metadata-root-relative names that hold a
                         source-purpose row, shared by a batch. Without this,
@@ -1514,7 +1529,13 @@ def lint_file(
     check_W022_zero_init_bss(result, code_lines, _data_section_names, source=text)
     if cfg is not None:
         check_W037_data_definition(
-            result, text, filepath, cfg, directory, data_entries=preloaded_data_metadata
+            result,
+            text,
+            filepath,
+            cfg,
+            directory,
+            data_entries=preloaded_data_metadata,
+            data_index=preloaded_data_index,
         )
     check_body_rules(
         result,

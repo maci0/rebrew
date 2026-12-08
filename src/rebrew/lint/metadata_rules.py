@@ -699,7 +699,11 @@ def check_W034_identity_paths(
     return results
 
 
-def check_W035_unknown_modules(cfg: ProjectConfig) -> list[LintResult]:
+def check_W035_unknown_modules(
+    cfg: ProjectConfig,
+    *,
+    preloaded_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
+) -> list[LintResult]:
     """W035: a store row whose module belongs to no target in this project.
 
     ``status`` / ``todo`` / the dashboards filter rows by module, so a row left
@@ -722,12 +726,13 @@ def check_W035_unknown_modules(cfg: ProjectConfig) -> list[LintResult]:
     known.discard("")
     if not known:
         return []
+    entries = (
+        preloaded_metadata
+        if preloaded_metadata is not None
+        else load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+    )
     unknown = sorted(
-        {
-            str(module)
-            for (module, _va) in load_metadata(cfg.metadata_dir, deepcopy=False)
-            if preset_module_key(str(module)) not in known
-        }
+        {str(module) for (module, _va) in entries if preset_module_key(str(module)) not in known}
     )
     if not unknown:
         return []
@@ -831,6 +836,7 @@ def check_W037_data_definition(
     directory: Path,
     *,
     data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
 ) -> None:
     """W037: a data row's ``type`` / ``size`` disagree with its owning source.
 
@@ -879,9 +885,13 @@ def check_W037_data_definition(
 
     try:
         index = (
-            data_file_index(directory, copy=False, data_entries=data_entries)
-            if data_entries is not None
-            else None
+            data_index
+            if data_index is not None
+            else (
+                data_file_index(directory, copy=False, data_entries=data_entries)
+                if data_entries is not None
+                else None
+            )
         )
         rows = data_rows_for_path(directory, filepath, index=index)
     except OSError, ValueError:
@@ -974,7 +984,11 @@ def check_W037_data_definition(
         )
 
 
-def check_W038_data_row_overlap(cfg: ProjectConfig) -> list[LintResult]:
+def check_W038_data_row_overlap(
+    cfg: ProjectConfig,
+    *,
+    preloaded_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
+) -> list[LintResult]:
     """W038: two named ``rebrew-data.toml`` rows of one module overlap.
 
     Each row's extent is ``[va, va + size)`` with the size from
@@ -991,7 +1005,12 @@ def check_W038_data_row_overlap(cfg: ProjectConfig) -> list[LintResult]:
 
     arch = str(getattr(cfg, "arch", "") or "x86_32")
     by_module: dict[str, list[tuple[int, int, str]]] = {}
-    for (module, va), entry in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
+    entries = (
+        preloaded_data_metadata
+        if preloaded_data_metadata is not None
+        else load_data_metadata(cfg.metadata_dir, deepcopy=False)
+    )
+    for (module, va), entry in entries.items():
         name = str(entry.get("name") or "")
         if not name:
             continue
