@@ -2113,6 +2113,29 @@ class TestCiPins:
         assert set(full) <= dropped, sorted(set(full) - dropped)
         assert helper.index("unset CPATH") < helper.index("uv sync --managed-python")
 
+    def test_ci_uv_sync_pins_reproducible_env_and_cache_key_covers_it(self) -> None:
+        """Direct CI syncs pin the same reproducible env `make setup` passes.
+
+        `make setup` exports SOURCE_DATE_EPOCH/TZ/LC_ALL/PYTHONHASHSEED
+        caller-side, but CI invokes ``tools/ci_uv_sync.sh`` directly, so
+        the python-flirt sdist build compiled under ambient locale/time
+        under one uv cache key. The helper now owns those pins (epoch =
+        commit time, as the Makefile fallback), and the uv-env cache key
+        folds the helper in so a pin edit misses instead of restoring
+        objects built under the old env.
+        """
+        helper = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
+        for needle in (
+            "export TZ=UTC LC_ALL=C PYTHONHASHSEED=0",
+            "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1",
+            'SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct',
+            'export BUILD_PATH_PREFIX_MAP="${REBREW_ROOT}=."',
+        ):
+            assert needle in helper, needle
+        assert helper.index("export TZ=UTC") < helper.index("uv sync --managed-python")
+        action = (ROOT / ".github/actions/uv-env/action.yml").read_text(encoding="utf-8")
+        assert "'tools/ci_uv_sync.sh'," in action
+
     def test_every_make_recipe_drops_ambient_pythonoptimize(self) -> None:
         """Every ``env -u`` recipe drops PYTHONOPTIMIZE, not only timing ones.
 
@@ -3778,6 +3801,12 @@ class TestCiPins:
         # unqualified hosts still gate on a working rustc.
         assert "GNU_LIBC_VERSION" in recipe
         assert "Linux-x86_64|Linux-aarch64" in recipe
+        # rustup drift warns here too (Makefile RUSTUP_VERSION), not only
+        # in tools/ci_install_rust.sh, so a local setup names the same
+        # floating binary CI names; a broken rustup warns, never fails.
+        assert "rustup --version" in recipe
+        assert "RUSTUP_VERSION=$(RUSTUP_VERSION)" in recipe
+        assert "rustup on PATH does not run" in recipe
 
     def test_makefile_test_one_runs_without_nasm(self) -> None:
         """Single-file loop must not hard-fail on nasm; the nasm tests skip on their own."""

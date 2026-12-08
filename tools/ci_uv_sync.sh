@@ -128,6 +128,25 @@ unset UV_OVERRIDE UV_PYTHON_INSTALL_DIR UV_SYSTEM_PYTHON UV_TORCH_BACKEND
 unset UV_VENV_CLEAR UV_VENV_SEED UV_DEV UV_NO_DEFAULT_GROUPS
 unset UV_PYTHON_PREFERENCE UV_VENV_RELOCATABLE
 
+# Pin the reproducible-build environment like every Makefile artifact
+# recipe (`make setup` passes it caller-side; direct CI steps do not):
+# the python-flirt sdist build below compiles with cargo/cc under this
+# env, so an ambient TZ/locale/hash seed (or an inherited
+# SOURCE_DATE_EPOCH from a package step) changed its objects under one
+# uv cache key while buildinfo recorded the pins only for `make build`.
+# SOURCE_DATE_EPOCH is pinned to the commit time (the Makefile's
+# fallback) rather than inherited, so a stale export cannot stamp the
+# sync differently from the artifacts `make build` normalizes.
+# tests/test_ci_pins.py holds this equal to the Makefile setup line.
+export TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct 2>/dev/null || echo 0)"
+case "${SOURCE_DATE_EPOCH}" in
+  ''|*[!0-9]*) SOURCE_DATE_EPOCH=0 ;;
+  *) ;;
+esac
+export SOURCE_DATE_EPOCH
+export BUILD_PATH_PREFIX_MAP="${REBREW_ROOT}=."
+
 # Same policy as tools/ci_apt_install.sh and tools/ci_clone_resembl.sh, which
 # state the same two values; tests/test_ci_pins.py holds them equal.
 MAX_ATTEMPTS=3

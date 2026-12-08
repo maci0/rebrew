@@ -73,6 +73,9 @@ RESEMBL_LINK := $(abspath $(CURDIR)/../resembl)
 # rustup binary pin for the same install (tools/ci_install_rust.sh). The
 # helper only installs the pinned toolchain channel; rustup itself floats
 # with the runner image, so drift only warns there, like the uv/bun checks.
+# `ensure-rust` warns on rustup drift too, so a local `make setup` names
+# the same floating binary CI's helper names instead of silently
+# resolving the pin through a newer rustup than buildinfo records.
 
 # tests/test_ci_pins.py checks this version against the CI installer and the
 # schema in biome.json. Both CI and make biome use tools/ci_install_biome.sh.
@@ -540,6 +543,16 @@ ensure-rust:
 	fi; \
 	if [ "$$rust_ver" != "$(RUST_VERSION)" ]; then \
 	  echo "WARNING: rustc $$rust_ver differs from pin RUST_VERSION=$(RUST_VERSION) (rust-toolchain.toml). python-flirt usually still builds; upgrade when you can."; \
+	fi; \
+	if command -v rustup >/dev/null 2>&1; then \
+	  if rustup_out=$$(rustup --version 2>&1); then \
+	    rustup_ver=$$(printf '%s\n' "$$rustup_out" | awk '{print $$2}'); \
+	    if [ -n "$$rustup_ver" ] && [ "$$rustup_ver" != "$(RUSTUP_VERSION)" ]; then \
+	      echo "WARNING: rustup $$rustup_ver differs from pin RUSTUP_VERSION=$(RUSTUP_VERSION). rustup usually still installs the pinned channel; upgrade when you can."; \
+	    fi; \
+	  else \
+	    echo "WARNING: rustup on PATH does not run ('$$rustup_out'); 'make setup' builds python-flirt with cargo directly."; \
+	  fi; \
 	fi; \
 	if command -v maturin >/dev/null 2>&1; then \
 	  if maturin_out=$$(maturin --version 2>&1); then \
