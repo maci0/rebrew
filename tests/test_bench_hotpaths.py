@@ -1281,7 +1281,7 @@ class TestValidateCurrentRows:
         with pytest.raises(ValueError, match="no workloads"):
             bench.validate_current_rows({}, rows={})
         for label, value in (("cache_state", "unit"), ("dimensions", {}), ("inputs", {})):
-            bad = {"output_sha256": "x", label: value}
+            bad: dict[str, object] = {"output_sha256": "x", label: value}
             with pytest.raises(ValueError, match="refusing"):
                 bench.validate_current_rows(
                     {"w": bad}, rows={"w": (1.0, [1.0, 1.0, 1.0], 1.0, [1.0, 1.0, 1.0])}
