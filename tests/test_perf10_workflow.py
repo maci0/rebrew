@@ -55,6 +55,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
             "cpu_samples": tight_new,
             "wall_median_seconds": 2.0,
             "wall_samples": tight_new,
+            "child_cpu_samples": [0.0] * len(tight_new),
             "output_sha256": output,
             "cache_state": "cold: test stub",
         }

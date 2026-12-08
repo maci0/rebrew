@@ -63,7 +63,12 @@ def _sampled_row(cpu: float, samples: list[float] | None = None) -> dict[str, ob
         "samples": c_compile_cost._SAMPLES,
     }
     if samples is not None:
+        # ``collect`` keeps both clocks' samples together at the
+        # recorded count; a cpu-only kept list is the truncated row
+        # the gate now refuses, so doubles mirror the real shape.
         row["cpu_samples_seconds"] = samples
+        row["wall_seconds"] = cpu
+        row["wall_samples_seconds"] = list(samples)
     return row
 
 
@@ -125,7 +130,17 @@ def test_baseline_without_provenance_or_wrong_compiler_refuses() -> None:
 
 def test_tampered_median_refuses() -> None:
     with pytest.raises(ValueError, match="do not recompute"):
-        growth_report([_sampled_row(0.3)], [_sampled_row(0.1, [0.237, 0.237, 0.237])])
+        growth_report([_sampled_row(0.3)], [_sampled_row(0.1, [0.237] * c_compile_cost._SAMPLES)])
+
+
+def test_truncated_wall_samples_refuse() -> None:
+    # Kept samples at fewer than the recorded count on one clock only:
+    # later units silently dropped, so the stored median decides
+    # unchecked. Refuse whole, as a tampered median is refused.
+    baseline = _sampled_row(0.237, [0.237] * c_compile_cost._SAMPLES)
+    baseline["wall_samples_seconds"] = [0.237] * 3
+    with pytest.raises(ValueError, match="not the recorded"):
+        growth_report([_sampled_row(0.3)], [baseline])
 
 
 class TestGrowthReport:

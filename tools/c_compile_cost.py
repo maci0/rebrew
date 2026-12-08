@@ -337,24 +337,63 @@ def _row_index(rows: list[dict[str, Any]], label: str) -> dict[tuple[str, str], 
                 f" != {_BASE_CC_VERSION!r}; refusing to verdict across compilers"
             )
         samples = row.get("cpu_samples_seconds")
-        if samples is not None:
+        wall_samples = row.get("wall_samples_seconds")
+        # A row that kept one clock's samples kept both (``collect``
+        # writes them together): exactly one list present means the
+        # other clock's stored figure lost its recomputation check
+        # (deleted cpu samples verdict the stored median unchecked),
+        # so refuse the asymmetry whole. Rows keeping neither are the
+        # legacy median-only form and keep the stored-figure path.
+        if (samples is None) != (wall_samples is None):
+            raise ValueError(
+                f"{label}: {key[0]} @ {key[1]} carries cpu samples without wall"
+                " samples (or the reverse); refusing to verdict a row whose"
+                " kept samples were truncated to one clock"
+            )
+        for clock, clock_samples, median_key in (
+            ("cpu", samples, "cpu_seconds"),
+            ("wall", wall_samples, "wall_seconds"),
+        ):
+            if clock_samples is None:
+                continue
             if (
-                not isinstance(samples, list)
-                or not samples
+                not isinstance(clock_samples, list)
+                or not clock_samples
                 or any(
                     not isinstance(s, int | float)
                     or isinstance(s, bool)
                     or not math.isfinite(s)
                     or s <= 0
-                    for s in samples
+                    for s in clock_samples
                 )
             ):
-                raise ValueError(f"{label}: {key[0]} @ {key[1]} carries unusable samples")
-            stored = float(row["cpu_seconds"])
-            if stored != statistics.median(samples):
+                raise ValueError(f"{label}: {key[0]} @ {key[1]} carries unusable {clock} samples")
+            stored_raw = row.get(median_key)
+            if not isinstance(stored_raw, int | float) or isinstance(stored_raw, bool):
                 raise ValueError(
-                    f"{label}: {key[0]} @ {key[1]} samples do not recompute its median"
+                    f"{label}: {key[0]} @ {key[1]} carries no usable {clock} median"
+                    f" ({stored_raw!r}); refusing to verdict against an unverifiable baseline"
+                )
+            stored = float(stored_raw)
+            if stored != statistics.median(clock_samples):
+                raise ValueError(
+                    f"{label}: {key[0]} @ {key[1]} {clock} samples do not recompute its median"
                     f" ({stored!r}); refusing to verdict against an unverifiable baseline"
+                )
+            # The row names how many samples its median covers; a
+            # shorter kept list verdicts a median over fewer compiles
+            # than the provenance claims (later units silently
+            # dropped), so the count owes the recorded sample count.
+            expected = row.get("samples")
+            if (
+                isinstance(expected, int)
+                and not isinstance(expected, bool)
+                and len(clock_samples) != expected
+            ):
+                raise ValueError(
+                    f"{label}: {key[0]} @ {key[1]} carries {len(clock_samples)} {clock}"
+                    f" samples, not the recorded {expected};"
+                    " refusing to verdict against a truncated baseline"
                 )
         value = cpu_median(row)
         if not math.isfinite(value) or value <= 0:

@@ -2037,6 +2037,17 @@ def validate_current_rows(
     of reporting a rate-free row a gate reads as a pass. Default off
     keeps fingerprint test doubles (timing-free rows) validatable.
 
+    A timed row must also carry usable reaped-child samples under one of
+    the runner key spellings (``child_cpu_samples``,
+    ``child_cpu_samples_seconds``, or nested ``child_cpu_ns.samples``),
+    count-matched to its CPU samples and all zero — the same refusal
+    ``validate_compare_baseline`` makes of a saved baseline, mirrored
+    here. Without it the candidate side could move work off-process
+    (a subprocess/compiler driver) unread: self CPU falls, wall stays
+    flat or falls with the smaller self figure, and ``compare_verdict``
+    credited a speedup over work no deciding clock saw. Timing-free
+    doubles (no cpu/wall figures) are exempt, as above.
+
     An empty *results* is refused: a run that measured no workload
     carries no verdict, and ``compare_exit_code([])`` reads 0, so an
     emptied workload table passed every gate reading ``$?`` while
@@ -2150,6 +2161,38 @@ def validate_current_rows(
                     " a median over fewer samples has no spread and cannot"
                     " verdict a change over noise; refusing to report a rate"
                 )
+        # Child work beside self CPU, as on the baseline side: a timed
+        # row with no usable child samples cannot show its work stayed
+        # in-process, and nonzero child samples are off-process work the
+        # self figure cannot verdict. Timing-free doubles never reach
+        # here (refused above); timed rows from every runner carry one
+        # of these spellings (see the perf10 timing loops).
+        _child_samples = None
+        for _key in ("child_cpu_samples", "child_cpu_samples_seconds"):
+            if _key in row:
+                _child_samples = row[_key]
+                break
+        if _child_samples is None and isinstance(row.get("child_cpu_ns"), dict):
+            _child_samples = row["child_cpu_ns"].get("samples")
+        if not isinstance(_child_samples, list) or any(
+            not isinstance(s, int | float) or isinstance(s, bool) or s < 0 for s in _child_samples
+        ):
+            raise ValueError(
+                f"{name}: current row carries no usable child_cpu_samples;"
+                " refusing to report a rate that cannot show work stayed in-process"
+            )
+        if isinstance(cpu_samples, list) and len(_child_samples) != len(cpu_samples):
+            raise ValueError(
+                f"{name}: child_cpu sample count differs from cpu samples"
+                f" ({len(_child_samples)} != {len(cpu_samples)});"
+                " refusing to report a rate"
+            )
+        if any(s > 0 for s in _child_samples):
+            raise ValueError(
+                f"{name}: current row samples carry reaped-child CPU"
+                f" ({_child_samples!r}); refusing to verdict off-process work"
+                " on the self-CPU figure"
+            )
 
 
 def validate_compare_baseline(
@@ -2585,6 +2628,12 @@ def main() -> int:
                     f"{name}: baseline CPU/wall sample counts differ or wall < cpu "
                     f"({len(samples)} != {len(wall_samples)})"
                 )
+            if len(_child) != len(samples):
+                parser.error(
+                    f"{name}: baseline child_cpu sample count differs from cpu samples"
+                    f" ({len(_child)} != {len(samples)});"
+                    " refusing to compare against an unverifiable baseline"
+                )
     revision = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=_REPO_ROOT, capture_output=True, text=True, check=True
     ).stdout.strip()
@@ -2687,6 +2736,35 @@ def main() -> int:
                     "a median over fewer samples has no spread and cannot "
                     "verdict a change over noise; refusing to report a rate"
                 )
+        # Current side owes the child-work proof the baseline loop made
+        # above: a candidate handing work to a subprocess falls out of
+        # the self figure and, unchecked here, read as a speedup over
+        # work no deciding clock saw (baseline side alone was refused).
+        _child_now = row.get("child_cpu_samples")
+        if not isinstance(_child_now, list) or any(
+            not isinstance(s, int | float) or isinstance(s, bool) or s < 0 for s in _child_now
+        ):
+            parser.error(
+                f"{name}: current row carries no usable child_cpu_samples;"
+                " refusing to report a rate that cannot show work stayed in-process"
+            )
+        # ``parser.error`` exits, but mypy cannot see through it; the
+        # list check above proved both sides lists (the median loop
+        # proved ``_cpu_n`` one), so guard for the type checker.
+        if (
+            isinstance(_child_now, list)
+            and isinstance(_cpu_n, list)
+            and len(_child_now) != len(_cpu_n)
+        ):
+            parser.error(
+                f"{name}: child_cpu sample count differs from cpu samples"
+                f" ({len(_child_now)} != {len(_cpu_n)}); refusing to report a rate"
+            )
+        if any(s > 0 for s in _child_now if isinstance(s, int | float)):
+            parser.error(
+                f"{name}: current row samples carry reaped-child CPU ({_child_now!r});"
+                " refusing to verdict off-process work on the self-CPU figure"
+            )
         row["ops_per_cpu_second"] = round(row["ops"] / cpu, 1)
         if before is not None:
             old = before["benchmarks"][name]

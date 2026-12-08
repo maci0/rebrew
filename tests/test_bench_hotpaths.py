@@ -1308,7 +1308,8 @@ class TestValidateCurrentRows:
         # read as a pass through ``compare_exit_code([None])``. With
         # ``require_timing`` it is named as carrying no timing samples.
         bench.validate_current_rows(
-            {"w": row}, rows={"w": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
+            {"w": {**row, "child_cpu_samples": [0.0, 0.0, 0.0]}},
+            rows={"w": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])},
         )
         with pytest.raises(ValueError, match="no timing figures"):
             bench.validate_current_rows({"w": row}, rows={"w": (None, None, None, None)})
@@ -1333,6 +1334,26 @@ class TestValidateCurrentRows:
             )
         with pytest.raises(ValueError, match="malformed"):
             bench.validate_current_rows({"w": row}, rows={"w": (1.0,)})
+
+    def test_refuses_current_child_work(self) -> None:
+        # Candidate side was never refused for off-process work: a row
+        # handing work to a subprocess (child samples > 0, or no child
+        # samples at all) read as a speedup on the self figure while
+        # the baseline side alone refused the same shape.
+        rows = {"w": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
+        with pytest.raises(ValueError, match="carry reaped-child CPU"):
+            bench.validate_current_rows(
+                {"w": {"output_sha256": "x", "child_cpu_samples": [0.5, 0.0, 0.0]}}, rows=rows
+            )
+        with pytest.raises(ValueError, match="no usable child_cpu_samples"):
+            bench.validate_current_rows({"w": {"output_sha256": "x"}}, rows=rows)
+        with pytest.raises(ValueError, match="sample count differs"):
+            bench.validate_current_rows(
+                {"w": {"output_sha256": "x", "child_cpu_samples": [0.0, 0.0]}}, rows=rows
+            )
+        bench.validate_current_rows(
+            {"w": {"output_sha256": "x", "child_cpu_samples": [0.0, 0.0, 0.0]}}, rows=rows
+        )
 
     def test_refuses_empty_and_proofless_current_rows(self) -> None:
         # An emptied workload table measured nothing, yet exited 0
@@ -2202,6 +2223,7 @@ class TestDelegatedRunnerFingerprints:
             "wall_seconds_median": 0.001,
             "cpu_samples": [0.001, 0.001, 0.001],
             "wall_samples": [0.001, 0.001, 0.001],
+            "child_cpu_samples": [0.0, 0.0, 0.0],
         }
         monkeypatch.setattr(bench_perf10_metadata, "EXPECTED_DIGEST", {"unit": _meta_digest})
         try:
@@ -2230,6 +2252,7 @@ class TestDelegatedRunnerFingerprints:
                 "output_sha256": _digest,
                 "cpu_ns": {"median": 1000, "samples": [1000, 1000, 1000]},
                 "wall_ns": {"median": 1000, "samples": [1000, 1000, 1000]},
+                "child_cpu_ns": {"median": 0, "samples": [0, 0, 0]},
             },
         )
         try:
@@ -2249,6 +2272,7 @@ class TestDelegatedRunnerFingerprints:
             "wall_median_seconds": 0.001,
             "cpu_samples_seconds": [0.001, 0.001, 0.001],
             "wall_samples_seconds": [0.001, 0.001, 0.001],
+            "child_cpu_samples_seconds": [0.0, 0.0, 0.0],
         }
         monkeypatch.setattr(
             bench_perf10_formats,
@@ -2294,6 +2318,7 @@ class TestDelegatedRunnerFingerprints:
                 "wall_median_seconds": 0.001,
                 "cpu_samples": [0.001, 0.001, 0.001],
                 "wall_samples": [0.001, 0.001, 0.001],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
                 "dimensions": {"unit": 1},
                 "cache_state": "warm: unit",
             }

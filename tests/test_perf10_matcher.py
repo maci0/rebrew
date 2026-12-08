@@ -56,6 +56,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
         return {
             "cpu_ns": {"median": 2_000_000_000, "samples": tight_new},
             "wall_ns": {"median": 2_000_000_000, "samples": tight_new},
+            "child_cpu_ns": {"median": 0, "samples": [0] * len(tight_new)},
             "output_sha256": matcher_bench.EXPECTED_DIGEST[wl["name"]],
         }
 

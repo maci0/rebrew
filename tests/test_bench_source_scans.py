@@ -258,6 +258,7 @@ def test_main_does_not_serialize_inside_timed_runs(
             "wall_seconds": 0.001,
             "cpu_samples": [0.001, 0.001, 0.001],
             "wall_samples": [0.001, 0.001, 0.001],
+            "child_cpu_samples": [0.0, 0.0, 0.0],
         }
 
     monkeypatch.setattr(json_mod, "dumps", spy_dumps)
@@ -382,6 +383,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
             "wall_seconds": 2.0,
             "cpu_samples": tight_new,
             "wall_samples": tight_new,
+            "child_cpu_samples": [0.0] * len(tight_new),
         }
 
     # Real output hash for the case, from one untimed run.
@@ -485,4 +487,5 @@ def _measure_stub(fn: Any, **kwargs: Any) -> dict[str, Any]:
         "wall_seconds": 0.001,
         "cpu_samples": [0.001, 0.001, 0.001],
         "wall_samples": [0.001, 0.001, 0.001],
+        "child_cpu_samples": [0.0, 0.0, 0.0],
     }
