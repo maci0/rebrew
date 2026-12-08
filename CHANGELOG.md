@@ -141,6 +141,7 @@
 - **Fixed:** `make mypy` passes again: six `bool`-returning comparisons over untyped operands (LIEF, struct, capstone, tree-sitter and pgsql rows) keep their `bool(...)` wrapper.
 - **Fixed:** the dashboard's show-more comment in `rebrew.coverage.dashboard_assets` names "the rebrew repo's docs/PERFORMANCE.md", which the install does not ship, so `TestUserFacingDocPointers.test_console_doc_pointers_name_the_repo` passes again.
 - **Breaking:** `rebrew.coverage.dashboard.remove_identity` is removed; import `remove_identity` from `rebrew.utils`, which defines it.
+- **Fixed:** `src/rebrew/source/c_rename.py` is in ruff format again (a blank line after the `add_source` docstring), so `make format-check` passes.
 
 ## [6.118.0] - 2026-12-08
 
