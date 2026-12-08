@@ -701,6 +701,33 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="no scores"):
             bench.bench_binary_similarity()
 
+    def test_binary_similarity_rejects_drifted_timed_repeats(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A shortcut serving the real matrix on the warm-up then a canned
+        # matrix on timed repeats pinned cells per run (above) but hashed
+        # only ``sink[0]``: the stored proof passed while every timed run
+        # scored nothing. Every repeat must now hash to the first run's cells.
+        import numpy as np
+
+        import rebrew.binary.similarity as similarity
+
+        original = similarity.score_matrix
+        calls = {"n": 0}
+
+        def drifting(a: Any, b: Any) -> Any:
+            calls["n"] += 1
+            real = original(a, b)
+            if calls["n"] == 1:
+                return real
+            drifted = np.array(real, copy=True)
+            drifted[0, 0] += 0.000005
+            return drifted
+
+        monkeypatch.setattr(similarity, "score_matrix", drifting)
+        with pytest.raises(AssertionError, match="different cells"):
+            bench.bench_binary_similarity()
+
     def test_signature_search_rejects_truncated_ranking(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

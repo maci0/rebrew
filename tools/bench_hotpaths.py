@@ -990,9 +990,17 @@ def bench_binary_similarity() -> dict[str, Any]:
             (float(m.mean()), 24.654556),
         ):
             assert abs(_cell - _want) < 1e-5, f"score_matrix cell {_cell} != {_want}"
+    # Pinning only ``sink[0]`` lets a timed-repeat shortcut serve one canned
+    # cell set and read as a speedup: every repeat must reproduce the first
+    # run's pinned cells (the absolute cell pin above ran on every run, but
+    # the stored hash covered only the warm-up).
+    _cells_hash = _output_sha256(_binary_similarity_cells(sink[0]))
+    assert all(_output_sha256(_binary_similarity_cells(m)) == _cells_hash for m in sink), (
+        "score_matrix timed run returned different cells"
+    )
     return {
         "ops": 600 * 600,
-        "output_sha256": _output_sha256(_binary_similarity_cells(sink[0])),
+        "output_sha256": _cells_hash,
         **row,
     }
 
@@ -1346,6 +1354,12 @@ def bench_compile_cache() -> dict[str, Any]:
                 f"compile cache hits={cc.hits} misses={cc.misses}; "
                 "timed gets must all read the disk store"
             )
+            # ``sink == blobs * 6`` above is positional over the whole sink;
+            # pin each run's slice too so a repeat drifting one key's blob
+            # fails named as a timed repeat.
+            for run_index in range(6):
+                chunk = sink[run_index * len(keys) : (run_index + 1) * len(keys)]
+                assert chunk == blobs, f"compile cache timed run {run_index} returned wrong bytes"
             return {
                 "ops": len(keys),
                 "output_sha256": _output_sha256([b.hex() for b in blobs]),
@@ -1588,7 +1602,16 @@ def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
                     base
                 ]
                 assert second == (0x10080000 + i * 4, f"g{i}", frozenset({"DATA"})), sink[base + 1]
-        return {"ops": len(paths), "output_sha256": _output_sha256(sink[: len(paths) * 2]), **row}
+        # Hashing only the warm-up slice let a timed repeat bind the right
+        # shape but a drifting VA past the per-run pin only if the pin
+        # loosened; pin every run's slice to the first run's hash so the
+        # stored proof covers the timed repeats, not only the warm-up.
+        _run_hash = _output_sha256(sink[: len(paths) * 2])
+        _run_len = len(paths) * 2
+        assert all(
+            _output_sha256(sink[k * _run_len : (k + 1) * _run_len]) == _run_hash for k in range(8)
+        ), "binding timed run output differs from the first run"
+        return {"ops": len(paths), "output_sha256": _run_hash, **row}
 
 
 def bench_bindings_small() -> dict[str, Any]:
