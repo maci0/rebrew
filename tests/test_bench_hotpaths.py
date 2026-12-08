@@ -598,6 +598,28 @@ class TestMeasurement:
         assert exc.value.code == 2
         assert "refusing to benchmark under -O" in capsys.readouterr().err
 
+    def test_compare_refuses_unreadable_or_non_object_baseline(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A missing/malformed baseline tracebacked (exit 1) and a top-level
+        # JSON list crashed on ``.get``; every runner must refuse with the
+        # usage error (exit 2) its other baseline refusals use.
+        for text in ("{not json", "[1, 2]"):
+            baseline = tmp_path / "baseline.json"
+            baseline.write_text(text, encoding="utf-8")
+            monkeypatch.setattr(sys, "argv", ["bench", "--compare", str(baseline)])
+            with pytest.raises(SystemExit) as exc:
+                bench.main()
+            assert exc.value.code == 2
+            err = capsys.readouterr().err
+            assert "comparison" in err
+            assert "Traceback" not in err
+        monkeypatch.setattr(sys, "argv", ["bench", "--compare", str(tmp_path / "missing.json")])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "cannot read comparison baseline" in capsys.readouterr().err
+
     def test_ga_scoring_rejects_constant_score_shortcut(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1065,6 +1087,21 @@ class TestValidateCurrentRows:
             {"w": row}, rows={"w": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
         )
         bench.validate_current_rows({"w": row}, rows={"w": (None, None, None, None)})
+
+    def test_refuses_mismatched_and_malformed_current_rows(self) -> None:
+        # A measured workload missing from ``rows`` raised a bare KeyError
+        # (exit 1 traceback) instead of the validator's refusal; a malformed
+        # timing tuple likewise. Both must read as refusals, not crashes.
+        row = {"output_sha256": "x"}
+        with pytest.raises(ValueError, match="do not match"):
+            bench.validate_current_rows({"w": row}, rows={})
+        with pytest.raises(ValueError, match="do not match"):
+            bench.validate_current_rows(
+                {"w": row, "extra": {"output_sha256": "x"}},
+                rows={"w": (1.0, [1.0, 1.0, 1.0], 1.0, [1.0, 1.0, 1.0])},
+            )
+        with pytest.raises(ValueError, match="malformed"):
+            bench.validate_current_rows({"w": row}, rows={"w": (1.0,)})  # type: ignore[dict-item]
 
     def test_refuses_empty_and_proofless_current_rows(self) -> None:
         # An emptied workload table measured nothing, yet exited 0

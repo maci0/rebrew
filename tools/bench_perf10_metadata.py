@@ -431,7 +431,10 @@ def main() -> int:
     if args.compare:
         from tools.bench_hotpaths import validate_compare_baseline
 
-        before = json.loads(args.compare.read_text(encoding="utf-8"))
+        try:
+            before = json.loads(args.compare.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            parser.error(f"cannot read comparison baseline {args.compare}: {exc}")
         saved = before.get("workloads") if isinstance(before, dict) else None
         rows = {
             name: (

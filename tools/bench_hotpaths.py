@@ -1672,6 +1672,13 @@ def validate_current_rows(
         raise ValueError(
             "run measured no workloads; refusing an empty report a gate would read as a pass"
         )
+    if set(rows) != set(results):
+        raise ValueError(
+            "current rows do not match measured workloads"
+            f" ({sorted(set(results) - set(rows))} missing timing rows,"
+            f" {sorted(set(rows) - set(results))} unexpected timing rows);"
+            " refusing to report a rate a gate would read as a verdict"
+        )
     for name, row in results.items():
         # Every timed row must carry output proof, pinned or not: a row
         # without ``output_sha256`` compared ``None`` against a baseline
@@ -1686,7 +1693,12 @@ def validate_current_rows(
             raise ValueError(f"{name}: workload carries no output_sha256 proof")
         if outputs is not None and row.get("output_sha256") != outputs.get(name):
             raise ValueError(f"{name}: workload carries no pinned output_sha256 proof")
-        cpu_median, cpu_samples, wall_median, wall_samples = rows[name]
+        try:
+            cpu_median, cpu_samples, wall_median, wall_samples = rows[name]
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"{name}: timing row is malformed ({rows[name]!r}); refusing to report a rate"
+            ) from exc
         cpu_present = cpu_median is not None or cpu_samples is not None
         wall_present = wall_median is not None or wall_samples is not None
         if cpu_present != wall_present:
@@ -1890,7 +1902,14 @@ def validate_compare_baseline(
                 " refusing to compare timings of different work;"
                 " re-measure the baseline with this runner"
             )
-    for name, (cpu_median, cpu_samples, wall_median, wall_samples) in rows.items():
+    for name, row_tuple in rows.items():
+        try:
+            cpu_median, cpu_samples, wall_median, wall_samples = row_tuple
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"{name}: baseline timing row is malformed ({row_tuple!r});"
+                " refusing to compare against an unverifiable baseline"
+            ) from exc
         if (
             isinstance(cpu_samples, list)
             and isinstance(wall_samples, list)
@@ -1952,8 +1971,11 @@ def main() -> int:
     fingerprint = _runner_fingerprint()
     before = None
     if args.compare:
-        before = json.loads(args.compare.read_text(encoding="utf-8"))
-        if (
+        try:
+            before = json.loads(args.compare.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            parser.error(f"cannot read comparison baseline {args.compare}: {exc}")
+        if not isinstance(before, dict) or (
             before.get("schema") != 1
             or before.get("clock") != CLOCK
             or before.get("benchmark_sha256") != fingerprint
