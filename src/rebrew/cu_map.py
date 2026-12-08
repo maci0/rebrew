@@ -352,12 +352,15 @@ def cluster_functions(
 
         if call_map:
             boost, call_evidence = _call_graph_boost(set(vas), caller_map)
-            # Floor to hundredths in integers, not round-half-even: both
-            # addends are exact hundredths (score from integer penalties,
-            # boost in 0.05 steps), and round(0.995, 2) banker's-rounds a
-            # just-below-1.0 share to 1.0 on float dust. Integer sum keeps
-            # the displayed confidence exact and never above the parts.
-            hundredths = round(score * 100) + round(boost * 100)
+            # Floor to hundredths, not round-half-even: ``round`` on the
+            # float product banker's-rounds a half-hundredth up (0.995 ->
+            # 1.0) or down by operand parity/dust (0.985 -> 0.98), so a
+            # just-below-1.0 share reads as perfect confidence. ``int``
+            # truncates the product toward zero; both addends are
+            # non-negative exact hundredths (score from integer penalties,
+            # boost in 0.05 steps), so truncation is flooring here and
+            # never exceeds the parts.
+            hundredths = int(score * 100) + int(boost * 100)
             score = min(hundredths, 100) / 100
             evidence.extend(call_evidence)
 

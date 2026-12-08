@@ -459,7 +459,9 @@ class LinkConfig:
     timestamp: int | None = None  # seconds since epoch, hex-accepting
 
     @staticmethod
-    def _version_pair(label: str, ver: str | None) -> tuple[int, int] | None:
+    def _version_pair(
+        label: str, ver: str | None, *, maximum: int = 65535
+    ) -> tuple[int, int] | None:
         """Parse a ``"N.N"`` version string into ``(major, minor)``, or None.
 
         Warns on malformed values (``"5"``, ``"abc"``) instead of silently
@@ -472,7 +474,7 @@ class LinkConfig:
         try:
             major, minor = ver.split(".", 1)
             maj, mn = int(major), int(minor)
-            if not (0 <= maj <= 65535 and 0 <= mn <= 65535):
+            if not (0 <= maj <= maximum and 0 <= mn <= maximum):
                 raise ValueError("out of range")
             return maj, mn
         except ValueError:
@@ -492,7 +494,10 @@ class LinkConfig:
         Without them the existing word is assumed to be 0.
         """
         fields: dict[str, int] = {}
-        vp = self._version_pair("linker_version", self.linker_version)
+        # Linker version members are 1-byte PE fields (255 max); OS and
+        # subsystem members are 2-byte (65535). A member past its field
+        # width would mask-wrap in patch_pe_headers (300 -> 44).
+        vp = self._version_pair("linker_version", self.linker_version, maximum=255)
         if vp is not None:
             fields["linker_version_major"], fields["linker_version_minor"] = vp
         for label, ver in (

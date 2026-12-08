@@ -654,3 +654,22 @@ class TestClusterFunctionsEdge:
         assert len(clusters) == 1
         # A callee called only from within the cluster boosts confidence.
         assert any("static-function signal" in e for c in clusters for e in c.evidence)
+
+    def test_boost_combination_floors_not_bankers_rounds(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A half-hundredth score must floor, not banker's-round to 1.0."""
+        import rebrew.cu_map as cu_map
+
+        text_va = 0x1000
+        info = _make_binary_info(text_va, 16, b"\x90" * 16)
+        registry = {
+            0x1000: _make_entry(0x1000, 4, "A"),
+            0x1004: _make_entry(0x1004, 4, "B"),
+        }
+        monkeypatch.setattr(cu_map, "scan_call_targets", lambda *a, **k: {0x1000: {0x1004}})
+        monkeypatch.setattr(cu_map, "_contiguity_score", lambda gaps: (0.995, []))
+        monkeypatch.setattr(cu_map, "_call_graph_boost", lambda vas, caller_map: (0.0, []))
+        clusters = cluster_functions(registry, info, None)  # type: ignore[arg-type]
+        assert len(clusters) == 1
+        assert clusters[0].confidence == 0.99
