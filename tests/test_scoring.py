@@ -439,6 +439,58 @@ class TestScoreCandidate:
         assert with_neg.byte_score == without.byte_score
         assert with_neg.byte_score > 0.0
 
+    def test_reloc_widths_mask_matches_scalar_normalization(self) -> None:
+        """The vectorized per-width span mask equals scalar span zeroing.
+
+        ``score_candidate`` builds the reloc mask with a broadcast
+        ``offsets[:, None] + arange(max_w)`` index build; the scalar
+        reference is :func:`normalize_with_reloc_offsets` applied to both
+        sides, whose differing bytes are exactly the unmasked diffs the
+        byte/reloc scores must count. Cases span width 0, a width past
+        the end, a missing width (default 4), duplicates, an offset at
+        the end, and a negative offset, so a span clipping or width
+        lookup drift fails here instead of masking a real diff (or
+        failing a RELOC-only candidate) in the GA gate.
+        """
+        from rebrew.matcher.scoring import normalize_with_reloc_offsets
+
+        rng = random.Random(7)
+        cases: list[tuple[list[int], dict[int, int] | None, int]] = [
+            ([5, 5], None, 4),
+            ([10], None, 2),
+            ([25], None, 8),
+            ([0], {0: 0}, 4),
+            ([0], {0: 100}, 4),
+            ([-3], {-3: 4}, 4),
+            ([5], {6: 2}, 4),
+        ]
+        for _ in range(60):
+            n = rng.randint(1, 60)
+            offsets = rng.sample(range(-2, n + 2), k=min(6, n + 3))
+            widths = {o: rng.choice([0, 1, 2, 4, 8]) for o in offsets if rng.random() < 0.7}
+            cases.append((offsets, widths or None, rng.choice([2, 4, 8])))
+        for offsets, widths, pointer_size in cases:
+            # 40 bytes: flips hit both the x3 prologue lane (<20) and the
+            # x1 body lane, so a mask drift in either lane changes the score.
+            target = bytes(rng.randrange(256) for _ in range(40))
+            cand = bytearray(target)
+            for i in (*range(5, 10), *range(25, 30)):
+                cand[i] ^= 0xFF
+            score = score_candidate(
+                target,
+                bytes(cand),
+                reloc_offsets=offsets,
+                pointer_size=pointer_size,
+                reloc_widths=widths,
+            )
+            norm_t = normalize_with_reloc_offsets(target, offsets, pointer_size, widths)
+            norm_c = normalize_with_reloc_offsets(bytes(cand), offsets, pointer_size, widths)
+            diffs = [i for i in range(40) if norm_t[i] != norm_c[i]]
+            want_byte = float(sum(3 if i < 20 else 1 for i in diffs))
+            assert score.byte_score == want_byte, (offsets, widths, pointer_size)
+            assert score.reloc_score == float(len(diffs)), (offsets, widths, pointer_size)
+            assert score.length_diff == 0
+
     def test_deletion_not_rewarded(self) -> None:
         """A correct-length candidate with some wrong bytes MUST score better
         than a truncated candidate with no wrong bytes in the overlap.

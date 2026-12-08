@@ -11,6 +11,7 @@ when there is a ``.text`` extent to compare.
 
 from __future__ import annotations
 
+import bisect
 import struct
 
 import pytest
@@ -291,6 +292,63 @@ def test_section_diffs_clips_span_to_available_bytes() -> None:
     assert _section_diffs(built, reference, {".text": (0, 0, 0, 4)}, {".text": (0, 0, 0, 3)}) == {
         ".text": {"ref_raw": 3, "built_raw": 4, "differing": 0, "span": 3}
     }
+
+
+def test_residue_report_attribution_matches_scalar_scan() -> None:
+    """Vector diff attribution equals a lane-for-lane scalar scan.
+
+    ``residue_report`` finds differing lanes with ``flatnonzero`` and
+    assigns each to an extent with ``bisect``; the reference here scans
+    every byte and assigns it by the same extent rule (extent runs to
+    the next start; duplicate starts keep the first row; a diff before
+    the first start or at/after the last extent end is outside). Cases
+    put diffs before the first function, exactly on an extent boundary,
+    and on duplicate starts, so a bisect off-by-one or a dropped
+    duplicate row fails instead of misattributing residue bytes.
+    """
+    body = b"\xaa" * 0x40
+    changed = bytearray(body)
+    for offset in (0x02, 0x10, 0x1F, 0x20, 0x35):
+        changed[offset] = 0x55
+    reference = _text_image(body)
+    built = _text_image(bytes(changed))
+    bad = [(0x20, 0x08, "dup-second"), (0x10, 0x10, "b"), (0x20, 0x08, "c")]
+
+    report = residue_report(built, reference, bad, 0)
+
+    ordered = sorted(bad, key=lambda row: row[0])
+    starts = [lo for lo, _size, _name in ordered]
+    extents: list[tuple[int, int, str]] = []
+    for lo, size, name in ordered:
+        if extents and lo == extents[-1][0]:
+            continue
+        nxt = bisect.bisect_right(starts, lo)
+        end = ordered[nxt][0] if nxt < len(starts) else lo + size
+        extents.append((lo, end, name))
+    want_counts: dict[str, int] = {}
+    want_first: dict[str, int] = {}
+    for i in range(len(body)):
+        if body[i] == changed[i]:
+            continue
+        owner = next((name for lo, end, name in extents if lo <= i < end), None)
+        if owner is None:
+            owner = "<outside the non-matching functions>"
+        want_counts[owner] = want_counts.get(owner, 0) + 1
+        want_first.setdefault(owner, i)
+    assert report["text_differing"] == 5
+    # Counts and first-diff VAs must match the scalar scan lane for lane.
+    # Row order is descending bytes with extent order breaking ties (the
+    # impl inserts in extent order, then outside last), so compare by name.
+    got = {row["name"]: row for row in report["functions"]}
+    want = {
+        name: {"name": name, "bytes": count, "first_diff_va": hex(want_first[name] + 0x1000)}
+        for name, count in want_counts.items()
+    }
+    assert got == want
+    assert [row["bytes"] for row in report["functions"]] == sorted(
+        (row["bytes"] for row in report["functions"]), reverse=True
+    )
+    assert sum(row["bytes"] for row in report["functions"]) == report["text_differing"]
 
 
 def test_residue_text_percent_does_not_round_up_to_100() -> None:
