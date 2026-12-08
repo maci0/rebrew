@@ -722,12 +722,15 @@ class BinaryMatchingGA:
 
     def _init_population(self) -> None:
         self.population = [self.seed_source]
+        seen_init = {self.seed_source}
         for seed_src in self.extra_seeds:
-            if seed_src not in self.population:
+            if seed_src not in seen_init:
+                seen_init.add(seed_src)
                 self.population.append(seed_src)
                 if len(self.population) < self.pop_size:
                     mutated = self._mutate(seed_src)
                     self.population.append(mutated)
+                    seen_init.add(mutated)
         while len(self.population) < self.pop_size:
             self.population.append(self._random_walk(self.seed_source, 1, 4))
 
@@ -1382,7 +1385,7 @@ class BinaryMatchingGA:
                 # Distinct sources only: an unchanged child is a clone of its
                 # parent, and clones of the best would fill every elite slot.
                 next_pop = list(dict.fromkeys(s for _, s in scored_pop))[: self.elitism]
-                next_pop_keys = {source_digest(s) for s in next_pop}
+                next_pop_set = set(next_pop)
 
                 # Stagnation restart: once half the stagnation budget has
                 # elapsed without a new best, reseed a quarter of the
@@ -1431,17 +1434,12 @@ class BinaryMatchingGA:
                             if child != prev:
                                 child_validated = True
 
-                    child_key = source_digest(child)
-                    if child_key not in next_pop_keys and (
-                        child_validated or quick_validate(child)
-                    ):
+                    if child not in next_pop_set and (child_validated or quick_validate(child)):
                         next_pop.append(child)
-                        next_pop_keys.add(child_key)
+                        next_pop_set.add(child)
 
                 while len(next_pop) < self.pop_size:
-                    fill = self._tournament(scored_pop)
-                    next_pop.append(fill)
-                    next_pop_keys.add(source_digest(fill))
+                    next_pop.append(self._tournament(scored_pop))
 
                 self.population = next_pop
 

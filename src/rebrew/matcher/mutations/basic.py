@@ -1228,24 +1228,48 @@ def split_preamble_body(source: str) -> tuple[str, str]:
 
 #: ``long long long``: ``long long`` is a type, a third ``long`` is a typo.
 _RE_TRIPLE_LONG = re.compile(r"\blong\s+long\s+long\b")
+#: Comments, string/char literals, and `#include <...>` system headers blanked by `_code_only`.
+#: Closed delimiters only (`/*...*/`, `"..."`, `'...'`): an unclosed comment or literal is a
+#: tree-sitter ERROR node rather than a literal, so its brackets stay visible to `quick_validate`.
+_RE_CODE_ONLY_BLANK = re.compile(
+    r"//[^\n]*|/\*[\s\S]*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|(?<=#include)[ \t]*<[^>\n]*>"
+)
+#: Statement-bearing AST nodes that can enclose a `labeled_statement` or `compound_statement`.
+_VALIDATE_STMT_CONTAINERS = frozenset(
+    {
+        "function_definition",
+        "compound_statement",
+        "if_statement",
+        "else_clause",
+        "for_statement",
+        "while_statement",
+        "do_statement",
+        "switch_statement",
+        "case_statement",
+        "labeled_statement",
+        "attributed_statement",
+        "preproc_if",
+        "preproc_ifdef",
+        "preproc_else",
+        "preproc_elif",
+        "ms_try_statement",
+        "seh_try_statement",
+        "seh_except_clause",
+        "seh_finally_clause",
+        "ERROR",
+    }
+)
+
+
+def _blank_spaces(m: re.Match[str]) -> str:
+    return " " * (m.end() - m.start())
 
 
 def _code_only(source: str) -> str:
-    """*source* with its comments and string/char literals blanked (bytes kept in place).
-
-    Raises when tree-sitter cannot parse it (the caller then reads the raw text).
-    """
-    from rebrew.matcher.ast_engine import parse_c_ast
-
-    data = bytearray(encode_source(source))
-    stack = [parse_c_ast(bytes(data)).root_node]
-    while stack:
-        node = stack.pop()
-        if node.type in ("comment", "string_literal", "char_literal", "system_lib_string"):
-            data[node.start_byte : node.end_byte] = b" " * (node.end_byte - node.start_byte)
-            continue
-        stack.extend(node.children)
-    return data.decode("utf-8", errors="surrogateescape")
+    """*source* with its comments and string/char literals blanked (length kept in place)."""
+    if '"' not in source and "'" not in source and "/" not in source and "#include" not in source:
+        return source
+    return _RE_CODE_ONLY_BLANK.sub(_blank_spaces, source)
 
 
 def _doubled_type_keyword(code: str) -> bool:
@@ -1261,11 +1285,7 @@ def quick_validate(source: str) -> bool:
     Brackets and doubled type keywords are counted in code only: a ``)`` in a
     string, a ``{`` char literal or a ``1)`` in a comment is no syntax error.
     """
-    try:
-        code = _code_only(source)
-    except Exception as exc:
-        logging.getLogger(__name__).debug("quick_validate parse failed, raw text: %s", exc)
-        code = source
+    code = _code_only(source)
     if code.count("{") != code.count("}"):
         return False
     if code.count("(") != code.count(")"):
@@ -1302,13 +1322,11 @@ def _block_has_C89_declaration_order(block: ts.Node) -> bool:
     declaration; comments are skipped.
     """
     seen_statement = False
-    for node in block.children:
-        # Braces and punctuation are unnamed nodes; only a named node is a
-        # statement.  Counting the opening `{` as one rejected every block
-        # that declares a local.
-        if not node.is_named or node.type == "comment":
+    for node in block.named_children:
+        ntype = node.type
+        if ntype == "comment":
             continue
-        if node.type in ("declaration", "type_definition"):
+        if ntype in ("declaration", "type_definition"):
             if seen_statement:
                 return False
         else:
@@ -1328,23 +1346,34 @@ def _quick_validate_ast_checks(source: str) -> bool:
     from rebrew.matcher.ast_engine import parse_c_ast
 
     tree = parse_c_ast(encode_source(source))
-    for child in tree.root_node.children:
+    # GNU statement expressions `({ ... })` can nest a compound_statement inside
+    # an expression; absent that token, only statement containers need traversal.
+    prune_exprs = "({" not in source
+    containers = _VALIDATE_STMT_CONTAINERS
+    for child in tree.root_node.named_children:
         if child.type != "function_definition":
             continue
         labels: set[bytes] = set()
-        stack = [child]
+        body = child.child_by_field_name("body")
+        stack = [body] if (prune_exprs and body is not None) else [child]
         while stack:
             node = stack.pop()
-            if node.type == "labeled_statement":
+            ntype = node.type
+            if ntype == "labeled_statement":
                 label_node = node.child_by_field_name("label")
                 if label_node is not None and label_node.text is not None:
                     label: bytes = label_node.text
                     if label in labels:
                         return False
                     labels.add(label)
-            if node.type == "compound_statement" and not _block_has_C89_declaration_order(node):
+            elif ntype == "compound_statement" and not _block_has_C89_declaration_order(node):
                 return False
-            stack.extend(node.children)
+            if prune_exprs:
+                for sub in node.named_children:
+                    if sub.type in containers:
+                        stack.append(sub)
+            else:
+                stack.extend(node.named_children)
     return True
 
 

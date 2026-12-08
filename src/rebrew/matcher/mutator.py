@@ -401,15 +401,17 @@ __all__ += [m.__name__ for m in _BUILTIN_MUTATIONS]
 def _mutation_weight_list(
     weights_items: tuple[tuple[str, float], ...],
 ) -> tuple[float, ...] | None:
-    """Flatten a mutation-weight mapping into the per-mutation weight list.
+    """Flatten a mutation-weight mapping into cumulative weights for ``rng.choices``.
 
     Cached: the GA passes the same ``mutation_weights`` dict for every
-    ``mutate_code`` call, and rebuilding the per-mutation weight list with a
-    dict lookup per mutation function on every call was pure overhead in the
-    per-generation mutation loop.  Returns ``None`` when no weight is
-    positive (caller then falls back to uniform ``rng.choice``).
+    ``mutate_code`` call, and rebuilding + accumulating the per-mutation
+    weight list on every attempt was pure O(M) overhead in the per-generation
+    mutation loop.  Returns ``None`` when no weight is positive (caller then
+    falls back to uniform ``rng.choice``).
     Positional over ``ALL_MUTATIONS``: call under :data:`_MUTATIONS_LOCK`.
     """
+    import itertools
+
     mapping = dict(weights_items)
     # ``rng.choices`` rejects a non-finite total and negative weights
     # poison the cumulative walk: a NaN/inf/negative configured weight
@@ -420,7 +422,7 @@ def _mutation_weight_list(
     ]
     if not any(w > 0 for w in weights):
         return None
-    return tuple(weights)
+    return tuple(itertools.accumulate(weights))
 
 
 def _finite_positive_weight(value: float) -> bool:
@@ -486,15 +488,15 @@ def mutate_code(
         )
 
     try:
-        weights: tuple[float, ...] | None = None
+        cum_weights: tuple[float, ...] | None = None
         with _MUTATIONS_LOCK:
             population = ALL_MUTATIONS
             if mutation_weights:
-                weights = _mutation_weight_list(tuple(sorted(mutation_weights.items())))
+                cum_weights = _mutation_weight_list(tuple(sorted(mutation_weights.items())))
 
         for _ in range(MUTATION_ATTEMPTS):
-            if weights:
-                mut_func = rng.choices(population, weights=weights, k=1)[0]
+            if cum_weights:
+                mut_func = rng.choices(population, cum_weights=cum_weights, k=1)[0]
             else:
                 mut_func = rng.choice(population)
             mutation_name = getattr(mut_func, "__name__", type(mut_func).__name__)

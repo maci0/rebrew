@@ -22,6 +22,7 @@ import threading
 from dataclasses import dataclass
 lazy import dataclasses
 lazy import hashlib
+lazy import heapq
 lazy import json
 lazy import math
 lazy import os
@@ -524,7 +525,7 @@ def find_similar(
     Returns up to *top_k* entries, sorted by similarity (best first).
     """
     all_entries = list(load_solutions(project_root) if entries is None else entries)
-    if not all_entries:
+    if not all_entries or top_k <= 0:
         return []
     cflags_norm = _normalize_cflags(cflags)
 
@@ -537,6 +538,7 @@ def find_similar(
         # Total tie-break on content: entries equal on similarity must not
         # keep caller order (local-then-cross-project merges, parallel batch
         # completion), or the same seed picks a different seeding source.
+        muts = e.mutations if isinstance(e.mutations, tuple) else tuple(e.mutations)
         return (
             same_target,
             size_diff,
@@ -548,11 +550,19 @@ def find_similar(
             e.size,
             e.score,
             e.source_sha,
-            tuple(e.mutations),
+            muts,
         )
 
-    all_entries.sort(key=_sort_key)
     fresh: list[SolutionEntry] = []
+    if len(all_entries) > max(top_k * 8, 64):
+        for e in heapq.nsmallest(top_k * 2, all_entries, key=_sort_key):
+            if not _is_stale(project_root, e):
+                fresh.append(e)
+                if len(fresh) == top_k:
+                    return fresh
+        fresh.clear()
+
+    all_entries.sort(key=_sort_key)
     for e in all_entries:
         if len(fresh) == top_k:
             break
@@ -724,6 +734,94 @@ def _run_key(record: dict[str, Any]) -> str:
     return json.dumps(fields, sort_keys=True, default=str)
 
 
+def _line_matches_run_key(
+    raw: bytes,
+    key: str,
+    target: str,
+    symbol: str,
+    matched: bool,
+    symbol_needle: bytes | None,
+) -> bool:
+    """True when raw JSONL line *raw* encodes a record matching *key*."""
+    if symbol_needle is not None and symbol_needle not in raw and b"\\u" not in raw:
+        return False
+    stripped = raw.strip()
+    if not stripped:
+        return False
+    try:
+        record = msgspec.json.decode(stripped)
+    except ValueError:
+        return False
+    if not isinstance(record, dict):
+        return False
+    if (
+        record.get("symbol") != symbol
+        or record.get("target") != target
+        or record.get("matched") != matched
+    ):
+        return False
+    return _run_key(record) == key
+
+
+def _record_present(path: Path, key: str, target: str, symbol: str, matched: bool) -> bool:
+    """True when a record with run key *key* is already in *path*.
+
+    Reads the tail window first; when the tail covers the entire file (size <=
+    ``_TAIL_READ_BYTES + _TAIL_ALIGN_BYTES``), skips the full-file scan.
+    Pre-filters raw lines by *symbol* and decoded records by
+    ``(target, symbol, matched)`` before invoking :func:`_run_key`.
+    """
+    symbol_needle = (
+        symbol.encode("ascii")
+        if symbol and symbol.isascii() and '"' not in symbol and "\\" not in symbol
+        else None
+    )
+    try:
+        with path.open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            if size == 0:
+                return False
+            start = max(0, size - _TAIL_READ_BYTES)
+            aligned = max(0, start - _TAIL_ALIGN_BYTES)
+            fh.seek(aligned)
+            tail_bytes = fh.read()
+            lines = tail_bytes.splitlines()
+            if aligned:
+                lines = lines[1:]
+            for raw in lines:
+                if _line_matches_run_key(raw, key, target, symbol, matched, symbol_needle):
+                    return True
+            if aligned == 0:
+                return False
+            fh.seek(0)
+            remaining = start
+            pending = b""
+            while remaining > 0:
+                chunk = fh.read(min(_WIN_SCAN_CHUNK_BYTES, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                chunk_lines = (pending + chunk).splitlines(keepends=True)
+                pending = (
+                    chunk_lines.pop()
+                    if chunk_lines and not chunk_lines[-1].endswith(b"\n")
+                    else b""
+                )
+                for raw in chunk_lines:
+                    if _line_matches_run_key(raw, key, target, symbol, matched, symbol_needle):
+                        return True
+            if pending.strip() and _line_matches_run_key(
+                pending, key, target, symbol, matched, symbol_needle
+            ):
+                return True
+    except OSError as exc:
+        if path.exists():
+            log.warning("cannot read GA run log %s for duplicate check: %s", path, exc)
+        return False
+    return False
+
+
 def record_ga_run(
     project_root: Path,
     *,
@@ -824,10 +922,11 @@ def record_ga_run(
     p = _ensure_runs_dir(project_root)
     line = msgspec.json.encode(record).decode("utf-8") + "\n"
     key = _run_key(record)
+    rec_target = str(record["target"])
+    rec_symbol = str(record["symbol"])
+    rec_matched = bool(record["matched"])
     with _ga_runs_append_lock(p):
-        if key in _recent_run_keys(p):
-            return p
-        if _win_present(p, key):
+        if _record_present(p, key, rec_target, rec_symbol, rec_matched):
             return p
         _append_durable(p, line)
         _prune_loss_records(p)
