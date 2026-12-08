@@ -777,6 +777,7 @@ files = [
     "tests/test_data_scan.py",
     "tests/test_decompme_concurrent.py",
     "tests/test_lib_presence.py",
+    "tests/test_reaching_defs.py",
     "tests/test_reloc_diff.py",
     "tests/test_status_history.py",
     "tests/test_data_status.py",

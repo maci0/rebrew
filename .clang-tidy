@@ -39,11 +39,16 @@
 # - clang-analyzer-security.insecureAPI.* stays off as a family:
 #   snprintf/memcpy/fprintf are the bounded idiom here (sizes are sizeof
 #   buffers / checked returns); the analyzer's C11 _s replacements do not
-#   exist on glibc/Linux. insecureAPI.gets is re-enabled below (verified
-#   zero-finding: no gets call site on this file), so a future unbounded
-#   gets fails the gate; the remaining sub-checks stay off — strcat is
-#   length-checked before every call and sprintf unused (snprintf is
-#   the idiom), idioms the analyzer cannot see.
+#   exist on glibc/Linux. insecureAPI.gets and the other verified
+#   zero-finding sub-checks below (bcmp/bcopy/bzero/getpw/mkstemp/mktemp/
+#   rand/vfork, SecuritySyntaxChecker) are re-enabled, so a future call
+#   to them fails the gate; the firing sub-checks stay off —
+#   DeprecatedOrUnsafeBufferHandling (fprintf/snprintf idiom), strcpy
+#   (flags the length-checked strcat sites), and the analyser's sprintf
+#   checker — idioms the analyzer cannot see.
+# android-cloexec-* (except -open, fixed with O_CLOEXEC on /dev/null)
+# verified zero-finding (2026-12): no such call sites on this file, so a
+# future fd-open without CLOEXEC fails the gate.
 # readability-function-size, hicpp-vararg/-no-malloc, google-runtime-int,
 # linuxkernel-must-check-errs, llvm-else-after-return and
 # clang-analyzer-security.insecureAPI.UncheckedReturn verified
@@ -153,6 +158,7 @@ Checks: >
   llvm-else-after-return,
   clang-analyzer-security.insecureAPI.UncheckedReturn,
   clang-analyzer-security.insecureAPI.gets,
+  clang-analyzer-security.insecureAPI.SecuritySyntaxChecker,
   clang-analyzer-security.insecureAPI.bcmp,
   clang-analyzer-security.insecureAPI.bcopy,
   clang-analyzer-security.insecureAPI.bzero,
@@ -161,9 +167,31 @@ Checks: >
   clang-analyzer-security.insecureAPI.mktemp,
   clang-analyzer-security.insecureAPI.rand,
   clang-analyzer-security.insecureAPI.vfork,
-  clang-analyzer-security.insecureAPI.SecuritySyntaxChecker,
   android-cloexec-*,
+  android-cloexec-accept,
+  android-cloexec-accept4,
+  android-cloexec-creat,
+  android-cloexec-dup,
+  android-cloexec-epoll-create,
+  android-cloexec-epoll-create1,
+  android-cloexec-fopen,
+  android-cloexec-inotify-init,
+  android-cloexec-inotify-init1,
+  android-cloexec-memfd-create,
+  android-cloexec-open,
+  android-cloexec-pipe,
+  android-cloexec-pipe2,
+  android-cloexec-socket,
+  android-comparison-in-temp-failure-retry,
+  misc-misleading-identifier,
+  hicpp-deprecated-headers,
+  llvm-header-guard,
+  llvm-include-order,
+  llvm-namespace-comment,
+  llvm-qualified-auto,
   google-readability-function-size,
+  google-readability-namespace-comments,
+  readability-container-contains,
   hicpp-function-size,
   hicpp-ignored-remove-result
 WarningsAsErrors: '*'
