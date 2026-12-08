@@ -16,7 +16,7 @@ const summary = {
 };
 const paths = [];
 const held = [];
-let importStarted = false;
+const importStarted = false;
 globalThis.fetch = (path) => {
 	paths.push(path);
 	let body = {};
