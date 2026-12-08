@@ -710,7 +710,6 @@ def build_coverage_data(
                                 "verified_extent", items_by_off[parent_off]["size"]
                             )
                         items_by_off[parent_off]["size"] += absorb_size
-                        # Also update the functions dict if present
                         if not trusted and parent_name in functions:
                             functions[parent_name]["size"] += absorb_size
                         del end_to_parent[func_end_off]

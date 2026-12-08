@@ -913,7 +913,7 @@ def list_uncovered(
 
         uncovered.append((va, size, name))
 
-    uncovered.sort(key=lambda x: x[1])  # Sort by size
+    uncovered.sort(key=lambda x: x[1])
     return uncovered
 
 

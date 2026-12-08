@@ -310,7 +310,7 @@ def _setup_candidates(
 
         candidates.append((va, size, name))
 
-    candidates.sort(key=lambda x: x[1])  # Sort by size
+    candidates.sort(key=lambda x: x[1])
     return cfg, candidates, exe_path
 
 

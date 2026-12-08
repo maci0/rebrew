@@ -18,6 +18,7 @@ from rebrew.formats.ne_loader import (
     NeHeader,
     NeParseError,
     NeSegment,
+    _u16,
     parse_entry_table,
     parse_imports,
     parse_segments,
@@ -108,10 +109,6 @@ class NeSlice:
             f"{'; not applied: ' + left if left else ''}. Selector operands outside far calls are "
             "NE segment numbers; far calls to other segments and imports are named after their target. */"
         )
-
-
-def _u16(data: bytes, at: int) -> int:
-    return int(struct.unpack_from("<H", data, at)[0])
 
 
 def walk_fixup_chain(raw: bytes, location: int) -> Iterator[int]:

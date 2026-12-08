@@ -7,6 +7,7 @@ from functools import cache
 lazy import base64
 lazy import hashlib
 lazy import json
+lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 from rebrew.compression import precompress
@@ -538,64 +539,26 @@ def _precompressed(raw: bytes, encoding: str) -> bytes:
     return precompress(raw, encoding) or raw
 
 
-def index_html_zstd() -> bytes:
-    return _precompressed(INDEX_HTML_BYTES, "zstd")
+def _blob(raw: bytes, encoding: str) -> Callable[[], bytes]:
+    """Zero-argument accessor for one lazily built precompressed blob."""
+    return lambda: _precompressed(raw, encoding)
 
 
-def index_html_br() -> bytes:
-    return _precompressed(INDEX_HTML_BYTES, "br")
-
-
-def index_html_gzip() -> bytes:
-    return _precompressed(INDEX_HTML_BYTES, "gzip")
-
-
-def app_js_zstd() -> bytes:
-    return _precompressed(APP_JS_BYTES, "zstd")
-
-
-def app_js_br() -> bytes:
-    return _precompressed(APP_JS_BYTES, "br")
-
-
-def app_js_gzip() -> bytes:
-    return _precompressed(APP_JS_BYTES, "gzip")
-
-
-def views_js_zstd() -> bytes:
-    return _precompressed(VIEWS_JS_BYTES, "zstd")
-
-
-def views_js_br() -> bytes:
-    return _precompressed(VIEWS_JS_BYTES, "br")
-
-
-def views_js_gzip() -> bytes:
-    return _precompressed(VIEWS_JS_BYTES, "gzip")
-
-
-def favicon_zstd() -> bytes:
-    return _precompressed(FAVICON_SVG_BYTES, "zstd")
-
-
-def favicon_br() -> bytes:
-    return _precompressed(FAVICON_SVG_BYTES, "br")
-
-
-def favicon_gzip() -> bytes:
-    return _precompressed(FAVICON_SVG_BYTES, "gzip")
-
-
-def social_zstd() -> bytes:
-    return _precompressed(SOCIAL_SVG_BYTES, "zstd")
-
-
-def social_br() -> bytes:
-    return _precompressed(SOCIAL_SVG_BYTES, "br")
-
-
-def social_gzip() -> bytes:
-    return _precompressed(SOCIAL_SVG_BYTES, "gzip")
+index_html_zstd = _blob(INDEX_HTML_BYTES, "zstd")
+index_html_br = _blob(INDEX_HTML_BYTES, "br")
+index_html_gzip = _blob(INDEX_HTML_BYTES, "gzip")
+app_js_zstd = _blob(APP_JS_BYTES, "zstd")
+app_js_br = _blob(APP_JS_BYTES, "br")
+app_js_gzip = _blob(APP_JS_BYTES, "gzip")
+views_js_zstd = _blob(VIEWS_JS_BYTES, "zstd")
+views_js_br = _blob(VIEWS_JS_BYTES, "br")
+views_js_gzip = _blob(VIEWS_JS_BYTES, "gzip")
+favicon_zstd = _blob(FAVICON_SVG_BYTES, "zstd")
+favicon_br = _blob(FAVICON_SVG_BYTES, "br")
+favicon_gzip = _blob(FAVICON_SVG_BYTES, "gzip")
+social_zstd = _blob(SOCIAL_SVG_BYTES, "zstd")
+social_br = _blob(SOCIAL_SVG_BYTES, "br")
+social_gzip = _blob(SOCIAL_SVG_BYTES, "gzip")
 
 
 __all__ = [

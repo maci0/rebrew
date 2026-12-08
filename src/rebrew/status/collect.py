@@ -126,7 +126,6 @@ class StatusReport:
     binary: str = ""
     arch: str = ""
 
-    # Function counts
     total_functions: int = 0
     covered_functions: int = 0
     source_files: int = 0
@@ -181,7 +180,6 @@ class StatusReport:
     library_verified: int = 0
     library_verified_bytes: int = 0
 
-    # Verify cache summary
     verify_info: VerifyInfo | None = None
 
     # Set when the function inventory could not be loaded and every count on
@@ -238,7 +236,6 @@ class StatusReport:
     file_content_window: int = 0
     file_reference_bytes: int = 0
 
-    # Derived percentages
     @property
     def coverage_pct(self) -> float:
         """Percentage of total functions that have a C source file (covered)."""
