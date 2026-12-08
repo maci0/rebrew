@@ -1290,14 +1290,14 @@ class TestExtractorIdentityConcurrency:
 
         monkeypatch.setattr(binary_loader, "_extractor_digest", None)
         reads: list[str] = []
-        real_read_bytes = Path.read_bytes
+        real_open = Path.open
 
-        def counting(self: Path) -> bytes:
+        def counting(self: Path, *args: object, **kwargs: object) -> object:
             if self.name == "binary_loader.py":
                 reads.append(str(self))
-            return real_read_bytes(self)
+            return real_open(self, *args, **kwargs)
 
-        monkeypatch.setattr(Path, "read_bytes", counting)
+        monkeypatch.setattr(Path, "open", counting)
         results: list[str] = []
         old_interval = sys.getswitchinterval()
         sys.setswitchinterval(1e-6)

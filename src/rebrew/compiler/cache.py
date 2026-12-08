@@ -1246,7 +1246,10 @@ def _include_closure_disk_version() -> bytes:
 
     digest = hashlib.sha256()
     for module_file in (__file__, utils.__file__):
-        digest.update(Path(module_file).read_bytes())
+        # Chunked read: read_bytes() pinned each module whole only to hash it.
+        with Path(module_file).open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1 << 20), b""):
+                digest.update(chunk)
     return f"{__version__}:{os.name}:{digest.hexdigest()}".encode()
 
 

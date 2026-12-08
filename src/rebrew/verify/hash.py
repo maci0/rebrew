@@ -618,13 +618,15 @@ def _headers_digest(entries: list[_HeaderEntry], ext_digest: str) -> str:
     """Digest *entries*' header bytes plus *ext_digest*; unreadable reads as a marker."""
     h = hashlib.sha256()
     for hfile, rel, _fingerprint_name, _stat in entries:
+        # Linux accepts non-UTF-8 filenames (e.g. cp1252). Strict UTF-8
+        # encoding cannot hash the lone surrogates they produce.
+        h.update(rel.encode("utf-8", errors="surrogateescape"))
+        h.update(b"\x00")  # separator to prevent path/content collision
         try:
-            # Linux accepts non-UTF-8 filenames (e.g. cp1252). Strict UTF-8
-            # encoding cannot hash the lone surrogates they produce.
-            h.update(rel.encode("utf-8", errors="surrogateescape"))
-            h.update(b"\x00")  # separator to prevent path/content collision
-            h.update(hfile.read_bytes())
-            h.update(b"\x01")  # entry separator
+            # Streamed: read_bytes() pinned each header whole only to hash it.
+            with hfile.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1 << 20), b""):
+                    h.update(chunk)
         except OSError as exc:
             # Skipping an unreadable header makes this digest identical to a
             # tree that never contained it, so an edit behind the failed read
@@ -632,7 +634,7 @@ def _headers_digest(entries: list[_HeaderEntry], ext_digest: str) -> str:
             # (same convention as compiler.cache.include_fingerprint).
             log.warning("headers_hash: cannot read %s (%s); digesting it as unreadable", rel, exc)
             h.update(b"\x00unreadable\x00")
-            h.update(b"\x01")
+        h.update(b"\x01")  # entry separator
     h.update(ext_digest.encode("utf-8"))
     h.update(b"\x03")
     return h.hexdigest()

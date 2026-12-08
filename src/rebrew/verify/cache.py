@@ -285,13 +285,14 @@ def _content_hash(cache_path: Path) -> str | None:
     """SHA-256 of the TOML bytes, or None when unreadable.
 
     Stat alone cannot distinguish an equal-size rewrite inside one tick on a
-    filesystem with coarse mtime/ctime steps; the hash can.
+    filesystem with coarse mtime/ctime steps; the hash can. Streamed:
+    the caller re-reads the document next, so holding the whole file
+    only to hash it pinned a second copy.
     """
     try:
-        data = cache_path.read_bytes()
+        return sha256_file(cache_path)
     except OSError:
         return None
-    return hashlib.sha256(data).hexdigest()
 
 
 def _read_cache_document(cache_path: Path) -> dict[str, Any]:

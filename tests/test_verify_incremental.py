@@ -2104,14 +2104,14 @@ class TestHeadersHash:
         vh._HEADERS_HASH_CACHE.clear()
         with_reads = headers_hash(cfg)
 
-        real_read = Path.read_bytes
+        real_open = Path.open
 
-        def _fail_on_types(self: Path) -> bytes:
+        def _fail_on_types(self: Path, *args: object, **kwargs: object) -> object:
             if self.name == "types.h":
                 raise OSError("simulated read failure")
-            return real_read(self)
+            return real_open(self, *args, **kwargs)
 
-        monkeypatch.setattr(Path, "read_bytes", _fail_on_types)
+        monkeypatch.setattr(Path, "open", _fail_on_types)
         vh._HEADERS_HASH_CACHE.clear()
         unreadable = headers_hash(cfg)
         monkeypatch.undo()

@@ -909,10 +909,13 @@ def _extractor_identity() -> str:
         with _extractor_digest_lock:
             if _extractor_digest is None:
                 digest = hashlib.sha256()
-                digest.update(Path(__file__).read_bytes())
                 from rebrew.formats import binary_model
 
-                digest.update(Path(binary_model.__file__).read_bytes())
+                for module_file in (__file__, binary_model.__file__):
+                    # Chunked read: read_bytes() pinned each module whole.
+                    with Path(module_file).open("rb") as stream:
+                        for chunk in iter(lambda: stream.read(1 << 20), b""):
+                            digest.update(chunk)
                 _extractor_digest = digest.hexdigest()
     return _extractor_digest
 
