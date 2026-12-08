@@ -1,10 +1,9 @@
-"""compiler/dosbox.py — headless DOSBox runner shared by the 16-bit toolchains.
+"""compiler/dosbox.py — sandbox directories for the 16-bit DOSBox toolchains.
 
 DOSBox 0.74-3 breaks when the mounted drive sits on tmpfs (e.g. ``/tmp``):
 the autoexec shell starts treating commands as ``cd`` and nothing runs.
 Sandboxes must therefore live on a non-tmpfs filesystem (the user home when
-writable, else a real-disk fallback — see :func:`make_sandbox_dir`); callers
-stage their toolchain there before invoking :func:`run_dosbox`.
+writable, else a real-disk fallback — see :func:`make_sandbox_dir`).
 """
 
 from __future__ import annotations
@@ -12,50 +11,14 @@ from __future__ import annotations
 import itertools
 import threading
 lazy import atexit
-lazy import os
 lazy import shutil
-lazy import subprocess
 lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
-lazy from rebrew.utils import fold_ident, run_process_group
-
-_DOSBOX_CONF_HEADER = "[sdl]\nfullscreen=false\n\n[cpu]\ncycles=fixed 30000\n\n[autoexec]\n"
-
-
-def _build_dosbox_conf(sandbox: Path, autoexec: list[str]) -> str:
-    """Build the DOSBox config for a run.
-
-    Byte-identical to the image-side driver (`wrapper-common.sh`'s
-    ``rebrew_dosbox_run`` printf) — the two are the docker-less fallback and
-    the containerized path for the same 16-bit compilers, enforced identical
-    by ``TestDosboxDriverSync``.
-    """
-    # The conf is a line-oriented command file and DOSBox exposes the host root
-    # as ``Z:``, so a CR or LF in a caller-supplied line would add conf
-    # commands.  Refuse rather than sanitize, matching the sandbox-path refusal
-    # in make_sandbox_dir.
-    for line in autoexec:
-        if any(ch in line for ch in "\r\n"):
-            raise DosboxError(f"autoexec line has unsafe characters: {line[:40]!r}")
-    body = "\n".join(
-        [
-            # Quote the path: DOSBox would split a sandbox whose path holds
-            # spaces into multiple mount args.  The image
-            # wrapper's rebrew_dosbox_run must stay byte-identical
-            # (TestDosboxDriverSync).
-            f'mount c "{sandbox}"',
-            "C:",
-            "cd \\",
-            *autoexec,
-            "exit",
-        ]
-    )
-    return _DOSBOX_CONF_HEADER + body + "\n"
 
 
 class DosboxError(RebrewError, RuntimeError):
-    """DOSBox is missing or the run failed."""
+    """No DOSBox sandbox directory could be created."""
 
 
 #: Sandboxes created by :func:`make_sandbox_dir` (default 16-bit workdirs).
@@ -247,62 +210,6 @@ def _cleanup_sandboxes() -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
-def run_dosbox(
-    sandbox: Path,
-    autoexec: list[str],
-    *,
-    timeout: int = 180,
-) -> None:
-    r"""Run DOSBox headless with *sandbox* mounted as the ``C:`` drive.
-
-    *autoexec* lines execute after ``mount c <sandbox>; C:; cd \`` and
-    before ``exit``.  Raises :class:`DosboxError` when dosbox is not on
-    PATH, the subprocess fails/times out, or dosbox exits nonzero (the
-    compiler never ran, so callers must see why instead of hunting an
-    empty output log).
-    """
-    if shutil.which("dosbox") is None:
-        raise DosboxError(
-            "dosbox not found in PATH — 16-bit DOS toolchains must run under "
-            "DOSBox (see the recompile-toolchains 16-bit trees)"
-        )
-    sandbox.mkdir(parents=True, exist_ok=True)
-    conf = sandbox / "run.conf"
-    conf.write_text(_build_dosbox_conf(sandbox, autoexec), encoding="utf-8", newline="")
-
-    env = dict(os.environ)
-    # Fully headless: the dummy video driver suppresses the DOSBox window
-    # (no X display needed), and the dummy audio driver silences the ALSA
-    # device chatter — a compile must never pop a window or touch audio.
-    env.setdefault("SDL_VIDEODRIVER", "dummy")
-    env.setdefault("SDL_AUDIODRIVER", "dummy")
-    try:
-        # Group kill: a timeout must not leave DOSBox's session (and any
-        # helper it started) running after this call has returned.
-        r = run_process_group(
-            ["dosbox", "-conf", str(conf), "-noconsole"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            env=env,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise DosboxError(f"DOSBox invocation failed: {exc}") from exc
-    if r.returncode != 0:
-        # DOSBox exits 0 even when the DOS compiler fails (errors land in the
-        # redirected log), so a nonzero exit means the emulator itself died
-        # before running anything.  Surface its output — without this the
-        # caller reports "produced no object" with an empty log and no hint
-        # that dosbox never started.
-        tail = "\n".join((r.stdout + r.stderr).splitlines()[-15:])
-        raise DosboxError(
-            f"DOSBox exited with code {r.returncode} before completing "
-            f"(autoexec: {autoexec!r}); output tail:\n{tail.strip() or '(none)'}"
-        )
-
-
 def read_uppercase(sandbox: Path, name: str) -> str:
     """Read a file DOSBox wrote — it FAT-uppercases names (DCCOUT.TXT)."""
     for candidate in (sandbox / name.upper(), sandbox / name):
@@ -311,125 +218,9 @@ def read_uppercase(sandbox: Path, name: str) -> str:
     return ""
 
 
-#: Directories of a vendored 16-bit compiler tree linked into its sandbox.
-TREE_SUBDIRS = ("BIN", "INCLUDE", "LIB")
-
-#: Fixed 8.3-safe name the staged source is compiled under: DOSBox truncates
-#: long names and the 16-bit compilers reject the truncated stem (C1083).
-STAGED_SOURCE_NAME = "SRC.C"
-
-
-def stage_tree_source(
-    sandbox: Path, tree: Path, c_source: str | Path, staged_name: str = STAGED_SOURCE_NAME
-) -> str:
-    """Stage *c_source* into *sandbox* beside a symlinked *tree*, for DOSBox.
-
-    Links the vendored compiler tree's :data:`TREE_SUBDIRS` into the sandbox
-    (DOSBox follows host symlinks), writes *c_source* there as *staged_name*,
-    and drops any ``.OBJ`` that stem already produced, so a reused
-    caller-supplied *sandbox* cannot report the previous run's object as this
-    one's.  Returns the source's own name, for the error message when the
-    compiler produces no object.
-
-    The write is by raw bytes: a UTF-8 ``errors="replace"`` round-trip
-    permanently turns legacy bytes (Shift-JIS / CP1252 string literals in
-    Japanese-era TUs) into U+FFFD, so the DOS compiler never sees the
-    original encoding.  A path source is copied byte-for-byte; in-memory text
-    is written as UTF-8 + surrogateescape.
-    """
-    src_path = Path(c_source) if Path(c_source).exists() else None
-    if src_path is not None:
-        src_name = src_path.name
-        staged_bytes = src_path.read_bytes()
-    else:
-        src_name = "probe.c"
-        staged_bytes = str(c_source).encode("utf-8", errors="surrogateescape")
-
-    sandbox.mkdir(parents=True, exist_ok=True)
-    for sub in TREE_SUBDIRS:
-        link = sandbox / sub
-        target = tree / sub
-        # Replace a stale symlink when the sandbox is reused with a different
-        # compiler version (a workdir staged for one version must not silently
-        # keep compiling with it when another is requested).
-        if link.is_symlink() and link.resolve() != target.resolve():
-            link.unlink()
-        if not link.exists():
-            try:
-                link.symlink_to(target, target_is_directory=True)
-            except OSError:
-                # Windows without Developer Mode (and exFAT/network mounts)
-                # cannot create symlinks; DOSBox still needs the tree files,
-                # so copy them in instead of failing the 16-bit compile.
-                shutil.copytree(target, link)
-    (sandbox / staged_name).write_bytes(staged_bytes)
-    _drop_stale_object(sandbox, Path(staged_name).stem)
-    return src_name
-
-
-def find_staged_object(sandbox: Path, staged_name: str = STAGED_SOURCE_NAME) -> Path | None:
-    """The ``.OBJ`` the staged *staged_name* produced, or ``None``.
-
-    DOSBox FAT-uppercases the name it writes, but macOS reports the host name
-    back NFD while the staged name is NFC (or vice versa): ``str.upper``
-    keeps the NFD combining accent (``CAFE\u0301``) distinct from NFC
-    ``CAFÉ``, so an upper-only compare misses the object DOSBox produced.
-    :func:`fold_ident` (NFC + casefold) unifies both spellings and sharp-s.
-    """
-    stem = fold_ident(Path(staged_name).stem)
-    return next(
-        (
-            p
-            for p in sorted(sandbox.iterdir())
-            if fold_ident(p.suffix) == ".obj" and fold_ident(p.stem) == stem
-        ),
-        None,
-    )
-
-
-def _drop_stale_object(sandbox: Path, stem: str) -> None:
-    folded = fold_ident(stem)
-    for stale in sandbox.iterdir():
-        if fold_ident(stale.suffix) == ".obj" and fold_ident(stale.stem) == folded:
-            stale.unlink()
-
-
-def compile_staged_source(
-    tree: Path,
-    c_source: str | Path,
-    workdir: str | Path | None,
-    *,
-    sandbox_prefix: str,
-    autoexec: list[str],
-    timeout: int,
-    log_name: str,
-    error_type: type[RebrewError],
-) -> tuple[Path | None, str, str]:
-    """Stage *c_source* beside *tree* in a DOSBox sandbox and run *autoexec*.
-
-    Shared by the 16-bit compilers (MSVC/TCC): returns ``(obj, log,
-    src_name)`` where *obj* is ``None`` when the compiler produced none.
-    Wraps :class:`DosboxError` in *error_type*.
-    """
-    sandbox = Path(workdir) if workdir is not None else make_sandbox_dir(sandbox_prefix)
-    src_name = stage_tree_source(sandbox, tree, c_source, STAGED_SOURCE_NAME)
-    try:
-        run_dosbox(sandbox, autoexec, timeout=timeout)
-    except DosboxError as exc:
-        raise error_type(str(exc)) from exc
-    log = read_uppercase(sandbox, log_name)
-    return find_staged_object(sandbox, STAGED_SOURCE_NAME), log, src_name
-
-
 __all__ = [
-    "STAGED_SOURCE_NAME",
-    "TREE_SUBDIRS",
     "DosboxError",
-    "compile_staged_source",
-    "find_staged_object",
     "make_sandbox_dir",
     "read_uppercase",
     "release_sandbox",
-    "run_dosbox",
-    "stage_tree_source",
 ]

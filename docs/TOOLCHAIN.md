@@ -601,14 +601,13 @@ flag style per profile). Notes on the families documented here:
 - `borland-5.5`: Borland C++ 5.5 free command-line tools under wine; image
   `rebrew/borland:5.5-win32`; bcc32 emits OMF objects that parse via
   objconv; vendored from the archive.org `BorlandC55` item.
-- `borland-3.1`: Turbo C++ 3.1, 16-bit DOS under DOSBox via
-  `rebrew.compiler.tc16`; image `rebrew/borland:3.1-win16`; TCC.EXE produces
+- `borland-3.1`: Turbo C++ 3.1, 16-bit DOS under DOSBox in image
+  `rebrew/borland:3.1-win16`; TCC.EXE produces
   Borland 16-bit OMF that parses via `rebrew.formats.omf16`; vendored from the
   archive.org `turboc3.1_202112` item (the classic DOS-game compiler, e.g. id
   Software's early titles); `compile_and_compare` returns EXACT against a
   TCC-built object.
-- `borland-2.0`: Turbo C 2.0, 16-bit DOS under DOSBox via the same
-  `rebrew.compiler.tc16` module with `version="2.0"`; tree
+- `borland-2.0`: Turbo C 2.0, 16-bit DOS under DOSBox; tree
   `recompile-toolchains/borland/2.0-win16` assembled from the archive.org
   `turboc20` floppies; image `rebrew/borland:2.0-win16`, in the smoke gate.
   diec reports this 1988/89 compiler as "Borland C/C++ 1991". C89-strict: it
@@ -621,9 +620,8 @@ flag style per profile). Notes on the families documented here:
 
 **Every registry toolchain with a pinned source has a verified containerized
 path.** The compile pipeline has no fallback to host-installed Wine/DOSBox;
-unshare uses the admitted image filesystem. Only the standalone
-`rebrew.compiler.msvc16`/`rebrew.compiler.tc16` 16-bit DOSBox drivers retain legacy
-sandbox helpers. The Delphi whole-program API requires an image.
+unshare uses the admitted image filesystem. The Delphi whole-program API
+requires an image.
 `rebrew toolchain smoke` gates byte-reproducibility for every image-backed
 profile with a golden object hash. The pre-ANSI `msc-3.0` and `msc-4.0`
 compile a K&R form of the smoke source (`kr.c`).
@@ -814,10 +812,6 @@ byte-identical.  Two layout rules apply during assembly:
   decomp.me mirrors (flat `Bin/Include`, no `Lib`) are compile-only:
   `rebrew doctor` warns about the missing lib path, which is expected and
   harmless for `/c` object builds.
-- **The vendored tree backs the DOSBox research/test path**:
-  `rebrew.compiler.tc16`/`rebrew.compiler.msvc16` symlink
-  `source/BIN|INCLUDE|LIB` into a DOSBox sandbox (research/tests; the
-  docker images build from the same tarball, byte-identical).
 
 ### Toolchain Detection (doctor alignment check)
 
@@ -1307,9 +1301,7 @@ and Delphi 1.0 applications with an MZ stub and `NE` header.
    back to RTL string evidence when segments are absent.
 6. **16-bit compilation and byte matching.** `msvc-1.52` runs the Phar Lap
    TNT DOS-extender compiler under DOSBox in `rebrew/msvc:1.52-win16`. The
-   `cl16` wrapper accepts a source argument and supplies `/nologo /c`. The
-   vendored `recompile-toolchains/msvc/1.52-win16` tree also supports the
-   standalone `rebrew.compiler.msvc16` driver via `rebrew.compiler.dosbox`.
+   `cl16` wrapper accepts a source argument and supplies `/nologo /c`.
    `rebrew test`, `rebrew verify`, and `rebrew match flags` support the C89
    objects it emits. The flag sweep covers 75 targeted combinations,
    including memory models `/AS /AM /AC /AL`. `msvc-4.2` emits i386 COFF

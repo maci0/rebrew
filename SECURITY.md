@@ -192,11 +192,7 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   `pyproject.toml` comments and the changelog. In particular, diskcache's
   open pickle advisory is mitigated for packaged backends by `NoPickleDisk`,
   not by claiming the upstream advisory is fixed.
-- The host DOSBox library helpers (`rebrew.compiler.msvc16`, `tc16`
-  and `delphi16` via `rebrew.compiler.dosbox`) sit outside the
-  image-backed CLI compile path; `msvc16`/`tc16` refuse flags carrying
-  DOS command separators (`&|<>^%"`) or controls that would otherwise
-  run as autoexec batch commands (commit 8c12e81c3). PDB reads on the shipped path use host
+- PDB reads on the shipped path use host
   `llvm-pdbutil` (`rebrew.binary.pdb_info` / `rebrew.toolchain_detect`).
 - No claim that every shipped CLI command stays inside a container.
   `rebrew build calibrate-bss` executes the link command read from the project's

@@ -170,9 +170,6 @@ class TestCompileNe:
             )
 
         monkeypatch.setattr("rebrew.compiler.delphi16.run_toolchain", run)
-        monkeypatch.setattr(
-            "rebrew.compiler.dosbox.run_dosbox", lambda *_a, **_kw: pytest.fail("host fallback")
-        )
         with pytest.raises(Delphi16Error, match="docker image missing"):
             compile_ne("program Probe; begin end.", tmp_path)
 

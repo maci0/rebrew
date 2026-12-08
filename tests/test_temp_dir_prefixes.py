@@ -21,8 +21,8 @@ _SRC = Path(__file__).resolve().parent.parent / "src" / "rebrew"
 
 #: ``writable_temp_dir("x")`` and ``make_sandbox_dir("x")``: both the direct
 #: callers and the toolchain modules that hand a prefix to
-#: :func:`rebrew.compiler.dosbox.make_sandbox_dir` (including ``compile_staged_source``).
-_SANDBOX_FACTORIES = frozenset({"writable_temp_dir", "make_sandbox_dir", "compile_staged_source"})
+#: :func:`rebrew.compiler.dosbox.make_sandbox_dir`.
+_SANDBOX_FACTORIES = frozenset({"writable_temp_dir", "make_sandbox_dir"})
 
 
 @cache
