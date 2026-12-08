@@ -87,13 +87,18 @@ def locate_body(
             same = sum(map(_eq, window_ref, body, strict=False)) - sum(
                 1 for i in relocs if 0 <= i < len(body) and window_ref[i] == body[i]
             )
-            ratio = same / total
             if best is None or same > best["fixed_matched"]:
                 best = {
                     "offset": base,
                     "fixed_matched": same,
                     "fixed_total": total,
-                    "ratio": round(ratio, 4),
+                    # Floored in integers, not round(): 84996/100000 rounds
+                    # to 0.85 and reads present in the report while the
+                    # exact-count classify below reads it absent. Flooring
+                    # the display ratio keeps both readings on one side of
+                    # the threshold (the no-counts lane of classify compares
+                    # this stored value, strictly above the threshold).
+                    "ratio": (same * 10_000 // total) / 10_000,
                 }
         pos = text.find(window, pos + 1)
     return best

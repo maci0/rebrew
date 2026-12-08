@@ -1024,11 +1024,17 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
             # status equality left todo's prover queue reading the stale
             # percent and dropping the candidate.
             cached_pct = _cached_percent(entry.get("match_percent"))
+            # Exact equality, not isclose: both sides are the same float lane
+            # (clamped explicit percent, integer-hundredths recompute, or the
+            # cached value itself), and TOML round-trips a float exactly, so
+            # an unchanged percent compares equal bit-for-bit. ``isclose`` at
+            # rel_tol=1e-7 near 100 admits ~1e-5 absolute — ten 1e-6 floored
+            # steps — so a fresh 100.0 read as in-sync with a stored
+            # 99.999999 and the stale percent survived the patch.
             pct_matches = (
                 entry.get("match_percent") is None and match_pct is None
                 if cached_pct is None
-                else match_pct is not None
-                and math.isclose(cached_pct, match_pct, rel_tol=1e-7, abs_tol=1e-7)
+                else match_pct is not None and cached_pct == match_pct
             )
             # ``context_hash`` is cache identity (see the writer), so a patch
             # that earned its metrics under a different compile context must

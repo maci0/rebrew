@@ -3471,3 +3471,56 @@ class TestCatalogHashUnicode:
 
     def test_lone_surrogate_name_does_not_raise(self) -> None:
         assert catalog_hash({"bad" + chr(0xDC80): 1})
+
+
+class TestPatchPercentExactness:
+    """A fresh percent one floored step from the stored one must overwrite it."""
+
+    def test_near_100_percent_step_not_read_as_in_sync(self, tmp_path: Path) -> None:
+        cfg = _make_cfg(tmp_path)
+        cache_path = tmp_path / ".rebrew" / "verify_cache.toml"
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "version": 2,
+            "compiler_hash": compiler_config_hash(cfg),
+            "headers_hash": headers_hash(cfg),
+            "target": cfg.target_name,
+            "entries": {
+                "0x00001000": {
+                    "source_hash": "abc",
+                    "mtime_ns": 1,
+                    "status": "PROVEN",
+                    "va": "0x00001000",
+                    "filepath": "func_a.c",
+                    "name": "func_a",
+                    "symbol": "_func_a",
+                    "delta": 0,
+                    "match_percent": 99.999999,
+                    "passed": False,
+                    "message": "",
+                    "cflags": "",
+                    "size": 8,
+                }
+            },
+        }
+        cache_path.write_text(cache_text(data), encoding="utf-8")
+        source = cfg.reversed_dir / "func_a.c"
+        if not source.exists():
+            source.write_text("int f(void) { return 1; }\n", encoding="utf-8")
+        from rebrew.verify.cache import patch_verify_cache_entries
+
+        # PROVEN patches skip the inputs check, leaving measured_path None —
+        # the only lane where the in-sync percent comparison gates the write.
+        patch_verify_cache_entries(
+            cfg,
+            [
+                {
+                    "va": 0x1000,
+                    "status": "PROVEN",
+                    "match_percent": 100.0,
+                    "delta": 0,
+                }
+            ],
+        )
+        raw = tomllib.loads(cache_path.read_text())
+        assert raw["entries"]["0x00001000"]["match_percent"] == 100.0

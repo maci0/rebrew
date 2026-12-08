@@ -119,3 +119,20 @@ def test_classify_uses_exact_counts_not_rounded_ratio() -> None:
     # prove present (it may have rounded up from just below).
     assert classify({"ratio": 0.85, "fixed_matched": 84996}, True) == "unknown"
     assert classify({"ratio": 0.86, "fixed_matched": 86000}, True) == "present"
+
+
+def test_locate_body_ratio_floors_below_threshold() -> None:
+    from rebrew.library.presence import locate_body
+
+    # 25499/30000 = 0.849966.. rounds to 0.85 at 4dp but is below the
+    # 0.85 threshold: the stored display ratio must floor to 0.8499.
+    total = 30000
+    body = bytes((i % 251) + 1 for i in range(total))
+    text = bytearray(body)
+    for i in range(total - (total - 25499), total):
+        text[i] = 0xFF if body[i] != 0xFF else 0xFE
+    best = locate_body(bytes(text), body, set(), min_fixed=48)
+    assert best is not None
+    assert best["fixed_total"] == total
+    assert best["fixed_matched"] == 25499
+    assert best["ratio"] == 0.8499

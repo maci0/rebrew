@@ -330,7 +330,10 @@ def _cpu_total_ns() -> int:
     import resource
 
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return total + int((children.ru_utime + children.ru_stime) * 1e9)
+    # Round to nearest, not truncate: ``int(1.000001 * 1e9)`` is 1000000999
+    # (the float product lands a hair below 1000001000), shaving 1ns off
+    # every such child-CPU sample and drifting the totals it feeds.
+    return total + round((children.ru_utime + children.ru_stime) * 1e9)
 
 
 def _cpu_wall_paired(cpu_samples: Any, wall_samples: Any) -> bool:
