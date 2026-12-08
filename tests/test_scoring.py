@@ -252,6 +252,46 @@ class TestNormalizeReloc:
         assert normalize_with_reloc_offsets(code, [0]) == b"\x00\x00\x00\x00\xc3"
         assert normalize_with_reloc_offsets(code, [100]) == code
 
+    def test_mips_jal_target_is_reloc(self) -> None:
+        """ROADMAP 0.2: a MIPS jal differing only in target26 is a relocation,
+        judged on normalized bytes (reloc_score 0), not a byte mismatch."""
+        import struct
+
+        mips_be = capstone.CS_MODE_MIPS32 | capstone.CS_MODE_BIG_ENDIAN
+        a = struct.pack(">I", 0x0C001000) + struct.pack(">I", 0x03E00008)
+        b = struct.pack(">I", 0x0C002000) + struct.pack(">I", 0x03E00008)
+        score = score_candidate(a, b, cs_arch=capstone.CS_ARCH_MIPS, cs_mode=mips_be)
+        assert score.reloc_score == 0.0
+        # A non-target diff (jr $ra encoding) still counts.
+        c = struct.pack(">I", 0x0C001000) + struct.pack(">I", 0x03E00009)
+        assert score_candidate(a, c, cs_arch=capstone.CS_ARCH_MIPS, cs_mode=mips_be).reloc_score > 0
+
+    def test_ppc_bl_target_is_reloc_but_link_bit_kept(self) -> None:
+        """PPC b/bl LI is relocatable; the LK bit (b vs bl) is opcode, kept."""
+        import struct
+
+        ppc_be = capstone.CS_MODE_32 | capstone.CS_MODE_BIG_ENDIAN
+        bl1 = (18 << 26) | 0x100 | 1
+        bl2 = (18 << 26) | 0x200 | 1
+        b1 = (18 << 26) | 0x100
+        tail = struct.pack(">I", 0x4E800020)
+        kw = {"cs_arch": capstone.CS_ARCH_PPC, "cs_mode": ppc_be}
+        pair = lambda w: struct.pack(">I", w) + tail  # noqa: E731
+        assert score_candidate(pair(bl1), pair(bl2), **kw).reloc_score == 0.0
+        assert score_candidate(pair(bl1), pair(b1), **kw).reloc_score > 0
+
+    def test_sh_bra_target_is_reloc(self) -> None:
+        """SH bra/bsr disp12 is relocatable; the bra/bsr nibble is kept."""
+        import struct
+
+        sh_be = capstone.CS_MODE_SH2 | capstone.CS_MODE_BIG_ENDIAN
+        kw = {"cs_arch": capstone.CS_ARCH_SH, "cs_mode": sh_be}
+        a = struct.pack(">H", 0xA010) + struct.pack(">H", 0x000B)
+        b = struct.pack(">H", 0xA020) + struct.pack(">H", 0x000B)
+        c = struct.pack(">H", 0xB010) + struct.pack(">H", 0x000B)
+        assert score_candidate(a, b, **kw).reloc_score == 0.0
+        assert score_candidate(a, c, **kw).byte_score > 0
+
 
 # -------------------------------------------------------------------------
 # score_candidate

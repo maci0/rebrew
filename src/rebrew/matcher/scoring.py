@@ -295,6 +295,35 @@ def _zero_reloc_fields(insn: capstone.CsInsn, out: bytearray) -> None:
                     _zero_u32_at(out, addr, insn.disp_offset)
 
 
+def _normalize_reloc_non_x86(code: bytes, cs_arch: int, cs_mode: int) -> bytes:
+    """Zero relocatable branch/call target fields for MIPS/PPC/SH (ROADMAP 0.2).
+
+    ``score_candidate``'s heuristic fallback (no explicit ``reloc_offsets``)
+    zeroed x86-32 fields but returned other arches' bytes unchanged, so a
+    MIPS ``jal``/PPC ``bl``/SH ``bra`` pair differing only in target scored
+    as a byte mismatch instead of a relocation.  Only the target field is
+    masked; opcode and link/absolute bits survive (``LK`` distinguishes
+    ``b`` from ``bl``), endianness follows ``cs_mode`` (default BE for these
+    arches per ``capstone_config_for``).  Other arches stay unchanged.
+    """
+    if cs_arch == capstone.CS_ARCH_MIPS:
+        mnems, size, keep = ("j", "jal"), 4, 0xFC000000  # low 26 bits: word target
+    elif cs_arch == capstone.CS_ARCH_PPC:
+        mnems, size, keep = ("b", "bl"), 4, 0xFC000003  # LI bits 29..6; AA/LK kept
+    elif cs_arch == capstone.CS_ARCH_SH:
+        mnems, size, keep = ("bra", "bsr"), 2, 0xF000  # low 12 bits: disp12
+    else:
+        return code
+    endian: Any = "big" if cs_mode & capstone.CS_MODE_BIG_ENDIAN else "little"
+    out = bytearray(code)
+    md = get_cs(cs_arch, cs_mode, detail=False)
+    for addr, isize, mnem, _op in md.disasm_lite(code, 0):
+        if mnem in mnems and isize == size and addr >= 0 and addr + size <= len(code):
+            word = int.from_bytes(code[addr : addr + size], endian)
+            out[addr : addr + size] = (word & keep).to_bytes(size, endian)
+    return bytes(out)
+
+
 def _normalize_and_mnems_x86_32(
     code: bytes,
     cs_arch: int = _DEFAULT_CS_ARCH,
@@ -323,7 +352,7 @@ def _normalize_and_mnems_x86_32(
     x86_32 = cs_arch == _DEFAULT_CS_ARCH and cs_mode == _DEFAULT_CS_MODE
     if not x86_32:
         mnems = [mnem for _addr, _size, mnem, _op in md.disasm_lite(code, 0)]
-        return code, mnems
+        return _normalize_reloc_non_x86(code, cs_arch, cs_mode), mnems
     md_det = get_cs(cs_arch, cs_mode, detail=True)
     out = bytearray(code)
     mnems = []
