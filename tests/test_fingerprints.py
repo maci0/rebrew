@@ -281,6 +281,30 @@ class TestExportHash:
         assert export_hash(tmp_path / "absent.dll") is None
 
 
+class TestShannonEntropy:
+    def test_numpy_branch_matches_scalar_reference(self) -> None:
+        # >=512B takes the bincount lanes; compare to scalar form (rounded
+        # as section_entropies reports it) on edge alphabets.
+        import math
+        import random
+        from collections import Counter
+
+        from rebrew.binary.fingerprints import _shannon_entropy
+
+        rng = random.Random(7)
+        cases = [
+            bytes(rng.randrange(256) for _ in range(512)),
+            bytes(rng.randrange(256) for _ in range(5000)),
+            bytes(600),
+            bytes(range(256)) * 3,
+        ]
+        for data in cases:
+            total = len(data)
+            counts = Counter(data)
+            want = round(-sum((c / total) * math.log2(c / total) for c in counts.values()), 4)
+            assert round(_shannon_entropy(data), 4) == want, total
+
+
 class TestSectionEntropies:
     def test_mini_pe_text_section(self) -> None:
         sections = section_entropies(MINI_PE)

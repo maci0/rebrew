@@ -85,6 +85,22 @@ class TestNeComparison:
         with pytest.raises(ValueError, match="positive"):
             WindowIndex(b"abc", 0)
 
+    @pytest.mark.parametrize("length", [0, 1, 511, 512, 513, 1024])
+    def test_count_matching_bytes_vector_path_matches_scalar(self, length: int) -> None:
+        # NumPy/plain-loop counters agree lane for lane (switch at 512).
+        import random
+
+        from rebrew.binary.ne_compare import _count_matching_bytes
+
+        rng = random.Random(11)
+        left = bytes(rng.randrange(256) for _ in range(length))
+        right = bytearray(left)
+        for i in range(0, length, 3):
+            right[i] ^= 0xFF
+        want = sum(x == y for x, y in zip(left, right, strict=False))
+        assert _count_matching_bytes(left, bytes(right)) == want
+        assert _count_matching_bytes(left, bytes(right) + b"extra") == want
+
     def test_empty_image_and_short_batch_never_match(self) -> None:
         """An empty image indexes nothing; a data batch shorter than the
         window has no starts — both lanes stay zero length / all-zero."""
