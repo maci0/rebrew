@@ -6024,14 +6024,24 @@ class TestOpenApiSpec:
         }
 
     def test_error_codes_are_all_reachable(self) -> None:
-        """A documented code the server can never emit is a lie to branch on."""
+        """A documented code the server can never emit is a lie to branch on.
+
+        Every declared code must be emitted through ``_error`` (or the
+        pre-routing http.server fallback), not merely mentioned in a
+        string somewhere: ``"code": "server_busy"`` in prose would pass a
+        source-text check while no route ever returns it.
+        """
         from rebrew.coverage import dashboard
 
-        from_http = set(dashboard._HTTP_ERROR_CODES.values()) | {"request_error"}
+        from_http = set(dashboard._HTTP_ERROR_CODES.values()) | {"request_error", "server_busy"}
         source = Path(dashboard.__file__).read_text(encoding="utf-8")
+        # Codes passed as the code argument to _error(...), plus the
+        # http.server fallback table above. A bare ``"<code>"`` literal
+        # elsewhere (a comment, the info description) does not count.
+        emitted = set(re.findall(r'_error\([^,]+,\s*"([a-z_]+)"', source)) | from_http
         declared = _spec()["components"]["schemas"]["ErrorCode"]["enum"]
         for code in declared:
-            assert code in from_http or f'"{code}"' in source, code
+            assert code in emitted, code
 
     def test_history_timestamp_column_declares_only_what_the_server_serves(
         self, tmp_path: Path

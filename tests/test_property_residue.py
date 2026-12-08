@@ -128,8 +128,19 @@ def test_residue_report_rejects_malformed_images(ref_body: bytes, built_body: by
         report = residue_report(built, reference, [], 0)
     except ResidueError:
         return
-    assert report["text_size"] >= 0
-    assert set(report["sections"])
+    # A surviving report must be a measurement, not a clean zero: both sides
+    # carry .text (a missing one raises above), the sections dict names it,
+    # and text_percent is floor_pct(differing, size) -- a regression that
+    # dropped the .text check would report text_size 0 here and pass a
+    # bare ``>= 0``.
+    assert report["text_size"] > 0
+    assert report["text_differing"] <= report["text_size"]
+    # floor_pct(differing, size, 2): exact integer floor to 2 decimals.
+    assert (
+        report["text_percent"]
+        == ((100 * report["text_differing"] * 100) // report["text_size"]) / 100
+    )
+    assert ".text" in report["sections"]
 
 
 def test_residue_report_requires_text_on_both_sides() -> None:

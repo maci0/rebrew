@@ -8196,7 +8196,12 @@ class TestImportArchive:
         for path in (installed, *installed.rglob("*")):
             mode = stat.S_IMODE(path.lstat().st_mode)
             assert not mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX), path
-            assert mode & stat.S_IWUSR or path.is_file(), path
+            # Directories must stay writable (unpack creates them, later
+            # ops write into them); files are pinned to 0o644 by
+            # ``_unpack``'s chmod, checked exactly below for sources.
+            # ``or path.is_file()`` let a read-only directory pass.
+            if path.is_dir():
+                assert mode & stat.S_IWUSR, path
         sources = [path for path in installed.rglob("*.c") if path.is_file()]
         assert sources and all(stat.S_IMODE(path.stat().st_mode) == 0o644 for path in sources)
 
