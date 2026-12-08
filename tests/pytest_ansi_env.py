@@ -276,6 +276,21 @@ _MISSING_GROUPS: tuple[tuple[str, str, str], ...] = (
         "core 'capstone' (no-default-groups venv)",
         "SKIPPED-capstone: capstone tests not run",
     ),
+    # Optional fuzzy-hash backends no declared gate ships (user-installed
+    # PyPI distributions; ``test_package_metadata`` records them that way):
+    # only ``test_fingerprints`` reads the branch, and it says so when a
+    # bare run lacks them instead of reading a bundle without the
+    # tlsh/ssdeep keys as the full branch coverage CI does not run either.
+    (
+        "tlsh",
+        "optional fuzzy backend 'tlsh' (user-installed, no gate ships it)",
+        "SKIPPED-fuzzy: tlsh fingerprint branch not run",
+    ),
+    (
+        "ppdeep",
+        "optional fuzzy backend 'ppdeep' (user-installed, no gate ships it)",
+        "SKIPPED-fuzzy: ssdeep fingerprint branch not run",
+    ),
 )
 
 
@@ -395,6 +410,11 @@ _GATED_FILES: dict[str, frozenset[str]] = {
     # ``test_cu_map`` gates only some tests on it, named here so a bare
     # run says so.
     "capstone": frozenset({"test_drift", "test_cu_map"}),
+    # ``test_fingerprints`` probes ``tlsh``/``ppdeep`` via ``find_spec`` and
+    # passes with the keys absent; named here so a bare run says the fuzzy
+    # branch did not execute (its stub-backend halves run either way).
+    "tlsh": frozenset({"test_fingerprints"}),
+    "ppdeep": frozenset({"test_fingerprints"}),
 }
 
 

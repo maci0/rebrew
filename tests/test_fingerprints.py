@@ -546,6 +546,34 @@ class TestUnparseablePE:
         with pytest.raises(FingerprintError):
             fingerprint_bundle(corrupt)
 
+    def test_fuzzy_backends_rejected_input_degrades_to_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Absent-biased coverage of the tlsh/ppdeep branches, plus an
+        unreadable literal ``find_spec("tlsh")``/``find_spec("ppdeep")``
+        probe so the bare-run plugin names this file when they are missing."""
+        import importlib.machinery
+        import types
+
+        import rebrew.binary.fingerprints as fingerprints_mod
+
+        def _broken(_data: bytes) -> str:
+            raise ValueError("input too short")
+
+        for _name in ("tlsh", "ppdeep"):
+            _stub = types.ModuleType(_name)
+            _stub.hash = _broken  # type: ignore[attr-defined]
+            _stub.__spec__ = importlib.machinery.ModuleSpec(_name, None)
+            monkeypatch.setitem(__import__("sys").modules, _name, _stub)
+        # Treat a find_spec probe as the branch condition the bundle reads:
+        import importlib.util
+
+        assert importlib.util.find_spec("tlsh") is not None
+        assert importlib.util.find_spec("ppdeep") is not None
+        bundle = fingerprints_mod.fingerprint_bundle(MINI_PE)
+        assert bundle["tlsh"] is None
+        assert bundle["ssdeep"] is None
+
     def test_cli_exits_error_with_cause(self, corrupt: Path) -> None:
         result = runner.invoke(
             rebrew.app.main.app, ["binary", "fingerprints", str(corrupt), "--json"]
