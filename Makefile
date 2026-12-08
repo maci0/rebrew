@@ -215,8 +215,8 @@ help:
 		'  make clang-format-check # clang-format on shipped C source (CI lint job; warns and skips without it)' \
 		'  make clang-tidy-check       # clang-tidy the shipped C source (warns and skips without clang-tidy)' \
 		'  make c-unoptimized-check  # cc -O0 syntax-check every shipped C source (warns and skips without cc/json-c)' \
-		'  make c-optimized-check    # cc -O2 shipped-mode compile+link+usage run of the unshare runner C helper (warns and skips without cc/json-c)' \
-		'  make c-sanitizer-check  # ASan/UBSan usage run of the unshare runner C helper (warns and skips without gcc/pkg-config/json-c)' \
+		'  make c-optimized-check    # cc -O2 shipped-mode compile of every shipped C source, link+usage run of the unshare helper (warns and skips without cc/json-c)' \
+		'  make c-sanitizer-check  # ASan/UBSan compile of every shipped C source, usage run of the unshare helper (warns and skips without gcc/pkg-config/json-c)' \
 		'  make mypy               # mypy (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
@@ -1015,46 +1015,68 @@ c-unoptimized-check:
 	  echo "SKIPPED-c-unoptimized: cc/pkg-config/json-c not available; unoptimized C check skipped (see warn-unshare-build; CI installs them)"; \
 	fi
 
-# Compile and link the one shipped C binary in its shipped mode (-O2 with
-# fortify, in compiler/unshare.py) and smoke its no-argument contract, so
-# an error only the optimized build hits — a fortify abort, a link or
+# Compile every shipped C source in its shipped mode (-O2 with fortify,
+# in compiler/unshare.py) and link+smoke the one shipped binary, so an
+# error only the optimized build hits — a fortify abort, a link or
 # hardening-flag failure, a compiler crash at -O2 — fails a gate instead
-# of the first unshare-backend build that reaches it. c-unoptimized-check
-# syntax-checks at -O0 without fortify and c-sanitizer-check links at
-# -O1 with sanitizers, so neither compiles the shipped mode; the native
-# unshare tests that would are skipped where namespaces are unavailable.
-# The output lands in a temp dir and is removed on exit: this gate
-# installs nothing and leaves any cached helper untouched. Warns and
-# skips without cc/pkg-config/json-c, like the other native gates; CI's
-# lint job installs them, so the check is blocking there.
+# of the first unshare-backend build that reaches it. The set is derived
+# (`find src -name '*.c' | LC_ALL=C sort`) like c-unoptimized-check, so a
+# new shipped .c enters this gate without a hand-kept list; only
+# unshare_runner.c links and runs (the shipped binary, in a temp dir:
+# this gate installs nothing and leaves any cached helper untouched),
+# every other source compiles to an object in that temp dir.
+# c-unoptimized-check syntax-checks at -O0 without fortify and
+# c-sanitizer-check links at -O1 with sanitizers, so neither compiles the
+# shipped mode; the native unshare tests that would are skipped where
+# namespaces are unavailable. Warns and skips without
+# cc/pkg-config/json-c, like the other native gates; CI's lint job
+# installs them, so the check is blocking there.
 c-optimized-check:
 	@set -eu; \
 	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
 	    && pkg-config --exists json-c; then \
 	  tmp=$$(mktemp -d); \
 	  trap 'rm -rf "$$tmp"' EXIT; \
-	  echo "cc -O2 (optimized, shipped flags): src/rebrew/compiler/unshare_runner.c"; \
-	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
-	    -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
-	    LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
-	    cc -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
-	    -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
-	    -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. \
-	    -fno-ident -Wdate-time -Wl,--build-id=none -s -std=c11 \
-	    src/rebrew/compiler/unshare_runner.c -o "$$tmp/runner" \
-	    $$(pkg-config --cflags --libs json-c); \
-	  out=$$("$$tmp/runner" 2>&1) && rc=0 || rc=$$?; \
-	  printf '%s\n' "$$out"; \
-	  [ "$$rc" -eq 125 ] || { echo "ERROR: helper usage run exited $$rc, want 125" >&2; exit 1; }; \
+	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
+	  [ "$$#" -gt 0 ]; \
+	  for c_src in "$$@"; do \
+	    echo "cc -O2 (optimized, shipped flags): $$c_src"; \
+	    if [ "$$c_src" = "src/rebrew/compiler/unshare_runner.c" ]; then \
+	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	        LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	        cc -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
+	        -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
+	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. \
+	        -fno-ident -Wdate-time -Wl,--build-id=none -s -std=c11 \
+	        "$$c_src" -o "$$tmp/runner" \
+	        $$(pkg-config --cflags --libs json-c); \
+	      out=$$("$$tmp/runner" 2>&1) && rc=0 || rc=$$?; \
+	      printf '%s\n' "$$out"; \
+	      [ "$$rc" -eq 125 ] || { echo "ERROR: helper usage run exited $$rc, want 125" >&2; exit 1; }; \
+	    else \
+	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	        LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	        cc -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -fcf-protection \
+	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. \
+	        -fno-ident -Wdate-time -std=c11 -c \
+	        "$$c_src" -o "$$tmp/$$(basename "$$c_src" .c).o" \
+	        $$(pkg-config --cflags json-c); \
+	    fi; \
+	  done; \
 	else \
 	  echo "SKIPPED-c-optimized: cc/pkg-config/json-c not available; optimized C check skipped (see warn-unshare-build; CI installs them)"; \
 	fi
 
-# Build the shipped namespace helper with ASan/UBSan and smoke its argument
-# handling, so a memory error in the one shipped C binary is a CI failure
-# rather than a helper crash. gcc, not cc: a clang cc without the sanitizer
-# runtime libraries (libclang_rt.asan) fails the link, while gcc ships its
-# runtime with build-essential. The no-argument run must print usage and
+# Build every shipped C source with ASan/UBSan; link and smoke only the
+# shipped namespace helper's argument handling, so a memory error in the
+# one shipped C binary is a CI failure rather than a helper crash (a new
+# shipped .c enters the compile set via the same `find` derivation as
+# c-unoptimized-check, without a hand-kept list). gcc, not cc: a clang
+# cc without the sanitizer runtime libraries (libclang_rt.asan) fails the
+# link, while gcc ships its runtime with build-essential. The no-argument
+# run must print usage and
 # exit 125 (main's contract) with no sanitizer report; leak detection is
 # off because the usage path exits without freeing and the shipped helper
 # runs to exit(125) on its error paths by design. Warns and skips without
@@ -1070,21 +1092,39 @@ c-sanitizer-check:
 	    && pkg-config --exists json-c; then \
 	  tmp=$$(mktemp -d); \
 	  trap 'rm -rf "$$tmp"' EXIT; \
-	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
-	    -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
-	    LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
-	    gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 \
-	    -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
-	    -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
-	    -fno-ident -Wdate-time -Wl,--build-id=none \
-	    -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. \
-	    src/rebrew/compiler/unshare_runner.c -o "$$tmp/runner" \
-	    $$(pkg-config --cflags --libs json-c); \
-	  out=$$(ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "$$tmp/runner" 2>&1) \
-	    && rc=0 || rc=$$?; \
-	  printf '%s\n' "$$out"; \
-	  case "$$out" in *Sanitizer*|*runtime\ error*) echo "ERROR: sanitizer report in helper usage run" >&2; exit 1 ;; esac; \
-	  [ "$$rc" -eq 125 ] || { echo "ERROR: helper usage run exited $$rc, want 125" >&2; exit 1; }; \
+	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
+	  [ "$$#" -gt 0 ]; \
+	  for c_src in "$$@"; do \
+	    echo "gcc -O1 (sanitizer): $$c_src"; \
+	    if [ "$$c_src" = "src/rebrew/compiler/unshare_runner.c" ]; then \
+	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	        LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	        gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 \
+	        -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
+	        -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
+	        -fno-ident -Wdate-time -Wl,--build-id=none \
+	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. \
+	        "$$c_src" -o "$$tmp/runner" \
+	        $$(pkg-config --cflags --libs json-c); \
+	      out=$$(ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "$$tmp/runner" 2>&1) \
+	        && rc=0 || rc=$$?; \
+	      printf '%s\n' "$$out"; \
+	      case "$$out" in *Sanitizer*|*runtime\ error*) echo "ERROR: sanitizer report in helper usage run" >&2; exit 1 ;; esac; \
+	      [ "$$rc" -eq 125 ] || { echo "ERROR: helper usage run exited $$rc, want 125" >&2; exit 1; }; \
+	    else \
+	      env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	        -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	        LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	        gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 \
+	        -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
+	        -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
+	        -fno-ident -Wdate-time -Wl,--build-id=none \
+	        -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -c \
+	        "$$c_src" -o "$$tmp/$$(basename "$$c_src" .c).o" \
+	        $$(pkg-config --cflags json-c); \
+	    fi; \
+	  done; \
 	else \
 	  echo "SKIPPED-c-sanitizer: gcc/pkg-config/json-c not available; sanitizer check skipped (see warn-unshare-build; CI installs them)"; \
 	fi

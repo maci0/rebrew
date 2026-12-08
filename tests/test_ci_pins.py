@@ -1875,14 +1875,18 @@ class TestCiPins:
         `clang-tidy` never links, so a memory error in
         `unshare_runner.c` (the one shipped C binary, run with
         privileges) reached only a runtime crash. The sanitizer target
-        builds it with ASan/UBSan and smokes the usage exit; CI must
-        install its prerequisites or the target's skip reads green.
+        builds every shipped .c (find-derived set, like the sibling
+        gates) with ASan/UBSan, links and smokes only the helper's usage
+        exit; CI must install its prerequisites or the target's skip
+        reads green.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         recipe = text.split("\nc-sanitizer-check:", 1)[1].split("\n\n", 1)[0]
         assert "-fsanitize=address,undefined" in recipe
         assert "-fno-sanitize-recover=all" in recipe
         assert "unshare_runner.c" in recipe
+        assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe
+        assert " -c " in recipe
         # The shipped helper (compiler/unshare.py) builds with fortify,
         # stack protector, PIE, full RELRO, noexecstack, and CET; the
         # sanitizer build must carry the same posture or it exercises a
@@ -4087,7 +4091,7 @@ unshare() {
         ) < lint_job.index("          make c-unoptimized-check")
 
     def test_shipped_c_compiles_optimized_in_a_gate(self) -> None:
-        """The shipped C helper must compile and link at -O2 in a gate.
+        """Every shipped C source must compile at -O2 in a gate, from the graph.
 
         ``compiler/unshare.py`` builds ``unshare_runner.c`` at ``-O2`` with
         ``-D_FORTIFY_SOURCE=2``; ``c-unoptimized-check`` only syntax-checks
@@ -4095,7 +4099,9 @@ unshare() {
         ``-O1`` with sanitizers, so an ``-O2``-only error (fortify, link,
         hardening flags) reached the first unshare-backend build first —
         and the native unshare tests that would catch it skip where
-        namespaces are unavailable. Pin the shipped flags, the temp-dir
+        namespaces are unavailable. Pin the find-derived set (a second
+        shipped .c must not miss the shipped mode), the compile-only
+        branch for non-binary sources, the shipped flags, the temp-dir
         output (the gate installs nothing), the usage-exit smoke, and the
         wiring into ``all`` and the CI lint job (`check` repeats no mode);
         run the gate itself when cc/pkg-config/json-c are present.
@@ -4107,6 +4113,8 @@ unshare() {
         assert "-O2" in recipe
         assert "-D_FORTIFY_SOURCE=2" in recipe
         assert "unshare_runner.c" in recipe
+        assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe
+        assert "-c" in recipe
         assert '-o "$$tmp/runner"' in recipe
         assert "env -u CPATH" in recipe
         assert "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)" in recipe

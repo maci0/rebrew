@@ -58,9 +58,11 @@ directly.
 - The lint job runs `make audit` against the lock. See the
   [security policy](../SECURITY.md) for the scope of dependency checks.
 - The lint job also runs `make clang-format-check`, `make clang-tidy-check`,
-  `make c-unoptimized-check` (-O0 syntax check), `make c-optimized-check`
-  (shipped `-O2` compile/link/usage run), and `make c-sanitizer-check` on the
-  shipped C source. `make all` owns the three compile modes; `make check`
+  `make c-unoptimized-check` (-O0 syntax check of every shipped C source),
+  `make c-optimized-check` (shipped `-O2` compile of every shipped C source,
+  link+usage run of the unshare helper), and `make c-sanitizer-check`
+  (ASan/UBSan compile of every shipped C source, usage run of the helper).
+  `make all` owns the three compile modes; `make check`
   runs only the format/tidy pair, so a push compiles the shipped C once
   per mode (lint job) instead of again in the pre-commit job.
 - Help and shell-output assertions use consistent terminal settings.
