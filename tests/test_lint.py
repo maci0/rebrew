@@ -2422,8 +2422,11 @@ class TestW029RedundantCflags:
             'format = 3\n["SERVER.0x1000"]\ncflags = "/Gd /O2"\n',
             encoding="utf-8",
         )
-        _presets, fns = self._redundant(self._cfg(tmp_path))
-        assert len(fns) == 1
+        presets, fns = self._redundant(self._cfg(tmp_path))
+        # Identity: flagging some other VA (or a preset row) with /Gd /O2
+        # would pass a bare len==1 while missing this function entirely.
+        assert presets == []
+        assert [hit.va for hit in fns] == [0x1000]
 
     def test_extra_flags_not_redundant(self, tmp_path: Path) -> None:
         write_store_fixture(

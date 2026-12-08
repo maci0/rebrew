@@ -166,13 +166,13 @@ class TestScoring:
         assert tiny > small > medium > large > huge
 
     def test_stubborn_diff_penalty(self) -> None:
-        # At 99% with no measured delta, the stubborn-diff adjustment is -15.
-        score = calculate_roi(200, 99.0, None)
-        assert score < 80.0
-
-        # A measured 10-byte delta earns +15 and avoids the stubborn-diff adjustment.
-        score2 = calculate_roi(200, 96.0, 10)
-        assert score2 < 80.0
+        # 99% no delta: base 65-39.6=25.4, size<300 +5, stubborn -15 -> 15.4.
+        # Exact: a bare <80 bound passes even with penalty/boost deleted.
+        assert calculate_roi(200, 99.0, None) == pytest.approx(15.4)
+        # Measured 10b delta at 96%: base 26.6, +15 delta, +5 size -> 46.6.
+        assert calculate_roi(200, 96.0, 10) == pytest.approx(46.6)
+        # Pair pin: same 96% unmeasured drops by exactly the 15+15 swing.
+        assert calculate_roi(200, 96.0, None) == pytest.approx(16.6)
 
     def test_missing_match_defaults_to_zero(self) -> None:
         # size 150, match None -> base 65.0. Size < 300 (+5). Total 70.0

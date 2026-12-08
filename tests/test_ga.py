@@ -3430,12 +3430,17 @@ class TestGABuildCacheKey:
         from rebrew.matching.ga import BinaryMatchingGA
 
         created: list[Any] = []
+        submitted: list[Any] = []
         _real_pool = _utils_mod.concurrent.futures.ThreadPoolExecutor
 
         class _CountingPool(_real_pool):  # type: ignore[misc]
             def __init__(self, *a: Any, **k: Any) -> None:
                 created.append(self)
                 super().__init__(*a, **k)
+
+            def submit(self, fn: Any, *a: Any, **k: Any) -> Any:
+                submitted.append(fn)
+                return super().submit(fn, *a, **k)
 
         monkeypatch.setattr(_utils_mod.concurrent.futures, "ThreadPoolExecutor", _CountingPool)
 
@@ -3457,7 +3462,11 @@ class TestGABuildCacheKey:
         )
         ga.run()
         ga.close()
+        # Exactly one pool, and the run actually submitted through it: a
+        # pool created for an unrelated task (or never used) also gives 1.
+        # pop_size=2 x 3 generations must submit (memo may skip repeats).
         assert len(created) == 1
+        assert len(submitted) >= 2, submitted
 
 
 class TestPerFunctionToolchain:
@@ -4286,7 +4295,7 @@ class TestSingleCompileSeam:
         )
         ga.compile_source("int f(void) { return 0; }", use_memo=False)
         ga.close()
-        assert len(built) == 1, "the GA must compile through the substituted seam"
+        assert built == ["int f(void) { return 0; }"], "GA must use the substituted seam"
         flag_sweep(
             "int f(void) { return 0; }",
             b"\xc3",
@@ -4297,7 +4306,7 @@ class TestSingleCompileSeam:
             n_jobs=1,
             tier="quick",
         )
-        assert len(built) > 1, "one substitution must serve the flag sweep too"
+        assert len(built) > 1 and built[0] == "int f(void) { return 0; }", built
 
     def test_no_module_rebinds_the_compile_seam(self) -> None:
         """Only ``matcher.compiler`` defines the edge; no other module imports

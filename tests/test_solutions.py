@@ -340,11 +340,14 @@ class TestAppendDurability:
     ) -> None:
         import os
 
-        synced: list[int] = []
+        synced: list[str] = []
         real_fsync = os.fsync
 
         def _fsync(fd: int) -> None:
-            synced.append(fd)
+            try:
+                synced.append(os.readlink(f"/proc/self/fd/{fd}"))
+            except OSError:
+                synced.append(f"fd:{fd}")
             real_fsync(fd)
 
         monkeypatch.setattr(os, "fsync", _fsync)
@@ -359,9 +362,11 @@ class TestAppendDurability:
             size=4,
             source_file="demo.c",
         )
-        # The log file itself and the directory holding it: a synced file in an
-        # unsynced directory is still a file a crash can unlink.
-        assert len(synced) >= 2
+        # Log file itself and its directory: count alone passes with two
+        # directory syncs and no file sync (win lost on power failure).
+        log = str(project_root / ".rebrew" / "ga_runs.jsonl")
+        assert log in synced, synced
+        assert str(project_root / ".rebrew") in synced, synced
         records = list(iter_ga_runs(project_root))
         assert [r["symbol"] for r in records] == ["_demo"]
 
@@ -416,11 +421,16 @@ class TestAppendDurability:
         per-run fsync of the file is what every later record pays for."""
         import os
 
-        synced: list[int] = []
+        synced: list[str] = []
         real_fsync = os.fsync
 
         def _fsync(fd: int) -> None:
-            synced.append(fd)
+            # Capture target while fd open: a bare count passes even if the
+            # one sync hit the directory instead of the file.
+            try:
+                synced.append(os.readlink(f"/proc/self/fd/{fd}"))
+            except OSError:
+                synced.append(f"fd:{fd}")
             real_fsync(fd)
 
         record_ga_run(
@@ -438,7 +448,8 @@ class TestAppendDurability:
             symbol="_second",
             matched=False,
         )
-        assert len(synced) == 1
+        log = str(project_root / ".rebrew" / "ga_runs.jsonl")
+        assert [target for target in synced if target == log] == [log], synced
 
 
 # -------------------------------------------------------------------------

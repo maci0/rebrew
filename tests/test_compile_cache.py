@@ -453,8 +453,13 @@ class TestCompileCacheKey:
 
     def test_returns_hex_string(self) -> None:
         key = compile_cache_key("src", "f.c", ["/O2"], ["/inc"], "wine CL")
+        # Lowercase hex64 (cache filenames / epoch split assume it) and
+        # stable: identical inputs must hit the same entry. A constant
+        # 64-hex stub passes len+int() while breaking every cache hit.
         assert len(key) == 64
-        int(key, 16)  # validates hex
+        assert key == key.lower()
+        int(key, 16)
+        assert compile_cache_key("src", "f.c", ["/O2"], ["/inc"], "wine CL") == key
 
     def test_schema_version_in_key(self, monkeypatch) -> None:
         k1 = compile_cache_key("src", "f.c", ["/O2"], ["/inc"], "wine CL")

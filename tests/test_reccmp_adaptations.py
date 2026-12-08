@@ -219,7 +219,10 @@ class TestFloatConst:
         consts = list(
             find_float_consts([(0x401000, code)], [(0x403000, 0x403100)], lambda va, s: b"\x00" * s)
         )
-        assert len(consts) == 1
+        # Identity, not just count: dedup keyed on instruction VA would
+        # yield the pointer twice (len 2); dedup on a wrong key could
+        # yield one wrong constant and still pass a bare len check.
+        assert [(c.address, c.size, c.value) for c in consts] == [(0x403000, 4, 0.0)]
 
     def test_double_straddling_region_end_skipped(self) -> None:
         # fld qword ptr [0x4030fc]: 8 bytes would run past .rdata end 0x403100
