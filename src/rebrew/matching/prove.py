@@ -977,10 +977,6 @@ def prove_equivalence(
             functions, whose EAX at exit is undefined junk.  When False, at
             least one ``watched_vas`` is required — otherwise the proof has
             nothing to compare and is refused (it would be trivially true).
-        write_observations: Collect observed destinations without issuing a proof verdict.
-        clock: Time source for both sides' step budgets (the default is the
-            monotonic wall clock), so a replayed proof is bounded by virtual
-            time and lands on the same path coverage on every run.
         watched_vas: Optional list of virtual addresses whose first 4 bytes must
             also compare equal across state pairs (memory side effects).  VAs
             unmapped in both states are skipped; unmapped in one is a difference.
@@ -995,6 +991,10 @@ def prove_equivalence(
             table-driven dispatch terminates instead of dead-ending the CFG at
             address 0.  Adds no stub for an address inside the blob itself (an
             intra-function data reference, not a thunk).
+        write_observations: Collect observed destinations without issuing a proof verdict.
+        clock: Time source for both sides' step budgets (the default is the
+            monotonic wall clock), so a replayed proof is bounded by virtual
+            time and lands on the same path coverage on every run.
 
     Returns:
         (proven, message), with True when the modeled observations agree.

@@ -3687,12 +3687,12 @@ def compile_and_compare(
         name_to_va: Optional symbol → VA map for DIR32 absolute validation
             (same catalog used by ``rebrew test``).
         section_va: Optional function start VA for precise REL32 validation.
+        toolchain: Per-function toolchain override, passed through to
+            :func:`compile_to_obj`.
         context: Project-supplied declarations to compile with the source
             (:class:`rebrew.compiler.context.CompileContext`); the resulting
             ``CompareResult.context_hash`` records the digest the verdict was
             earned under.
-        toolchain: Per-function toolchain override, passed through to
-            :func:`compile_to_obj`.
         extra_include_dirs: Original source directories for staged candidates,
             passed through to :func:`compile_to_obj` and its cache key.
         _precompiled_obj: Path to an already-built ``.obj`` (verify's batch

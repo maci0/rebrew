@@ -1153,12 +1153,12 @@ def lint_file(
         function_index: ``(starts, spans)`` from the target function list
                         (built once per batch); enables the W028
                         annotation-staleness cross-check.
+        pedantic: Enable the pedantic-only W023 (default function name) check.
         section_for_va: Optional callable mapping a VA to its binary section
                         name; enables W016 autofix collection in
                         ``section_hits``.
         section_hits: Optional list collecting :class:`MissingSection` for
                       DATA/GLOBAL bindings whose VA resolves to a section.
-        pedantic: Enable the pedantic-only W023 (default function name) check.
         strip_line: Optional line-stripping callback (used by test hooks).
         retired_leftover_fn: Optional retired-leftover callback (used by test hooks).
 

@@ -1606,9 +1606,9 @@ def update_source_status(
         updated_by: Provenance tag for the write (``test``/``verify``/``prove``/
             ``binsync-import``/``intake``/``match``/``import-splat``).  Recorded as
             ``updated_by`` with a UTC ``updated_at`` timestamp.
-        verification: Comparison evidence retained independently of ordinary edits.
         now: Instant that timestamp records, for a run replaying its own
             writes (see :func:`stamp_provenance`).  Unset reads the wall clock.
+        verification: Comparison evidence retained independently of ordinary edits.
 
     Returns:
         ``True`` when the entry changed, including verification-only updates

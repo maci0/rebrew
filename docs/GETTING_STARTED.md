@@ -1,17 +1,16 @@
 # Getting started
 
-Start with one function. Rebrew compiles C with the selected profile and
-compares it with the original bytes. `test` and `verify` record STATUS in
-metadata. Use the CLI to update `rebrew-functions.toml` and `rebrew-data.toml`.
-Never write STATUS in C. See [metadata ownership](METADATA.md).
+Rebrew compiles C with the selected profile and compares it with the original
+bytes, one function at a time. `test`/`verify` record STATUS in metadata;
+the CLI owns `rebrew-functions.toml`/`rebrew-data.toml` — never write STATUS
+in C. See [metadata ownership](METADATA.md).
 
 ## Prerequisites
 
-Install Rebrew and check the Rust and container runtime requirements in the
-[README](../README.md#quick-start). Installing `rizin` adds function analysis
-for PE, ELF and Mach-O binaries. Windows NE and DOS MZ binaries use Rebrew's
-16-bit discovery passes. The optional `diec` tool helps
-identify the compiler. See [compiler detection](TOOLCHAIN.md#toolchain-detection-doctor-alignment-check).
+Install Rebrew per the [README](../README.md#quick-start) (Rust and container
+runtime requirements there). `rizin` adds function analysis for PE/ELF/Mach-O;
+NE/MZ use Rebrew's 16-bit passes. Optional `diec` identifies the compiler.
+See [compiler detection](TOOLCHAIN.md#toolchain-detection-doctor-alignment-check).
 
 ## Walkthrough
 
@@ -29,9 +28,9 @@ rebrew intake /path/to/game.exe
 ```
 
 `intake` selects a compiler profile, copies the binary into `original/`,
-builds a function inventory, and generates stubs for unmatched functions it can
-document. The summary counts discovered and documented functions.
-If you know the compiler, pass `--toolchain <profile>`. See
+builds a function inventory, generates stubs for unmatched functions it can
+document, and summarizes discovered/documented counts. Pass
+`--toolchain <profile>` if you know the compiler. See
 [onboarding](ONBOARDING.md) for manual setup and discovery errors.
 
 ### 3. Check the project's health
@@ -41,15 +40,10 @@ rebrew doctor
 ```
 
 Check the compiler profile and image before matching. If `intake` selected
-`msvc-8.0`, try:
-
-```bash
-rebrew toolchain pull msvc-8.0
-```
-
-If a prebuilt image is unavailable, use `rebrew toolchain build msvc-8.0` with
-the [toolchain source checkout and required media](TOOLCHAIN.md). Re-run
-`rebrew doctor` after fixing the reported issues.
+`msvc-8.0`, try `rebrew toolchain pull msvc-8.0`. If no prebuilt image exists,
+use `rebrew toolchain build msvc-8.0` with the
+[toolchain source checkout and required media](TOOLCHAIN.md). Then re-run
+`rebrew doctor`.
 
 ### 4. Review project status
 
