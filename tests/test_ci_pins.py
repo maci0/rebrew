@@ -3855,6 +3855,27 @@ class TestCiPins:
         """Single-file loop must not hard-fail on nasm; the nasm tests skip on their own."""
         assert "warn-nasm" in _makefile_prereqs("test-one")
         assert "ensure-nasm" in _makefile_prereqs("test")
+        # A broken nasm stub on PATH passes ``command -v`` while the
+        # asm tests still fail opaquely: both the hard gate and the
+        # soft warn must probe that nasm runs.
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for target in (
+            "ensure-nasm",
+            "warn-nasm",
+            "ensure-patch",
+            "warn-patch",
+            "warn-unshare-build",
+        ):
+            recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
+            assert "--version" in recipe, target
+            assert "launcher present but broken" in recipe, target
+        # warn-bun/ensure-bun read ``bun --version`` into a variable:
+        # an empty result (stub exiting 127) must name the broken
+        # launcher, not crash the warn or compare silently.
+        for target in ("ensure-bun", "warn-bun"):
+            recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
+            assert "launcher present but broken" in recipe, target
+            assert "|| true" in recipe, target
 
     def test_dashboard_js_tests_preflight_bun(self) -> None:
         """The dashboard interaction tests need bun or node; CI runs them, a bare host skips them.
@@ -4517,6 +4538,21 @@ unshare() {
         # warn- probes for git/shellcheck/yamllint must run them.
         assert "git --version" in warn_git, "warn-git must probe a present git runs"
         assert "broken" in warn_git
+        # Same probe for the other optional host tools: their tests skip
+        # on ``shutil.which`` alone, so a broken stub on PATH read as
+        # present while every gated test skipped unnamed. openssl has
+        # no ``--version`` (it prints usage, rc 0 either way), so its
+        # probe is ``openssl version``.
+        for warn, probe in (
+            ("warn-pdbutil", "llvm-pdbutil --version"),
+            ("warn-kuna", "kuna --version"),
+            ("warn-mingw", "x86_64-w64-mingw32-gcc --version"),
+            ("warn-openssl", "openssl version"),
+            ("warn-diec", "diec --version"),
+        ):
+            recipe = text.split(f"\n{warn}:\n", 1)[1].split("\n\n", 1)[0]
+            assert probe in recipe, f"{warn} must probe a present binary runs"
+            assert "broken" in recipe, warn
         for warn, probe in (
             ("warn-shellcheck", "shellcheck --version"),
             ("warn-yamllint", "yamllint --version"),
@@ -4594,6 +4630,22 @@ unshare() {
             assert needle in recipe, target
             assert "WARNING:" in recipe, target
             assert "tools/ci_apt_install.sh" in recipe, target
+            # Empty version output is a broken launcher, not drift-free:
+            # the ``""`` branch must name the skip, not pass silently.
+            assert "launcher present but broken" in recipe, target
+        # warn-java reads ``java -version`` the same way: empty output
+        # names the broken launcher instead of passing silently.
+        warn_java = text.split("\nwarn-java:\n", 1)[1].split("\n\n", 1)[0]
+        assert "launcher present but broken" in warn_java
+        # warn-cmake/warn-objdump only checked ``command -v``; a broken
+        # stub passed that while the gated tests still skipped unnamed.
+        for target, probe in (
+            ("warn-cmake", "cmake --version"),
+            ("warn-objdump", "objdump --version"),
+        ):
+            recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
+            assert probe in recipe, target
+            assert "launcher present but broken" in recipe, target
 
     def test_pr_check_installs_the_built_wheel(self) -> None:
         """The wheel smoke install is a CI gate; pr-check has to run it locally.
@@ -4838,6 +4890,12 @@ unshare() {
         recipe = text.split("\nwarn-uv-version:", 1)[1].split("\nensure-resembl:", 1)[0]
         assert "exit 1" in recipe
         assert "ERROR: uv" in recipe
+        # ensure-uv must probe that a present uv runs, not only exists:
+        # every recipe shells out to ``uv run``, so a broken stub that
+        # passed ``command -v`` failed opaquely in the first recipe.
+        ensure_uv = text.split("\nensure-uv:\n", 1)[1].split("\n\n", 1)[0]
+        assert "uv --version" in ensure_uv
+        assert "launcher present but broken" in ensure_uv
         result = subprocess.run(
             ["make", "--no-print-directory", "warn-uv-version", "UV_VERSION=9.9.9"],
             cwd=ROOT,

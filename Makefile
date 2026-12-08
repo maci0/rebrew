@@ -330,6 +330,11 @@ ensure-uv:
 	  echo "ERROR: uv not on PATH (required for setup/test/lint; CI pins UV_VERSION=$(UV_VERSION))."; \
 	  echo "Install uv $(UV_VERSION) exactly (CI pin): download that release (https://github.com/astral-sh/uv/releases/tag/$(UV_VERSION)), verify its checksum, run its installer — not the floating latest installer — then re-run: make doctor"; \
 	  exit 1; \
+	fi; \
+	if ! uv --version >/dev/null 2>&1; then \
+	  echo "ERROR: uv launcher present but broken (required for setup/test/lint; CI pins UV_VERSION=$(UV_VERSION))."; \
+	  echo "Install a working uv $(UV_VERSION) exactly (CI pin): download that release (https://github.com/astral-sh/uv/releases/tag/$(UV_VERSION)), verify its checksum, run its installer — not the floating latest installer — then re-run: make doctor"; \
+	  exit 1; \
 	fi
 
 # Version drift only matters where uv resolves the environment (setup, build,
@@ -438,6 +443,11 @@ ensure-nasm:
 	  echo "ERROR: nasm not on PATH (required for asm round-trip tests, same as CI)."; \
 	  echo "Install it, then re-run: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
 	  exit 1; \
+	fi; \
+	if ! nasm --version >/dev/null 2>&1; then \
+	  echo "ERROR: nasm launcher present but broken (required for asm round-trip tests, same as CI)."; \
+	  echo "Install a working nasm, then re-run: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
+	  exit 1; \
 	fi
 
 # Soft check for setup / test-one: name the host dep before the first ``make test`` failure.
@@ -446,6 +456,9 @@ warn-nasm:
 	if ! command -v nasm >/dev/null 2>&1; then \
 	  echo "SKIPPED-nasm: nasm not on PATH (required for make test, same as CI; asm round-trip tests skip in make test-one)."; \
 	  echo "Install it before running tests: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
+	elif ! nasm --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-nasm: nasm launcher present but broken (required for make test, same as CI; asm round-trip tests skip in make test-one)."; \
+	  echo "Install a working nasm before running tests: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
 	fi
 
 # Soft check for cc, pkg-config and json-c for setup and test-one.
@@ -454,6 +467,9 @@ warn-unshare-build:
 	if ! command -v cc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists json-c; then \
 	  echo "SKIPPED-native-runner: cc, pkg-config and json-c development files not on PATH (native runner tests need them, same as CI; they skip in make test-one)."; \
 	  echo "Install them before running the full suite: apt install build-essential pkg-config libjson-c-dev"; \
+	elif ! cc --version >/dev/null 2>&1 || ! pkg-config --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-native-runner: cc/pkg-config launcher present but broken (native runner tests need them, same as CI; they skip in make test-one)."; \
+	  echo "Install working build-essential/pkg-config before running the full suite: apt install build-essential pkg-config libjson-c-dev"; \
 	fi
 
 # Runner tests require cc, pkg-config and json-c. Probe
@@ -487,6 +503,9 @@ warn-patch:
 	if ! command -v patch >/dev/null 2>&1; then \
 	  echo "SKIPPED-patch: GNU patch not on PATH. The vendor tests and 'rebrew library vendor' require it."; \
 	  echo "Install it before running the full suite: e.g. apt install patch / pacman -S patch / dnf install patch"; \
+	elif ! patch --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-patch: patch launcher present but broken. The vendor tests and 'rebrew library vendor' require it."; \
+	  echo "Install a working GNU patch before running the full suite: e.g. apt install patch / pacman -S patch / dnf install patch"; \
 	fi
 
 # `rebrew library vendor` applies pinned patches with GNU patch.
@@ -496,6 +515,11 @@ ensure-patch:
 	if ! command -v patch >/dev/null 2>&1; then \
 	  echo "ERROR: GNU patch not on PATH. The vendor tests and 'rebrew library vendor' require it."; \
 	  echo "Install it, then re-run: e.g. apt install patch / pacman -S patch / dnf install patch"; \
+	  exit 1; \
+	fi; \
+	if ! patch --version >/dev/null 2>&1; then \
+	  echo "ERROR: patch launcher present but broken. The vendor tests and 'rebrew library vendor' require it."; \
+	  echo "Install a working GNU patch, then re-run: e.g. apt install patch / pacman -S patch / dnf install patch"; \
 	  exit 1; \
 	fi
 
@@ -587,8 +611,12 @@ ensure-bun:
 	  exit 1; \
 	fi; \
 	if command -v bun >/dev/null 2>&1; then \
-	  bun_ver=$$(bun --version); \
-	  if [ "$$bun_ver" != "$(BUN_VERSION)" ]; then \
+	  bun_ver=$$(bun --version 2>/dev/null || true); \
+	  if [ -z "$$bun_ver" ]; then \
+	    echo "ERROR: bun launcher present but broken (required by the dashboard interaction tests, same as CI)."; \
+	    echo "Install a working bun $(BUN_VERSION) ('bash tools/ci_install_bun.sh') or any Node.js, then re-run."; \
+	    exit 1; \
+	  elif [ "$$bun_ver" != "$(BUN_VERSION)" ]; then \
 	    echo "WARNING: bun $$bun_ver differs from CI pin BUN_VERSION=$(BUN_VERSION). Dashboard tests usually still pass; upgrade when you can."; \
 	  fi; \
 	fi
@@ -599,8 +627,11 @@ warn-bun:
 	  echo "SKIPPED-dashboard-js: bun or node not on PATH (required by the dashboard interaction tests; they skip in make test-one)."; \
 	  echo "Install bun $(BUN_VERSION) (CI pin; 'bash tools/ci_install_bun.sh' installs + verifies it, then put the printed dir on PATH) or any Node.js before running the full suite, e.g. pacman -S bun / apt install nodejs. Upstream installer: https://bun.sh/docs/installation (verify its checksum before piping it to a shell)"; \
 	elif command -v bun >/dev/null 2>&1; then \
-	  bun_ver=$$(bun --version); \
-	  if [ "$$bun_ver" != "$(BUN_VERSION)" ]; then \
+	  bun_ver=$$(bun --version 2>/dev/null || true); \
+	  if [ -z "$$bun_ver" ]; then \
+	    echo "SKIPPED-dashboard-js: bun launcher present but broken (dashboard interaction tests skip in make test-one)."; \
+	    echo "Install a working bun $(BUN_VERSION) ('bash tools/ci_install_bun.sh') or any Node.js before running the full suite."; \
+	  elif [ "$$bun_ver" != "$(BUN_VERSION)" ]; then \
 	    echo "WARNING: bun $$bun_ver differs from CI pin BUN_VERSION=$(BUN_VERSION). Dashboard tests usually still pass; upgrade when you can."; \
 	  fi; \
 	fi
@@ -648,7 +679,7 @@ warn-clang:
 	  clang_out=$$(clang --version 2>/dev/null | head -n 1); \
 	  case "$$clang_out" in \
 	    *"Ubuntu clang version 18."*) ;; \
-	    "") ;; \
+	    "") echo "SKIPPED-clang: clang launcher present but broken (multi-arch fixture assemblies skip; tests/test_multi_arch_p0.py, tests/test_drop_dead_casts.py)" ;; \
 	    *) echo "WARNING: $$clang_out differs from the CI clang-18 payload (tools/ci_apt_install.sh); fixture assemblies may differ — align via 'make setup' or CI's pinned noble packages." ;; \
 	  esac; \
 	fi
@@ -664,6 +695,9 @@ warn-cmake:
 	if ! command -v cmake >/dev/null 2>&1; then \
 	  echo "SKIPPED-cmake: cmake not on PATH (generated-toolchain tests skip; tests/test_cmake_tc.py, tests/test_cmake_sources.py, tests/test_cmake_flags.py)"; \
 	  echo "Install it before running the full suite: apt install cmake / pacman -S cmake / dnf install cmake"; \
+	elif ! cmake --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-cmake: cmake launcher present but broken (generated-toolchain tests skip; tests/test_cmake_tc.py, tests/test_cmake_sources.py, tests/test_cmake_flags.py)"; \
+	  echo "Install a working cmake before running the full suite: apt install cmake / pacman -S cmake / dnf install cmake"; \
 	fi
 
 warn-objdump:
@@ -671,10 +705,16 @@ warn-objdump:
 	if ! command -v objdump >/dev/null 2>&1; then \
 	  echo "SKIPPED-objdump: objdump not on PATH (objdump COFF-parse test skips; tests/test_objdiff_project.py)"; \
 	  echo "Install it before running the full suite: apt install binutils / pacman -S binutils / dnf install binutils"; \
+	elif ! objdump --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-objdump: objdump launcher present but broken (objdump COFF-parse test skips; tests/test_objdiff_project.py)"; \
+	  echo "Install a working binutils before running the full suite: apt install binutils / pacman -S binutils / dnf install binutils"; \
 	fi; \
 	if ! command -v nm >/dev/null 2>&1 || ! command -v strip >/dev/null 2>&1; then \
 	  echo "SKIPPED-strip: nm/strip not on PATH (stripped-ELF discovery test skips; tests/test_discover.py)"; \
 	  echo "Install binutils before running the full suite: apt install binutils / pacman -S binutils / dnf install binutils"; \
+	elif ! nm --version >/dev/null 2>&1 || ! strip --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-strip: nm/strip launcher present but broken (stripped-ELF discovery test skips; tests/test_discover.py)"; \
+	  echo "Install a working binutils before running the full suite: apt install binutils / pacman -S binutils / dnf install binutils"; \
 	fi
 
 # The C check skips itself when clang-format is absent, so a contributor
@@ -694,7 +734,7 @@ warn-clang-format:
 	  cf_out=$$(clang-format --version 2>/dev/null | head -n 1); \
 	  case "$$cf_out" in \
 	    *"Ubuntu clang-format version 18."*) ;; \
-	    "") ;; \
+	    "") echo "SKIPPED-clang-format: clang-format launcher present but broken (C format check skipped; CI installs it)" ;; \
 	    *) echo "WARNING: $$cf_out differs from the CI clang-format-18 payload (tools/ci_apt_install.sh); C formatting may differ — align via 'make setup' or CI's pinned noble packages." ;; \
 	  esac; \
 	fi ;; \
@@ -718,7 +758,7 @@ warn-clang-tidy:
 	  ct_out=$$(clang-tidy --version 2>/dev/null | sed -n 's/.*LLVM version //p' | head -n 1); \
 	  case "$$ct_out" in \
 	    18.*) ;; \
-	    "") ;; \
+	    "") echo "SKIPPED-clang-tidy: clang-tidy launcher present but broken (C analysis check skipped; CI installs it)" ;; \
 	    *) echo "WARNING: clang-tidy $$ct_out differs from the CI clang-tidy-18 payload (tools/ci_apt_install.sh); C analysis may differ — align via 'make setup' or CI's pinned noble packages." ;; \
 	  esac; \
 	fi ;; \
@@ -737,7 +777,7 @@ warn-gcc:
 	  gcc_out=$$(gcc --version 2>/dev/null | head -n 1); \
 	  case "$$gcc_out" in \
 	    *"13."*) ;; \
-	    "") ;; \
+	    "") echo "SKIPPED-gcc: gcc launcher present but broken (C sanitizer check skipped; CI installs it)" ;; \
 	    *) echo "WARNING: $$gcc_out differs from the CI gcc-13 payload (tools/ci_apt_install.sh); sanitizer findings may differ — align via 'make setup' or CI's pinned noble packages." ;; \
 	  esac; \
 	fi
@@ -756,40 +796,58 @@ warn-objconv:
 # Optional host tools whose tests skip silently: name the skip in the
 # full-suite gates (like warn-objconv), not only in the -rs lines, so a
 # green run that never exercised them is visible without reading skips.
+# Presence alone is not the probe: a broken launcher on PATH (wrapper
+# stub, missing runtime) passes ``command -v`` while the gated tests
+# still skip or fail unseen, so each warn- probes that the binary runs,
+# like warn-git/warn-jq.
 warn-pdbutil:
 	@set -eu; \
 	if ! command -v llvm-pdbutil >/dev/null 2>&1; then \
 	  echo "SKIPPED-pdbutil: llvm-pdbutil not on PATH (PDB export tests skip; tests/test_pdb_export.py only — tests/test_pdb_info.py monkeypatches shutil.which and runs regardless)"; \
+	elif ! llvm-pdbutil --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-pdbutil: llvm-pdbutil launcher present but broken (PDB export tests skip; tests/test_pdb_export.py only — tests/test_pdb_info.py monkeypatches shutil.which and runs regardless)"; \
 	fi
 
 warn-kuna:
 	@set -eu; \
 	if ! command -v kuna >/dev/null 2>&1; then \
 	  echo "SKIPPED-kuna: kuna not on PATH (Kuna decompiler tests skip; tests/test_named_snapshot.py, tests/test_decompiler.py, tests/test_ne_decompile.py)"; \
+	elif ! kuna --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-kuna: kuna launcher present but broken (Kuna decompiler tests skip; tests/test_named_snapshot.py, tests/test_decompiler.py, tests/test_ne_decompile.py)"; \
 	fi
 
 warn-mingw:
 	@set -eu; \
 	if ! command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then \
 	  echo "SKIPPED-mingw: i686-w64-mingw32-gcc not on PATH (data-layout MinGW test skips; tests/test_data_layout.py)"; \
+	elif ! i686-w64-mingw32-gcc --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-mingw: i686-w64-mingw32-gcc launcher present but broken (data-layout MinGW test skips; tests/test_data_layout.py)"; \
 	fi; \
 	if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then \
 	  echo "SKIPPED-mingw: x86_64-w64-mingw32-gcc not on PATH (PE64 dispatch test skips; tests/test_native_strict_dispatch.py)"; \
+	elif ! x86_64-w64-mingw32-gcc --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-mingw: x86_64-w64-mingw32-gcc launcher present but broken (PE64 dispatch test skips; tests/test_native_strict_dispatch.py)"; \
 	fi; \
 	if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 || ! command -v x86_64-w64-mingw32-nm >/dev/null 2>&1 || ! command -v x86_64-w64-mingw32-strip >/dev/null 2>&1; then \
 	  echo "SKIPPED-mingw: x86_64-w64-mingw32 gcc/nm/strip not all on PATH (MinGW discovery test skips; tests/test_discover.py)"; \
+	elif ! x86_64-w64-mingw32-gcc --version >/dev/null 2>&1 || ! x86_64-w64-mingw32-nm --version >/dev/null 2>&1 || ! x86_64-w64-mingw32-strip --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-mingw: x86_64-w64-mingw32 gcc/nm/strip launcher present but broken (MinGW discovery test skips; tests/test_discover.py)"; \
 	fi
 
 warn-openssl:
 	@set -eu; \
 	if ! command -v openssl >/dev/null 2>&1; then \
 	  echo "SKIPPED-openssl: openssl not on PATH (tests/test_ops.py openssl test skips)"; \
+	elif ! openssl version >/dev/null 2>&1; then \
+	  echo "SKIPPED-openssl: openssl launcher present but broken (tests/test_ops.py openssl test skips)"; \
 	fi
 
 warn-diec:
 	@set -eu; \
 	if ! command -v diec >/dev/null 2>&1; then \
 	  echo "SKIPPED-diec: diec not on PATH (Detect It Easy tests skip; tests/test_toolchain_detect.py)"; \
+	elif ! diec --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-diec: diec launcher present but broken (Detect It Easy tests skip; tests/test_toolchain_detect.py)"; \
 	fi
 
 # The toolchain catalog, vendored MSVC 1.52 and Delphi image cases skip
@@ -862,7 +920,7 @@ warn-java:
 	  java_out=$$(java -version 2>&1 | head -n 1); \
 	  case "$$java_out" in \
 	    *'"21.'*) ;; \
-	    "") ;; \
+	    "") echo "WARNING: java launcher present but broken; 'make vnu' cannot run the W3C validator (the HTML tests skip without vnu)." ;; \
 	    *) echo "WARNING: $$java_out differs from the CI openjdk-21 payload (tools/ci_apt_install.sh); 'make vnu' validator behaviour may differ — align via 'make setup' or CI's pinned noble packages." ;; \
 	  esac; \
 	fi
