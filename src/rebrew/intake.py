@@ -960,7 +960,6 @@ def main(
         encoding="utf-8",
     )
 
-    # Document unmatched functions
     documented = classify_all(
         project, src_dir, target_module_name, funcs, family, hint, metadata_dir=metadata_dir
     )

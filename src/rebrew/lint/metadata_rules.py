@@ -113,7 +113,6 @@ class LintResult:
     # Counters collected during lint for --summary (avoids re-reading files).
     status_counts: Counter[str] = field(default_factory=Counter)
     kind_counts: Counter[str] = field(default_factory=Counter)
-    # Lines of the file for style checks
     lines: list[str] = field(default_factory=list)
     # Address anchors parsed from lines — reused by the batch W029 VA index
     # instead of re-parsing every file (was a second full header pass).

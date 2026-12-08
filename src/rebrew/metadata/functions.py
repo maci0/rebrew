@@ -1608,7 +1608,6 @@ def update_statuses_batch(
     path = (dir_path / METADATA_FILENAME).resolve()
     changed = 0
     with metadata_write_lock(dir_path, METADATA_FILENAME):
-        # Single read for the whole batch
         doc = load_metadata_for_write(path, "metadata", known_fields=_KNOWN_METADATA_FIELDS)
         key_index = build_metadata_key_index(doc)
 
@@ -1723,7 +1722,6 @@ def update_statuses_batch(
                 status_outcomes[update_index] = True
             changed += 1
 
-        # Single write for the whole batch
         if changed:
             stamp_format(doc, version=FUNCTION_FORMAT_VERSION)
             metadata_store(path).write(doc, "metadata")

@@ -620,6 +620,42 @@ def _call_mcp_tool(
     return res
 
 
+def _text_items(
+    client: McpHttpClient,
+    endpoint: str,
+    tool_name: str,
+    arguments: dict[str, Any],
+    request_id: int,
+    session_id: str,
+) -> list[Any] | None:
+    res = _call_mcp_tool(client, endpoint, tool_name, arguments, request_id, session_id)
+    if res is None:
+        return None
+    text_items = [it for it in res.content if it.type == "text"]
+    if not text_items:
+        logger.warning(
+            "MCP tool %s request %s returned no text content items",
+            tool_name,
+            request_id,
+        )
+        return None
+    return text_items
+
+
+def _decode_text_items(text_items: list[Any], tool_name: str, request_id: int) -> list[Any]:
+    objects = []
+    for it in text_items:
+        with contextlib.suppress(ValueError):
+            objects.append(msgspec.json.decode(it.text))
+    if not objects:
+        logger.warning(
+            "MCP tool %s request %s returned only invalid JSON text items",
+            tool_name,
+            request_id,
+        )
+    return objects
+
+
 def fetch_mcp_tool(
     client: McpHttpClient,
     endpoint: str,
@@ -632,31 +668,11 @@ def fetch_mcp_tool(
 
     Returns an empty list on HTTP errors or JSON parse failures.
     """
-    res = _call_mcp_tool(client, endpoint, tool_name, arguments, request_id, session_id)
-    if res is None:
+    text_items = _text_items(client, endpoint, tool_name, arguments, request_id, session_id)
+    if text_items is None:
         return []
-    text_items = [it for it in res.content if it.type == "text"]
-    if not text_items:
-        logger.warning(
-            "MCP tool %s request %s returned no text content items",
-            tool_name,
-            request_id,
-        )
-        return []
-    # Multiple text items: each is a separate JSON object
     if len(text_items) > 1:
-        objects = []
-        for it in text_items:
-            with contextlib.suppress(ValueError):
-                objects.append(msgspec.json.decode(it.text))
-        if not objects:
-            logger.warning(
-                "MCP tool %s request %s returned only invalid JSON text items",
-                tool_name,
-                request_id,
-            )
-        return objects
-    # Single text item
+        return _decode_text_items(text_items, tool_name, request_id)
     raw = text_items[0].text
     try:
         parsed = msgspec.json.decode(raw)
@@ -686,35 +702,16 @@ def fetch_mcp_tool_raw(
     the parsed value directly — dict, list, str, or None on failure.  Used by
     the extended pull operations (prototypes, structs, comments).
     """
-    res = _call_mcp_tool(client, endpoint, tool_name, arguments, request_id, session_id)
-    if res is None:
+    text_items = _text_items(client, endpoint, tool_name, arguments, request_id, session_id)
+    if text_items is None:
         return None
-    text_items = [it for it in res.content if it.type == "text"]
-    if not text_items:
-        logger.warning(
-            "MCP tool %s request %s returned no text content items",
-            tool_name,
-            request_id,
-        )
-        return None
-    # Single text item: return parsed JSON directly
     if len(text_items) == 1:
         raw = text_items[0].text
         try:
             return msgspec.json.decode(raw)
         except ValueError:
             return raw
-    # Multiple text items: parse each as JSON, collect into list
-    objects = []
-    for it in text_items:
-        with contextlib.suppress(ValueError):
-            objects.append(msgspec.json.decode(it.text))
-    if not objects:
-        logger.warning(
-            "MCP tool %s request %s returned only invalid JSON text items",
-            tool_name,
-            request_id,
-        )
+    objects = _decode_text_items(text_items, tool_name, request_id)
     return objects if objects else None
 
 

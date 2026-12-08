@@ -336,7 +336,6 @@ def cluster_functions(
     call_map = scan_call_targets(info, registry, cfg)
     caller_map = _invert_call_map(call_map) if call_map else {}
 
-    # Build final clusters
     result: list[TUCluster] = []
     for cid, (funcs, gaps) in enumerate(zip(clusters_raw, gap_classes_raw, strict=True)):
         vas = [va for va, _ in funcs]

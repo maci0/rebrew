@@ -257,7 +257,6 @@ def estimate_difficulty(
             return 2, f"small {module} function, reference source available"
         return 3, f"{module} function, check reference sources"
 
-    # Standard function
     if size < 80:
         return 1, "tiny function, likely simple getter/setter"
     if size < 150:
@@ -295,7 +294,6 @@ def load_data(
     src_dir = Path(cfg.reversed_dir)
     ghidra_json = inventory_path_for(src_dir, cfg)
 
-    # Ghidra functions
     ghidra_funcs = load_function_structure(ghidra_json)
 
     # Inventory views use durable identities; source parsing remains for
