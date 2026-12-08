@@ -46,7 +46,32 @@ class TestHttpProtocols:
     def test_httpx_client_satisfies_http_client(self) -> None:
         import httpx
 
-        assert isinstance(httpx.Client(), decompme.HttpClient)
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"ok": request.method})
+
+        transport = httpx.MockTransport(handler)
+        with httpx.Client(transport=transport) as client:
+            assert isinstance(client, decompme.HttpClient)
+            # isinstance on a runtime-checkable protocol only proves the
+            # method names exist; a post/get returning None would pass it
+            # and crash upload_scratch on ``reply.status_code``. Exercise
+            # both verbs and pin the reply surface the callers touch.
+            for reply in (
+                client.post("https://example.invalid/x"),
+                client.get("https://example.invalid/x"),
+            ):
+                assert isinstance(reply, decompme.HttpResponse)
+                assert reply.status_code == 200
+                assert reply.text
+                assert isinstance(reply.json(), dict)
+                reply.close()
+
+    def test_client_without_get_is_rejected(self) -> None:
+        class _PostOnly:
+            def post(self, url: str, **kwargs: Any) -> Any:
+                return None
+
+        assert not isinstance(_PostOnly(), decompme.HttpClient)
 
 
 def _ann(va: int = 0x401000, size: int = 16, name: str = "func_a", symbol: str = "_func_a"):

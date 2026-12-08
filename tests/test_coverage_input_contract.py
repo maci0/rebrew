@@ -130,7 +130,13 @@ def test_real_size_mismatch_projection_is_preserved():
         "reloc_count": result["reloc_count"],
         "result_digest": hashlib.sha256(payload).hexdigest(),
     }
-    assert len(verification_records_digest([row])) == 64
+    # Exact digest, not length: a canonicalizer that dropped ``status`` (or
+    # hashed a constant) would still return 64 hex chars and pass the
+    # forged-count checks below, letting a SIZE_MISMATCH row be relabelled.
+    assert (
+        verification_records_digest([row])
+        == "6df600981df76b3f0cc0a52f326390ea1ac7a88314019e207458a331b952f690"
+    )
     for forged in (
         {**row, "total": 4},
         {**row, "obj_size": 4},
@@ -155,7 +161,20 @@ def test_real_nonmatch_shapes_preserve_status():
         "reloc_count": 0,
         "result_digest": "b" * 64,
     }
-    assert verification_records_digest([base])
+    # Exact digests: bare truthiness passed for any non-empty string, so a
+    # canonicalizer dropping ``status`` from the hashed row would let a
+    # NEAR_MATCHING (3/4) row be relabelled STUB under the same digest.
+    assert (
+        verification_records_digest([base])
+        == "1460ea384d79a654321132971221c3b388bb12faafa67a5572970eb081d85c3e"
+    )
+    assert verification_records_digest([{**base, "status": "STUB"}]) != verification_records_digest(
+        [base]
+    )
+    # The worker alias spelling canonicalizes to the same digest.
+    assert verification_records_digest([{**base, "status": "NEAR_MATCH"}]) == (
+        verification_records_digest([base])
+    )
     stub = {
         **base,
         "source": "src/main.c",
@@ -166,7 +185,10 @@ def test_real_nonmatch_shapes_preserve_status():
         "total": 15,
         "obj_size": 3,
     }
-    assert verification_records_digest([stub])
+    assert (
+        verification_records_digest([stub])
+        == "874b09a0e4959972afd37801ca1e4ec176b1263718c51ffe15c7e920b0a092f0"
+    )
     for forged in (
         {**base, "match_count": 4},
         {**base, "obj_size": 5, "total": 5},
@@ -209,7 +231,17 @@ def test_recorded_worker_comparisons_project_without_losing_status():
             "reloc_count": result["reloc_count"],
             "result_digest": hashlib.sha256(encoded).hexdigest(),
         }
-        assert len(verification_records_digest([row])) == 64
+        # Pinned per-status digest: length alone would pass if ``status``
+        # were dropped from the canonical row, merging all four outcomes.
+        assert (
+            verification_records_digest([row])
+            == {
+                "EXACT": "8de2d5fcfb4da41c2bd2e44a4e7862c8cf18be030ac62930f775c449c18dc7d7",
+                "SIZE_MISMATCH": "253ec91471bc5ed1755821dbb9886bc4ffc933276d2c3af8f25ac11c687fd0eb",
+                "NEAR_MATCHING": "06d64f4d775b089f8366b68bd2381ffe55c51707df1deabe1a7ef72434a9ce17",
+                "STUB": "b5e5cb7b0bdb352f40e9222b96623ae400ad8c0ccfdff2478aa18e7774cd3a2c",
+            }[result["status"]]
+        )
 
 
 def test_recorded_relocation_is_qualified_as_matched():
@@ -238,7 +270,10 @@ def test_recorded_relocation_is_qualified_as_matched():
         "reloc_count": result["reloc_count"],
         "result_digest": hashlib.sha256(payload).hexdigest(),
     }
-    assert len(verification_records_digest([row])) == 64
+    assert (
+        verification_records_digest([row])
+        == "40ed02e9a87c203eea0e146a3af0bf28e2bd6a6b5adc95ec099a69b9a2aef67d"
+    )
     for forged in (
         {**row, "reloc_count": 0},
         {**row, "match_count": 3},

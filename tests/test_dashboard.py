@@ -6718,6 +6718,22 @@ module = "SERVER"
                 for item in node:
                     walk(item)
 
+        # Count the refs the spec carries: an empty spec (or a walk that
+        # stops descending) resolved nothing and would pass vacuously.
+        refs: list[str] = []
+
+        def collect(node: object) -> None:
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if key == "$ref" and isinstance(value, str):
+                        refs.append(value)
+                    collect(value)
+            elif isinstance(node, list):
+                for item in node:
+                    collect(item)
+
+        collect(spec)
+        assert refs, "no $ref found in the spec; the resolve walk above was vacuous"
         walk(spec)
 
     def test_query_folding_is_documented_as_casefold_not_ascii(self, dashboard: Dashboard) -> None:
