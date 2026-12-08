@@ -1416,8 +1416,17 @@ def _expand_member_types(source_text: str, aliases: dict[str, str]) -> str:
         expanded = expand_type_aliases(spelling, aliases)
         if expanded != spelling:
             edits.append((base.start_byte, base.end_byte, expanded))
-    for start, end, spelling in sorted(edits, reverse=True):
-        source = source[:start] + spelling.encode("utf-8", errors="surrogateescape") + source[end:]
+    if edits:
+        parts: list[bytes] = []
+        pos = 0
+        for start, end, spelling in sorted(edits):
+            if start < pos:
+                continue
+            parts.append(source[pos:start])
+            parts.append(spelling.encode("utf-8", errors="surrogateescape"))
+            pos = end
+        parts.append(source[pos:])
+        source = b"".join(parts)
     return source.decode("utf-8", errors="surrogateescape")
 
 

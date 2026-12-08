@@ -1468,14 +1468,29 @@ def crossover(parent1: str, parent2: str, rng: random.Random) -> str:
     lines1 = split_source_lines(p1_body)
     lines2 = split_source_lines(p2_body)
     blocks = LCSseq.opcodes(lines1, lines2).as_matching_blocks()
-    # (0, 0) and (len1, len2) reproduce a parent.
-    ends = {(0, 0), (len(lines1), len(lines2))}
-    cuts = sorted(
-        {(i + k, j + k) for i, j, n in blocks for k in range(n + 1)} - ends,
-    )
-    if not cuts:
+    # (0, 0) and (len1, len2) reproduce a parent.  Matching blocks are strictly
+    # increasing and non-adjacent, so counting valid cut indices per block lets
+    # us sample one uniform cut in O(#blocks) without materializing O(N) tuples.
+    n1, n2 = len(lines1), len(lines2)
+    ranges: list[tuple[int, int, int, int]] = []
+    total = 0
+    for i, j, n in blocks:
+        lo = 1 if (i == 0 and j == 0) else 0
+        hi = n - 1 if (i + n == n1 and j + n == n2) else n
+        count = hi - lo + 1
+        if count > 0:
+            ranges.append((i + lo, j + lo, count, total + count))
+            total += count
+    if total == 0:
         return parent1
-    cut1, cut2 = rng.choice(cuts)
+    pick = rng.randrange(total)
+    cut1 = cut2 = 0
+    for i0, j0, count, cum in ranges:
+        if pick < cum:
+            offset = pick - (cum - count)
+            cut1 = i0 + offset
+            cut2 = j0 + offset
+            break
     child_body = "\n".join(lines1[:cut1] + lines2[cut2:])
     if child_body == p1_body:
         return parent1

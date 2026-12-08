@@ -106,10 +106,19 @@ def rewrite_code_operands(
 
 
 def _apply(text: str, edits: list[tuple[int, int, str]]) -> str:
+    if not edits:
+        return text
     raw = text.encode("utf-8", errors="surrogateescape")
-    for start, end, expression in sorted(edits, reverse=True):
-        raw = raw[:start] + expression.encode("ascii") + raw[end:]
-    return raw.decode("utf-8", errors="surrogateescape")
+    parts: list[bytes] = []
+    pos = 0
+    for start, end, expression in sorted(edits):
+        if start < pos:
+            continue
+        parts.append(raw[pos:start])
+        parts.append(expression.encode("ascii"))
+        pos = end
+    parts.append(raw[pos:])
+    return b"".join(parts).decode("utf-8", errors="surrogateescape")
 
 
 def raw_string_sites(text: str) -> list[tuple[int, int, int]]:

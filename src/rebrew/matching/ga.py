@@ -331,8 +331,16 @@ def _ga_header_digest(src: str, inc_dir: str, extra_include_dirs: list[str] | No
     in-memory memo and the checkpoint fingerprint must too, or a header
     edit under the same include dirs serves pre-edit results/checkpoints.
     """
+    from rebrew.matcher.mutations.basic import split_preamble_body
+
+    preamble, body = split_preamble_body(src)
+    # GA mutations only edit the function body; when the body contains no
+    # ``include`` token, hashing just the shared preamble produces the exact
+    # same include closure while hitting ``_INCLUDE_CLOSURE_MEMO`` on every
+    # candidate.
+    unit = preamble if "include" not in body else src
     return header_dependency_hash(
-        src,
+        unit,
         None,
         [inc_dir, *(extra_include_dirs or [])] if inc_dir else list(extra_include_dirs or []),
     )

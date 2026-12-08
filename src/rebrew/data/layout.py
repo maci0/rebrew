@@ -1865,8 +1865,17 @@ def fix_ownership(
                     s, e, _, _ = r
                     spans.append((s, e, _definition_to_extern(text[s:e])))
                     n_edit += 1
-            for s, e, repl in sorted(spans, reverse=True):
-                text = text[:s] + repl + text[e:]
+            if spans:
+                parts: list[str] = []
+                pos = 0
+                for s, e, repl in sorted(spans):
+                    if s < pos:
+                        continue
+                    parts.append(text[pos:s])
+                    parts.append(repl)
+                    pos = e
+                parts.append(text[pos:])
+                text = "".join(parts)
             if not dry_run:
                 atomic_write_text(tu, text, encoding=encoding)
         for tu, lines in additions.items():
