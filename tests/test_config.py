@@ -3203,41 +3203,32 @@ class TestEnvKnobValidators:
 
         assert MAX_OPS_CONCURRENCY == MAX_CONCURRENCY
         assert MAX_OPS_DOWNLOAD_BYTES == MAX_DOWNLOAD_BYTES
-        for kwargs in (
-            {"max_jobs": MAX_CONCURRENCY + 1},
-            {"max_download_bytes": MAX_DOWNLOAD_BYTES + 1},
-            {"max_jobs": 0},
+        # Each refusal names the knob it rejected: matching on the
+        # message keeps a wrong-knob ConfigError (or a ceiling that
+        # silently moved) from passing as the right refusal.
+        for kwargs, needle in (
+            ({"max_jobs": MAX_CONCURRENCY + 1}, "max_jobs"),
+            ({"max_download_bytes": MAX_DOWNLOAD_BYTES + 1}, "max_download_bytes"),
+            ({"max_jobs": 0}, "max_jobs"),
         ):
             try:
                 WorkerConfig(**kwargs)
-            except OpsError:
-                pass
+            except OpsError as exc:
+                assert needle in str(exc), (kwargs, exc)
             else:
                 raise AssertionError(f"WorkerConfig accepted {kwargs}")
         monkeypatch.setenv("REBREW_WORKER_MAX_JOBS", str(MAX_CONCURRENCY + 1))
-        try:
+        with pytest.raises(ConfigError, match="REBREW_WORKER_MAX_JOBS"):
             worker_jobs_limit()
-        except ConfigError:
-            pass
-        else:
-            raise AssertionError("worker_jobs_limit accepted over-ceiling value")
         from rebrew.compiler.compile import call_deadline
 
         monkeypatch.setenv("REBREW_CALL_REMAINING", "99999999999999999999")
-        try:
+        with pytest.raises(ConfigError, match="REBREW_CALL_REMAINING"):
             call_deadline()
-        except ConfigError:
-            pass
-        else:
-            raise AssertionError("call_deadline accepted over-ceiling remaining")
         monkeypatch.delenv("REBREW_CALL_REMAINING", raising=False)
         monkeypatch.setenv("REBREW_CALL_DEADLINE", str(int(time.time()) + 10**20))
-        try:
+        with pytest.raises(ConfigError, match="REBREW_CALL_DEADLINE"):
             call_deadline()
-        except ConfigError:
-            pass
-        else:
-            raise AssertionError("call_deadline accepted far-future deadline")
 
     def test_remote_compile_internal_knobs_are_reported(self) -> None:
         """Ledger path and attribution JSON are checked before the compile.

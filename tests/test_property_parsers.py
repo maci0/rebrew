@@ -40,6 +40,10 @@ def test_bytes_to_pat_line_structure(code: list[bytes]) -> None:
 
 @given(st.binary(min_size=0, max_size=40), st.integers(min_value=0, max_value=7))
 def test_bytes_to_pat_line_reloc_masking(code: bytes, reloc_byte: int) -> None:
+    # Draw the masked byte from inside the body as well as past its end
+    # (and past the 32-byte lead on long bodies): the unmasked branch is
+    # pinned too, so a mask applied at the wrong offset or to every byte
+    # fails instead of passing on the draws that never entered the guard.
     relocs = {reloc_byte} if reloc_byte < len(code) else set()
     line = bytes_to_pat_line("_f", code, relocs)
     lead = line.split()[0]
@@ -47,6 +51,25 @@ def test_bytes_to_pat_line_reloc_masking(code: bytes, reloc_byte: int) -> None:
     if reloc_byte < min(len(code), 32):
         idx = reloc_byte * 2
         assert lead[idx : idx + 2] == ".."
+    else:
+        # Out-of-lead relocs mask nothing: the lead keeps its full hex
+        # form (uppercase; an empty body still emits one zero byte).
+        assert len(lead) == 2 * max(min(len(code), 32), 1)
+        assert all(char in "0123456789ABCDEF" for char in lead)
+        assert ".." not in lead
+
+
+def test_bytes_to_pat_line_reloc_masking_deterministic() -> None:
+    # Fixed anchor for the property above: byte 1 of a 4-byte body is
+    # masked, its neighbours are not, and a reloc past the 32-byte lead
+    # on a long body masks nothing.
+    line = bytes_to_pat_line("_f", b"\x00\x11\x22\x33", {1})
+    lead = line.split()[0]
+    assert lead == "00..2233"
+    long_body = bytes(range(40))
+    long_lead = bytes_to_pat_line("_f", long_body, {35}).split()[0]
+    assert ".." not in long_lead
+    assert len(long_lead) == 64
 
 
 # ---------------------------------------------------------------------------

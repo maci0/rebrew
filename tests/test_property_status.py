@@ -138,9 +138,22 @@ class TestCountStatusesInvariants:
 class TestShouldPromoteStatusInvariants:
     @given(st.sampled_from(_STATUSES), st.sampled_from(_STATUSES))
     def test_never_promotes_to_unchanged(self, current: str, new: str) -> None:
-        """Same-status never promotes."""
-        if canonical_status(current) == canonical_status(new):
-            assert should_promote_status(current, new) is False
+        """Same-status never promotes; every other sampled pair promotes
+        unless SKIP parking or the STUB-placeholder rule refuses it.
+
+        Asserted unconditionally: guarding on equality made the property
+        pass vacuously for every unequal draw, so a regression promoting
+        NEAR_MATCH -> NEAR_MATCHING (same canonical status) or refusing a
+        plain EXACT -> RELOC change would have gone unseen.
+        """
+        cur = canonical_status(current)
+        neu = canonical_status(new)
+        expected = (
+            cur != neu
+            and not is_status_parked(cur)
+            and not (cur == "STUB" and neu in ("SIZE_MISMATCH", "MISSING_SIZE"))
+        )
+        assert should_promote_status(current, new) is expected
 
     @given(st.sampled_from(_STATUSES))
     def test_proven_yields_to_any_byte_verdict(self, new: str) -> None:
@@ -150,12 +163,22 @@ class TestShouldPromoteStatusInvariants:
 
     @given(st.sampled_from(_STATUSES), st.sampled_from(_STATUSES))
     def test_parked_current_never_promotes(self, current: str, new: str) -> None:
-        """SKIP is user parking — no auto unpark, not even for EXACT/RELOC."""
+        """SKIP is user parking — no auto unpark, not even for EXACT/RELOC.
+
+        The literal ``"SKIP"`` pair is asserted on every draw: guarding on
+        ``is_status_parked(current)`` alone left the property empty for
+        the (majority) non-SKIP draws.
+        """
+        assert should_promote_status("SKIP", new) is False
         if is_status_parked(current):
             assert should_promote_status(current, new) is False
 
     @given(st.sampled_from(_STATUSES))
     def test_stub_to_size_mismatch_refused(self, current: str) -> None:
+        # Literal STUB asserted on every draw; the guard below additionally
+        # covers any sampled spelling that canonicalizes to STUB.
+        assert should_promote_status("STUB", "SIZE_MISMATCH") is False
+        assert should_promote_status("STUB", "MISSING_SIZE") is False
         if canonical_status(current) == "STUB":
             assert should_promote_status(current, "SIZE_MISMATCH") is False
             assert should_promote_status(current, "MISSING_SIZE") is False

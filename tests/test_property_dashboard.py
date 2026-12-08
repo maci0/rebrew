@@ -456,9 +456,12 @@ class TestHostAllowList:
         self, bind: str, port: int, case: Any
     ) -> None:
         allowed = allowed_hosts_for(bind, port)
+        # Every minted value, bracketed IPv6 forms included: skipping
+        # ``[`` names dropped exactly the ``[::1]:port`` entries, so a
+        # ``fold_host`` regression on bracketed literals passed unseen.
+        assert allowed, (bind, port)
         for name in allowed:
-            if not name.startswith("["):
-                assert _host_allowed(case(name), allowed)
+            assert _host_allowed(case(name), allowed), (name, case(name))
 
 
 class TestResponseTagging:

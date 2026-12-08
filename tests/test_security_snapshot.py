@@ -206,8 +206,13 @@ def test_refuses_parser_disappearing_during_scan(
         return original() if calls == 1 else None
 
     monkeypatch.setattr(scanner, "get_ts_parser", disappearing)
-    status, _ = _call(config, req)
-    assert status != 200
+    status, reply = _call(config, req)
+    # A disappearing parser is a server-side engine failure, not a caller
+    # refusal: 400 here would blame the request for a missing backend, and
+    # a clean 200 with zero findings would read as a clean scan.
+    assert status == 500, reply
+    assert reply["error"] == "engine-error", reply
+    assert "tree-sitter C parser is unavailable" in reply["detail"], reply
 
 
 def test_refuses_parser_import_failure_during_scan(
@@ -221,8 +226,13 @@ def test_refuses_parser_import_failure_during_scan(
         raise ImportError("parser missing")
 
     monkeypatch.setattr(scanner, "parse_c_source", unavailable)
-    status, _ = _call(config, req)
-    assert status != 200
+    status, reply = _call(config, req)
+    # Same contract as the disappearing-parser case: the scan cannot run,
+    # so the refusal is the 500 engine error naming the unavailable
+    # parser, never a 400 blaming the snapshot or a 200 with no findings.
+    assert status == 500, reply
+    assert reply["error"] == "engine-error", reply
+    assert "tree-sitter C parser is unavailable" in reply["detail"], reply
 
 
 def test_refuses_unscanned_retained_file(

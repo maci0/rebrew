@@ -2007,13 +2007,19 @@ class TestCiPins:
         """
         import yaml
 
+        checked = 0
         for doc in (CI_YML, ROOT / ".github/workflows/toolchain-sync.yml"):
             jobs = yaml.safe_load(doc.read_text(encoding="utf-8"))["jobs"]
             for job_name, job in jobs.items():
                 for step in job.get("steps") or []:
                     run = step.get("run")
                     if run and "\n" not in run.strip():
+                        checked += 1
                         assert step.get("shell") == "bash", (doc.name, job_name, step.get("name"))
+        # Non-vacuity: both workflows carry single-line runs today; if a
+        # reformat made every step multi-line this guard would pass over
+        # an empty set and stop pinning anything.
+        assert checked > 0, "no single-line run steps found in either workflow"
 
     def test_every_recipe_drops_ambient_uv_config(self) -> None:
         """No recipe may inherit the caller's uv configuration.
