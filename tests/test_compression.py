@@ -1,6 +1,8 @@
 """Tests for compression.py — the shared max-effort precompress."""
 
 import gzip
+from compression.zstd import CompressionParameter
+from compression.zstd import compress as zstd_compress
 from compression.zstd import decompress as zstd_decompress
 
 import pytest
@@ -38,6 +40,46 @@ class TestPrecompress:
         rebuilt in place, so either would break on a differing timestamp.
         """
         assert precompress(_COMPRESSIBLE, "gzip") == precompress(_COMPRESSIBLE, "gzip")
+
+    def test_threaded_zstd_matches_serial_bytes_under_affinity_cap(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The banded (``nb_workers``) frame equals the one-worker frame.
+
+        Inputs at or past 1 MiB take the multithreaded zstd path, so a
+        banding change that alters the frame bytes would silently change
+        the served sidecar / ETag-bodied payload.  The worker count must
+        also follow the affinity-capped CPU count, not the host's: a
+        process pinned to one core must not spawn a band per host core.
+        """
+        from compression import zstd as zstd_module
+
+        from rebrew.utils import available_cpus
+
+        # Past the 1 MiB threaded threshold; odd size so a short final
+        # band cannot hide behind a round length.
+        raw = b"function_table_entry" * 60_000 + b"odd-tail"
+        assert len(raw) >= 1_048_576
+
+        workers_seen: list[int] = []
+        real_compress = zstd_module.compress
+
+        def _spy(data: bytes, **kwargs: object) -> bytes:
+            options = kwargs.get("options") or {}
+            if isinstance(options, dict):
+                workers_seen.append(int(options.get(CompressionParameter.nb_workers, 0)))
+            return real_compress(data, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(zstd_module, "compress", _spy)
+        compressed = precompress(raw, "zstd")
+        assert compressed is not None
+        # The threaded path actually ran and stayed within the CPUs this
+        # process may run on; a cap at 1 still proves the spy saw the band.
+        assert workers_seen == [min(available_cpus(), 8)]
+        assert zstd_decompress(compressed) == raw
+        # Banded bytes equal the serial bytes for the same level.
+        serial = zstd_compress(raw, level=ZSTD_PRECOMPRESS_LEVEL)
+        assert compressed == serial
 
     def test_max_effort_beats_a_lower_level(self) -> None:
         """The shared level is the maximum both codecs offer.
