@@ -2,8 +2,8 @@
 
 Unverifiable baselines (duplicate rows, non-positive figures, stored
 medians that do not recompute from kept samples) refuse instead of
-passing; the checked-in baseline is the gate CI checks and never
-rewrites.
+passing; the checked-in baseline is the gate CI checks and refreshes
+only to diff against itself.
 """
 
 from __future__ import annotations
@@ -21,6 +21,25 @@ ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "tools" / "c-compile-baseline.json"
 CI_YML = ROOT / ".github" / "workflows" / "ci.yml"
 MAKEFILE = ROOT / "Makefile"
+
+
+def test_measured_flags_match_shipped_warning_set() -> None:
+    # The measured compile must price the compile gates and the
+    # shipped helper actually pay: every -W flag in compiler/unshare.py
+    # (linker -Wl, spellings excluded, this tool compiles -c) plus
+    # -Werror/-U_FORTIFY_SOURCE, so a warning-pass cost cannot hide
+    # behind a -Wall-only measurement.
+    unshare = (ROOT / "src" / "rebrew" / "compiler" / "unshare.py").read_text(encoding="utf-8")
+    shipped = {
+        token.strip('",')
+        for token in unshare.split()
+        if token.strip('",').startswith("-W") and not token.strip('",').startswith("-Wl,")
+    }
+    measured = {flag for flag in c_compile_cost._WARNING_FLAGS if flag.startswith("-W")}
+    tool = (ROOT / "tools" / "c_compile_cost.py").read_text(encoding="utf-8")
+    measured |= {token.strip('",') for token in tool.split() if token.strip('",').startswith("-W")}
+    assert shipped <= measured
+    assert "-U_FORTIFY_SOURCE" in tool
 
 
 def _row(source: str, mode: str, cpu: float) -> dict[str, object]:
@@ -142,13 +161,17 @@ class TestCiWiring:
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
         step = next(s for s in job["steps"] if s["name"] == "C compile cost check")
         run = step["run"]
-        assert run.count("make c-compile-cost") == 1
+        # Exactly one bare check and one deliberate refresh per lint
+        # run; the diff afterwards fails on any drift the budget tolerated.
+        assert run.count("make c-compile-cost\n") == 1
+        assert run.count("make c-compile-cost") == 2
+        assert "make c-compile-cost C_COMPILE_REFRESH=1" in run
         assert "--output" not in run
-        assert "C_COMPILE_REFRESH=1" in run
         assert "git diff --exit-code -- tools/c-compile-baseline.json" in run
         assert "build/c-compile-baseline.json" not in run
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "C_COMPILE_BASELINE ?= tools/c-compile-baseline.json" in text
+        assert "C_COMPILE_REFRESH" in text
         recipe = text.split("\nc-compile-cost:", 1)[1].split("\nc-unoptimized-check:", 1)[0]
         assert "--check" in recipe
         assert "C_COMPILE_REFRESH" in recipe

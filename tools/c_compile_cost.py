@@ -1,4 +1,4 @@
-"""c_compile_cost.py: per-source C compile cost for the one shipped C file.
+"""c_compile_cost.py: per-source C compile cost for the shipped C files.
 
 Measures each shipped ``src/**/*.c`` at ``-O0`` and ``-O2`` with child
 CPU time (``resource.getrusage(RUSAGE_CHILDREN)`` deltas) primary and
@@ -31,6 +31,77 @@ from pathlib import Path
 from typing import Any
 
 _ROOT = Path(__file__).resolve().parent.parent
+# Warning set mirrors the shipped helper build (compiler/unshare.py)
+# and the Makefile C gates, which verify each flag clean on the
+# shipped sources: measuring with -Wall -Wextra alone priced a
+# cheaper compile than any gate or shipped build pays, so warning-
+# pass cost growth read clean. Linker-only -Wl, flags are excluded:
+# this tool compiles to an object (-c), where they are unused.
+_WARNING_FLAGS = (
+    "-Wall",
+    "-Wextra",
+    "-Wshadow",
+    "-Wformat=2",
+    "-Wpedantic",
+    "-Wdouble-promotion",
+    "-Wstrict-prototypes",
+    "-Wold-style-definition",
+    "-Wnull-dereference",
+    "-Wcast-align",
+    "-Wstrict-overflow=5",
+    "-Wvla",
+    "-Wwrite-strings",
+    "-Wfloat-equal",
+    "-Wredundant-decls",
+    "-Wunused-macros",
+    "-Wmissing-declarations",
+    "-Wmissing-prototypes",
+    "-Wimplicit-fallthrough",
+    "-Wunreachable-code",
+    "-Waggregate-return",
+    "-Wpadded",
+    "-Wpacked",
+    "-Wnested-externs",
+    "-Woverlength-strings",
+    "-Wconversion",
+    "-Wsign-conversion",
+    "-Wstrict-aliasing=2",
+    "-Wtautological-compare",
+    "-Wtype-limits",
+    "-Wsign-compare",
+    "-Wfloat-conversion",
+    "-Wmissing-field-initializers",
+    "-Wswitch-enum",
+    "-Wformat-nonliteral",
+    "-Wformat-security",
+    "-Wnonnull",
+    "-Wsequence-point",
+    "-Wduplicate-decl-specifier",
+    "-Wempty-body",
+    "-Wenum-compare",
+    "-Winit-self",
+    "-Wmissing-braces",
+    "-Wuninitialized",
+    "-Wreturn-local-addr",
+    "-Wformat-overflow",
+    "-Wformat-truncation",
+    "-Wswitch",
+    "-Wswitch-default",
+    "-Wbad-function-cast",
+    "-Wmain",
+    "-Wpointer-arith",
+    "-Wsizeof-pointer-memaccess",
+    "-Wshift-negative-value",
+    "-Wmisleading-indentation",
+    "-Woverride-init",
+    "-Wunused-parameter",
+    "-Wunused-variable",
+    "-Wunused-function",
+    "-Wunused-but-set-variable",
+    "-Wunused-but-set-parameter",
+    "-Walloca",
+    "-Wstack-protector",
+)
 # Compiles per (source, mode); the median decides, so a single outlier
 # cannot fail an unchanged build against the growth budget.
 _SAMPLES = 5
@@ -142,9 +213,9 @@ def measure(source: Path, mode: str, tmp: Path, *, sample: int = 0) -> dict[str,
         "-fno-ident",
         "-Wdate-time",
         "-std=c11",
-        "-Wall",
-        "-Wextra",
+        *_WARNING_FLAGS,
         "-Werror",
+        "-U_FORTIFY_SOURCE",
         "-c",
         str(source),
         "-o",

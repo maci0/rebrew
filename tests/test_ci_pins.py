@@ -6038,10 +6038,12 @@ unshare() {
             CI_YML.read_text(encoding="utf-8").split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         )
         assert "make c-compile-cost" in lint_job
-        # Exactly one measurement per lint run: a second run against the
-        # baseline the first just wrote can only pass against itself
-        # while paying the full compile set again.
-        assert lint_job.count("make c-compile-cost") == 1, lint_job
+        # One bare check plus one deliberate refresh per lint run: the
+        # check blocks >25% growth against the checked-in baseline,
+        # the refresh-plus-diff fails on any smaller drift. A second
+        # bare check would only re-measure against the same baseline.
+        assert lint_job.count("make c-compile-cost\n") == 1, lint_job
+        assert lint_job.count("make c-compile-cost") == 2, lint_job
 
     def test_c_compile_cost_baseline_is_checked_in(self) -> None:
         """The blocking compile-cost baseline must be a committed file.

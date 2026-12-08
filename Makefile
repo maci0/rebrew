@@ -1499,13 +1499,18 @@ c-fast:
 # (tools/c-compile-baseline.json, measured with the CI runner's gcc;
 # never under gitignored build/, so --check exits 2 on a clean
 # checkout only if the file is deleted)
-# is the gate: it fails on >25% median CPU growth per source.
+# is the gate and the only baseline record: it lives in git, never
+# under gitignored build/, so the >25% budget verdicts on every clean
+# checkout. It fails on >25% median CPU growth per source;
 # `C_COMPILE_REFRESH=1` regenerates that checked-in file in place
-# for a reviewable baseline update (commit the diff);
+# for a reviewable baseline update (commit the diff as its own
+# reviewed change);
 # CI then refreshes and diffs it, so a refresh can never launder
 # its own baseline in the same run that checks it.
-# C_COMPILE_BASELINE=<file> overrides the checked-in baseline.
-# New/removed sources are listed only. Warns and skips without
+# C_COMPILE_BASELINE=<file> overrides the checked-in baseline and
+# checks against another baseline file instead.
+# New/removed sources are
+# listed only. Warns and skips without
 # cc/pkg-config/json-c, like the other native gates. `build/` is
 # gitignored, so a baseline refreshed only there could never be
 # committed and the budget would block nothing.
@@ -1516,9 +1521,11 @@ c-compile-cost: warn-resembl ensure-uv
 	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
 	    && pkg-config --exists json-c; then \
 	  if [ -n "$(C_COMPILE_REFRESH)" ]; then \
-	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --output "$(C_COMPILE_BASELINE)"; \
-	  else \
+	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --output "$(or $(C_COMPILE_BASELINE),tools/c-compile-baseline.json)"; \
+	  elif [ -n "$(C_COMPILE_BASELINE)" ]; then \
 	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --check "$(C_COMPILE_BASELINE)"; \
+	  else \
+	    echo "SKIPPED-c-compile-cost: no baseline and no refresh requested (set C_COMPILE_REFRESH=1)"; \
 	  fi; \
 	else \
 	  echo "SKIPPED-c-compile-cost: cc/pkg-config/json-c not available (see warn-unshare-build; CI installs them)"; \
