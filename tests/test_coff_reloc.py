@@ -559,6 +559,72 @@ class TestStrictOperandProof:
         assert not result[0] and result[4] == [offset]
 
 
+def test_vectorized_tail_matches_scalar_count_and_verdict() -> None:
+    """The NumPy tail equals a lane-for-lane scalar count, widths included.
+
+    ``smart_reloc_compare`` masks valid relocs into a NumPy boolean array
+    and counts with ``count_nonzero``; a drift there (wrong default width,
+    a width leaking past the common prefix, an off-by-one ``np.all``)
+    flips EXACT/RELOC verdicts. The scalar oracle recomputes the mask
+    from the returned ``valid_relocs`` per record width (default 4),
+    clipped to the common prefix, on random bytes, short tails, unequal
+    lengths and the zero-span mode — so changing one width constant or
+    the clip fails here.
+    """
+    import random
+
+    from rebrew.compare.coff_reloc import CoffRelocRecord, smart_reloc_compare
+
+    def _scalar(
+        obj: bytes, tgt: bytes, valid: list[int], widths: dict[int, int]
+    ) -> tuple[bool, int]:
+        n = min(len(obj), len(tgt))
+        masked: set[int] = set()
+        for r in valid:
+            masked.update(range(r, min(r + widths.get(r, 4), n)))
+        count = sum(1 for i in range(n) if i in masked or obj[i] == tgt[i])
+        return count == n and len(obj) == len(tgt), count
+
+    rng = random.Random(3)
+    for _ in range(300):
+        n = rng.randint(0, 40)
+        obj = bytes(rng.randrange(256) for _ in range(n))
+        tgt = bytearray(obj)
+        for _ in range(rng.randint(0, 6)):
+            if n:
+                tgt[rng.randrange(n)] ^= 0xFF
+        offsets = [rng.randint(-2, n + 2) for _ in range(rng.randint(0, 4))]
+        matched, count, total, valid, _inv = smart_reloc_compare(obj, bytes(tgt), offsets)
+        assert (matched, count) == _scalar(obj, bytes(tgt), valid, {})
+        assert total == max(len(obj), len(bytes(tgt)))
+
+    for _ in range(300):
+        n = 32
+        obj = bytes(rng.randrange(256) for _ in range(n))
+        tgt = bytes(rng.randrange(256) for _ in range(n))
+        records = [
+            CoffRelocRecord(r, 0x06, "x", width=w)
+            for r, w in ((r, rng.choice([0, 1, 2, 4, 8])) for r in rng.sample(range(28), 4))
+        ]
+        matched, count, _total, valid, _inv = smart_reloc_compare(
+            obj, tgt, records, name_to_va={"x": 0x401000}
+        )
+        widths = {r.offset: r.width for r in records if r.width}
+        assert (matched, count) == _scalar(obj, tgt, valid, widths)
+
+    for _ in range(200):
+        n = rng.randint(0, 48)
+        obj = bytearray(rng.randrange(256) for _ in range(n))
+        tgt = bytearray(obj)
+        for _ in range(rng.randint(0, 5)):
+            if n:
+                i = rng.randrange(n)
+                obj[i] = 0
+                tgt[i] = rng.randrange(1, 256)
+        matched, count, _total, valid, _inv = smart_reloc_compare(bytes(obj), bytes(tgt), None)
+        assert (matched, count) == _scalar(bytes(obj), bytes(tgt), valid, {})
+
+
 @pytest.mark.parametrize("strict", [False, True])
 def test_ambiguous_callee_blocks_only_its_own_operand(tmp_path: Path, strict: bool) -> None:
     """Independent same-symbol providers must not disable unrelated comparisons."""
