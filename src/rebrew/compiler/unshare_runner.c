@@ -116,7 +116,7 @@ static void write_all(int fd, const void *v, size_t n) {
       fail("write");
     }
     p += k;
-    n -= k;
+    n -= (size_t)k;
   }
 }
 static void write_file(const char *path, const char *s) {
@@ -402,7 +402,7 @@ static const char *runtime_root;
 static int target_fd(int rootfd, const char *path) {
   struct open_how how = {.flags = O_PATH | O_CLOEXEC,
                          .resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS};
-  return syscall(SYS_openat2, rootfd, path, &how, sizeof(how));
+  return (int)syscall(SYS_openat2, rootfd, path, &how, sizeof(how));
 }
 static void fd_path(char *out, size_t n, int fd) {
   if (snprintf(out, n, "/proc/self/fd/%d", fd) >= (int)n) {
@@ -465,7 +465,7 @@ static void do_mount(json_object *m, int rootfd) {
       if (!strcmp(o, "ro")) {
         flags |= MS_RDONLY;
       } else if (!strcmp(o, "rw")) {
-        flags &= ~MS_RDONLY;
+        flags &= ~(unsigned long)MS_RDONLY;
       } else if (!strcmp(o, "nosuid")) {
         flags |= MS_NOSUID;
       } else if (!strcmp(o, "nodev")) {
@@ -841,7 +841,7 @@ static int init_child(void *opaque) {
 /* Kill namespace init on peer closure. A parent death signal can fire
  * when the calling thread exits mid-session. */
 static int wait_serving(pid_t pid, int channel) {
-  int pidfd = syscall(SYS_pidfd_open, pid, 0);
+  int pidfd = (int)syscall(SYS_pidfd_open, pid, 0);
   if (pidfd < 0) {
     fail("pidfd_open");
   }
@@ -907,7 +907,7 @@ static int run(json_object *cfg, const char *config_path, int channel) {
   if (pipe2(go, O_CLOEXEC) || pipe2(ready, O_CLOEXEC)) {
     fail("pipe2");
   }
-  int parentfd = syscall(SYS_pidfd_open, getpid(), 0);
+  int parentfd = (int)syscall(SYS_pidfd_open, getpid(), 0);
   if (parentfd < 0) {
     fail("pidfd_open");
   }

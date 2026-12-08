@@ -948,9 +948,10 @@ clang-tidy-check:
 # -Wvla/-Wwrite-strings/-Wfloat-equal/-Wredundant-decls/-Wunused-macros/
 # -Wmissing-declarations/-Wmissing-prototypes/-Wimplicit-fallthrough/
 # -Wunreachable-code/-Waggregate-return/-Wpadded/-Wpacked/-Wnested-externs/
-# -Woverlength-strings/-Wdate-time verified clean (gcc and clang cc) on the
-# shipped source (2026-12). Only flags both compilers accept without
-# -Werror=unknown-warning-option join: gcc-only options would fail a
+# -Woverlength-strings/-Wdate-time/-Wconversion/-Wsign-conversion verified
+# clean (gcc and clang cc) on the shipped source (2026-12). Only flags both
+# compilers accept without -Werror=unknown-warning-option join: gcc-only
+# options would fail a
 # clang cc and vice versa.
 # -fsyntax-only installs nothing and leaves the -O2 output untouched.
 # -U_FORTIFY_SOURCE drops the coupled define; distro specs may still
@@ -968,7 +969,7 @@ c-unoptimized-check:
 	    env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
 	      -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
 	      LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
-	      cc -O0 -Wall -Wextra -Wshadow -Wformat=2 -Wpedantic -Wdouble-promotion -Wstrict-prototypes -Wold-style-definition -Wnull-dereference -Wcast-align -Wstrict-overflow=5 -Wvla -Wwrite-strings -Wfloat-equal -Wredundant-decls -Wunused-macros -Wmissing-declarations -Wmissing-prototypes -Wimplicit-fallthrough -Wunreachable-code -Waggregate-return -Wpadded -Wpacked -Wnested-externs -Woverlength-strings -Wdate-time -Werror -U_FORTIFY_SOURCE -std=c11 -fsyntax-only \
+	      cc -O0 -Wall -Wextra -Wshadow -Wformat=2 -Wpedantic -Wdouble-promotion -Wstrict-prototypes -Wold-style-definition -Wnull-dereference -Wcast-align -Wstrict-overflow=5 -Wvla -Wwrite-strings -Wfloat-equal -Wredundant-decls -Wunused-macros -Wmissing-declarations -Wmissing-prototypes -Wimplicit-fallthrough -Wunreachable-code -Waggregate-return -Wpadded -Wpacked -Wnested-externs -Woverlength-strings -Wdate-time -Wconversion -Wsign-conversion -Werror -U_FORTIFY_SOURCE -std=c11 -fsyntax-only \
 	      "$$c_src" $$(pkg-config --cflags json-c); \
 	  done; \
 	else \

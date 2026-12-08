@@ -5,9 +5,12 @@
 # disabled tail, each with its reason, so enabling one is a deliberate
 # fix-then-enable step rather than silent coverage loss:
 # - bugprone-easily-swappable-parameters/-multi-level-implicit-pointer-conversion/
-#   -narrowing-conversions/-suspicious-string-compare, -reserved-identifier:
-#   idiomatic C in this file (syscall narrowing, poll flags, strcmp);
+#   -suspicious-string-compare, -reserved-identifier:
+#   idiomatic C in this file (poll flags, strcmp);
 #   fixing them is a code change, not a config change.
+# bugprone-narrowing-conversions passes tree-clean after explicit casts
+# at the syscall/write sites (verified with clang-tidy and
+# -Wconversion/-Wsign-conversion, 2026-12) and stays enabled.
 # bugprone-implicit-widening-of-multiplication-result passes tree-clean
 # (REQUEST_MAX and the clone stack size are size_t/ptrdiff_t-explicit) and
 # stays enabled.
@@ -38,7 +41,6 @@ Checks: >
   bugprone-*,
   -bugprone-easily-swappable-parameters,
   -bugprone-multi-level-implicit-pointer-conversion,
-  -bugprone-narrowing-conversions,
   -bugprone-reserved-identifier,
   -bugprone-suspicious-string-compare,
   portability-*,

@@ -29,7 +29,7 @@ def review_pairs(
     pairs = {
         s: d
         for s, d in diff.function_matches
-        if src_obj.contains_addr(s) and dst_obj.contains_addr(d)  # type: ignore[no-untyped-call]
+        if src_obj.contains_addr(s) and dst_obj.contains_addr(d)
     }
     by_dst = {d: s for s, d in pairs.items()}
     src_graph = src.project.kb.functions.callgraph
