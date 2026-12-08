@@ -308,8 +308,8 @@ await renderSections({
 	sections: [[".text", 64, 66, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]],
 });
 const cells = [
-	...element("sections-rows").innerHTML.matchAll(/<td>([^<]*)<\/td>/g),
-].map((m) => m[1]);
+	...element("sections-rows").innerHTML.matchAll(/<td>(?<cell>[^<]*)<\/td>/g),
+].map((m) => m.groups.cell);
 assert.deepEqual(cells, [
 	".text",
 	"64",
@@ -445,8 +445,10 @@ assert.match(
 	/<td class='st s-RELOC'>RELOC<\/td>/,
 );
 const stamps = [
-	...element("history-rows").innerHTML.matchAll(/<td>([^<]*)<\/td><\/tr>/g),
-].map((m) => m[1]);
+	...element("history-rows").innerHTML.matchAll(
+		/<td>(?<stamp>[^<]*)<\/td><\/tr>/g,
+	),
+].map((m) => m.groups.stamp);
 assert.deepEqual(stamps, [
 	when("2026-01-02T03:04:05Z"),
 	when("2026-03-04T05:06:00Z"),
@@ -457,7 +459,7 @@ assert.deepEqual(stamps, [
 // Functions and Globals capped hints name their narrowing control: the
 // History search.
 await renderHistory({
-	total: 10000,
+	total: 10_000,
 	history: Array.from({ length: 5000 }, (_, i) => [
 		`0x${i.toString(16)}`,
 		"",

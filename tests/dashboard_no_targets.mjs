@@ -39,7 +39,7 @@ const summary = {
 };
 let boot = 0;
 globalThis.fetch = (path) => {
-	const url = path.split("?")[0];
+	const [url] = path.split("?");
 	if (url === "/api/bootstrap") {
 		return Promise.resolve({
 			ok: true,

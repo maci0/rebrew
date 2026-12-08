@@ -106,7 +106,10 @@
 				"noInferrableTypes": "error",
 				"useExportType": "error",
 				"useShorthandFunctionType": "error",
-				"noDescendingSpecificity": "error"
+				"noDescendingSpecificity": "error",
+				"useDestructuring": "error",
+				"useNamedCaptureGroup": "error",
+				"useNumericSeparators": "error"
 			},
 			"suspicious": {
 				"noVar": "error",
@@ -143,7 +146,10 @@
 				"noRedundantUseStrict": "error",
 				"noShadowRestrictedNames": "error",
 				"noUnsafeDeclarationMerging": "error",
-				"useErrorMessage": "error"
+				"useErrorMessage": "error",
+				"useIterableCallbackReturn": "error",
+				"useAwait": "error",
+				"noShadow": "error"
 			},
 			"security": {
 				"noGlobalEval": "error",
@@ -202,12 +208,9 @@
 						"noMagicNumbers": "off",
 						"noNestedTernary": "off",
 						"noTernary": "off",
-						"useDestructuring": "off",
 						"useDomQuerySelector": "off",
 						"useExplicitLengthCheck": "off",
-						"useNamedCaptureGroup": "off",
 						"useNamingConvention": "off",
-						"useNumericSeparators": "off",
 						"useUnicodeRegex": "off"
 					}
 				}
@@ -293,9 +296,9 @@
 						"useBlockStatements": "off"
 					},
 					"suspicious": {
-						"useIterableCallbackReturn": "off",
-						"noMisplacedAssertion": "error",
 						"noEmptyBlockStatements": "off",
+						"noMisplacedAssertion": "error",
+						"useIterableCallbackReturn": "error",
 						"useAwait": "error",
 						"noShadow": "error",
 						"noUnnecessaryConditions": "off",

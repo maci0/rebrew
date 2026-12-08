@@ -686,7 +686,9 @@ function bindControls() {
     $("gq").value = "";
     $("hq").value = "";
     // Every view now shows the old target; each reloads when next shown.
-    VIEWS.forEach((name) => (viewLoaded[name] = false));
+    VIEWS.forEach((name) => {
+      viewLoaded[name] = false;
+    });
     resetPaging();
     resetGlobalsPaging();
     resetHistoryPaging();
@@ -913,7 +915,9 @@ async function init() {
   $("boot-status").textContent = "";
   $("boot-action").hidden = true;
   $("boot-action").innerHTML = "";
-  VIEWS.forEach((name) => (viewLoaded[name] = false));
+  VIEWS.forEach((name) => {
+    viewLoaded[name] = false;
+  });
   $("reload").hidden = false;
   targets = boot.targets || [];
   if (boot.failures) {
@@ -936,7 +940,9 @@ async function init() {
     // panels: a Reload that lands here must not leave the old target's
     // "Showing N functions" (or an empty state) speaking beside "No readable
     // targets".  filter-actions is hidden with the controls it drives.
-    VIEWS.forEach((name) => ($("view-" + name).hidden = true));
+    VIEWS.forEach((name) => {
+      $("view-" + name).hidden = true;
+    });
     // The lazy panels' inners ride /views.js, so they may not exist yet;
     // a missing node is already hidden (it has not been injected).
     ["results-hint", "globals-hint", "history-hint", "sections-hint",
