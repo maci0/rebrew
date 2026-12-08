@@ -257,7 +257,7 @@ static json_object *load(const char *path) {
       reject("id mapping");
     }
   }
-  int flags = 0;
+  unsigned flags = 0u;
   json_object *ns = field(linux_cfg, "namespaces");
   if (!json_object_is_type(ns, json_type_array)) {
     reject("namespaces");
@@ -265,14 +265,15 @@ static json_object *load(const char *path) {
   for (size_t i = 0; i < json_object_array_length(ns); i++) {
     json_object *n = json_object_array_get_idx(ns, i);
     keys(n, "|type|");
-    int f = namespace_flag(strfield(n, "type"));
-    if (flags & f) {
+    unsigned f = (unsigned)namespace_flag(strfield(n, "type"));
+    if ((flags & f) != 0u) {
       reject("duplicate namespace");
     }
     flags |= f;
   }
-  if (flags != (CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS |
-                CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWCGROUP)) {
+  if (flags !=
+      (unsigned)(CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS |
+                 CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWCGROUP)) {
     reject("required namespaces");
   }
   const char *path_keys[] = {"maskedPaths", "readonlyPaths"};
@@ -311,10 +312,10 @@ static json_object *load(const char *path) {
       continue;
     }
     size_t n = strlen(destinations[j]), d = strlen(work_destination);
-    bool beneath = !strncmp(work_destination, destinations[j], n) &&
-                   work_destination[n] == '/';
-    bool above = !strncmp(destinations[j], work_destination, d) &&
-                 (destinations[j][d] == '/' || !destinations[j][d]);
+    bool beneath = (bool)(!strncmp(work_destination, destinations[j], n) &&
+                          work_destination[n] == '/');
+    bool above = (bool)(!strncmp(destinations[j], work_destination, d) &&
+                        (destinations[j][d] == '/' || !destinations[j][d]));
     if (above || (beneath && j != 5)) {
       reject("project mount overlaps runtime mount");
     }
@@ -358,10 +359,10 @@ static json_object *load(const char *path) {
         reject("writable external include mount");
       }
     } else {
-      if ((seen & (1u << index)) || strcmp(type, types[index])) {
+      if ((seen & (1u << (unsigned)index)) || strcmp(type, types[index])) {
         reject("runtime mount destination/type");
       }
-      seen |= 1u << index;
+      seen |= 1u << (unsigned)index;
     }
     if ((index == 2 || index == 3) && !(seen & 2u)) {
       reject("/dev mount must precede its children");
@@ -377,15 +378,17 @@ static json_object *load(const char *path) {
     if (json_object_object_get_ex(m, "options", &opts)) {
       char **s = strings(opts);
       for (size_t j = 0; s[j]; j++) {
-        bool flag = !strcmp(s[j], "ro") || !strcmp(s[j], "rw") ||
-                    !strcmp(s[j], "nosuid") || !strcmp(s[j], "nodev") ||
-                    !strcmp(s[j], "noexec") || !strcmp(s[j], "strictatime");
-        bool bind = !strcmp(type, "bind");
+        bool flag =
+            (bool)(!strcmp(s[j], "ro") || !strcmp(s[j], "rw") ||
+                   !strcmp(s[j], "nosuid") || !strcmp(s[j], "nodev") ||
+                   !strcmp(s[j], "noexec") || !strcmp(s[j], "strictatime"));
+        bool bind = (bool)!strcmp(type, "bind");
         bool specific =
-            bind ? (!strcmp(s[j], "bind") || !strcmp(s[j], "rbind"))
-                 : (!strncmp(s[j], "mode=", 5) || !strncmp(s[j], "size=", 5) ||
-                    !strncmp(s[j], "ptmxmode=", 9) ||
-                    !strcmp(s[j], "newinstance"));
+            (bool)(bind ? (!strcmp(s[j], "bind") || !strcmp(s[j], "rbind"))
+                        : (!strncmp(s[j], "mode=", 5) ||
+                           !strncmp(s[j], "size=", 5) ||
+                           !strncmp(s[j], "ptmxmode=", 9) ||
+                           !strcmp(s[j], "newinstance")));
         if (!flag && !specific) {
           reject("mount option");
         }
@@ -727,8 +730,8 @@ static void serve(json_object *cfg, int channel) {
       exit(0);
     }
     struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
-    if ((msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) || !c ||
-        c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS ||
+    if (((unsigned)msg.msg_flags & (unsigned)(MSG_TRUNC | MSG_CTRUNC)) != 0u ||
+        !c || c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS ||
         c->cmsg_len != CMSG_LEN(2 * sizeof(int))) {
       reject("session request");
     }
@@ -857,7 +860,7 @@ static int wait_serving(pid_t pid, int channel) {
     if (fds[0].revents) {
       break;
     }
-    if (fds[1].revents & (POLLHUP | POLLERR)) {
+    if (((unsigned)fds[1].revents & (unsigned)(POLLHUP | POLLERR)) != 0u) {
       kill(pid, SIGKILL);
       break;
     }

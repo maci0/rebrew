@@ -116,6 +116,7 @@
 - **Fixed:** `make mypy` passes again now that `tests/fuzz_harness.py` is strictly checked: `mutated_strategy` takes `Sequence[Path | bytes]` seeds and returns `Callable[[], SearchStrategy[bytes]]` instead of `Any`, so `tests/test_fuzz_binary_strings.py` and `tests/test_fuzz_layout_meta.py` no longer return `Any` from their `bytes` strategies; `apply_mutations`'s signature is reformatted with the locked ruff.
 - **Fixed:** `make check` passes shellcheck again: `tools/ci_apt_install.sh` sets `shopt -s inherit_errexit` like the other CI install scripts, clearing SC2311 for the `pinned` calls inside command substitutions.
 - **Fixed:** `rebrew toolchain vendor` refuses a tar whose symlink resolves to itself (for example `package/` with an empty target) with `ToolchainError` instead of crashing with `RecursionError`: `tarfile` retries a link it cannot create by extracting the member it points to, which was the same member. The two crafted bzip2 tars Hypothesis found are pinned in `tests/fixtures/toolchain_tar/`.
+- **Fixed:** `make clang-tidy-check` passes with clang-tidy 23 (LLVM 23.1.5), which reported 11 errors in `src/rebrew/compiler/unshare_runner.c` under the checks the tree enables: signed operands of `&`/`|` (namespace flags, the mount bitmask shift, `msg_flags`, `revents`) and `int` results assigned to `bool` (mount overlap and option tests). The operands are unsigned and the conversions explicit; the runner accepts and rejects the same configurations.
 
 ## [6.118.0] - 2026-12-08
 
