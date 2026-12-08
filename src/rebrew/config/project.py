@@ -100,6 +100,7 @@ lazy from rebrew.utils import (
     EXECUTION_BACKEND_ERROR,
     load_tomllib,
 )
+lazy from rebrew.utils import available_cpus as _available_cpus
 lazy from rebrew.workspace import walk_up_to_root
 
 _as_bool = as_bool
@@ -1513,6 +1514,14 @@ def load_config(
         raise ConfigError(str(exc)) from exc
 
     cfg.validate()
+    # Affinity cap: a pinned process (taskset/cgroup cpuset) still reads the
+    # project default of 4+ bands from os.cpu_count-sized defaults, running
+    # more compile/GA workers than cores it may use. ``available_cpus``
+    # reads sched_getaffinity/process_cpu_count. An explicit operator
+    # --jobs still wins at the call site; only the loaded default clamps.
+    affinity = _available_cpus()
+    cfg.default_jobs = min(cfg.default_jobs, affinity)
+    cfg.recompile_concurrency = min(cfg.recompile_concurrency, affinity)
     limit = worker_jobs_limit()
     if limit is not None:
         cfg.default_jobs = min(cfg.default_jobs, limit)

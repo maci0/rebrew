@@ -310,6 +310,44 @@ class TestScoreCandidate:
         assert score.mnemonic_score == 0.0
         assert score.total <= 0.0  # prologue_bonus can make it negative
 
+    def test_byte_lanes_match_scalar_count_on_random_and_edge_inputs(self) -> None:
+        """The vectorised byte-diff lanes must equal the scalar count exactly."""
+        rng = random.Random(11)
+        cases: list[tuple[bytes, bytes]] = [
+            (b"", b""),
+            (b"\x00", b"\xff"),
+            (b"", b"\xc3" * 5),
+            (b"\xc3" * 5, b""),
+            (b"\x90" * 19, b"\x90" * 19 + b"\x00"),
+            (b"\x90" * 20, b"\x90" * 19 + b"\x00"),
+            (b"\x90" * 21, b"\x90" * 20 + b"\x00"),
+            (bytes(range(256)), bytes(range(256))),
+        ]
+        for _ in range(60):
+            n = rng.randint(0, 300)
+            t = bytes(rng.randrange(256) for _ in range(n))
+            c = bytearray(t)
+            for i in range(n):
+                if rng.random() < 0.3:
+                    c[i] = rng.randrange(256)
+            if rng.random() < 0.5:
+                c.extend(bytes(rng.randrange(256) for _ in range(rng.randint(0, 20))))
+            cut = rng.randint(0, len(c)) if c else 0
+            cases.append((t, bytes(c[:cut])))
+        for target, cand in cases:
+            if target == cand:
+                continue
+            min_len = min(len(target), len(cand))
+            prologue = min(20, min_len)
+            want = float(
+                sum(target[i] != cand[i] for i in range(prologue)) * 3.0
+                + sum(target[i] != cand[i] for i in range(prologue, min_len))
+                + abs(len(target) - len(cand))
+            )
+            got = score_candidate(target, cand)
+            assert got.byte_score == want, (len(target), len(cand), got.byte_score, want)
+            assert got.length_diff == abs(len(target) - len(cand))
+
     def test_different_code(self) -> None:
         target = b"\x55\x8b\xec\x83\xec\x10\xc3"
         cand = b"\x55\x8b\xec\x83\xec\x20\xc3"

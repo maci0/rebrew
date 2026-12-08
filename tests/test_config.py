@@ -1362,9 +1362,13 @@ binary = "test.exe"
         root = _make_project(tmp_path, toml)
         with pytest.warns(UserWarning, match=r"Expected at most"):
             cfg = load_config(root)
-        assert cfg.default_jobs == MAX_PROJECT_JOBS
+        # The 1024 clamp holds at parse; the affinity clamp in load_config
+        # then bounds the loaded default to CPUs this process may run on.
+        from rebrew.utils import available_cpus
+
+        assert cfg.default_jobs == min(MAX_PROJECT_JOBS, available_cpus())
         assert cfg.compile_timeout == MAX_COMPILE_TIMEOUT
-        assert cfg.recompile_concurrency == MAX_RECOMPILE_CONCURRENCY
+        assert cfg.recompile_concurrency == min(MAX_RECOMPILE_CONCURRENCY, available_cpus())
         assert cfg.cache_size_limit_mib == MAX_CACHE_SIZE_LIMIT_MIB
         assert cfg.cache_size_limit <= 2**63 - 1
 
@@ -1792,6 +1796,36 @@ timeout = {value}
         messages = [str(warning.message) for warning in warnings]
         assert any("Expected integer for project.jobs" in message for message in messages)
         assert any("Expected integer for compiler.timeout" in message for message in messages)
+
+    def test_jobs_clamped_to_affinity_cpus(self, tmp_path: Path, monkeypatch: Any) -> None:
+        """A pinned process loads at most as many default bands as CPUs it may run on."""
+        import os as _os
+
+        import rebrew.utils as utils_mod
+
+        monkeypatch.setattr(_os, "process_cpu_count", lambda: 2)
+        toml = """\
+[project]
+default_target = "main"
+jobs = 8
+
+[targets.main]
+binary = "test.exe"
+
+[compiler]
+recompile_concurrency = 8
+"""
+        root = _make_project(tmp_path, toml)
+        with pytest.warns(UserWarning):
+            cfg = load_config(root)
+        assert utils_mod.available_cpus() == 2
+        assert cfg.default_jobs == 2
+        assert cfg.recompile_concurrency == 2
+        monkeypatch.setattr(_os, "process_cpu_count", lambda: 16)
+        with pytest.warns(UserWarning):
+            cfg = load_config(root)
+        assert cfg.default_jobs == 8
+        assert cfg.recompile_concurrency == 8
 
     def test_valid_config_no_warnings(self, tmp_path: Path) -> None:
         toml = """\

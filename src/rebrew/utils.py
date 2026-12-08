@@ -3251,8 +3251,16 @@ def interruptible_pool(max_workers: int) -> Generator[concurrent.futures.ThreadP
     On an exception the queued-but-unstarted work is cancelled and the
     in-flight workers are left to finish on their own (the interpreter
     joins them at exit); the pool is still shut down on a clean exit.
+
+    A non-positive count clamps to one worker (a CLI ``--jobs 0`` bypasses
+    config validation). Affinity capping of the *default* lives in
+    ``load_config``; an explicit ``--jobs`` is the operator's stated total,
+    and compile-oversubscription callers (flag sweeps keep ``n_jobs``
+    combos in flight, most blocked on a compiler subprocess) legitimately
+    exceed the core count, so this pool does not second-guess it.
     """
-    executor = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
+    clamped = max(1, max_workers)
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=clamped)
     try:
         yield executor
     except BaseException:

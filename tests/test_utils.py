@@ -2653,6 +2653,17 @@ class TestInterruptiblePool:
         with interruptible_pool(3) as ex:
             assert sorted(ex.map(lambda i: i * 2, range(4))) == [0, 2, 4, 6]
 
+    def test_worker_count_clamped_to_affinity(self, monkeypatch: Any) -> None:
+        """A non-positive count clamps to one worker, never ``max_workers=0``."""
+        from rebrew.utils import interruptible_pool
+
+        with interruptible_pool(0) as ex:
+            assert ex._max_workers == 1
+        with interruptible_pool(-3) as ex:
+            assert ex._max_workers == 1
+        with interruptible_pool(3) as ex:
+            assert ex._max_workers == 3
+
     def test_every_job_runs_exactly_once_at_every_batch_size(self) -> None:
         """Every submitted job runs exactly once, in order, at every size.
 
