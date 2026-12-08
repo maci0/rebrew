@@ -3367,9 +3367,10 @@ unshare() {
         `gen-skills-check`, coverage shards) keeps ``--durations`` plus a
         junit record under ``build/coverage``; ``test-one`` was the only one
         spelled bare, so a growing test in the edit loop left only a log
-        line. The defaults precede ``$(FLAGS)`` so a caller's
-        ``--junitxml=``/``--durations=`` in FLAGS still wins (pytest keeps
-        the last value), and the record path is overridable.
+        line. ``$(FLAGS)`` follows every default so a caller's
+        ``--junitxml=``/``--durations=``/``--tb=``/``-q`` in FLAGS still
+        wins (pytest keeps the last value), and the record path is
+        overridable.
         """
         makefile = MAKEFILE.read_text(encoding="utf-8")
         recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
@@ -3379,6 +3380,9 @@ unshare() {
         assert "mkdir -p build/coverage" in recipe
         assert recipe.index("--junitxml=$(TEST_ONE_JUNITXML)") < recipe.index("$(FLAGS)"), (
             "FLAGS junitxml must be able to override the default record"
+        )
+        assert recipe.index("--tb=short") < recipe.index("$(FLAGS)"), (
+            "FLAGS --tb must be able to override the default short form"
         )
 
     def test_test_one_refuses_empty_target(self) -> None:

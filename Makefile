@@ -810,8 +810,8 @@ test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch wa
 # deps (nasm, bun, patch, cc/json-c): their tests skip without those binaries,
 # so unrelated files still run. `--durations` plus the kept junit record
 # per-test times as `make test` does (without them a growing test leaves only
-# a log line); the defaults precede $(FLAGS), so a FLAGS `--junitxml=` /
-# `--durations=` still wins (pytest keeps the last value).
+# a log line); $(FLAGS) follows every default, so a FLAGS `--junitxml=` /
+# `--durations=` / `--tb=` / `-q` still wins (pytest keeps the last value).
 TEST_ONE_JUNITXML ?= build/coverage/junit-test-one.xml
 test-one: ensure-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang ensure-uv warn-test-extras
 	@if [ -z "$(T)" ]; then \
@@ -831,7 +831,7 @@ test-one: ensure-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-c
 	mkdir -p build/coverage
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen pytest $(T) --durations=20 --junitxml=$(TEST_ONE_JUNITXML) $(FLAGS) -v -rs --tb=short
+		uv run --frozen pytest $(T) --durations=20 --junitxml=$(TEST_ONE_JUNITXML) -v -rs --tb=short $(FLAGS)
 
 # Coverage floor (AGENTS.md: ratchet up, never down).  slipcover ignores
 # [tool.slipcover] fail_under, so the floor is passed on the command line.

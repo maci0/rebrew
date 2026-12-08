@@ -100,6 +100,8 @@ names that collide with built-ins.
 
 ## 5. Verify
 
+After `make setup` (bootstrap in [CONTRIBUTING.md](../CONTRIBUTING.md#bootstrap-clean-clone)):
+
 ```bash
 uv run --frozen rebrew <route> --help  # replace with the complete route, such as build layout
 make test-one T="tests/test_<name>.py tests/test_docs_hygiene.py tests/test_cli_contract.py"

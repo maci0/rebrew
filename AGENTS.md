@@ -26,7 +26,7 @@ Resolve the sibling **recompile-toolchains** checkout (Dockerfiles, wrappers, 16
 - `make gen-fixtures` after changing the fixture generator.
 - `make coverage` checks the `COV_FLOOR` floor (see Never).
 
-Bare `uv run --frozen pytest` shares the config; make targets check host prerequisites. See [contributor commands](CONTRIBUTING.md#quick-commands), [test conventions](docs/DEVELOPMENT.md#test-conventions).
+Bare `uv run --frozen pytest` shares the config but syncs only the default groups (no `prove`/`similarity` extras, no sibling/host preflights) — run `make setup` first and prefer `make test-one` for the edit loop. See [contributor commands](CONTRIBUTING.md#quick-commands), [test conventions](docs/DEVELOPMENT.md#test-conventions).
 
 ## Code Style
 
