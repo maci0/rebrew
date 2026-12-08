@@ -631,7 +631,6 @@ ignore = ["E501", "B008"]
 "tests/test_skeleton_xrefs.py" = ["ANN001", "ANN002", "ANN003", "ANN202"]
 "tests/test_skill_commands_validate.py" = ["PT019"]
 "tests/test_skills.py" = ["ANN001"]
-"tests/test_solutions_db.py" = ["ANN001"]
 "tests/test_source_binding.py" = ["ANN001", "ANN002", "ANN003", "ANN201", "ANN202"]
 "tests/test_source_ext.py" = ["TC002"]
 "tests/test_source_provenance.py" = ["PT006"]
@@ -763,6 +762,7 @@ disallow_any_decorated = true
 local_partial_types = true
 strict_bytes = true
 warn_incomplete_stub = true
+warn_redundant_casts = true
 enable_error_code = [
     "ignore-without-code",
     "unused-awaitable",
@@ -837,6 +837,8 @@ files = [
     "tests/test_sync_validate.py",
     "tests/test_sync_pull_data.py",
     "tests/test_wibo.py",
+    "tests/test_solutions_db.py",
+    "tests/test_skeleton_extended.py",
     "tests/typer_command_cache.py",
     "tests/reply_paths.py",
     "tests/hypothesis_profile.py",

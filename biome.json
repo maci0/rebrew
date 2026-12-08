@@ -317,7 +317,8 @@
 						"noUnsafeReturn": "error",
 						"noNegatedArrayPredicate": "error",
 						"useCapitalizedConstructors": "error",
-						"noSyncMethods": "error"
+						"noSyncMethods": "error",
+						"noUselessAssignment": "error"
 					}
 				}
 			}

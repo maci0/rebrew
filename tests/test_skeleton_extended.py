@@ -2,7 +2,7 @@
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Self
+from typing import Any, Self, cast
 
 import pytest
 from cli_json import cli_payload, undocumented_members
@@ -15,6 +15,7 @@ from rebrew.skeleton import (
     generate_skeleton,
     list_uncovered,
 )
+lazy from rebrew.config import ProjectConfig
 
 
 def _assert_pure_c(text: str) -> None:
@@ -26,7 +27,7 @@ def _assert_pure_c(text: str) -> None:
 def _cfg(tmp_path: Path, **overrides: object) -> SimpleNamespace:
     src = tmp_path / "src" / "SERVER"
     src.mkdir(parents=True, exist_ok=True)
-    defaults: dict = {
+    defaults: dict[str, Any] = {
         "root": tmp_path,
         "target_name": "SERVER",
         "target_binary": tmp_path / "fake.dll",
@@ -99,7 +100,7 @@ class TestRenderersWithDecomp:
         assert "/* === End decompilation === */" in out
 
     def test_generate_skeleton_with_decomp(self) -> None:
-        cfg = _cfg(Path("/tmp"))
+        cfg = cast("ProjectConfig", _cfg(Path("/tmp")))
         out = generate_skeleton(
             cfg,
             0x1000,
@@ -112,13 +113,13 @@ class TestRenderersWithDecomp:
         assert "Decompilation (r2dec)" in out
 
     def test_generate_skeleton_custom_name(self) -> None:
-        cfg = _cfg(Path("/tmp"))
+        cfg = cast("ProjectConfig", _cfg(Path("/tmp")))
         out = generate_skeleton(cfg, 0x1000, "ghidra_name", custom_name="renamed")
         assert "int __cdecl renamed(void)" in out
 
 
 class TestFetchXrefContext:
-    def _patch_fetch(self, monkeypatch: pytest.MonkeyPatch, responses: list) -> None:
+    def _patch_fetch(self, monkeypatch: pytest.MonkeyPatch, responses: list[Any]) -> None:
         import rebrew.ghidra.client as client
 
         class _FakeClient:

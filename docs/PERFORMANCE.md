@@ -2986,13 +2986,13 @@ Gates: `test_sections`, `test_api_sections_includes_count_total`.
 Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
 `Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
 list `br` universally, so they no longer fall back to gzip: the entry flight
-measures 9878 bytes br-11 against 11362 gzip-9. HTML shell and `/app.js` are
+measures 9872 bytes br-11 against 11357 gzip-9. HTML shell and `/app.js` are
 compressed lazily on first use and cached at all three codecs. Measured
 500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
 `TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
 
-Shell HTML (zstd-19): 3565 bytes on the wire (was ~8.2 KB with inlined JS;
-br-11: 2956).
+Shell HTML (zstd-19): 3564 bytes on the wire (was ~8.2 KB with inlined JS;
+br-11: 2952).
 `/app.js` is served without its comments, leading indentation, or
 punctuation-adjacent spaces (a string-aware squeeze; regex literals and
 string contents pass through unchanged, and the newline after a line
@@ -3002,7 +3002,7 @@ shell's inline stylesheet is squeezed to one line (dead space around
 readable in source; the bun harness runs the commented copy). The served
 body markup likewise drops the template's inter-tag line breaks (only
 whitespace between `>` and the next `<`, never inside text). At this
-checkpoint, both entry assets totaled 11059 bytes zstd / 9878 br / 11362 gzip (the Sections/Globals/History loaders, their panel shells, table skeletons, Globals/History search handlers, their hint/empty/show-more CSS rules, the status meanings and the legend's open-contents rules ride a lazy `/views.js` chunk, 4104 bytes zstd / 3600 br, fetched on first intent only: a lazy-tab hover (`pointerover` per tab, not the tablist's `pointerenter`, which never re-fires between tabs), touch press (`pointerdown`), or focus, opening the Status reference, switching views, or a hash that names a lazy view (its import starts alongside the summary fetch, not after it), which imports with a visible Retry on failure; a Functions-only visit downloads nothing beyond the entry flight and the preloaded bootstrap; excluded from the entry total), inside
+checkpoint, both entry assets totaled 11057 bytes zstd / 9872 br / 11357 gzip (the Sections/Globals/History loaders, their panel shells, table skeletons, Globals/History search handlers, their hint/empty/show-more CSS rules, the status meanings and the legend's open-contents rules ride a lazy `/views.js` chunk, 4104 bytes zstd / 3600 br, fetched on first intent only: a lazy-tab hover (`pointerover` per tab, not the tablist's `pointerenter`, which never re-fires between tabs), touch press (`pointerdown`), or focus, opening the Status reference, switching views, or a hash that names a lazy view (its import starts alongside the summary fetch, not after it), which imports with a visible Retry on failure; a Functions-only visit downloads nothing beyond the entry flight and the preloaded bootstrap; excluded from the entry total), inside
 the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before
@@ -3012,10 +3012,10 @@ the RFC 6928
 Gzip size also depends on the host's zlib version. These byte counts are a
 measurement checkpoint; tests enforce the 13600-byte budget on every host.
 
-At the current checkpoint, gzip uses 11362 of 13600 budgeted body
-bytes, leaving 2238
-(zstd has 2541, br has 3722). With the measured response headers (641 shell, 673 `/app.js`, each including the `Server-Timing` line)
-the two entry responses total 12676 bytes, 1924 under the 14600-byte window,
+At the current checkpoint, gzip uses 11357 of 13600 budgeted body
+bytes, leaving 2243
+(zstd has 2543, br has 3728). With the measured response headers (641 shell, 673 `/app.js`, each including the `Server-Timing` line)
+the two entry responses total 12671 bytes, 1929 under the 14600-byte window,
 the preloaded bootstrap rides past it, as below. Any shell or client growth
 has to come out of that remaining space, so trim copy before adding an asset.
 `test_cold_flight_fits_the_window_against_measured_headers` is the check that

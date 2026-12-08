@@ -871,7 +871,7 @@ function bindControls() {
     // passing through tabs had no way to inspect them without committing
     // to each one (WCAG 2.1.1, 3.2.1). Native <button> Space/Enter click
     // handling still fires onclick for the focused tab.
-    let next = -1;
+    let next;
     if (ev.key === "ArrowRight" || ev.key === "ArrowDown") next = (current + 1) % tabs.length;
     else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") next = (current - 1 + tabs.length) % tabs.length;
     else if (ev.key === "Home") next = 0;

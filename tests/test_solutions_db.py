@@ -170,7 +170,7 @@ class TestSolutionsCli:
         row = next(line for line in result.output.splitlines() if "_malloc" in line)
         assert "0.00" in row.split()
 
-    def test_list_json(self, tmp_path: Path, monkeypatch) -> None:
+    def test_list_json(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _write_solutions(tmp_path)
         monkeypatch.setattr(
             "rebrew.matching.solutions_db.require_config",
@@ -182,7 +182,7 @@ class TestSolutionsCli:
         assert payload["count"] == 2
         assert payload["rows"][0]["symbol"] == "_free"
 
-    def test_symbol_filter(self, tmp_path: Path, monkeypatch) -> None:
+    def test_symbol_filter(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _write_solutions(tmp_path)
         monkeypatch.setattr(
             "rebrew.matching.solutions_db.require_config",
@@ -193,7 +193,9 @@ class TestSolutionsCli:
         assert payload["count"] == 1
         assert payload["rows"][0]["symbol"] == "_malloc"
 
-    def test_symbol_filter_unicode_nfc_nfd(self, tmp_path: Path, monkeypatch) -> None:
+    def test_symbol_filter_unicode_nfc_nfd(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         (tmp_path / ".rebrew").mkdir(exist_ok=True)
         (tmp_path / ".rebrew" / "ga_runs.jsonl").write_text(
             json.dumps(
@@ -245,7 +247,7 @@ class TestSolutionsCli:
         assert row["ts"] == "t1"
         assert row["score"] == 1.0
 
-    def test_best_json(self, tmp_path: Path, monkeypatch) -> None:
+    def test_best_json(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         (tmp_path / ".rebrew").mkdir(exist_ok=True)
         (tmp_path / ".rebrew" / "ga_runs.jsonl").write_text(
             '{"ts": "t1", "target": "SERVER", "va": "0x1000", "symbol": "_f", "matched": true, "score": 0.0}\n',
