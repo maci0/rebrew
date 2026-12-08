@@ -107,6 +107,7 @@ def make_full_pe(
     e_lfanew: int = 0x80,
     reloc_bytes: bytes = b"",
     text_pad_byte: int = 0x00,
+    text_raw_size: int = 0x1000,
 ) -> bytes:
     """Build a four-section PE mirroring the MSVC6 server.dll layout.
 
@@ -117,7 +118,15 @@ def make_full_pe(
     imports = imports or []
     record_order = record_order or [api for _, apis in imports for api in apis]
 
-    imp_base = _RDATA_VA + 0x80 + 0x40  # after the IAT region + prefix
+    text_raw = code.ljust(text_raw_size, bytes([text_pad_byte]))[:text_raw_size]
+    # Sections sit at RVA == file offset; a raw .text past the next section's
+    # RVA would overlap it, so shift the following sections by whole pages.
+    text_pages = (len(text_raw) + _SEC_ALIGN - 1) // _SEC_ALIGN
+    rdata_va = _TEXT_VA + text_pages * _SEC_ALIGN
+    data_va = rdata_va + _SEC_ALIGN
+    reloc_va = data_va + _SEC_ALIGN
+
+    imp_base = rdata_va + 0x80 + 0x40  # after the IAT region + prefix
     bookkeeping = _bookkeeping(imports, record_order, imp_base)
     exp_rva = imp_base + len(bookkeeping)
     # export directory (Characteristics = timestamp like MSVC6 LINK stamps it)
@@ -142,10 +151,9 @@ def make_full_pe(
 
     rdata = bytes(iat) + b"\xab" * 0x40 + bookkeeping
     rdata = rdata[:0x200].ljust(0x200, b"\x00")
-    iat_rva, iat_size = _RDATA_VA, 0x80
-    imp_rva = _RDATA_VA + 0x80 + 0x40
+    iat_rva, iat_size = rdata_va, 0x80
+    imp_rva = rdata_va + 0x80 + 0x40
 
-    text_raw = code.ljust(0x1000, bytes([text_pad_byte]))[:0x1000]
     rdata_raw = rdata[:0x200]
     data_raw = data.ljust(0x200, b"\x00")[:0x200]
     reloc_raw = reloc_bytes.ljust(0x200, b"\x00")[:0x200]
@@ -156,7 +164,7 @@ def make_full_pe(
 
     coff = struct.pack("<HHIIIHH", 0x14C, 4, timestamp, 0, 0, 0xE0, 0x0102)
 
-    size_of_image = ((_RELOC_VA + len(reloc_raw) + _SEC_ALIGN - 1) // _SEC_ALIGN) * _SEC_ALIGN
+    size_of_image = ((reloc_va + len(reloc_raw) + _SEC_ALIGN - 1) // _SEC_ALIGN) * _SEC_ALIGN
     opt = bytearray(struct.pack("<H", 0x10B))
     opt += struct.pack("<BB", 8, 0)
     opt += struct.pack("<I", len(text_raw))
@@ -164,7 +172,7 @@ def make_full_pe(
     opt += struct.pack("<I", 0)
     opt += struct.pack("<I", _TEXT_VA)
     opt += struct.pack("<I", _TEXT_VA)
-    opt += struct.pack("<I", _DATA_VA)
+    opt += struct.pack("<I", data_va)
     opt += struct.pack("<I", _IMAGE_BASE)
     opt += struct.pack("<I", _SEC_ALIGN)
     opt += struct.pack("<I", _FILE_ALIGN)
@@ -193,9 +201,9 @@ def make_full_pe(
     secs = b""
     for name, vsz, va, raw_sz, raw_off, chars in (
         (b".text\x00\x00\x00", len(code), _TEXT_VA, len(text_raw), _HEADERS, _TEXT_CHARS),
-        (b".rdata\x00\x00", len(rdata_raw), _RDATA_VA, len(rdata_raw), _RDATA_VA, _RDATA_CHARS),
-        (b".data\x00\x00\x00", len(data_raw), _DATA_VA, len(data_raw), _DATA_VA, _DATA_CHARS),
-        (b".reloc\x00\x00", len(reloc_raw), _RELOC_VA, len(reloc_raw), _RELOC_VA, _RELOC_CHARS),
+        (b".rdata\x00\x00", len(rdata_raw), rdata_va, len(rdata_raw), rdata_va, _RDATA_CHARS),
+        (b".data\x00\x00\x00", len(data_raw), data_va, len(data_raw), data_va, _DATA_CHARS),
+        (b".reloc\x00\x00", len(reloc_raw), reloc_va, len(reloc_raw), reloc_va, _RELOC_CHARS),
     ):
         secs += struct.pack("<8sIIIIIIHHI", name, vsz, va, raw_sz, raw_off, 0, 0, 0, 0, chars)
 
@@ -206,9 +214,9 @@ def make_full_pe(
     raw = bytearray(hdrs)
     for off, chunk in (
         (_HEADERS, text_raw),
-        (_RDATA_VA, rdata_raw),
-        (_DATA_VA, data_raw),
-        (_RELOC_VA, reloc_raw),
+        (rdata_va, rdata_raw),
+        (data_va, data_raw),
+        (reloc_va, reloc_raw),
     ):
         if len(raw) < off:
             raw += b"\x00" * (off - len(raw))
@@ -339,6 +347,64 @@ class TestImportsFixer:
         assert struct.unpack_from("<I", blob, base + 13)[0] == slot_get
         assert report.stats["slot_operands_rewritten"] == 2
         assert report.stats["slot_operands_skipped"] == 1
+
+    def test_large_text_numpy_lane_rewrites_like_the_scalar_lane(self, tmp_path: Path) -> None:
+        """Past 4096 scanned bytes the numpy candidates rewrite identically.
+
+        The fixture default (.text raw 0x1000) scans 4091 bytes, so every
+        other import test exercises only the scalar loop; a drift in the
+        aligned-word candidate scan (a missed last operand, an unaligned
+        hit, a mov-imm rewritten by mistake) would corrupt built binaries
+        only on real, large .text sections. Sites cover the first operand,
+        an unaligned middle operand, a mov-imm decoy (must survive), and
+        an FF 25 operand ending exactly at the scan end.
+        """
+        import dataclasses
+        import random
+
+        from rebrew.buildsys.layout_meta import extract_layout
+        from rebrew.buildsys.postlink import _fix_imports
+        from rebrew.formats.binary_loader import load_binary
+
+        imports = [("KERNEL32.dll", ["GetLocalTime", "WriteFile"])]
+        # 0x3000 raw .text -> sections shift by whole pages; extract the
+        # reference metadata from a same-layout twin so slot VAs agree.
+        text_raw_size = 0x3000
+        ref = make_full_pe(imports=imports, text_raw_size=text_raw_size)
+        meta = extract_layout(ref, "ref.dll")
+        swapped = dataclasses.replace(
+            meta,
+            imports=[
+                dataclasses.replace(meta.imports[0], iat_va=meta.imports[1].iat_va),
+                dataclasses.replace(meta.imports[1], iat_va=meta.imports[0].iat_va),
+            ],
+        )
+        slot_get = meta.imports[0].iat_va + _IMAGE_BASE
+        slot_wri = meta.imports[1].iat_va + _IMAGE_BASE
+        rng = random.Random(9)
+        code = bytearray(rng.randrange(256) for _ in range(text_raw_size))
+        base = _HEADERS
+
+        def plant(off: int, opcode: bytes, value: int) -> None:
+            rel = off - base
+            code[rel - 2 : rel] = opcode
+            struct.pack_into("<I", code, rel, value)
+
+        plant(base + 2, b"\xff\x25", slot_wri)
+        plant(base + 0x1101, b"\xff\x15", slot_wri)
+        plant(base + 0x1800, b"\xb8\x00", slot_wri)
+        last = base + text_raw_size - 4
+        plant(last, b"\xff\x25", slot_wri)
+        blob = bytearray(
+            make_full_pe(code=bytes(code), imports=imports, text_raw_size=text_raw_size)
+        )
+        built = _write(tmp_path, "built.dll", bytes(blob))
+        report = _fix_imports(blob, swapped, load_binary(built))
+        assert struct.unpack_from("<I", blob, base + 2)[0] == slot_get
+        assert struct.unpack_from("<I", blob, base + 0x1101)[0] == slot_get
+        assert struct.unpack_from("<I", blob, base + 0x1800)[0] == slot_wri
+        assert struct.unpack_from("<I", blob, last)[0] == slot_get
+        assert report.stats["slot_operands_rewritten"] >= 3
 
 
 class TestDataFixer:

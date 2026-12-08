@@ -192,6 +192,124 @@ def _parse_hex_initializer(text: str) -> bytes:
 # ---------------------------------------------------------------------------
 
 
+def _scalar_dispatch_targets(
+    data: bytes, sections: dict[str, dict[str, Any]], *, ptr_size: int
+) -> list[int]:
+    """Plain slot walk over ``.data``: targets of in-range slots, in order."""
+    sec = sections[".data"]
+    raw = data[sec["file_offset"] : sec["file_offset"] + sec["raw_size"]]
+    fmt = {2: "<H", 4: "<I", 8: "<Q"}[ptr_size]
+    return [
+        val
+        for off in range(0, len(raw) - ptr_size + 1, ptr_size)
+        if _TEXT_VA <= (val := struct.unpack_from(fmt, raw, off)[0]) < _TEXT_VA + _TEXT_SIZE
+    ]
+
+
+class TestDispatchScanLargeLanes:
+    """At/above 16384 bytes ``find_dispatch_tables`` takes its numpy lanes.
+
+    The property strategies below draw at most 24 slots, so they only ever
+    exercise the scalar lane. A lane drift past the threshold (a chunk seam,
+    a final partial slot, a far-pointer rebase) would invent or drop dispatch
+    tables on real images while every small-input test stays green. Compare
+    the reported entry targets, in order, against a plain scalar walk.
+    """
+
+    def _check(self, data: bytes, sections: Any, ptr_size: int) -> None:
+        tables = find_dispatch_tables(data, sections, {}, ptr_size=ptr_size, min_entries=1)
+        got = [e.target_va for t in tables for e in t.entries]
+        assert got == _scalar_dispatch_targets(data, sections, ptr_size=ptr_size)
+
+    def test_large_lanes_match_scalar_for_each_pointer_width(self) -> None:
+        import random
+
+        rng = random.Random(11)
+        for ptr_size in (2, 4, 8):
+            fmt = {2: "<H", 4: "<I", 8: "<Q"}[ptr_size]
+            for nbytes in (16384, 16385, 20000):
+                n_slots = nbytes // ptr_size
+                body = bytearray()
+                for slot in range(n_slots):
+                    kind = slot % 7
+                    if kind == 0:
+                        value = _TEXT_VA + (slot * ptr_size) % _TEXT_SIZE
+                    elif kind == 1:
+                        value = _TEXT_VA - 1
+                    elif kind == 2:
+                        value = _TEXT_VA + _TEXT_SIZE
+                    elif kind == 3:
+                        value = 0
+                    else:
+                        value = rng.randrange(1 << (8 * ptr_size))
+                    body += struct.pack(fmt, value % (1 << (8 * ptr_size)))
+                # Plant hits on the first, last full, and threshold-adjacent slots.
+                for slot in (0, 1, n_slots - 1, n_slots - 2):
+                    struct.pack_into(fmt, body, slot * ptr_size, _TEXT_VA + 4)
+                sections = {
+                    ".text": {"va": _TEXT_VA, "size": _TEXT_SIZE, "file_offset": 0, "raw_size": 0},
+                    ".data": {
+                        "va": 0x2000,
+                        "size": len(body),
+                        "file_offset": 0,
+                        "raw_size": len(body),
+                    },
+                }
+                self._check(bytes(body), sections, ptr_size)
+
+    def test_large_lanes_match_scalar_across_chunk_seam(self) -> None:
+        """Hits on both sides of the 4M-slot chunk seam survive exactly once."""
+        n_slots = 4_000_100
+        body = bytearray(b"\x00" * (n_slots * 4))
+        seam = 4_000_000
+        for slot in (0, seam - 1, seam, seam + 1, n_slots - 1):
+            struct.pack_into("<I", body, slot * 4, _TEXT_VA + 8)
+        sections = {
+            ".text": {"va": _TEXT_VA, "size": _TEXT_SIZE, "file_offset": 0, "raw_size": 0},
+            ".data": {
+                "va": 0x2000,
+                "size": len(body),
+                "file_offset": 0,
+                "raw_size": len(body),
+            },
+        }
+        self._check(bytes(body), sections, 4)
+
+    def test_large_ne_far_pointer_lanes_match_scalar_rebase(self) -> None:
+        """NE far pointers rebase ``((seg-1)<<16)|off``; a zero segment is not a hit."""
+        import types
+
+        # Code segment SEG1 at flat VA 0x0..0x1000 (segment 1 -> base 0),
+        # data segment SEG2 large enough for the numpy lane.
+        n_slots = 5000
+        body = bytearray(b"\x00" * (n_slots * 4))
+        # seg 1, off 0x10 -> rebased 0x10 (in range); seg 0 -> rejected;
+        # seg 2, off 0x10 -> rebased 0x10010 (out of range here).
+        struct.pack_into("<I", body, 0, (1 << 16) | 0x10)
+        struct.pack_into("<I", body, 4, 0x10)
+        struct.pack_into("<I", body, 8, (2 << 16) | 0x10)
+        struct.pack_into("<I", body, (n_slots - 1) * 4, (1 << 16) | 0x20)
+        info = types.SimpleNamespace(
+            format="ne",
+            endian="<",
+            arch="x86_16",
+            pointer_size=4,
+            ne_segments=[
+                types.SimpleNamespace(index=1, is_code=True),
+                types.SimpleNamespace(index=2, is_code=False),
+            ],
+        )
+        sections = {
+            "SEG1": {"va": 0, "size": 0x1000, "file_offset": 0, "raw_size": 0},
+            "SEG2": {"va": 0x10000, "size": len(body), "file_offset": 0, "raw_size": len(body)},
+        }
+        tables = find_dispatch_tables(
+            bytes(body), sections, {}, ptr_size=4, min_entries=1, info=info
+        )
+        got = [e.target_va for t in tables for e in t.entries]
+        assert got == [0x10, 0x20]
+
+
 @settings(max_examples=200, deadline=None)
 @given(dispatch_image())
 def test_dispatch_tables_shape_invariants(image: tuple[bytes, dict[str, dict[str, Any]]]) -> None:
