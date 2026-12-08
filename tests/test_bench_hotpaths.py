@@ -1126,7 +1126,7 @@ class TestValidateCurrentRows:
                 rows={"w": (1.0, [1.0, 1.0, 1.0], 1.0, [1.0, 1.0, 1.0])},
             )
         with pytest.raises(ValueError, match="malformed"):
-            bench.validate_current_rows({"w": row}, rows={"w": (1.0,)})  # type: ignore[dict-item]
+            bench.validate_current_rows({"w": row}, rows={"w": (1.0,)})
 
     def test_refuses_empty_and_proofless_current_rows(self) -> None:
         # An emptied workload table measured nothing, yet exited 0
