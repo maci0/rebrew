@@ -1435,7 +1435,7 @@ _ALL_CACHE_LOCK = threading.Lock()
 #: Directories retained at once.  A dashboard process serves one project, and a
 #: batch that walks several still reuses each until the oldest falls out.
 _ALL_CACHE_MAX = 8
-_ALL_CACHE: LRUCache[_CoverageKey, dict[str, CoverageSnapshot]] = LRUCache(maxsize=_ALL_CACHE_MAX)
+_ALL_CACHE: LRUCache[_CoverageKey, Mapping[str, CoverageSnapshot]] = LRUCache(maxsize=_ALL_CACHE_MAX)
 #: In-flight directory scans, keyed the same way as ``_ALL_CACHE``.  A miss
 #: parses outside the lock, so without this every request that misses together
 #: re-reads and re-parses the same documents; the dashboard is a
@@ -1526,12 +1526,15 @@ def _stat_key(db_directory: Path) -> tuple[tuple[str, int, int, int, int, str], 
     raise CoverageTomlError(f"{db_directory}: coverage directory changed repeatedly during scan")
 
 
-def load_all_coverage_from(db_directory: Path) -> dict[str, CoverageSnapshot]:
+def load_all_coverage_from(db_directory: Path) -> Mapping[str, CoverageSnapshot]:
     """Read every valid portable snapshot from an explicit directory.
 
     Unreadable documents are logged and skipped. Unchanged directories reuse
     the same immutable snapshots. Live project readers use rebrew.coverage.project.
     Concurrent misses for one directory scan it once and share the result.
+    The shared mapping is a :class:`~types.MappingProxyType`: handing the
+    cached ``dict`` itself to concurrent dashboard threads would let one
+    caller's mutation corrupt every other caller's view.
     """
     db_directory = Path(db_directory)
     key = (db_directory, _stat_key(db_directory))
@@ -1568,12 +1571,13 @@ def load_all_coverage_from(db_directory: Path) -> dict[str, CoverageSnapshot]:
                 snapshots[target] = _read_document(path, target)
             except CoverageTomlError as exc:
                 log.warning("coverage_toml: skipping %s: %s", path, exc)
+        published: Mapping[str, CoverageSnapshot] = MappingProxyType(snapshots)
         with _ALL_CACHE_LOCK:
             cached = _ALL_CACHE.get(key)
             if cached is not None:
                 return cached
-            _ALL_CACHE[key] = snapshots
-        return snapshots
+            _ALL_CACHE[key] = published
+        return published
     finally:
         with _ALL_CACHE_LOCK:
             if _ALL_INFLIGHT.get(key) is event:
