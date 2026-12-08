@@ -447,6 +447,24 @@ def bench_signature_search() -> dict[str, Any]:
         assert all(len(result) == 10 for result in sink), (
             "find_similar returned a truncated ranking on a timed run"
         )
+        # Row count alone passes a canned 10-row ranking that never opens
+        # the binary (measured: ~3µs vs ~4ms real). Pin the exact ranking
+        # this fixed fixture decides on every run, after timing.
+        expected_ranking = [
+            ("0x00401700", "row56", 32, 90.824829),
+            ("0x00401980", "row76", 32, 87.5),
+            ("0x004021e0", "row143", 32, 85.355339),
+            ("0x00401860", "row67", 32, 80.618622),
+            ("0x00401120", "row9", 32, 77.640143),
+            ("0x00401680", "row52", 32, 76.650089),
+            ("0x004020a0", "row133", 32, 76.520691),
+            ("0x00401900", "row72", 32, 76.04102),
+            ("0x00401340", "row26", 32, 74.514517),
+            ("0x00401940", "row74", 32, 74.480108),
+        ]
+        for result in sink:
+            ranking = [(r["va"], r["name"], r["size"], round(r["score"], 6)) for r in result]
+            assert ranking == expected_ranking, "find_similar returned a wrong ranking"
         return {"ops": len(rows), **row}
 
 
@@ -824,6 +842,16 @@ def bench_verify_cached() -> dict[str, Any]:
             run_hashes = sink[start : start + len(paths) * 2 : 2]
             assert len(set(run_hashes)) == len(paths), (
                 f"verify_cached timed run {run_index} must hash distinct sources"
+            )
+        # Distinctness alone passes canned per-name strings that never read
+        # a file (measured: ~0.1ms vs ~75ms real). Recompute each source
+        # hash independently from the bytes and require it on every run.
+        expected_hashes = [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths]
+        for run_index in range(6):
+            start = run_index * len(paths) * 2
+            run_hashes = sink[start : start + len(paths) * 2 : 2]
+            assert run_hashes == expected_hashes, (
+                f"verify_cached timed run {run_index} hashed wrong source bytes"
             )
         return {"ops": len(paths), **row}
 

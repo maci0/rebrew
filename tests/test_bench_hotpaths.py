@@ -665,3 +665,31 @@ class TestSinkCountPins:
         monkeypatch.setattr(bindings_mod, "read_source_bindings", fake)
         with pytest.raises(AssertionError, match="returned wrong bindings"):
             bench.bench_annotation_parsing()
+
+    def test_signature_search_rejects_canned_ranking(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A canned 10-row ranking passed the row-count check while timing
+        # no search (~3µs vs ~4ms real); the exact ranking must be pinned.
+        import rebrew.compare.similar as similar_mod
+
+        monkeypatch.setattr(
+            similar_mod,
+            "find_similar",
+            lambda *args: [
+                {"va": "0x0", "size": 1, "name": f"x{i}", "score": 1.0} for i in range(10)
+            ],
+        )
+        with pytest.raises(AssertionError, match="wrong ranking"):
+            bench.bench_signature_search()
+
+    def test_verify_cached_rejects_canned_hashes(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Distinct canned strings passed the distinctness check while
+        # timing no file reads; hashes must match the file bytes.
+        import rebrew.verify.hash as hash_mod
+
+        monkeypatch.setattr(hash_mod, "source_hash", lambda p: f"hash-{p.name}")
+        with pytest.raises(AssertionError, match="hashed wrong source bytes"):
+            bench.bench_verify_cached()
