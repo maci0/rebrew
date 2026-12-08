@@ -15,7 +15,6 @@ project's configured toolchain and format handlers.
 from __future__ import annotations
 
 import logging
-lazy import difflib
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -167,38 +166,47 @@ def trace_gaps(
     obj_insns: list[tuple[int, bytes, str, str]],
 ) -> list[dict[str, Any]]:
     """Align two (offset, key, mnemonic, op_str) streams; return gap events."""
-    sm = difflib.SequenceMatcher(
-        a=[k for _, k, _, _ in ref_insns],
-        b=[k for _, k, _, _ in obj_insns],
-        autojunk=False,
-    )
+    from rapidfuzz.distance import LCSseq
+
     events: list[dict[str, Any]] = []
     last_gap: int | None = None
-    for tag, i1, i2, j1, j2 in sm.get_opcodes():
-        if tag == "equal":
-            gap = obj_insns[j1][0] - ref_insns[i1][0]
+    i = j = 0
+    for mb in LCSseq.opcodes(
+        [k for _, k, _, _ in ref_insns], [k for _, k, _, _ in obj_insns]
+    ).as_matching_blocks():
+        ai, bj, size = mb.a, mb.b, mb.size
+        tag = ""
+        if i < ai and j < bj:
+            tag = "replace"
+        elif i < ai:
+            tag = "delete"
+        elif j < bj:
+            tag = "insert"
+        if tag:
+            events.append(
+                {
+                    "type": tag,
+                    "ref_range": [i, ai],
+                    "obj_range": [j, bj],
+                    "ref_off": ref_insns[i][0] if i < len(ref_insns) else None,
+                    "obj_off": obj_insns[j][0] if j < len(obj_insns) else None,
+                }
+            )
+        i, j = ai + size, bj + size
+        if size:
+            gap = obj_insns[bj][0] - ref_insns[ai][0]
             if gap != last_gap:
                 events.append(
                     {
                         "type": "gap",
                         "gap": gap,
-                        "ref_off": ref_insns[i1][0],
-                        "obj_off": obj_insns[j1][0],
-                        "mnemonic": ref_insns[i1][2],
-                        "op_str": ref_insns[i1][3],
+                        "ref_off": ref_insns[ai][0],
+                        "obj_off": obj_insns[bj][0],
+                        "mnemonic": ref_insns[ai][2],
+                        "op_str": ref_insns[ai][3],
                     }
                 )
                 last_gap = gap
-        else:
-            events.append(
-                {
-                    "type": tag,
-                    "ref_range": [i1, i2],
-                    "obj_range": [j1, j2],
-                    "ref_off": ref_insns[i1][0] if i1 < len(ref_insns) else None,
-                    "obj_off": obj_insns[j1][0] if j1 < len(obj_insns) else None,
-                }
-            )
     return events
 
 

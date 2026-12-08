@@ -11,6 +11,7 @@ headers so they belong to the document root.
 
 import contextlib
 import logging
+import re
 import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -198,6 +199,9 @@ _BARE_KEY_CACHE_MAX = 4096
 # ---------------------------------------------------------------------------
 
 
+_ESCAPE_RE = re.compile(r'[\x00-\x1f\x7f-\uffff"\\]|[^\x00-\uffff]')
+
+
 def _string(value: str) -> str:
     """Render a TOML basic string.
 
@@ -209,11 +213,9 @@ def _string(value: str) -> str:
     # Printable ASCII without quotes or backslashes needs no escaping.
     if not value:
         return '""'
-    for ch in value:
-        code = ord(ch)
-        if code < 0x20 or code >= 0x7F or ch in '"\\':
-            return json.dumps(toml_safe(value), ensure_ascii=False).replace("\x7f", "\\u007f")
-    return '"' + value + '"'
+    if _ESCAPE_RE.search(value) is None:
+        return '"' + value + '"'
+    return json.dumps(toml_safe(value), ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 @lru_cache(maxsize=_BARE_KEY_CACHE_MAX)
@@ -229,14 +231,19 @@ def _value(value: Any) -> str:
     list becomes a real array, and a dict becomes a real inline table — this
     writer never emits an array-of-tables for bulk rows.
     """
+    value_type = type(value)
+    if value_type is str:
+        return _string(value)
+    if value_type is int:
+        return str(value)
     if value is None:
         return '""'
-    if isinstance(value, bool):
+    if value_type is bool or isinstance(value, bool):
         # Before the int branch: bool is an int subclass.
         return "true" if value else "false"
     if isinstance(value, int):
         return str(value)
-    if isinstance(value, float):
+    if value_type is float or isinstance(value, float):
         # repr of a Python float is always a TOML float: it carries a '.' or an
         # exponent, or it is one of the three special values, all of which TOML
         # spells the same way Python does.
@@ -248,7 +255,7 @@ def _value(value: Any) -> str:
     if isinstance(value, dict):
         body = ", ".join(f"{_key(str(k))} = {_value(v)}" for k, v in value.items())
         return "{" + body + "}"
-    raise TypeError(f"coverage_toml: no TOML encoding for {type(value).__name__}")
+    raise TypeError(f"coverage_toml: no TOML encoding for {value_type.__name__}")
 
 
 def _kv(key: str, value: Any) -> str:

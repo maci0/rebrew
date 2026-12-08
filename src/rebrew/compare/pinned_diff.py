@@ -17,7 +17,6 @@ a structural difference in one block from shifting the alignment of later blocks
 from __future__ import annotations
 
 from dataclasses import dataclass
-lazy import difflib
 lazy import itertools
 lazy from collections.abc import Iterable, Sequence
 
@@ -58,23 +57,26 @@ class SequenceMatcherWithPins:
         # Anchor the stream ends so pairwise() covers every island.
         pins = list(itertools.chain([(0, 0)], valid_pins, [(len(self.a), len(self.b))]))
 
+        from rapidfuzz.distance import LCSseq
+
         self._opcodes: list[DiffOpcode] = []
         for (a0, b0), (a1, b1) in itertools.pairwise(pins):
             if a0 > a1 or b0 > b1:
                 raise ValueError(f"Pins are not monotonous: {pinned_lines}")
             a_block = self.a[a0:a1]
             b_block = self.b[b0:b1]
-            diff = difflib.SequenceMatcher(None, a_block, b_block, autojunk=False)
-            for tag, ia0, ia1, ib0, ib1 in diff.get_opcodes():
-                self._opcodes.append(
-                    DiffOpcode(
-                        tag,
-                        a0 + ia0,
-                        a0 + ia1,
-                        b0 + ib0,
-                        b0 + ib1,
-                    )
-                )
+            i = j = 0
+            for mb in LCSseq.opcodes(a_block, b_block).as_matching_blocks():
+                ai, bj, size = mb.a, mb.b, mb.size
+                if i < ai and j < bj:
+                    self._opcodes.append(DiffOpcode("replace", a0 + i, a0 + ai, b0 + j, b0 + bj))
+                elif i < ai:
+                    self._opcodes.append(DiffOpcode("delete", a0 + i, a0 + ai, b0 + j, b0 + bj))
+                elif j < bj:
+                    self._opcodes.append(DiffOpcode("insert", a0 + i, a0 + ai, b0 + j, b0 + bj))
+                i, j = ai + size, bj + size
+                if size:
+                    self._opcodes.append(DiffOpcode("equal", a0 + ai, a0 + i, b0 + bj, b0 + j))
 
     def get_opcodes(self) -> list[DiffOpcode]:
         """The pin-partitioned opcodes (difflib-compatible shape)."""

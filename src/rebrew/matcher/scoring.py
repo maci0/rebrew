@@ -1313,11 +1313,7 @@ def _nasm_text(code: bytes, md: capstone.Cs) -> str:
     line — the operand grammar capstone emits is close enough to NASM for
     the lexer to classify registers/immediates/labels correctly.
     """
-    lines: list[str] = []
-    for insn in md.disasm(code, 0):
-        op = insn.op_str
-        lines.append(f"{insn.mnemonic} {op}".rstrip())
-    return "\n".join(lines)
+    return "\n".join(f"{m} {o}".rstrip() for _a, _s, m, o in md.disasm_lite(code, 0))
 
 
 def code_similarity(

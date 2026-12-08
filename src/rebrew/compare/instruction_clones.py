@@ -53,7 +53,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-lazy import difflib
 lazy import hashlib
 lazy from types import SimpleNamespace
 lazy from typing import Any
@@ -226,22 +225,21 @@ def find_common_runs(
     if not left or not right:
         return []
 
-    matcher = difflib.SequenceMatcher(
-        None,
+    from rapidfuzz.distance import LCSseq
+
+    runs: list[MatchRun] = []
+    for a, b, size in LCSseq.opcodes(
         [insn.key for insn in left],
         [insn.key for insn in right],
-        autojunk=False,
-    )
-    runs: list[MatchRun] = []
-    for block in matcher.get_matching_blocks():
-        if block.size < min_run:
+    ).as_matching_blocks():
+        if size < min_run:
             continue
-        chunk = left[block.a : block.a + block.size]
+        chunk = left[a : a + size]
         runs.append(
             MatchRun(
                 left_va=chunk[0].va,
-                right_va=right[block.b].va,
-                length=block.size,
+                right_va=right[b].va,
+                length=size,
                 instructions=[insn.text for insn in chunk],
             )
         )
