@@ -318,6 +318,29 @@ class TestSecurityScanCli:
         assert payload["count"] == 1
         assert payload["findings"][0]["rule"] == "unbounded-copy"
 
+    def test_every_exec_and_spawn_form_is_flagged_once(self, tmp_path: Path) -> None:
+        """The ``vpe``/``lpe`` environment forms and ``_wpopen`` are command execution too."""
+        from rebrew.security_scan import _COMMAND_EXEC
+
+        listed = [function.name for function in _COMMAND_EXEC.functions]
+        assert len(listed) == len(set(listed))
+        family = [
+            f"{prefix}{base}{suffix}"
+            for prefix in ("", "_", "_w")
+            for base in ("exec", "spawn")
+            for suffix in ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")
+        ]
+        callees = [*family, "_wpopen"]
+        assert not set(callees) - set(listed)
+        body = "".join(f"    {callee}(a);\n" for callee in callees)
+        _write(tmp_path, "calls.c", f"void f(void) {{\n{body}}}\n")
+        result = runner.invoke(rebrew.app.main.app, ["source", "security", str(tmp_path), "--json"])
+        assert result.exit_code == 0
+        findings = cli_payload(result)["findings"]
+        assert [f["line"] for f in findings if f["rule"] == "command-exec"] == list(
+            range(2, 2 + len(callees))
+        )
+
     def test_human_output(self, tmp_path: Path) -> None:
         _write(tmp_path, "one.c", "void f(char *d, char *s) {\n    strcpy(d, s);\n}\n")
         result = runner.invoke(

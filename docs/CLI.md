@@ -1919,7 +1919,7 @@ regex over the raw text.
 |------|---------|-----|----------|------------|
 | `unbounded-copy` | `strcpy`, `strcat`, `sprintf`, `vsprintf`, `gets`, `lstrcpyA/W`, `lstrcatA/W`, `wcscpy`, `wcscat` | CWE-120 | high | high |
 | `format-string` | `printf`, `fprintf`, `sprintf`, `snprintf`, `vprintf`, `vfprintf`, `vsnprintf` with a non-literal format argument | CWE-134 | medium | medium |
-| `command-exec` | `system`, `popen`, `WinExec`, `ShellExecuteA/W`, `CreateProcessA/W` | CWE-78 | medium | medium |
+| `command-exec` | `system`, `_wsystem`, `popen`, `_popen`, `_wpopen`, `WinExec`, `ShellExecuteA/W`, `ShellExecuteExA/W`, `CreateProcessA/W`, `CreateProcessAsUserA/W`, `CreateProcessWithLogonW`, and every `exec`/`spawn` form (`l`, `le`, `lp`, `lpe`, `v`, `ve`, `vp`, `vpe`) bare, with `_` and with `_w` | CWE-78 | medium | medium |
 | `unchecked-memcpy` | `memcpy`, `memmove`, `RtlCopyMemory`, `CopyMemory` with a non-literal size argument | CWE-787 | low | low |
 | `insecure-random` | `rand`, `srand`, `random`, `srandom` used as a value source | CWE-338 | low | low |
 | `stack-alloc` | `alloca`, `_alloca` with a non-literal size | CWE-770 | low | low |
