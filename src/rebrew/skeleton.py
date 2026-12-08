@@ -40,7 +40,6 @@ from rebrew.cli import (
     require_config,
 )
 from rebrew.decompiler import BACKEND_HELP_CHOICES, complete_backends, fetch_decompilation
-from rebrew.limits import NO_MAX_SIZE
 lazy from rebrew import ghidra
 lazy from rebrew.catalog import load_function_structure
 lazy from rebrew.config import (
@@ -854,7 +853,7 @@ def list_uncovered(
     existing_vas: dict[int, str],
     cfg: ProjectConfig,
     min_size: int = 10,
-    max_size: int = NO_MAX_SIZE,
+    max_size: int | None = None,
     skip_fragments: bool = False,
 ) -> list[tuple[int, int, str]]:
     """List uncovered functions. Returns [(va, size, name)].
@@ -902,7 +901,7 @@ def list_uncovered(
     for va, (size, name) in funcs_by_va.items():
         if va in existing_vas:
             continue
-        if size < min_size or (max_size < NO_MAX_SIZE and size > max_size):
+        if size < min_size or (max_size is not None and size > max_size):
             continue
         if name in ignored_syms:
             continue
@@ -1003,7 +1002,7 @@ def _run_batch_mode(
     existing_vas: dict[int, str],
     batch: int,
     min_size: int,
-    max_size: int,
+    max_size: int | None,
     force: bool,
     decomp: bool,
     decomp_backend: str,
@@ -1582,8 +1581,8 @@ def main(
         help="(batch) Skip entries without a common function-start byte on x86-32",
     ),
     min_size: int = typer.Option(10, "--min-size", help="Minimum function size", min=0),
-    max_size: int = typer.Option(
-        NO_MAX_SIZE, "--max-size", help="Maximum function size (9999 or more: no bound)", min=0
+    max_size: int | None = typer.Option(
+        None, "--max-size", help="Maximum function size (default: no bound)", min=0
     ),
     force: bool = typer.Option(False, "--force", help="Overwrite existing files"),
     append: str | None = typer.Option(

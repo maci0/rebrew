@@ -757,6 +757,40 @@ class TestSkeletonDryRun:
         assert "CREATED" not in result.output
         assert not list((tmp_path / "src").glob("*.c"))
 
+    @pytest.mark.parametrize(
+        ("args", "created"),
+        [((), 2), (("--max-size", "20000"), 1), (("--max-size", "9999"), 0)],
+    )
+    def test_batch_max_size_bounds_at_any_value(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        args: tuple[str, ...],
+        created: int,
+    ) -> None:
+        """`--max-size 20000` excludes a 30000-byte function; leaving it unset has no bound."""
+        import json as _json
+
+        from typer.testing import CliRunner
+
+        import rebrew.skeleton as sk
+
+        cfg = self._cfg(tmp_path)
+        (tmp_path / "src" / "function_structure.json").write_text(
+            _json.dumps(
+                [
+                    {"va": 0x10001000, "size": 12000, "name": "fcn.10001000"},
+                    {"va": 0x10002000, "size": 30000, "name": "fcn.10002000"},
+                ]
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(sk, "require_config", lambda target=None, json_mode=False: cfg)
+        result = CliRunner().invoke(sk.app, ["--batch", "5", "--dry-run", *args])
+        assert result.exit_code == 0, result.output
+        assert result.output.count("Would create") == created
+        assert ("10002000" in result.output) == (created == 2)
+
 
 class TestDecompBody:
     """``rebrew skeleton --decomp-body`` writes decompiled C as the function body."""
