@@ -12,8 +12,7 @@ rewriting entry points end to end over fuzzed payloads.
 from __future__ import annotations
 
 import re
-import tempfile
-from pathlib import Path
+lazy from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
@@ -108,9 +107,16 @@ def test_c_literal_octal_escape_is_not_greedy(data: bytes) -> None:  # type: ign
         assert _decode_literal(c_literal(payload)) == payload
 
 
+@pytest.fixture(scope="module")
+def work_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("inline_strings_fuzz")
+
+
 @settings(max_examples=60, deadline=None)
 @given(st.text(max_size=24), _payload)
-def test_inline_string_uses_writes_compilable_source(name: str, payload: bytes) -> None:  # type: ignore[misc]
+def test_inline_string_uses_writes_compilable_source(  # type: ignore[misc]
+    work_dir: Path, name: str, payload: bytes
+) -> None:
     """The full rewrite path: fuzzed binary bytes land in a ``.c`` file.
 
     The written file must still parse as a C translation unit with no error
@@ -128,21 +134,22 @@ def test_inline_string_uses_writes_compilable_source(name: str, payload: bytes) 
     va = 0x10027000
     token_re = re.compile(rf"\bs_{safe}_([0-9a-fA-F]{{6,8}})\b")
     src = f"int f(void) {{ return s_{safe}_{va:08x}[0]; }}\n"
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "a.c"
-        path.write_text(src, encoding="utf-8")
-        assert inline_string_uses(path, payload + b"\x00", va, token_re, {}, dry_run=False) == 1
-        text = path.read_text(encoding="utf-8")
-        # The rewrite never breaks out of the line it edited.
-        assert text.count("\n") == 1
-        assert parser.parse(text.encode("utf-8")).root_node.has_error is False
-        lit = text.strip().removeprefix("int f(void) { return ").removesuffix("[0]; }")
-        assert _decode_literal(lit) == payload
+    path = work_dir / "a.c"
+    path.write_text(src, encoding="utf-8")
+    assert inline_string_uses(path, payload + b"\x00", va, token_re, {}, dry_run=False) == 1
+    text = path.read_text(encoding="utf-8")
+    # The rewrite never breaks out of the line it edited.
+    assert text.count("\n") == 1
+    assert parser.parse(text.encode("utf-8")).root_node.has_error is False
+    lit = text.strip().removeprefix("int f(void) { return ").removesuffix("[0]; }")
+    assert _decode_literal(lit) == payload
 
 
 @settings(max_examples=60, deadline=None)
 @given(st.text(max_size=16), _payload)
-def test_define_remaining_strings_keeps_declaration_shape(name: str, payload: bytes) -> None:  # type: ignore[misc]
+def test_define_remaining_strings_keeps_declaration_shape(  # type: ignore[misc]
+    work_dir: Path, name: str, payload: bytes
+) -> None:
     """``define_remaining_strings`` writes ``char s_x[N] = "...";``.
 
     The array is ``len + 1`` so the trailing NUL stays inside the object, and
@@ -153,14 +160,13 @@ def test_define_remaining_strings_keeps_declaration_shape(name: str, payload: by
     va = 0x10027000
     tok = f"s_{safe}_{va:08x}"
     src = f"extern char {tok}[];\nint f(void) {{ return {tok}[0]; }}\n"
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "a.c"
-        path.write_text(src, encoding="utf-8")
-        # The token regex carries the VA as group 1; that is how the function
-        # resolves the address of the extern it is about to define.
-        token_re = re.compile(rf"\bs_{safe}_([0-9a-fA-F]{{6,8}})\b")
-        assert define_remaining_strings([path], payload + b"\x00", va, token_re, dry_run=False) == 1
-        decl = path.read_text(encoding="utf-8").splitlines()[0]
-        assert decl.startswith(f"char {tok}[{len(payload) + 1}] = ")
-        lit = decl.removeprefix(f"char {tok}[{len(payload) + 1}] = ").removesuffix(";")
-        assert _decode_literal(lit) == payload
+    path = work_dir / "a.c"
+    path.write_text(src, encoding="utf-8")
+    # The token regex carries the VA as group 1; that is how the function
+    # resolves the address of the extern it is about to define.
+    token_re = re.compile(rf"\bs_{safe}_([0-9a-fA-F]{{6,8}})\b")
+    assert define_remaining_strings([path], payload + b"\x00", va, token_re, dry_run=False) == 1
+    decl = path.read_text(encoding="utf-8").splitlines()[0]
+    assert decl.startswith(f"char {tok}[{len(payload) + 1}] = ")
+    lit = decl.removeprefix(f"char {tok}[{len(payload) + 1}] = ").removesuffix(";")
+    assert _decode_literal(lit) == payload

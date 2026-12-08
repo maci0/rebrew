@@ -177,12 +177,14 @@ class TestDocumentReader:
     def test_written_entries_read_back_identically(
         self, tmp_path: Path, filename: str, version: int
     ) -> None:
+        path = tmp_path / filename
+
         @given(store=_store())
         @settings(max_examples=200, deadline=None)
         def check(store: dict[tuple[str, int], dict[str, Any]]) -> None:
-            root = Path(tempfile.mkdtemp(dir=tmp_path))
+            if path.exists():
+                path.chmod(0o644)
             safe = {k: {f: toml_safe(v) for f, v in e.items()} for k, e in store.items()}
-            path = root / filename
             write_store_fixture(
                 path, tomlkit.dumps(build_metadata_doc(safe, _CANONICAL_ORDER, version=version))
             )

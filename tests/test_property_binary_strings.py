@@ -15,9 +15,9 @@ set to a subset of the full parse at the same VAs.
 
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
+lazy from pathlib import Path
 
+import pytest
 from bin_util import PROBE_TEXT_VA, make_pe
 from hypothesis import event, given, settings
 from hypothesis import strategies as st
@@ -126,55 +126,59 @@ class TestScanHelpersFuzz:
         assert [(e.va, e.text) for e in entries] == [(_SECTION_VA + 2, "Hello")]
 
 
+@pytest.fixture(scope="module")
+def work_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("binary_strings_fuzz")
+
+
 class TestIterStringsFuzz:
     @_SETTINGS
     @given(st.binary(max_size=512), st.integers(min_value=0, max_value=16))
-    def test_iter_strings_on_mutated_pe_never_raises(self, blob: bytes, min_len: int) -> None:  # type: ignore[misc]
+    def test_iter_strings_on_mutated_pe_never_raises(  # type: ignore[misc]
+        self, work_dir: Path, blob: bytes, min_len: int
+    ) -> None:
         """Fuzzed bytes in the code section yield well-formed, sorted strings
         (or a clean load refusal), never an unhandled exception."""
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "target.exe"
-            path.write_bytes(make_pe(blob))
-            try:
-                info = load_binary(path)
-            except ValueError, OSError:
-                return
-            entries = iter_strings(info, min_len=min_len, section_names=[".text"])
-            event("strings" if entries else "empty")
-            assert [entry.va for entry in entries] == sorted(entry.va for entry in entries)
-            for entry in entries:
-                assert entry.kind in _KINDS
-                assert entry.size > 0
-                assert "\x00" not in entry.text
-            assert iter_strings(info, min_len=min_len, section_names=[".text"]) == entries
+        path = work_dir / "target.exe"
+        path.write_bytes(make_pe(blob))
+        try:
+            info = load_binary(path)
+        except ValueError, OSError:
+            return
+        entries = iter_strings(info, min_len=min_len, section_names=[".text"])
+        event("strings" if entries else "empty")
+        assert [entry.va for entry in entries] == sorted(entry.va for entry in entries)
+        for entry in entries:
+            assert entry.kind in _KINDS
+            assert entry.size > 0
+            assert "\x00" not in entry.text
+        assert iter_strings(info, min_len=min_len, section_names=[".text"]) == entries
 
     @_SETTINGS
     @given(st.binary(max_size=256))
-    def test_string_refs_stay_inside_target_set(self, blob: bytes) -> None:  # type: ignore[misc]
+    def test_string_refs_stay_inside_target_set(self, work_dir: Path, blob: bytes) -> None:  # type: ignore[misc]
         """``string_refs`` keys are exactly string VAs; its values are sorted."""
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "target.exe"
-            path.write_bytes(make_pe(blob))
-            try:
-                info = load_binary(path)
-            except ValueError, OSError:
-                return
-            entries = iter_strings(info, section_names=[".text"])
-            refs = string_refs(info, entries)
-            assert set(refs) <= {entry.va for entry in entries}
-            for va, xrefs in refs.items():
-                assert va in {entry.va for entry in entries}
-                assert [xref.from_va for xref in xrefs] == sorted(xref.from_va for xref in xrefs)
-                assert all(xref.to_va == va for xref in xrefs)
+        path = work_dir / "target.exe"
+        path.write_bytes(make_pe(blob))
+        try:
+            info = load_binary(path)
+        except ValueError, OSError:
+            return
+        entries = iter_strings(info, section_names=[".text"])
+        refs = string_refs(info, entries)
+        assert set(refs) <= {entry.va for entry in entries}
+        for va, xrefs in refs.items():
+            assert va in {entry.va for entry in entries}
+            assert [xref.from_va for xref in xrefs] == sorted(xref.from_va for xref in xrefs)
+            assert all(xref.to_va == va for xref in xrefs)
 
-    def test_spliced_string_and_push_are_paired(self) -> None:
+    def test_spliced_string_and_push_are_paired(self, work_dir: Path) -> None:
         """Known-good pair: a pushed string VA resolves back through string_refs."""
         code = b"\x68" + (_SECTION_VA + 6).to_bytes(4, "little") + b"\xc3" + b"Hello World\x00"
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "target.exe"
-            path.write_bytes(make_pe(code))
-            info = load_binary(path)
-            entries = iter_strings(info, section_names=[".text"])
-            assert any(entry.text == "Hello World" for entry in entries)
-            refs = string_refs(info, entries)
-            assert refs.get(_SECTION_VA + 6)
+        path = work_dir / "target.exe"
+        path.write_bytes(make_pe(code))
+        info = load_binary(path)
+        entries = iter_strings(info, section_names=[".text"])
+        assert any(entry.text == "Hello World" for entry in entries)
+        refs = string_refs(info, entries)
+        assert refs.get(_SECTION_VA + 6)

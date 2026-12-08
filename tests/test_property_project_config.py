@@ -19,10 +19,9 @@ re-loading the same bytes yields an identical ``as_dict()``.
 from __future__ import annotations
 
 import math
-import tempfile
 import warnings
-from pathlib import Path
 from typing import Any
+lazy from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
@@ -115,18 +114,21 @@ def _load(root: Path) -> dict[str, Any] | None:
     return cfg.as_dict()
 
 
-def test_a_well_formed_document_loads_with_its_declared_values() -> None:
+@pytest.fixture(scope="module")
+def work_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("project_config_fuzz")
+
+
+def test_a_well_formed_document_loads_with_its_declared_values(work_dir: Path) -> None:
     """Pinned happy path: the properties below return early on a config
     error, so without this a loader rejecting every document would pass
     vacuously."""
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        (root / "rebrew-project.toml").write_text(
-            '[project]\ndefault_target = "game"\n\n'
-            '[targets.game]\nbinary = "game.exe"\nformat = "pe"\narch = "x86_32"\n',
-            encoding="utf-8",
-        )
-        result = _load(root)
+    (work_dir / "rebrew-project.toml").write_text(
+        '[project]\ndefault_target = "game"\n\n'
+        '[targets.game]\nbinary = "game.exe"\nformat = "pe"\narch = "x86_32"\n',
+        encoding="utf-8",
+    )
+    result = _load(work_dir)
     assert result is not None
     _assert_shape(result)
     assert result["target_name"] == "game"
@@ -151,16 +153,14 @@ def _assert_shape(result: dict[str, Any]) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=512))
-def test_arbitrary_bytes_fail_only_with_config_error(data: bytes) -> None:  # type: ignore[misc]
+def test_arbitrary_bytes_fail_only_with_config_error(work_dir: Path, data: bytes) -> None:  # type: ignore[misc]
     """Garbage / truncated TOML yields a config error or a well-typed load."""
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        (root / "rebrew-project.toml").write_bytes(data)
-        result = _load(root)
-        if result is None:
-            return
-        _assert_shape(result)
-        assert _load(root) == result
+    (work_dir / "rebrew-project.toml").write_bytes(data)
+    result = _load(work_dir)
+    if result is None:
+        return
+    _assert_shape(result)
+    assert _load(work_dir) == result
 
 
 @settings(max_examples=200, deadline=None)
@@ -173,29 +173,25 @@ def test_arbitrary_bytes_fail_only_with_config_error(data: bytes) -> None:  # ty
     _TOML_VALUE,
 )
 def test_typed_documents_fail_only_with_config_error(  # type: ignore[misc]
-    fields: dict[str, Any], default_target: Any
+    work_dir: Path, fields: dict[str, Any], default_target: Any
 ) -> None:
     """Type-confused fields in a valid-shaped document never leak a raw error."""
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        (root / "rebrew-project.toml").write_text(
-            _document(fields, default_target), encoding="utf-8"
-        )
-        result = _load(root)
-        if result is None:
-            return
-        _assert_shape(result)
-        assert _load(root) == result
+    (work_dir / "rebrew-project.toml").write_text(
+        _document(fields, default_target), encoding="utf-8"
+    )
+    result = _load(work_dir)
+    if result is None:
+        return
+    _assert_shape(result)
+    assert _load(work_dir) == result
 
 
 @settings(max_examples=100, deadline=None)
 @given(st.text(max_size=300))
-def test_arbitrary_text_never_leaks_raw_error(text: str) -> None:  # type: ignore[misc]
+def test_arbitrary_text_never_leaks_raw_error(work_dir: Path, text: str) -> None:  # type: ignore[misc]
     """Arbitrary text (valid UTF-8) is a config error or a well-typed load."""
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        (root / "rebrew-project.toml").write_text(text, encoding="utf-8")
-        result = _load(root)
-        if result is None:
-            return
-        _assert_shape(result)
+    (work_dir / "rebrew-project.toml").write_text(text, encoding="utf-8")
+    result = _load(work_dir)
+    if result is None:
+        return
+    _assert_shape(result)

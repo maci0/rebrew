@@ -96,32 +96,50 @@ def _zip_bytes(members: dict[str, bytes]) -> bytes:
 _SEEDS = (_tar_bytes(_PROJECT), _zip_bytes(_PROJECT))
 
 
+_WORK_DIR_OBJ: tempfile.TemporaryDirectory[str] | None = None
+
+
+def _scratch_base() -> Path:
+    global _WORK_DIR_OBJ
+    if _WORK_DIR_OBJ is None:
+        _WORK_DIR_OBJ = tempfile.TemporaryDirectory(prefix="project-archive-fuzz-")
+    return Path(_WORK_DIR_OBJ.name)
+
+
+def _clear_dir(path: Path) -> None:
+    import shutil
+
+    if path.exists():
+        if any(path.iterdir()):
+            shutil.rmtree(path)
+            path.mkdir()
+    else:
+        path.mkdir()
+
+
 def _unpack(data: bytes) -> tuple[Path, int, dict[str, bytes | None]] | None:
     """Unpack into a fresh tree; ``None`` on the one sanctioned refusal."""
-    with tempfile.TemporaryDirectory(prefix="project-archive-fuzz-") as tmp:
-        base = Path(tmp)
-        archive = base / "upload"
-        archive.write_bytes(data)
-        into = base / "into"
-        into.mkdir()
-        try:
-            root, skipped = unpack_project_archive(archive, into)
-        except ProjectArchiveError as exc:
-            assert str(exc)
-            return None
-        tree = assert_project_tree_invariants(into, root)
-        config = (root / PROJECT_CONFIG).read_bytes()
-        # Pair: the same bytes unpack identically a second time.
-        again_into = base / "again"
-        again_into.mkdir()
-        archive2 = base / "upload2"
-        archive2.write_bytes(data)
-        again_root, again_skipped = unpack_project_archive(archive2, again_into)
-        assert again_skipped == skipped
-        assert again_root.relative_to(again_into) == root.relative_to(into)
-        assert tree_bytes(again_into) == tree
-        assert (again_root / PROJECT_CONFIG).read_bytes() == config
-        return root, skipped, tree
+    base = _scratch_base()
+    archive = base / "upload"
+    archive.write_bytes(data)
+    into = base / "into"
+    _clear_dir(into)
+    try:
+        root, skipped = unpack_project_archive(archive, into)
+    except ProjectArchiveError as exc:
+        assert str(exc)
+        return None
+    tree = assert_project_tree_invariants(into, root)
+    config = (root / PROJECT_CONFIG).read_bytes()
+    # Pair: the same bytes unpack identically a second time.
+    again_into = base / "again"
+    _clear_dir(again_into)
+    again_root, again_skipped = unpack_project_archive(archive, again_into)
+    assert again_skipped == skipped
+    assert again_root.relative_to(again_into) == root.relative_to(into)
+    assert tree_bytes(again_into) == tree
+    assert (again_root / PROJECT_CONFIG).read_bytes() == config
+    return root, skipped, tree
 
 
 class TestUntrustedArchiveBytes:

@@ -27,7 +27,6 @@ from __future__ import annotations
 import contextlib
 import shutil
 import struct
-import tempfile
 from pathlib import Path
 lazy from collections.abc import Callable
 
@@ -283,6 +282,11 @@ def _forged_header_examples(test: Callable[..., None]) -> Callable[..., None]:
     return test
 
 
+@pytest.fixture(scope="module")
+def fixers_work_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("postlink_fixers_fuzz")
+
+
 @settings(max_examples=40, deadline=None)
 @given(
     _mutated_pe(),
@@ -291,7 +295,7 @@ def _forged_header_examples(test: Callable[..., None]) -> Callable[..., None]:
 )
 @_forged_header_examples
 def test_run_fixers_reports_only_valueerror(  # type: ignore[misc]
-    built: bytes, reference: bytes, fixer_names: list[str]
+    fixers_work_dir: Path, built: bytes, reference: bytes, fixer_names: list[str]
 ) -> None:
     """``ValueError`` is the fixers' whole failure vocabulary.
 
@@ -306,23 +310,22 @@ def test_run_fixers_reports_only_valueerror(  # type: ignore[misc]
     """
     from rebrew.buildsys.postlink import run_fixers
 
-    with tempfile.TemporaryDirectory() as td:
-        built_path = Path(td) / "built.dll"
-        ref_path = Path(td) / "ref.dll"
-        built_path.write_bytes(built)
-        ref_path.write_bytes(reference)
-        try:
-            with address_space_cap():
-                patched, reports = run_fixers(built_path, ref_path, fixer_names or None)
-        except ValueError:
-            return
-        # On success the patched image is a byte string and every requested
-        # fixer reports exactly once, in FIXER_ORDER order.  An empty
-        # selection means "all fixers", which is what run_fixers(None) runs.
-        requested = set(fixer_names) if fixer_names else set(FIXER_NAMES)
-        assert isinstance(patched, bytes)
-        assert reports
-        assert [r.name for r in reports] == [n for n in FIXER_NAMES if n in requested]
+    built_path = fixers_work_dir / "built.dll"
+    ref_path = fixers_work_dir / "ref.dll"
+    built_path.write_bytes(built)
+    ref_path.write_bytes(reference)
+    try:
+        with address_space_cap():
+            patched, reports = run_fixers(built_path, ref_path, fixer_names or None)
+    except ValueError:
+        return
+    # On success the patched image is a byte string and every requested
+    # fixer reports exactly once, in FIXER_ORDER order.  An empty
+    # selection means "all fixers", which is what run_fixers(None) runs.
+    requested = set(fixer_names) if fixer_names else set(FIXER_NAMES)
+    assert isinstance(patched, bytes)
+    assert reports
+    assert [r.name for r in reports] == [n for n in FIXER_NAMES if n in requested]
 
 
 @settings(max_examples=100, deadline=None)
@@ -430,10 +433,23 @@ def _forged_package_examples(test: Callable[..., None]) -> Callable[..., None]:
     return example([("layout", ("layout", "exp_rva"), 0x4000 + 0x200 - 4)])(test)
 
 
+@pytest.fixture(scope="module")
+def forged_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("postlinkforged_root")
+    (root / "rebrew-project.toml").write_text(_PROJECT_TOML, encoding="utf-8")
+    (root / "game.dll").write_bytes(_OPERAND_SEED)
+    built = root / "build" / "game"
+    built.parent.mkdir()
+    built.write_bytes(_OPERAND_SEED)
+    return root
+
+
 @settings(max_examples=60, deadline=None)
 @given(_package_edits())
 @_forged_package_examples
-def test_forged_package_exits_cleanly(pristine_pkg: Path, edits: list[PackageEdit]) -> None:  # type: ignore[misc]
+def test_forged_package_exits_cleanly(  # type: ignore[misc]
+    pristine_pkg: Path, forged_root: Path, edits: list[PackageEdit]
+) -> None:
     """``rebrew build postlink --layout`` and ``rebrew build residue`` read the
     same hand-editable package.  On any forgery both finish with exit 0 or the
     error envelope's exit 2, never a traceback: postlink writes its output
@@ -446,27 +462,25 @@ def test_forged_package_exits_cleanly(pristine_pkg: Path, edits: list[PackageEdi
 
     seed = _OPERAND_SEED
     runner = CliRunner()
-    with tempfile.TemporaryDirectory() as td:
-        root = Path(td)
-        (root / "rebrew-project.toml").write_text(_PROJECT_TOML, encoding="utf-8")
-        (root / "game.dll").write_bytes(seed)
-        built = root / "build" / "game"
-        built.parent.mkdir()
-        built.write_bytes(seed)
-        pkg = root / "layout" / "game"
-        shutil.copytree(pristine_pkg, pkg)
-        for edit in edits:
-            apply_package_edit(pkg, edit)
-        out = root / "out.dll"
-        with address_space_cap():
-            postlink = runner.invoke(
-                postlink_app,
-                ["--json", "--layout", str(pkg), "-o", str(out), str(built)],
-                env={"COLUMNS": "200"},
-            )
-            with contextlib.chdir(root):
-                residue = runner.invoke(residue_app, ["--json"], env={"COLUMNS": "200"})
-        assert postlink.exit_code in (0, EXIT_ERROR), postlink.exception
-        assert out.exists() == (postlink.exit_code == 0)
-        assert residue.exit_code in (0, EXIT_ERROR), residue.exception
-        assert built.read_bytes() == seed
+    root = forged_root
+    built = root / "build" / "game"
+    pkg = root / "layout" / "game"
+    if pkg.exists():
+        shutil.rmtree(pkg)
+    shutil.copytree(pristine_pkg, pkg)
+    for edit in edits:
+        apply_package_edit(pkg, edit)
+    out = root / "out.dll"
+    out.unlink(missing_ok=True)
+    with address_space_cap():
+        postlink = runner.invoke(
+            postlink_app,
+            ["--json", "--layout", str(pkg), "-o", str(out), str(built)],
+            env={"COLUMNS": "200"},
+        )
+        with contextlib.chdir(root):
+            residue = runner.invoke(residue_app, ["--json"], env={"COLUMNS": "200"})
+    assert postlink.exit_code in (0, EXIT_ERROR), postlink.exception
+    assert out.exists() == (postlink.exit_code == 0)
+    assert residue.exit_code in (0, EXIT_ERROR), residue.exception
+    assert built.read_bytes() == seed
