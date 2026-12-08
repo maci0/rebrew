@@ -1970,7 +1970,9 @@ class TestCollectNewFunctionsExtended:
         )
         ghidra_funcs = [FunctionEntry(va=0x1000, size=50, name="func_small")]
         items = _collect_new_functions(ghidra_funcs, {}, {}, cfg)
-        assert len(items) == 1
+        # The item for this VA/name/size, not any single item: a collector
+        # that invented a row for a different function would pass len==1.
+        assert [(i.va, i.name, i.size) for i in items] == [(0x1000, "func_small", 50)]
 
     def test_unmatchable_reason_skipped(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2715,7 +2717,7 @@ class TestProverCandidateFiltering:
         # No verify cache → match_pct unknown → still eligible.
         existing = self._existing("50")
         items = _collect_prover_candidates(existing, {0x1000: 50}, {})
-        assert len(items) == 1
+        assert [(i.va, i.name, i.size) for i in items] == [(0x1000, "a", 50)]
 
     def test_bonus_uses_exact_counts_below_threshold(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Float percent rounds a just-below-3/5 ratio up to 60.0; the prover

@@ -109,12 +109,14 @@ def test_real_exec_and_http_transport(scan_request: tuple[WorkerConfig, dict]) -
         check=False,
     )
     assert result.returncode == 0, result.stdout
-    exec_result = json.loads(result.stdout)["result"]
+    exec_reply = json.loads(result.stdout)
+    exec_result = exec_reply["result"]
     # Pin the exact finding, not just non-emptiness: a scan that reported a
     # spurious extra rule (or the wrong file) would still satisfy count>0.
     assert exec_result["count"] == len(exec_result["findings"]) == 1, exec_result
     assert exec_result["findings"][0]["rule"] == "unbounded-copy"
     assert exec_result["findings"][0]["file"] == "src/mini/vulnerable.c"
+    assert exec_reply["source_snapshot_sha256"] == req["source_snapshot_sha256"]
     port, token = _free_port(), secrets.token_hex(16)
     process = subprocess.Popen(
         [*argv, "serve", *worker_args, "--port", str(port), "--allowed-hosts", f"127.0.0.1:{port}"],
@@ -148,6 +150,7 @@ def test_real_exec_and_http_transport(scan_request: tuple[WorkerConfig, dict]) -
             response = connection.getresponse()
             payload = json.loads(response.read())
             assert response.status == 200, payload
+            # Same finding over HTTP as over exec transport (see above).
             assert payload["result"]["count"] == len(payload["result"]["findings"]) == 1, payload
             assert payload["result"]["findings"][0]["rule"] == "unbounded-copy"
             assert payload["result"]["findings"][0]["file"] == "src/mini/vulnerable.c"

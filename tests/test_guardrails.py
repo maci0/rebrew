@@ -334,4 +334,6 @@ class TestDuplicateVADetection:
         from rebrew.matching.batch import find_all_stubs
 
         stubs = find_all_stubs(tmp_path)
-        assert len(stubs) == 2
+        # Both VAs, not just a count of two (a dedup keeping one VA twice
+        # would also give len 2).
+        assert sorted(s.va for s in stubs) == ["0x10008880", "0x10009990"]

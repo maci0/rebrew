@@ -288,7 +288,9 @@ class TestFindNearMissNested:
         data[("SERVER", 0x10001000)] = entry
         save_metadata(meta_dir, data)
         results = find_near_miss(tmp_path, max_delta=10)
-        assert len(results) == 1
+        assert [(r.va, r.symbol, r.status, r.delta) for r in results] == [
+            ("0x10001000", "_func_10001000", "NEAR_MATCHING", 5)
+        ]
 
 
 # ---------------------------------------------------------------------------

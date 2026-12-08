@@ -187,7 +187,11 @@ class TestFindDispatchTables:
             format="elf", arch="mips32", endian="", pointer_size=4, ne_segments=()
         )
         tables = find_dispatch_tables(bytes(binary), sections, {}, min_entries=3, info=info)
+        # Targets, not just "a table": a little-endian fallback would
+        # byte-swap each big-endian pointer into a non-code VA and either
+        # find nothing or invent entries pointing elsewhere.
         assert len(tables) == 1
+        assert [e.target_va for e in tables[0].entries] == ptrs
 
     def test_min_entries_filter(self) -> None:
         text_va = 0x10001000

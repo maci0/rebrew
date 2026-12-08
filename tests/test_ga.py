@@ -131,13 +131,21 @@ class TestFindAllStubs:
         self._make_stub(tmp_path, 0x10001000, "_func_a", size=64)
         self._make_stub(tmp_path, 0x10002000, "_func_b", size=128)
         stubs = find_all_stubs(tmp_path)
-        assert len(stubs) == 2
+        # Identity, not just count: two wrong stubs (swapped VA/symbol/size)
+        # would pass a bare ``len == 2``.
+        assert [(s.va, s.symbol, s.size) for s in stubs] == [
+            ("0x10001000", "_func_a", 64),
+            ("0x10002000", "_func_b", 128),
+        ]
 
     def test_sorted_by_size(self, tmp_path: Path) -> None:
         self._make_stub(tmp_path, 0x10002000, "_big", size=200)
         self._make_stub(tmp_path, 0x10001000, "_small", size=32)
         stubs = find_all_stubs(tmp_path)
-        assert [s.size for s in stubs] == [32, 200]
+        assert [(s.va, s.symbol, s.size) for s in stubs] == [
+            ("0x10001000", "_small", 32),
+            ("0x10002000", "_big", 200),
+        ]
 
     def test_empty_dir(self, tmp_path: Path) -> None:
         stubs = find_all_stubs(tmp_path)
@@ -4155,7 +4163,9 @@ class TestPairKeysMemo:
         self._corpus(path, "f")
         match_ga._PAIR_KEYS_MEMO.clear()
         first = self._engine(path)._load_pair_keys()
-        assert first
+        # Exactly the seeded fingerprint (see `_pair_fingerprint`), not any
+        # non-empty set: a scanner returning a wrong key still passes truthy.
+        assert first == {match_ga._pair_fingerprint("int f(void){return 0;}", b"\x90", "/O2", "f")}
         assert len(match_ga._PAIR_KEYS_MEMO) == 1
 
         def _boom(_p: Path) -> set[str]:
@@ -4168,11 +4178,25 @@ class TestPairKeysMemo:
         from rebrew.matching import ga as match_ga
 
         match_ga._PAIR_KEYS_MEMO.clear()
+        paths = []
         for i in range(match_ga._PAIR_KEYS_MEMO_MAX + 3):
             path = tmp_path / f"pairs{i}.jsonl"
+            paths.append(path)
             self._corpus(path, f"f{i}")
             self._engine(path)._load_pair_keys()
-        assert len(match_ga._PAIR_KEYS_MEMO) <= match_ga._PAIR_KEYS_MEMO_MAX
+        # Bounded *and* FIFO: the three oldest paths are evicted, the
+        # newest `_PAIR_KEYS_MEMO_MAX` survive. A bound-only check passes
+        # for an evict-newest (or clear-all) memo that forgets the freshest
+        # corpus and re-parses it on the next stub.
+        assert len(match_ga._PAIR_KEYS_MEMO) == match_ga._PAIR_KEYS_MEMO_MAX
+        assert set(match_ga._PAIR_KEYS_MEMO) == {
+            str(p) for p in paths[-match_ga._PAIR_KEYS_MEMO_MAX :]
+        }
+        # Surviving entries still serve their parsed keys (not empty sets).
+        newest = paths[-1]
+        assert match_ga._PAIR_KEYS_MEMO[str(newest)][4] == frozenset(
+            match_ga._scan_pair_keys(newest)
+        )
 
     def test_refresh_does_not_publish_a_stale_key_set(self, tmp_path: Path) -> None:
         """A run must not pin its own key set to a fingerprint a sibling grew.
