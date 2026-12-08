@@ -138,6 +138,7 @@
 - **Fixed:** an unchanged reference binary keeps one verify identity as it ages. Since 6.117.0 its id carried the content hash only while the file was under 2 s old, so a verify run right after a checkout or extraction saved a `--compare` baseline that the next run skipped ("earned against a different binary"), and status writes bound to that run's snapshots were refused as stale until a full passing run saved again. The id now always includes the SHA-256, re-hashed inside the racy window and memoized by stat after it. Ids stored by earlier releases no longer match once, by design: the mismatch fails closed (nothing is served against the old id), so the first run after upgrading recompiles and skips one `--compare` diff.
 - **Fixed:** `make mypy` passes again: `tests/test_bench_hotpaths.py` drops a `type: ignore[dict-item]` mypy now reports as unused.
 - **Fixed:** `TestMainEntry` and `TestMainEntryExitPaths` in `tests/test_main_extended.py` pass under `pytest -n` again: they pin `sys.argv` to a non-built-in command, since an xdist worker's empty argv now takes `main()`'s root-help fast path and never reaches the patched `app`.
+- **Fixed:** `make mypy` passes again: six `bool`-returning comparisons over untyped operands (LIEF, struct, capstone, tree-sitter and pgsql rows) keep their `bool(...)` wrapper.
 
 ## [6.118.0] - 2026-12-08
 

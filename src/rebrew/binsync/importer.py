@@ -1717,7 +1717,7 @@ def _definition_is_valid(definition: str, name: str, entry: dict[str, object]) -
     if kind == "enum":
         return _declares_body(node, "enum_specifier")
     if kind == "typedef":
-        return node.type == "type_definition"
+        return bool(node.type == "type_definition")
     return False
 
 
