@@ -5638,3 +5638,70 @@ class TestRequireExtras:
         assert block.count("extras, 'similarity' and 'm2c' groups cannot be checked.") == 3
         assert block.count("uv sync --locked --all-extras --group similarity --group m2c") == 3
         assert block.count("exit 1") == 2
+
+
+class TestBenchBuildModeGate:
+    """Timing/profile figures for shipped code never come from ``python -O``.
+
+    The bench runners already refuse ``-O`` for their own JSON (asserts
+    stripped, figures cannot stand in for the shipped standard
+    interpreter). That refusal is per-runner: a Makefile/CI/docs command
+    that wraps a bench runner, ``perf``, ``hyperfine`` or ``cProfile``
+    around shipped code under ``-O``/``PYTHONOPTIMIZE=1`` would still
+    record figures a gate or record reads, in the wrong mode, with no
+    sign. This gate fails any such command in build files, workflows and
+    scripts, apart from a short named list of unoptimized uses.
+    """
+
+    # Commands that take a speed-dependent figure, and the optimized-mode
+    # spellings that would silently change the measured code. Standard
+    # (non-optimized) is the shipped mode here: every Makefile recipe pins
+    # it by unsetting PYTHONOPTIMIZE, so -O is the mixing direction.
+    _FIGURE = re.compile(
+        r"(bench_(?:hotpaths|perf10_\w+|source_scans)\b|perf\s+(?:stat|record)\b|hyperfine\b|cProfile\b)"
+    )
+    _OPTIMIZED_ONLY = re.compile(r"(?:python3?\s+-[OO]\b|PYTHONOPTIMIZE\s*=\s*['\"]?[1-9])")
+    # Named unoptimized uses: commands that only read build/optimize
+    # flags back (asserting the mode), or unset PYTHONOPTIMIZE to pin
+    # standard mode. Measured-figure commands are never on this list.
+    _ALLOWED = (
+        "unset PYTHONOPTIMIZE",
+        "env -u PYTHONOPTIMIZE",
+        "PYTHONOPTIMIZE=0",
+    )
+
+    def _offenders(self, path: Path) -> list[str]:
+        hits: list[str] = []
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            if any(allowed in line for allowed in self._ALLOWED):
+                continue
+            if self._FIGURE.search(line) and self._OPTIMIZED_ONLY.search(line):
+                hits.append(f"{path.relative_to(ROOT)}:{lineno}: {line.strip()}")
+        return hits
+
+    def test_no_figure_command_runs_optimized(self) -> None:
+        paths = [
+            MAKEFILE,
+            CI_YML,
+            SYNC_YML,
+            *sorted((ROOT / ".github" / "workflows").glob("*.yml")),
+            *sorted((ROOT / "tools").glob("*.py")),
+            *sorted((ROOT / "tools").glob("*.sh")),
+        ]
+        offenders: list[str] = []
+        for path in dict.fromkeys(paths):
+            offenders.extend(self._offenders(path))
+        assert not offenders, (
+            "timing/benchmark/profile commands in optimized mode "
+            f"(shipped mode is standard; -O strips asserts): {offenders}"
+        )
+
+    def test_bench_runners_refuse_optimized_mode(self) -> None:
+        # The runners' own refusal is the mode contract this gate mirrors:
+        # each must refuse BUILD_MODE != standard and label its output.
+        for runner in sorted(ROOT.glob("tools/bench_*.py")):
+            text = runner.read_text(encoding="utf-8")
+            assert 'BUILD_MODE != "standard"' in text, runner
+            assert '"build_mode": BUILD_MODE' in text, runner

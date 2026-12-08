@@ -813,8 +813,10 @@ class TestCollectedTestFiles:
     session through ``build_once``); a file missing in it is excused only
     when ``-rs`` names it, which is how the declib/angr-gated files skip
     whole in a venv without those extras. Discovery is recursive
-    (``rglob``): pytest collects ``tests/sub/test_*.py`` too, so a
-    top-level glob would leave a nested file's tests unchecked.
+    (``rglob``) over pytest's default ``python_files`` (``test_*.py`` and
+    ``*_test.py``): pytest collects ``tests/sub/test_*.py`` and
+    ``tests/sub/helper_test.py`` too, so a top-level or single-pattern
+    glob would leave a nested or suffix-named file's tests unchecked.
     """
 
     def test_every_test_file_is_collected_or_named_skipped(
@@ -859,18 +861,20 @@ class TestCollectedTestFiles:
         accounted = set(inventory["collected"]) | set(inventory["skipped"])
         files = {
             path.relative_to(ROOT).as_posix()
-            for path in (ROOT / "tests").rglob("test_*.py")
+            for path in (ROOT / "tests").rglob("*.py")
             if "__pycache__" not in path.parts
+            and (path.name.startswith("test_") or path.name.endswith("_test.py"))
         }
         assert files, "no test files found"
         assert accounted == files, (
-            "collected-or-named-skipped test files differ from tests/test_*.py "
+            "collected-or-named-skipped test files differ from pytest's "
+            "python_files set (test_*.py and *_test.py) "
             f"(never collected or named: {sorted(files - accounted)}; "
-            f"collected but not a test_*.py file: {sorted(accounted - files)})"
+            f"collected but not a test file: {sorted(accounted - files)})"
         )
 
     def test_no_stray_tests_outside_test_files(self) -> None:
-        """A pytest-shaped test in a non-``test_*.py`` module runs nowhere.
+        """A pytest-shaped test in a non-test module runs nowhere.
 
         Renaming ``test_x.py`` to ``checks_x.py`` keeps the file but loses
         every test; the glob above cannot see it. Top-level ``test_*``
@@ -880,7 +884,11 @@ class TestCollectedTestFiles:
         """
         stray: list[str] = []
         for path in sorted((ROOT / "tests").rglob("*.py")):
-            if "__pycache__" in path.parts or path.name.startswith("test_"):
+            if (
+                "__pycache__" in path.parts
+                or path.name.startswith("test_")
+                or path.name.endswith("_test.py")
+            ):
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in tree.body:
@@ -894,4 +902,79 @@ class TestCollectedTestFiles:
                             member, (ast.FunctionDef, ast.AsyncFunctionDef)
                         ) and member.name.startswith("test_"):
                             stray.append(f"{path.relative_to(ROOT)}:{node.name}.{member.name}")
-        assert not stray, f"tests pytest never collects (file does not match test_*.py): {stray}"
+        assert not stray, (
+            f"tests pytest never collects (file matches neither test_*.py nor *_test.py): {stray}"
+        )
+
+    def test_every_fuzz_harness_is_driven_by_a_collected_test(self) -> None:
+        """Every ``fuzz_*.py`` harness body runs under a collected test.
+
+        ``fuzz_*.py`` matches no ``python_files`` pattern, so a harness
+        whose only driver is atheris (``TestOneInput``) or a property twin
+        named only in its docstring runs nowhere in ``make test``: the
+        suite stays green while the harness body rots unexecuted. Every
+        harness must either expose ``TestOneInput`` driven here on fixed
+        inputs, or be named by a collected ``test_*.py`` driver that
+        calls ``run_one_input``/``TestOneInput``. The typecheck-coverage
+        list does not count: it imports the module for mypy, it never
+        calls the harness.
+        """
+        import types
+
+        tests_dir = ROOT / "tests"
+        harnesses = sorted(p for p in tests_dir.glob("fuzz_*.py") if p.stem != "fuzz_seeds")
+        assert harnesses, "no fuzz harnesses found"
+        this_file = Path(__file__).name
+        drivers = {
+            p: p.read_text(encoding="utf-8")
+            for p in tests_dir.rglob("*.py")
+            if (p.name.startswith("test_") or p.name.endswith("_test.py"))
+            and p.name not in {this_file, "test_typecheck_coverage.py"}
+        }
+        seed = (tests_dir / "fixtures" / "mini_pe.exe").read_bytes()[:2048]
+        inputs = (b"", b"x", b"hello world", b"\x00" * 64, b"!<arch>\n", bytes(range(256)), seed)
+        driven: list[str] = []
+        undriven: list[str] = []
+        for harness in harnesses:
+            calls_it = any(
+                harness.stem in text and ("run_one_input" in text or "TestOneInput" in text)
+                for text in drivers.values()
+            )
+            if calls_it:
+                driven.append(harness.name)
+                continue
+            source = harness.read_text(encoding="utf-8")
+            if "def TestOneInput" not in source:
+                undriven.append(f"{harness.name} (no TestOneInput, no collecting driver)")
+                continue
+            # Drive TestOneInput here with a stub atheris: the harness
+            # imports it unconditionally, and the ordinary run has no
+            # libFuzzer. The stub keeps Setup/Fuzz inert; the call itself
+            # is the assertion (harnesses raise only on invariant breaks).
+            stub = types.ModuleType("atheris")
+            stub.Setup = lambda *args, **kwargs: None  # type: ignore[attr-defined]
+            stub.Fuzz = lambda *args, **kwargs: None  # type: ignore[attr-defined]
+            had_atheris = "atheris" in sys.modules
+            previous = sys.modules.get("atheris")
+            sys.modules["atheris"] = stub
+            spec = importlib.util.spec_from_file_location(harness.stem, harness)
+            assert spec is not None and spec.loader is not None
+            module = importlib.util.module_from_spec(spec)
+            failure: str | None = None
+            try:
+                spec.loader.exec_module(module)
+                for data in inputs:
+                    module.TestOneInput(data)
+            except Exception as exc:  # named below, not swallowed
+                failure = f"{harness.name}: {type(exc).__name__}: {exc}"
+            finally:
+                if had_atheris and previous is not None:
+                    sys.modules["atheris"] = previous
+                else:
+                    sys.modules.pop("atheris", None)
+            if failure is None:
+                driven.append(harness.name)
+            else:
+                undriven.append(failure)
+        assert driven, "no fuzz harness driven"
+        assert not undriven, f"fuzz harnesses no collected test drives: {undriven}"
