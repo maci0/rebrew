@@ -572,12 +572,13 @@ def resolve_include_flags(flags: list[str], src_parent: Path, cfg_root: Path) ->
             continue
         p = Path(inc_dir)
         if not p.is_absolute():
-            from_src = (src_parent / p).resolve()
-            from_root = (cfg_root / p).resolve()
+            from_src = resolved_path(src_parent / p)
             if from_src.is_dir():
                 flag = f"{flag[:2]}{from_src}"
-            elif from_root.is_dir():
-                flag = f"{flag[:2]}{from_root}"
+            else:
+                from_root = resolved_path(cfg_root / p)
+                if from_root.is_dir():
+                    flag = f"{flag[:2]}{from_root}"
         resolved.append(flag)
     return resolved
 
@@ -677,16 +678,16 @@ def _docker_include_rewrite(
     roots: list[Path] = []
     for candidate in allowed_roots if allowed_roots is not None else [workdir]:
         with contextlib.suppress(OSError):
-            roots.append(Path(candidate).resolve())
+            roots.append(resolved_path(Path(candidate)))
     mounts: list[tuple[str, str]] = []
     seen_mounts: set[str] = set()
     out: list[str] = []
-    resolved_workdir = workdir.resolve()
+    resolved_workdir = resolved_path(workdir)
     for flag in flags:
         if flag.startswith(("/I", "-I")) and len(flag) > 2:
             d = flag[2:].strip('"').strip("'")
             p = Path(d)
-            resolved_p = p.resolve()
+            resolved_p = resolved_path(p)
             try:
                 rel = resolved_p.relative_to(resolved_workdir)
                 out.append(flag[:2] + rel.as_posix())
@@ -1505,7 +1506,7 @@ def remote_include_bundle(
     from rebrew.compiler.cache import scan_include_closure
     from rebrew.compiler.recompile_client import RecompileError
 
-    root = Path(cfg.root).resolve()
+    root = resolved_path(Path(cfg.root))
     lead, tail = local_include_order(cfg, src_parent, flags, extra_include_dirs)
     # [compiler] includes outside the project, or in its toolchain layout
     # (``toolchain/``, resolve_msvc_toolchain), is the toolchain's own header
@@ -1514,12 +1515,12 @@ def remote_include_bundle(
     tail = [
         d
         for d in tail
-        if _within((resolved_d := Path(d).resolve()), root)
+        if _within((resolved_d := resolved_path(Path(d))), root)
         and not resolved_d.is_relative_to(toolchain_dir)
     ]
     search = [*lead, *extract_include_dirs(flags), *tail]
     anchor = next(
-        (resolved_lead for d in lead if _within((resolved_lead := Path(d).resolve()), root)),
+        (resolved_lead for d in lead if _within((resolved_lead := resolved_path(Path(d))), root)),
         root,
     )
     msvc = spec is None or spec.flags_style == "msvc"
