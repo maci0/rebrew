@@ -287,6 +287,13 @@ class TestCiPins:
         assert overrides == [f'["{python_version}"]', "${{ matrix.python-version }}"], overrides
         assert f"matrix.python-version == '{python_version}'" in ci
         assert "python-version:" not in SYNC_YML.read_text(encoding="utf-8")
+        # The drift verdict's own `--python` spelling must carry the same
+        # pin: the assertion above guards the setup-uv input key, not the
+        # `uv run --python <pin>` line, so a `.python-version` bump that
+        # missed that one literal left the nightly reading drift under the
+        # old interpreter while every gate stayed green.
+        spelled = re.findall(r"--python (\S+)", SYNC_YML.read_text(encoding="utf-8"))
+        assert spelled == [python_version], spelled
 
     def test_every_job_uses_the_shared_setup_action(self) -> None:
         """All Core CI jobs share uv setup."""
@@ -2232,6 +2239,8 @@ class TestCiPins:
             "tools/ci_install_bun.sh",
             "tools/ci_install_vnu.sh",
             "tools/ci_clone_resembl.sh",
+            # check_shell_syntax.py is the shell-syntax gate's parser.
+            "tools/check_shell_syntax.py",
             ".shellcheckrc",
         ):
             assert pin in build_inputs, f"{pin} pins the build but is not a build input"
@@ -4036,28 +4045,48 @@ unshare() {
         )
 
     def test_shell_syntax_hook_covers_makefile_and_uv_env(self) -> None:
-        """Recipes and uv-env run blocks parse locally, or the defect ships.
+        """Recipes and workflow/action run blocks parse locally, or the defect ships.
 
         ``types: [shell]`` never selects the Makefile and no YAML gate
         parses the shell inside a ``run:`` block, so without this hook
-        an unbalanced ``if`` in either body passes every local gate
-        and fails only when that target/action next runs. The hook
+        an unbalanced ``if`` in any body passes every local gate
+        and fails only when that target/job next runs. The hook
         parse-checks (full ShellCheck is unsound on make idioms) via
         ``tools/check_shell_syntax.py``; pin the selector, the tool,
         and that the extracted bodies actually parse on a clean tree.
         """
         text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         hook = text.split("- id: shell-syntax\n", 1)[1].split("- id:", 1)[0]
-        assert r"files: ^(Makefile|\.github/actions/[^/]+/action\.yml)$" in hook, (
-            "shell-syntax hook must select the Makefile and composite actions"
-        )
+        assert (
+            r"files: ^(Makefile|\.github/actions/[^/]+/action\.yml|\.github/workflows/[^/]+\.yml)$"
+            in hook
+        ), "shell-syntax hook must select the Makefile, composite actions and workflows"
         assert "tools/check_shell_syntax.py" in hook
         assert "SKIPPED-shell-syntax:" in hook, (
             "a missing parser must name its skip, not pass silently"
         )
-        from tools.check_shell_syntax import check_files
+        from tools.check_shell_syntax import (
+            DEFAULT_GATE_FILES,
+            check_files,
+            extract_yaml_run_blocks,
+        )
 
-        assert check_files([Path("Makefile"), UV_ENV_ACTION.relative_to(ROOT)], ROOT) == []
+        assert set(DEFAULT_GATE_FILES) == {
+            Path("Makefile"),
+            UV_ENV_ACTION.relative_to(ROOT),
+            CI_YML.relative_to(ROOT),
+            SYNC_YML.relative_to(ROOT),
+        }
+        assert check_files(list(DEFAULT_GATE_FILES), ROOT) == []
+        # A broken workflow run block must fail the parse, not be skipped
+        # by a selector that only ever looked at the composite action.
+        broken = (
+            "name: x\njobs:\n  j:\n    runs-on: ubuntu-24.04\n    steps:\n"
+            "      - name: Bad\n        shell: bash\n        run: |\n"
+            "          if true; then echo hi\n"
+        )
+        blocks = extract_yaml_run_blocks(broken, Path("ci.yml"))
+        assert blocks and blocks[0][1] == "bash"
 
     def test_shell_syntax_fails_closed_on_broken_bodies(self, tmp_path: Path) -> None:
         """Broken, empty, and missing inputs error; none reads as a pass."""
@@ -4073,6 +4102,24 @@ unshare() {
         assert any("unreadable" in e for e in errors), errors
         (tmp_path / "Makefile").write_text("x:\n\techo hi\n", encoding="utf-8")
         assert check_files([Path("Makefile")], tmp_path) == []
+        # The same fail-closed contract on a workflow-shaped file, and a
+        # non-sh/bash step is a named skip, never a false POSIX parse.
+        workflow = tmp_path / "ci.yml"
+        workflow.write_text(
+            "name: x\njobs:\n  j:\n    runs-on: ubuntu-24.04\n    steps:\n"
+            "      - name: Bad\n        shell: bash\n        run: |\n"
+            "          if true; then echo hi\n",
+            encoding="utf-8",
+        )
+        errors = check_files([Path("ci.yml")], tmp_path)
+        assert any("syntax error" in e for e in errors), errors
+        workflow.write_text(
+            "name: x\njobs:\n  j:\n    runs-on: ubuntu-24.04\n    steps:\n"
+            "      - name: Win\n        shell: pwsh\n        run: |\n"
+            "          if ($true) { Write-Host hi }\n",
+            encoding="utf-8",
+        )
+        assert check_files([Path("ci.yml")], tmp_path) == []
 
     def test_yamllint_hook_is_installed_before_it_runs(self) -> None:
         """The YAML gate is only real if CI installs the binary it skips without.

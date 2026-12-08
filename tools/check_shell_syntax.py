@@ -1,6 +1,6 @@
 """check_shell_syntax.py — parse-check the shell no other gate parses.
 
-Two shell bodies in this tree are read by no syntax gate today:
+Three shell bodies in this tree are read by no syntax gate today:
 
 * ``Makefile`` recipes. The ``shellcheck`` hook selects
   ``types: [shell]``, and ``identify`` tags the Makefile ``makefile``,
@@ -10,16 +10,22 @@ Two shell bodies in this tree are read by no syntax gate today:
 * ``.github/actions/uv-env/action.yml`` ``run:`` blocks. ``yamllint``
   judges the YAML, never the shell inside it, and the action file has
   no ``shell`` type tag for the shellcheck hook.
+* ``.github/workflows/*.yml`` ``run:`` blocks. Same gap as the action
+  file, at larger scale: every CI gate's shell lives there, and an
+  unbalanced conditional otherwise surfaces only when that job runs.
 
-Full ShellCheck on either body is not sound: recipes rely on make
-word-splitting idioms (``set -- $(find ...)``, unquoted ``$(UV_RUN)``)
-that ``enable=all`` flags by design, and ``${{...}}`` expressions are
-not shell at all. What is sound, and what catches the defect class
-that breaks a target outright, is a parse: extract each logical
-recipe / ``run:`` block, reduce make and GitHub expressions to inert
-words, and run ``sh -n`` (``bash -n`` for ``shell: bash`` blocks).
-A missing ``fi`` fails here instead of at the next ``make`` of that
-target.
+Full ShellCheck on any of these bodies is not sound: recipes rely on
+make word-splitting idioms (``set -- $(find ...)``, unquoted
+``$(UV_RUN)``) that ``enable=all`` flags by design, and ``${{...}}``
+expressions are not shell at all. What is sound, and what catches the
+defect class that breaks a target or job outright, is a parse:
+extract each logical recipe / ``run:`` block, reduce make and GitHub
+expressions to inert words, and run ``sh -n`` (``bash -n`` for
+``shell: bash`` blocks). A missing ``fi`` fails here instead of at
+the next ``make`` of that target or CI run of that job. Blocks whose
+declared (or defaulted) shell is not ``sh``/``bash`` — e.g. a future
+``shell: pwsh`` step — are skipped by name, never mangled into a
+false parse.
 
 Fail-closed contract:
 
@@ -156,25 +162,42 @@ def reduce_make_expressions(shell: str) -> str:
 # --- Composite-action run: extraction ---
 
 
+def _yaml_steps(doc: dict[object, object], path: Path) -> list[object]:
+    """Steps of a composite action (``runs.steps``) or a workflow job."""
+    runs = doc.get("runs")
+    if isinstance(runs, dict):
+        steps = runs.get("steps")
+        if not isinstance(steps, list):
+            raise ValueError(f"{path}: runs.steps is not a list")
+        return list(steps)
+    jobs = doc.get("jobs")
+    if isinstance(jobs, dict):
+        steps: list[object] = []
+        for steps_value in jobs.values():
+            if isinstance(steps_value, dict) and isinstance(steps_value.get("steps"), list):
+                steps.extend(steps_value["steps"])
+        return steps
+    raise ValueError(f"{path}: neither runs.steps nor jobs.*.steps (not a workflow/action?)")
+
+
 def extract_yaml_run_blocks(text: str, path: Path) -> list[tuple[str, str, str]]:
     """Return ``(label, shell, script)`` per ``run:`` step in *text*.
 
     ``${{ ... }}`` GitHub expressions reduce to ``x`` (they are
     substituted before the shell runs, so the substituted text is
     what must parse). The declared ``shell:`` picks the parser:
-    ``bash`` steps parse with bash, everything else with sh.
+    ``bash`` steps parse with bash, the default (``sh`` on Linux,
+    ``pwsh`` elsewhere — every current step declares ``bash`` or
+    relies on the Linux default) parses with sh, and any other
+    declared shell (``pwsh``, ``python``) is skipped by name in
+    ``check_files`` rather than parsed as POSIX shell.
     """
     import yaml
 
     doc: object = yaml.safe_load(text)
     if not isinstance(doc, dict):
         raise ValueError(f"{path}: top level is not a mapping")
-    runs = doc.get("runs")
-    if not isinstance(runs, dict):
-        raise ValueError(f"{path}: no runs: mapping (not a composite action?)")
-    steps = runs.get("steps")
-    if not isinstance(steps, list):
-        raise ValueError(f"{path}: runs.steps is not a list")
+    steps = _yaml_steps(doc, path)
     blocks: list[tuple[str, str, str]] = []
     for idx, step in enumerate(steps):
         if not isinstance(step, dict) or "run" not in step:
@@ -195,10 +218,17 @@ def extract_yaml_run_blocks(text: str, path: Path) -> list[tuple[str, str, str]]
 
 
 def _parser_for(shell_name: str) -> str | None:
-    """Resolve the ``-n`` parser for *shell_name*, or None if absent."""
+    """Resolve the ``-n`` parser for *shell_name*, or None if absent.
+
+    Only ``sh``/``bash`` bodies parse here; any other declared shell
+    (``pwsh``, ``python``, ...) returns ``""`` — a named skip in the
+    caller, never a POSIX parse of a foreign grammar.
+    """
     if shell_name == "bash":
         return shutil.which("bash") or shutil.which("sh")
-    return shutil.which("sh")
+    if shell_name == "sh":
+        return shutil.which("sh")
+    return ""
 
 
 def _syntax_ok(parser: str, script: str, tmpdir: Path) -> str | None:
@@ -239,7 +269,7 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
                 errors.append(f"{rel}: cannot read run blocks ({exc}); refusing to pass unchecked")
                 continue
         else:
-            errors.append(f"{rel}: not a checked gate file (Makefile or composite action YAML)")
+            errors.append(f"{rel}: not a checked gate file (Makefile or workflow/action YAML)")
             continue
         if not groups:
             errors.append(f"{rel}: no shell bodies extracted; selector drift refuses to pass")
@@ -248,6 +278,12 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
             tmpdir = Path(tmp)
             for label, shell_name, script in groups:
                 parser = _parser_for(shell_name)
+                if parser == "":
+                    print(
+                        f"SKIPPED-shell-syntax: {label}: shell {shell_name!r} is not "
+                        "sh/bash; body not parse-checked"
+                    )
+                    continue
                 if parser is None:
                     errors.append(
                         f"{label}: no {shell_name} on PATH to parse with "
@@ -263,6 +299,8 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
 DEFAULT_GATE_FILES = [
     Path("Makefile"),
     Path(".github/actions/uv-env/action.yml"),
+    Path(".github/workflows/ci.yml"),
+    Path(".github/workflows/toolchain-sync.yml"),
 ]
 
 
