@@ -306,7 +306,9 @@ def layout_map_gate_note(cover: tuple[int, int, int, int]) -> str | None:
             "position alignment was not measured"
         )
     frac = (op_ok + call_ok) / map_total
-    if frac >= MIN_LAYOUT_MAP_COVERAGE:
+    if (op_ok + call_ok) * MIN_LAYOUT_MAP_COVERAGE.denominator >= (
+        map_total * MIN_LAYOUT_MAP_COVERAGE.numerator
+    ):
         return None
     return (
         f"WARNING: layout-map coverage {100 * frac:.2f}% below gate; "

@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable, Iterable
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 lazy import contextlib
 lazy import io
@@ -730,7 +731,10 @@ FIXER_ORDER: tuple[str, ...] = ("imports", "data", "pe-metadata")
 #: rewrite skips values outside .rdata/.data and the call rewrite checks the
 #: E8/E9 opcode plus two bytes of context either side — so without this check a
 #: misaligned .text is padded to the reference's VirtualSize and shipped.
-MIN_LAYOUT_MAP_COVERAGE = 0.9
+#: Exact decimal gate (9/10), not the float ``0.9``: callers cross-multiply
+#: ``ok * denominator >= total * numerator`` in integers, so a coverage one
+#: entry below the floor can never round up to it in binary floating point.
+MIN_LAYOUT_MAP_COVERAGE = Fraction(9, 10)
 
 
 def map_coverage(
@@ -800,7 +804,7 @@ def check_text_alignment(built: bytes, meta: LayoutMetadata, info_b: BinaryInfo)
         return
     ok = op_ok + call_ok
     coverage = ok / total
-    if coverage >= MIN_LAYOUT_MAP_COVERAGE:
+    if ok * MIN_LAYOUT_MAP_COVERAGE.denominator >= total * MIN_LAYOUT_MAP_COVERAGE.numerator:
         return
 
     text_b = _built_section(info_b, ".text")

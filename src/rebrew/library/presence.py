@@ -14,6 +14,7 @@ selected this member: identical bodies and masked wrappers can overlap.
 
 from __future__ import annotations
 
+from fractions import Fraction
 from operator import eq as _eq
 lazy from pathlib import Path
 lazy from typing import Any
@@ -119,10 +120,20 @@ def classify(
     fixed_total = best.get("fixed_total")
     fixed_matched = best["fixed_matched"]
     if isinstance(fixed_total, int) and fixed_total > 0:
-        present = fixed_matched >= min_fixed and fixed_matched / fixed_total >= min_ratio
-        clearly_absent = fixed_matched / fixed_total < 0.5
+        # Exact integer cross-multiplication against the decimal threshold
+        # the caller typed (0.85 -> 17/20): a float ``a / b >= 0.85`` can
+        # round a just-below share up to the threshold at large counts.
+        gate = Fraction(min_ratio).limit_denominator(1_000_000)
+        present = (
+            fixed_matched >= min_fixed
+            and fixed_matched * gate.denominator >= fixed_total * gate.numerator
+        )
+        clearly_absent = fixed_matched * 2 < fixed_total
     else:
-        present = best["ratio"] >= min_ratio and fixed_matched >= min_fixed
+        # No exact counts: ``ratio`` is the 4dp-rounded stored value, which
+        # can read exactly at the threshold from just below it. Only a
+        # strictly-above reading proves present; at-threshold stays unknown.
+        present = best["ratio"] > min_ratio and fixed_matched >= min_fixed
         clearly_absent = best["ratio"] < 0.5
     if present:
         return "present"

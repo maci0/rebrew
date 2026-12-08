@@ -115,3 +115,7 @@ def test_classify_uses_exact_counts_not_rounded_ratio() -> None:
     assert classify(best, True) == "unknown"
     exact = {"ratio": 0.85, "fixed_matched": 85000, "fixed_total": 100000}
     assert classify(exact, True) == "present"
+    # No exact counts: the rounded ratio alone at the threshold cannot
+    # prove present (it may have rounded up from just below).
+    assert classify({"ratio": 0.85, "fixed_matched": 84996}, True) == "unknown"
+    assert classify({"ratio": 0.86, "fixed_matched": 86000}, True) == "present"

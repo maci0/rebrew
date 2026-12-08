@@ -234,7 +234,11 @@ def test_check_text_alignment_agrees_with_coverage(
     built, meta, info = data
     op_ok, op_total, call_ok, call_total = map_coverage(built, meta, info)
     total = op_total + call_total
-    aligned = total == 0 or (op_ok + call_ok) / total >= MIN_LAYOUT_MAP_COVERAGE
+    aligned = (
+        total == 0
+        or (op_ok + call_ok) * MIN_LAYOUT_MAP_COVERAGE.denominator
+        >= total * MIN_LAYOUT_MAP_COVERAGE.numerator
+    )
     if aligned:
         check_text_alignment(built, meta, info)
     else:
