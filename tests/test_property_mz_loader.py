@@ -179,6 +179,39 @@ def test_mz_probes_reject_non_mz_bytes(mz_dir: Path, blob: bytes, lfanew: int) -
     assert header["code_offset"] + header["code_size"] <= len(data)
 
 
+def test_wellformed_mz_header_and_load_round_trip(mz_dir: Path) -> None:
+    """A link-shaped MZ parses to its exact geometry — anchors the fuzz above.
+
+    Each property returns early on ``ValueError``, so a parser that
+    refused every header would pass them while checking nothing.  This
+    header (one page, four header paragraphs, 32-byte body) must succeed
+    with the code region at offset 64, and the load path must hand back
+    the body's first bytes.
+    """
+    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary, parse_mz_header
+
+    body = b"\x90\xc3" + b"\x00" * 30
+    header = bytearray(_HEADER_SIZE)
+    header[0:2] = b"MZ"
+    struct.pack_into("<H", header, 0x02, 0)  # e_cblp: ends on a page boundary
+    struct.pack_into("<H", header, 0x04, 1)  # e_cp: one page
+    struct.pack_into("<H", header, 0x08, 4)  # e_cparhdr: 4 paragraphs = 64 bytes
+    blob = bytes(header) + body
+    path = _write(mz_dir, "wellformed.exe", blob)
+
+    assert parse_mz_header(path) == {
+        "code_offset": 64,
+        "code_size": 32,
+        "entry_va": 0,
+        "va_base": 0,
+    }
+    info = load_binary(path)
+    assert info.format == "mz"
+    assert info.arch == "x86_16"
+    assert info.text_size == 32
+    assert extract_bytes_at_va(info, 0, 4, trim_padding=False) == b"\x90\xc3\x00\x00"
+
+
 @settings(max_examples=200, deadline=None)
 @given(st.integers(min_value=0, max_value=0x10000))
 def test_is_mz_rejects_wrappers(mz_dir: Path, lfanew: int) -> None:

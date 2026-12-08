@@ -529,6 +529,20 @@ def test_extract_layout_shaped_pe_holds_invariants(blob: bytes) -> None:
     _assert_extract_agrees(blob, meta)
 
 
+def test_extract_layout_examples_reach_their_documented_verdicts() -> None:
+    """The hypothesis examples are not vacuous ``ValueError`` returns.
+
+    The property above returns silently on ``ValueError``, so an
+    ``extract_layout`` that rejected every input would pass it without
+    ever comparing the two parsers.  Pin each example's verdict: the
+    built PE agrees across both parsers, the truncated header raises.
+    """
+    blob = _make_pe(_SECTIONS)
+    _assert_extract_agrees(blob, extract_layout(blob, "fuzz.dll"))
+    with pytest.raises(ValueError, match="truncated optional header"):
+        extract_layout(_short_optional_header(), "fuzz.dll")
+
+
 class TestImportSlotBudget:
     @pytest.mark.parametrize("parser", ["image", "layout"])
     @pytest.mark.parametrize("invalid_names", [False, True])

@@ -46,6 +46,25 @@ def _parse(
         return None
 
 
+def test_seed_fixture_parses_to_its_known_shape() -> None:
+    """The unmutated seed parses exactly — anchors the mutated properties.
+
+    Each property below returns early when ``_parse`` rejects, so a
+    ``parse_pe`` that rejected every input would pass them all while
+    checking nothing.  The seed through the same helper must succeed
+    with its known section and import.
+    """
+    parsed = _parse(_SEED)
+    assert parsed is not None
+    sections, exports, imports, pe = parsed
+    assert [s.name for s in sections] == [".text"]
+    assert exports == []
+    assert [(i.dll, i.name, i.ordinal) for i in imports] == [("KERNEL32.dll", "GetTickCount", None)]
+    assert pe["e_lfanew"] == 128
+    assert pe["image_base"] == 4194304
+    assert pe["header_size"] == 416
+
+
 @settings(max_examples=200, deadline=None)
 @given(_mutated_image())
 def test_parse_pe_mutated_fixture_is_self_consistent(blob: bytes) -> None:

@@ -1547,7 +1547,11 @@ def test_metadata_store_selection_is_single_instance_under_concurrency(
     with ThreadPoolExecutor(max_workers=8) as pool:
         stores = list(pool.map(resolve, range(32)))
     assert len({id(store) for store in stores}) == 1
+    # The returned instance is the cached one: construction happens outside
+    # the selected-stores lock, so discarded duplicates may exist, but no
+    # thread may be handed its own.  A fresh lookup must return it verbatim.
     assert constructions >= 1
+    assert storage.metadata_store(path) is stores[0]
 
 
 def test_project_root_cache_evicts_only_least_recently_used(

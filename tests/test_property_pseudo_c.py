@@ -92,6 +92,25 @@ def test_sanitize_tokens_preserves_literals(source: str) -> None:
             assert literal in once
 
 
+def test_sanitize_tokens_preserves_a_literal_bearing_source_verbatim() -> None:
+    """A source known to carry literals actually checks them.
+
+    The property above asserts only per protected span, so a strategy
+    draw with no literals (or a ``protected_spans`` returning nothing)
+    would pass vacuously.  This source carries a string and a char
+    literal mentioning a pseudo-type; both must survive byte-for-byte
+    while the real pseudo-type outside them is rewritten.
+    """
+    source = "s = \"a::b undefined4\";\n  c = 'undefined4';\nundefined4 *p;"
+    literals = [source[a:b] for a, b in protected_spans(source) if source[a:b]]
+    assert literals == ['"a::b undefined4"', "'undefined4'"]
+    once, changes = sanitize_tokens(source)
+    for literal in literals:
+        assert literal in once
+    assert once == "s = \"a::b undefined4\";\n  c = 'undefined4';\nint *p;"
+    assert changes == ["pseudo-type 'undefined4' -> 'int'"]
+
+
 @settings(max_examples=200, deadline=None)
 @given(source=_STATEMENT)
 def test_sanitize_tokens_removes_pseudo_types(source: str) -> None:

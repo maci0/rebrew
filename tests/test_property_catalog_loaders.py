@@ -199,12 +199,40 @@ def test_function_entry_from_dict_types_hold(entries: list[dict[str, Any]]) -> N
 @settings(max_examples=200, deadline=None)
 @given(st.lists(_entry, max_size=8))
 def test_ghidra_data_label_from_dict_types_hold(entries: list[dict[str, Any]]) -> None:
-    """from_dict never raises, and always yields the str/str/int contract."""
+    """from_dict never raises, and coerces each field to its exact value.
+
+    Type alone is vacuous here: a ``from_dict`` that always returned
+    ``va=0, size=0, label="", state="data"`` satisfies every isinstance
+    check while dropping a real label.  Each field is therefore pinned to
+    the documented coercion: parseable ints (bools and non-integral floats
+    excluded) pass through, a string label passes through, and a known
+    grid state passes through — everything else falls back.
+    """
+    from rebrew.catalog.models import GHIDRA_LABEL_STATES
+    from rebrew.utils import try_parse_int
+
     for d in entries:
         gdl = GhidraDataLabel.from_dict(d)
-        assert isinstance(gdl.va, int) and isinstance(gdl.size, int)
-        assert isinstance(gdl.label, str)
-        assert isinstance(gdl.state, str)
+        assert type(gdl.va) is int and type(gdl.size) is int
+        assert gdl.va == (try_parse_int(d.get("va")) or 0), d
+        assert gdl.size == (try_parse_int(d.get("size")) or 0), d
+        label = d.get("label")
+        assert gdl.label == (label if isinstance(label, str) else ""), d
+        state = d.get("state")
+        expected_state = (
+            state if isinstance(state, str) and state in GHIDRA_LABEL_STATES else "data"
+        )
+        assert gdl.state == expected_state, d
+
+
+def test_ghidra_data_label_from_dict_keeps_valid_values() -> None:
+    """A well-formed export row survives verbatim (anchors the property above)."""
+    assert GhidraDataLabel.from_dict(
+        {"va": 0x1000, "size": 16, "label": "g_x", "state": "thunk"}
+    ) == GhidraDataLabel(va=0x1000, size=16, label="g_x", state="thunk")
+    assert GhidraDataLabel.from_dict(
+        {"va": "0x1000", "size": "16", "label": "g_y", "state": "data"}
+    ) == GhidraDataLabel(va=0x1000, size=16, label="g_y", state="data")
 
 
 @settings(max_examples=200, deadline=None)

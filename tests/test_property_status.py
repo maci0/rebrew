@@ -186,6 +186,24 @@ class TestShouldPromoteStatusInvariants:
         assert should_promote_status("NEAR_MATCH", "EXACT") is True
         assert should_promote_status("NEAR_MATCHING", "NEAR_MATCH") is False
 
+    def test_conditional_invariants_hold_exhaustively(self) -> None:
+        """Every sampled pair hits the conditional properties above.
+
+        Those properties assert only inside ``if``, so a run that never
+        drew an equal pair (or a parked/STUB current) would pass without
+        checking anything.  The sampled domain is finite (9 statuses):
+        walk all 81 pairs deterministically instead.
+        """
+        for current in _STATUSES:
+            for new in _STATUSES:
+                if canonical_status(current) == canonical_status(new):
+                    assert should_promote_status(current, new) is False, (current, new)
+                if is_status_parked(current):
+                    assert should_promote_status(current, new) is False, (current, new)
+            if canonical_status(current) == "STUB":
+                assert should_promote_status(current, "SIZE_MISMATCH") is False
+                assert should_promote_status(current, "MISSING_SIZE") is False
+
     def test_skip_refuses_byte_match(self) -> None:
         assert should_promote_status("SKIP", "EXACT") is False
         assert should_promote_status("SKIP", "RELOC") is False
