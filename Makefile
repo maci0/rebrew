@@ -81,7 +81,7 @@ BIOME_VERSION ?= 2.6.6
 # Single-file / nodeid override for the edit-test loop:
 #   make test-one T=tests/test_annotation_roundtrip.py
 #   make test-one T=tests/test_annotation_roundtrip.py::test_roundtrip_multi_target
-#   make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k roundtrip"
+#   make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k single_value"
 # No default: bare `make test-one` (or T=) refuses instead of silently
 # running a fixed file the caller did not ask for.
 T ?=
@@ -948,7 +948,7 @@ test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-cla
 	  -*) \
 	    echo "ERROR: make test-one T must be a path or nodeid, not a pytest option."; \
 	    echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
-	    echo "Pass pytest options with FLAGS=..., e.g. FLAGS=\"-k roundtrip\"."; \
+	    echo "Pass pytest options with FLAGS=..., e.g. FLAGS=\"-k single_value\"."; \
 	    exit 1 ;; \
 	esac; \
 	t_only=$$(printf '%s' "$(T)" | cut -d: -f1); \

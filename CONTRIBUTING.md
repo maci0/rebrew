@@ -94,7 +94,7 @@ bootstrap steps. The edit-test loop:
 
 ```bash
 make test-one T=tests/test_annotation_roundtrip.py   # smoke the edit-test loop (bare `make test-one` refuses; empty T never runs the suite)
-make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k roundtrip"  # narrow with any pytest flag
+make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k single_value"  # narrow with any pytest flag
 make test-one T=tests/test_dashboard.py::TestSummaryRequests              # one class
 make test                     # full suite, a few minutes
 make all                      # local contributor gates; make pr-check adds hook and package checks
