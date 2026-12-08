@@ -566,7 +566,7 @@ def main(argv: list[str] | None = None) -> int:
     commands = DEFAULT_COMMANDS + argv
 
     # Every command is read-only (the module contract) and independent —
-    # run them in parallel: 36 serial `rebrew` subprocess spawns made the
+    # run them in parallel: serial `rebrew` subprocess spawns made the
     # idempotency check (and the suite test driving it) take ~19s; eight
     # workers cut that to a few seconds while preserving output order.
     from concurrent.futures import ThreadPoolExecutor
