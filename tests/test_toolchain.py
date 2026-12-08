@@ -629,6 +629,8 @@ class TestRunToolchain:
             "TMPDIR": str(tmp_path),
             "LC_ALL": "C",
             "TZ": "UTC0",
+            "ZERO_AR_DATE": "1",
+            "BUILD_PATH_PREFIX_MAP": f"{tmp_path}=.",
         }
 
     def test_docker_compile_runs_as_the_image_user(self, tmp_path: Path, monkeypatch) -> None:
@@ -666,19 +668,23 @@ class TestRunToolchain:
             "-w",
             "/work",
         ]
-        # LC_ALL=C and TZ=UTC0 are pinned unconditionally (image_compile_env);
-        # with no epoch those are the only -e pairs before --entrypoint.
-        assert calls[0][name_at + 6 : name_at + 13] == [
+        # LC_ALL=C, TZ=UTC0 and ZERO_AR_DATE=1 are pinned unconditionally
+        # (image_compile_env); with no epoch those are the only -e pairs
+        # before --entrypoint.  No BUILD_PATH_PREFIX_MAP: the /work mount
+        # is already a stable spelling.
+        assert calls[0][name_at + 6 : name_at + 15] == [
             "-e",
             "LC_ALL=C",
             "-e",
             "TZ=UTC0",
+            "-e",
+            "ZERO_AR_DATE=1",
             "--entrypoint",
             "/usr/local/bin/cl",
             "--",
         ]
-        assert calls[0][name_at + 13] == "rebrew/t:latest"
-        assert calls[0][name_at + 14 :] == ["/c", "f.c"]
+        assert calls[0][name_at + 15] == "rebrew/t:latest"
+        assert calls[0][name_at + 16 :] == ["/c", "f.c"]
 
     def test_docker_extra_mounts_are_read_only(self, tmp_path: Path, monkeypatch) -> None:
         """Include trees (the project root included) are mounted read-only so

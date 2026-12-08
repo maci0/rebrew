@@ -509,7 +509,8 @@ def _docker_run(
             "CMake from inside the project (build dir under the project root)"
         )
     backend = container_backend(runtime)
-    env = image_compile_env(spec)
+    # Same-path mount: map the project root out of __FILE__/debug bytes.
+    env = image_compile_env(spec, workdir=root)
     wine = image_uses_wine(spec)
     entrypoint, command = _tool_command(spec, mode, wine, "SOURCE_DATE_EPOCH" in env)
     if backend in CONTAINERD_SHIMS:

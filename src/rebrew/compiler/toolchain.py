@@ -1434,7 +1434,12 @@ def vendored_binary(spec: ToolchainSpec) -> Path | None:
 _NATIVE_COMPILER_ENV = frozenset({"PATH", "HOME", "TMPDIR", "TEMP", "TMP"})
 
 
-def native_compiler_env(source: Mapping[str, str], keep: Iterable[str] = ()) -> dict[str, str]:
+def native_compiler_env(
+    source: Mapping[str, str],
+    keep: Iterable[str] = (),
+    *,
+    workdir: str | Path | None = None,
+) -> dict[str, str]:
     """*source* cut to ``_NATIVE_COMPILER_ENV`` and *keep*, plus the build clock.
 
     TZ and ``LC_ALL`` are pinned unconditionally beside the allow-list:
@@ -1444,11 +1449,25 @@ def native_compiler_env(source: Mapping[str, str], keep: Iterable[str] = ()) -> 
     hashes only ``SOURCE_DATE_EPOCH``, so no epoch must not mean either
     one leaks in.  With an epoch the epoch rides along too.  Raises
     :class:`ConfigError` for an invalid epoch.
+
+    *workdir*, when given, is mapped to ``.`` via
+    ``BUILD_PATH_PREFIX_MAP`` (gcc/clang honor it for ``__FILE__`` and
+    debug paths): a native compile runs with the workdir as cwd, so an
+    absolute include path or ``-g`` would otherwise embed the random
+    temp/workdir path in the object, varying by checkout.  The map is
+    host-side only and never reaches the compile-cache key (the staged
+    source name is already relative), so it changes no key.
+    ``ZERO_AR_DATE=1`` is pinned alongside: ``ar`` otherwise stamps
+    members with the current time, so two runs at different seconds
+    archive-test differently under the same cache key.
     """
     names = _NATIVE_COMPILER_ENV.union(keep)
     env = {name: value for name, value in source.items() if name in names}
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC0"
+    env["ZERO_AR_DATE"] = "1"
+    if workdir is not None:
+        env["BUILD_PATH_PREFIX_MAP"] = f"{Path(workdir)}=."
     epoch = source_date_epoch()
     if epoch is not None:
         env |= {"SOURCE_DATE_EPOCH": epoch}
@@ -1837,7 +1856,7 @@ def select_host_pe_runner(runner: str) -> str:
     return selected if selected and selected != name else runner
 
 
-def image_compile_env(spec: ToolchainSpec) -> dict[str, str]:
+def image_compile_env(spec: ToolchainSpec, *, workdir: str | Path | None = None) -> dict[str, str]:
     """Environment shared by image-backed compiler and linker wrappers.
 
     ``LC_ALL=C`` and ``TZ=UTC0`` are pinned unconditionally, as in
@@ -1852,6 +1871,12 @@ def image_compile_env(spec: ToolchainSpec) -> dict[str, str]:
     env = image_msvc_env(spec)
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC0"
+    env["ZERO_AR_DATE"] = "1"
+    if workdir is not None:
+        # Same-path mounts (cmake driver binds the project root at its
+        # host path) leak that path via ``__FILE__``/debug info; map it
+        # out.  ``/work`` container runs pass no workdir (already stable).
+        env["BUILD_PATH_PREFIX_MAP"] = f"{Path(workdir)}=."
     runner = image_runner_override(spec)
     if runner:
         env["REBREW_RUNNER"] = runner
@@ -2041,7 +2066,7 @@ def _run_native_compiler(run: _ToolchainRun) -> RunResult:
     # executed directly.  No wine glue is involved.
     binary = _resolve_binary(spec)
     try:
-        env = native_compiler_env(os.environ)
+        env = native_compiler_env(os.environ, workdir=run.workdir)
     except ConfigError as exc:
         raise ToolchainError(str(exc), kind="validation", name=spec.name) from exc
     try:

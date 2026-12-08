@@ -279,14 +279,12 @@ def _helper(root: Path) -> Path:
         # epoch already validated above via source_date_epoch().
         from rebrew.compiler.toolchain import native_compiler_env
 
-        build_env = native_compiler_env(os.environ)
+        build_env = native_compiler_env(os.environ, workdir=Path.cwd())
         build_env.update(
             {
                 "SOURCE_DATE_EPOCH": epoch,
                 "TZ": "UTC",
                 "LC_ALL": "C",
-                "ZERO_AR_DATE": "1",
-                "BUILD_PATH_PREFIX_MAP": str(Path.cwd()) + "=.",
             }
         )
         # ``-D_FORTIFY_SOURCE=2`` needs ``-O``: glibc turns fortify without

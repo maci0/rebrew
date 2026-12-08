@@ -569,6 +569,7 @@ class TestRawCompilerCacheKey:
                 "LIB": "/vc/lib",
                 "LC_ALL": "C",
                 "TZ": "UTC0",
+                "ZERO_AR_DATE": "1",
             }
             if caller_env
             else {
@@ -577,8 +578,13 @@ class TestRawCompilerCacheKey:
                 "TMPDIR": str(tmp_path),
                 "LC_ALL": "C",
                 "TZ": "UTC0",
+                "ZERO_AR_DATE": "1",
             }
         )
+        # Workdir is a random temp dir: only its ``=.`` suffix is pinned.
+        prefix_map = seen[0].pop("BUILD_PATH_PREFIX_MAP", "")
+        assert prefix_map.endswith("=.")
+        assert len(prefix_map) > 2
         assert seen == [expected]
 
 

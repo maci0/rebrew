@@ -335,18 +335,22 @@ def _ensure_wine_env(env: dict[str, str] | None, cmd: list[str]) -> dict[str, st
 _WINE_ENV = ("WINEPREFIX", "WINEDEBUG", "WINEPATH", "DISPLAY", "XAUTHORITY", "REBREW_WINE_HEADLESS")
 
 
-def _keyed_compile_env(env: dict[str, str] | None) -> dict[str, str]:
+def _keyed_compile_env(env: dict[str, str] | None, workdir: Path | None = None) -> dict[str, str]:
     """The environment a cached raw compile may run with.
 
     A caller *env* (``msvc_env_from_config``) keeps INCLUDE and LIB, which it
     sets from ``[compiler]``; ambient values of those, CPATH, CL or _CL_ would
-    change the object without reaching the cache key.
+    change the object without reaching the cache key.  *workdir* (the temp
+    staging dir the compiler runs in) is prefix-mapped out via
+    ``BUILD_PATH_PREFIX_MAP`` so ``-g``/absolute-include ``__FILE__`` bytes
+    stay portable across checkouts; the map is not in the cache key
+    (staged source name is already relative).
     """
     from rebrew.compiler.toolchain import native_compiler_env
 
     if env is None:
-        return native_compiler_env(os.environ, _WINE_ENV)
-    return native_compiler_env(env, (*_WINE_ENV, "INCLUDE", "LIB"))
+        return native_compiler_env(os.environ, _WINE_ENV, workdir=workdir)
+    return native_compiler_env(env, (*_WINE_ENV, "INCLUDE", "LIB"), workdir=workdir)
 
 
 #: Profiles whose compiler runs ONLY through its docker image.  Derived from
@@ -784,7 +788,7 @@ def build_candidate_obj_only(
                 + [f"/Fo{obj_name}", src_name]
             )
         )
-        env = _ensure_wine_env(_keyed_compile_env(env), cmd)
+        env = _ensure_wine_env(_keyed_compile_env(env, workdir), cmd)
         cmd, env = _maybe_headless_wine(cmd, env)
 
         r = _run_compiler(cmd, workdir, env, timeout, "Compile")
