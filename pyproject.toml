@@ -529,6 +529,14 @@ enable_error_code = [
     "no-any-unimported",
     "literal-required",
     "str-unpack",
+    "assert-type",
+    "empty-body",
+    "has-type",
+    "await-not-async",
+    "top-level-await",
+    "prop-decorator",
+    "exit-return",
+    "valid-newtype",
 ]
 # src/ is the shipped library; tools/ are the repo's own dev scripts (CI and
 # the pre-commit hook both run plain `uv run mypy`, which checks both).  The
@@ -758,6 +766,7 @@ files = [
     "tests/test_platforms.py",
     "tests/test_project_archive.py",
     "tests/test_pytest_workers.py",
+    "tests/test_pytest_log_isolation.py",
     "tests/test_rendered_toml.py",
     "tests/test_review_fixes.py",
     "tests/test_source_bindings.py",

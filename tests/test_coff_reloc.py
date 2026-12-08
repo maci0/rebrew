@@ -693,10 +693,10 @@ def test_zero_dword_inference_lanes_match_scalar_on_every_lane() -> None:
             assert (matched, count, valid) == (want_matched, want_count, want_valid), (n, obj, tgt)
     # A partial tail dword (fewer than 4 bytes left) is never a slot,
     # and a zero run crossing it must not infer at the tail offset.
-    obj = bytearray(b"\x00" * 6 + b"\x01\x02")
-    tgt = bytearray(b"\x09\x00\x00\x00\x09\x09\x01\x02")
-    matched, count, _total, valid, _inv = smart_reloc_compare(bytes(obj), bytes(tgt), None)
-    assert (matched, count, valid) == _scalar(bytes(obj), bytes(tgt))
+    obj_b: bytes = b"\x00" * 6 + b"\x01\x02"
+    tgt_b: bytes = b"\x09\x00\x00\x00\x09\x09\x01\x02"
+    matched, count, _total, valid, _inv = smart_reloc_compare(obj_b, tgt_b, None)
+    assert (matched, count, valid) == _scalar(obj_b, tgt_b)
 
 
 @pytest.mark.parametrize("strict", [False, True])
