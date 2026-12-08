@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import heapq
 import logging
 import math
 import threading
@@ -106,15 +107,18 @@ _DNS_SLOTS = threading.BoundedSemaphore(_DNS_RESOLUTION_LIMIT)
 #: completed reply a byte-identical retry replays.  ``fingerprint`` binds the
 #: key to its op/path and body so reuse with another request is refused.
 class _IdempotencyEntry:
-    __slots__ = ("done", "fingerprint", "headers", "reply", "status", "when")
+    __slots__ = ("done", "fingerprint", "headers", "key", "reply", "status", "when")
 
-    def __init__(self, fingerprint: bytes) -> None:
+    def __init__(self, fingerprint: bytes, key: str = "") -> None:
         self.fingerprint = fingerprint
         self.done = threading.Event()
         self.status: int | None = None
         self.reply: bytes | None = None
         self.headers: dict[str, str] | None = None
         self.when: float | None = None
+        #: The ledger key, so the expiry heap can drop this entry without a
+        #: second index; empty only for a stand-in built outside the ledger.
+        self.key = key
 
 
 def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
@@ -283,6 +287,16 @@ class OpsServer(ThreadingHTTPServer):
             self._auth_fails: dict[str, tuple[int, float]] = {}
             self._idempotency_lock = threading.Lock()
             self._idempotency: dict[str, _IdempotencyEntry] = {}
+            # (when, seq, entry) completion heap, oldest first: a claim's
+            # expiry sweep pops the head instead of scanning the whole
+            # ledger per call.  ``seq`` breaks ties between equal stamps.
+            # A row whose entry left the dict (cap eviction, abandon) or
+            # was re-completed at a later stamp is stale and skipped.
+            self._idempotency_heap: list[tuple[float, int, _IdempotencyEntry]] = []
+            self._idempotency_seq = 0
+            #: Completed entries currently in the ledger: the cap counts
+            # these, not heap rows (stale rows linger until popped).
+            self._idempotency_completed = 0
         except BaseException:
             # TCPServer has already bound and activated its socket. A failure in
             # post-bind setup must not leave that descriptor behind for a caller
@@ -384,6 +398,26 @@ class OpsServer(ThreadingHTTPServer):
             self._idle.wait_for(lambda: self._active == 0, timeout=timeout)
             return self._active
 
+    def _idempotency_ledger(self) -> list[tuple[float, int, _IdempotencyEntry]]:
+        """The completion heap, created for a server built without ``__init__``.
+
+        Tests construct the server via ``object.__new__`` and seed only
+        ``_idempotency``; the heap and counter are derived from the live
+        entries on first use instead of assuming ``__init__`` ran.
+        Caller holds ``_idempotency_lock``.
+        """
+        heap: list[tuple[float, int, _IdempotencyEntry]] | None = getattr(
+            self, "_idempotency_heap", None
+        )
+        if heap is None:
+            heap = []
+            self._idempotency_heap = heap
+            self._idempotency_seq = 0
+            self._idempotency_completed = sum(
+                1 for item in self._idempotency.values() if item.when is not None
+            )
+        return heap
+
     def _idempotency_claim(self, key: str, fingerprint: bytes) -> _IdempotencyEntry | None:
         """Claim *key* for one run, or return the entry a retry must answer from.
 
@@ -395,16 +429,21 @@ class OpsServer(ThreadingHTTPServer):
         """
         now = ops_binding("time", time).monotonic()
         with self._idempotency_lock:
-            expired = [
-                name
-                for name, entry in self._idempotency.items()
-                if entry.when is not None and now - entry.when > IDEMPOTENCY_RETENTION_SECONDS
-            ]
-            for name in expired:
-                del self._idempotency[name]
+            # The heap head is the oldest completion: pop while expired
+            # instead of scanning the ledger on every claim.  A row is
+            # stale when its entry is no longer the ledger's entry for
+            # its key (cap-evicted or abandoned) or carries a later
+            # stamp (re-completed); skip those without counting.
+            heap = self._idempotency_ledger()
+            while heap and now - heap[0][0] > IDEMPOTENCY_RETENTION_SECONDS:
+                when, _seq, stale = heapq.heappop(heap)
+                if stale.when != when or self._idempotency.get(stale.key) is not stale:
+                    continue
+                del self._idempotency[stale.key]
+                self._idempotency_completed -= 1
             entry = self._idempotency.get(key)
             if entry is None:
-                entry = _IdempotencyEntry(fingerprint)
+                entry = _IdempotencyEntry(fingerprint, key)
                 self._idempotency[key] = entry
                 return None
             return entry
@@ -414,26 +453,65 @@ class OpsServer(ThreadingHTTPServer):
     ) -> None:
         """Publish *entry*'s reply for replay and drop the oldest past the cap."""
         with self._idempotency_lock:
+            # A stand-in entry built outside the ledger carries no key:
+            # adopt the key it sits under so the heap row can find it.
+            if self._idempotency.get(entry.key) is not entry:
+                for known, item in self._idempotency.items():
+                    if item is entry:
+                        entry.key = known
+                        break
+            was_completed = entry.when is not None
             entry.status = status
             entry.reply = reply
             entry.headers = dict(headers)
             entry.when = ops_binding("time", time).monotonic()
             entry.done.set()
-            completed = [
-                (item.when or 0.0, name)
-                for name, item in self._idempotency.items()
-                if item.when is not None
-            ]
-            excess = len(completed) - IDEMPOTENCY_MAX_ENTRIES
-            if excess > 0:
-                for _when, name in sorted(completed)[:excess]:
-                    del self._idempotency[name]
+            heap = self._idempotency_ledger()
+            if not was_completed and self._idempotency.get(entry.key) is entry:
+                # Counted once per ledger stay: a re-completion of an entry
+                # already counted would inflate the gauge the cap reads.
+                self._idempotency_completed += 1
+            self._idempotency_seq += 1
+            heapq.heappush(heap, (entry.when or 0.0, self._idempotency_seq, entry))
+            # The heap head is the oldest completed entry (in-flight rows
+            # carry no stamp and never reach the heap), so the cap evicts
+            # from the head and pops the popped row with it.  A stale head
+            # (abandoned after completion, or already dropped) is skipped.
+            while self._idempotency_completed > IDEMPOTENCY_MAX_ENTRIES and heap:
+                _when, _seq, oldest = heapq.heappop(heap)
+                if self._idempotency.get(oldest.key) is not oldest:
+                    continue
+                del self._idempotency[oldest.key]
+                self._idempotency_completed -= 1
+            # Bound the heap itself: rows for entries the cap already
+            # dropped linger until the expiry sweep pops them, so a ledger
+            # churning at the cap would grow the heap without bound.
+            # Rebuilding from the live entries drops every stale row; it
+            # runs only once the dead rows outnumber the live ones.
+            if len(heap) > 2 * max(1, self._idempotency_completed):
+                live = sorted(
+                    row
+                    for row in heap
+                    if row[2].when is not None
+                    and self._idempotency.get(row[2].key) is row[2]
+                    and row[0] == row[2].when
+                )
+                rebuilt: list[tuple[float, int, _IdempotencyEntry]] = [
+                    (when, seq, item) for seq, (when, _old, item) in enumerate(live)
+                ]
+                heapq.heapify(rebuilt)
+                self._idempotency_heap = rebuilt
+                self._idempotency_seq = len(rebuilt)
 
     def _idempotency_abandon(self, key: str, entry: _IdempotencyEntry) -> None:
         """Drop an entry whose run raised before a reply existed to replay."""
         with self._idempotency_lock:
             if self._idempotency.get(key) is entry:
                 del self._idempotency[key]
+                if entry.when is not None:
+                    completed = getattr(self, "_idempotency_completed", 0)
+                    if completed > 0:
+                        self._idempotency_completed = completed - 1
             entry.done.set()
 
     def record_request(self, code: int, elapsed_ms: float, op: str = "/unknown") -> None:

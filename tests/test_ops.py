@@ -8456,6 +8456,35 @@ class TestCallerOpTable:
                 serving.join(WAIT_SECONDS)
         assert calls == 2
 
+    def test_idempotency_ledger_stays_bounded_over_many_keys(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Past the completed cap, the oldest reply is dropped and the heap bounded.
+
+        The ledger is the long-lived worker's dedup state: completed
+        replies past ``IDEMPOTENCY_MAX_ENTRIES`` lose replay (a retry runs
+        again), and the completion heap that orders expiry must not keep
+        a row per evicted entry.  An in-flight duplicate still answers
+        from the live entry.
+        """
+        import rebrew.ops.http as http_mod
+
+        monkeypatch.setattr(http_mod, "IDEMPOTENCY_MAX_ENTRIES", 8)
+        server = object.__new__(http_mod.OpsServer)
+        server._idempotency_lock = threading.Lock()
+        server._idempotency = {}
+        for index in range(40):
+            key = f"call-{index}"
+            assert server._idempotency_claim(key, b"{}") is None
+            server._idempotency_complete(server._idempotency[key], 200, b"{}", {})
+        assert len(server._idempotency) == 8
+        assert server._idempotency_completed == 8
+        assert len(server._idempotency_heap) <= 16
+        # The newest key still replays; the oldest was evicted, so a retry
+        # of it owns a fresh run instead of answering from a dead entry.
+        assert server._idempotency_claim("call-39", b"{}") is not None
+        assert server._idempotency_claim("call-0", b"{}") is None
+
     def test_concurrent_duplicate_key_waits_and_replays_without_rerunning(self) -> None:
         """Two same-key requests at once run the op once; the duplicate replays."""
         from rebrew.ops import OpsServer, WorkerConfig

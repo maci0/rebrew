@@ -254,6 +254,29 @@ _sorted_vas_cache: dict[str, tuple[str, tuple[int, ...]]] = {}
 _function_by_va_cache: dict[str, tuple[str, dict[int, Mapping[str, Any]]]] = {}
 
 
+def _bound_derived_caches_locked() -> None:
+    """Bound every per-path derived cache to the list cache's path set.
+
+    The derivations are published for paths the list cache may not hold
+    (``cached_function_vas``/``cached_function_by_va`` on a path whose list
+    read failed, or one already evicted), so without this sweep each one
+    grows by one full inventory per distinct path a long-lived worker
+    ever touches.  A derived slot whose path left the list cache is
+    dropped; a slot for a path the list cache holds stays.  The length
+    caps cover a derived slot published for the path just inserted, which
+    the set sweep keeps.  Caller holds ``_function_list_cache_lock``.
+    """
+    for derived in (_function_vas_cache, _sorted_vas_cache, _function_by_va_cache):
+        for stale in [key for key in derived if key not in _function_list_cache]:
+            del derived[stale]
+    while len(_function_vas_cache) > _FUNCTION_LIST_CACHE_MAX:
+        del _function_vas_cache[next(iter(_function_vas_cache))]
+    while len(_sorted_vas_cache) > _FUNCTION_LIST_CACHE_MAX:
+        del _sorted_vas_cache[next(iter(_sorted_vas_cache))]
+    while len(_function_by_va_cache) > _FUNCTION_LIST_CACHE_MAX:
+        del _function_by_va_cache[next(iter(_function_by_va_cache))]
+
+
 def _freeze_inventory(
     loaded: list[dict[str, Any]],
 ) -> tuple[Mapping[str, Any], ...]:
@@ -364,6 +387,7 @@ def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:
             fp,
             tuple(sorted(va for f in funcs if isinstance((va := f.get("va")), int))),
         )
+        _bound_derived_caches_locked()
     return funcs
 
 
@@ -400,11 +424,18 @@ def cached_function_vas(cfg: ProjectConfig) -> frozenset[int]:
         if list_cached is not None and list_cached[0] == fp:
             vas = frozenset(va for f in list_cached[1] if isinstance((va := f.get("va")), int))
             _function_vas_cache[path] = (fp, vas)
+            _bound_derived_caches_locked()
             return vas
     # Derive from the returned list. A concurrent rewrite can change the
     # fingerprint between the initial stat and the reload.
     funcs = cached_function_list(cfg)
-    return frozenset(va for f in funcs if isinstance((va := f.get("va")), int))
+    vas = frozenset(va for f in funcs if isinstance((va := f.get("va")), int))
+    with _function_list_cache_lock:
+        # A failed list read returns () without a list-cache slot, so the
+        # memo below would linger unbounded without the bound sweep.
+        _function_vas_cache[path] = (fp, vas)
+        _bound_derived_caches_locked()
+    return vas
 
 
 def cached_function_by_va(cfg: ProjectConfig) -> dict[int, Mapping[str, Any]]:
@@ -435,7 +466,10 @@ def cached_function_by_va(cfg: ProjectConfig) -> dict[int, Mapping[str, Any]]:
         current = _function_list_cache.get(path)
         if current is not None and current[0] == fp:
             _function_by_va_cache[path] = (fp, by_va)
+            _bound_derived_caches_locked()
             return dict(by_va)
+        # No list slot (failed read or evicted): publishing would linger
+        # unbounded, so return the derivation unmemoized.
     return by_va
 
 
@@ -454,7 +488,13 @@ def cached_sorted_function_vas(cfg: ProjectConfig) -> tuple[int, ...]:
         if cached is not None and cached[0] == fp:
             return cached[1]
     funcs = cached_function_list(cfg)
-    return tuple(sorted(va for f in funcs if isinstance((va := f.get("va")), int)))
+    sorted_vas = tuple(sorted(va for f in funcs if isinstance((va := f.get("va")), int)))
+    with _function_list_cache_lock:
+        listed = _function_list_cache.get(path)
+        if listed is not None and listed[0] == fp:
+            _sorted_vas_cache[path] = (fp, sorted_vas)
+            _bound_derived_caches_locked()
+    return sorted_vas
 
 
 def parse_rizin_afl(text: str) -> list[tuple[int, int, str]]:

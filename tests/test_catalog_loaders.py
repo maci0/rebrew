@@ -666,6 +666,41 @@ class TestCachedFunctionList:
             str(tmp_path / "p2" / FUNCTION_STRUCTURE_JSON),
         }
 
+    def test_derived_caches_stay_bounded_with_the_list_cache(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Evicting a list slot drops its VA derivations instead of stranding them.
+
+        The VA/by-VA/sorted memos publish for paths the list cache may not
+        hold; once the list slot is evicted each derivation would retain
+        a full inventory per distinct path forever in a long-lived worker.
+        """
+        from types import SimpleNamespace
+
+        from rebrew.catalog import loaders as loaders_mod
+        from rebrew.config import FUNCTION_STRUCTURE_JSON
+
+        monkeypatch.setattr(loaders_mod, "_FUNCTION_LIST_CACHE_MAX", 2)
+        monkeypatch.setattr(loaders_mod, "_function_list_cache", {})
+        monkeypatch.setattr(loaders_mod, "_function_vas_cache", {})
+        monkeypatch.setattr(loaders_mod, "_sorted_vas_cache", {})
+        monkeypatch.setattr(loaders_mod, "_function_by_va_cache", {})
+        for i in range(4):
+            d = tmp_path / f"p{i}"
+            d.mkdir()
+            (d / FUNCTION_STRUCTURE_JSON).write_text(
+                json.dumps([{"va": hex(0x1000 + i), "size": 4, "name": f"f{i}"}]),
+                encoding="utf-8",
+            )
+            cfg = SimpleNamespace(reversed_dir=str(d))
+            assert loaders_mod.cached_function_vas(cfg) == frozenset({0x1000 + i})
+            assert loaders_mod.cached_sorted_function_vas(cfg) == (0x1000 + i,)
+            assert loaders_mod.cached_function_by_va(cfg)[0x1000 + i]["name"] == f"f{i}"
+            assert len(loaders_mod._function_list_cache) <= 2
+            assert len(loaders_mod._function_vas_cache) <= 2
+            assert len(loaders_mod._sorted_vas_cache) <= 2
+            assert len(loaders_mod._function_by_va_cache) <= 2
+
     def test_structure_json_cache_evicts_by_retained_size(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
