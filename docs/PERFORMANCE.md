@@ -1067,8 +1067,8 @@ is exceeded by the measured append. For the static report's first 250-row
 page, first contentful paint was 32 / 36 ms over 41 file navigations. It
 renders useful HTML directly, with no script required.
 
-The dashboard shell and deferred client total 47,886 B raw, 12,458 B gzip
-or 11,973 B zstd. Compressed entry assets fit the tested 13,600 B body budget
+The dashboard shell and deferred client total 46,465 B raw, 12,002 B gzip
+or 11,524 B zstd. Compressed entry assets fit the tested 13,600 B body budget
 with the header reserve. System fonts and the boot guard avoid external
 dependencies. The bootstrap response and page used 526 and 3,091 B with
 zstd on the handler fixture. Warm zstd handler time was 0.37 / 0.52 ms for
@@ -2956,7 +2956,7 @@ first use and cached at both codecs. Measured 500-row functions JSON:
 gzip-5 4728 → zstd-5 2912 bytes. Gates: `TestEncodingNegotiation`,
 `test_handler_serves_precompressed_static`.
 
-Shell HTML (zstd-19): 3942 bytes on the wire (was ~8.2 KB with inlined JS).
+Shell HTML (zstd-19): 3940 bytes on the wire (was ~8.2 KB with inlined JS).
 `/app.js` is served without its comments or leading indentation, and the
 shell's inline stylesheet is squeezed to one line (dead space around
 `;,{}>` removed, quoted strings and descendant combinators kept; they stay
@@ -3072,8 +3072,8 @@ stylesheet already requires Safari 15.4 for `content-visibility`; the report
 page carries the same dead declaration and it is gone there too. Gate:
 `test_entry_assets_fit_initial_congestion_window` is what forces the trade.
 
-Dashboard shell gzip is 3943 bytes (the inline guard included) and
-`/app.js` gzip is 8706 bytes at this measurement checkpoint (full-line comments stripped from the served copy; the source the harness runs still has them). Fixed
+Dashboard shell gzip is 4031 bytes (the inline guard included) and
+`/app.js` gzip is 7971 bytes at this measurement checkpoint (full-line comments stripped from the served copy; the source the harness runs still has them). Fixed
 `mtime=0` makes those bytes a function of the content, so a restart does
 not serve a different body under the same ETag. Gate:
 `test_handler_serves_precompressed_static`.

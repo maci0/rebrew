@@ -1077,7 +1077,7 @@ async function init() {
   }
   const viewLoad = currentView === "functions" ? null : loadCurrentView(false);
   await Promise.all([summaryLoad, functionsLoad, viewLoad]);
-  // No idle warm: /views.js (2690 B zstd) is fetched on first intent only
+  // No idle warm: /views.js (2932 B zstd) is fetched on first intent only
   // (lazy-tab hover/focus, opening the Status reference, or switching to a
   // lazy view, which imports in loadCurrentView). A Functions-only cold
   // visit pays only the entry flight plus bootstrap.
