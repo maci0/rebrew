@@ -7,7 +7,7 @@ lazy import copy
 lazy from collections.abc import Iterable
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
-lazy from typing import Any
+lazy from typing import Any, cast
 
 from rebrew.metadata.functions import (
     FUNCTION_IDENTITY_FIELDS,
@@ -83,14 +83,15 @@ def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:
     counterpart = event["counterpart_va"]
     if not isinstance(counterpart, int) or isinstance(counterpart, bool) or counterpart < 0:
         raise ValueError("binding history counterpart_va must be non-negative")
-    return event
+    return cast("dict[str, Any]", event)
 
 
 def validate_binding_history(value: Any) -> list[dict[str, Any]]:
     """Validate complete events; generic metadata edits cannot write this field."""
     if not isinstance(value, list):
         raise ValueError("binding_history must be an array")
-    return copy.deepcopy([_check_event(event, normalize=True) for event in value])
+    checked: list[dict[str, Any]] = [_check_event(event, normalize=True) for event in value]
+    return copy.deepcopy(checked)
 
 
 def retired_binding(entry: dict[str, Any], validated: list[dict[str, Any]] | None = None) -> bool:

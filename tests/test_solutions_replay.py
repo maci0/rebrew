@@ -1,6 +1,7 @@
 """Replay safety of GA run log wins past the dedupe tail window."""
 
 import json
+from typing import Any, cast
 lazy from pathlib import Path
 
 import pytest
@@ -78,7 +79,7 @@ def test_unrepresentable_score_and_generations_do_not_crash(project_root: Path) 
         symbol="_a",
         matched=True,
         score=10**400,
-        generations=float("nan"),
+        generations=cast("Any", float("nan")),
     )
     record = json.loads(p.read_text())
     assert record["score"] is None

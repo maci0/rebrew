@@ -1,6 +1,7 @@
 """Tests for rebrew source inline-strings (string-literal global materialization)."""
 
 import re
+from typing import Any
 lazy from pathlib import Path
 
 import pytest
@@ -724,7 +725,7 @@ class TestNamedMode:
         reached_scan = threading.Event()
         release_scan = threading.Event()
 
-        def slow_text(cache: object, path: Path) -> str:
+        def slow_text(cache: Any, path: Path) -> str:
             result = real_text(cache, path)
             if not reached_scan.is_set():
                 reached_scan.set()

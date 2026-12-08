@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import queue as queue_module
 import threading
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -126,8 +127,8 @@ def test_close_does_not_hang_when_thread_dead_and_queue_full() -> None:
     exporter._thread = threading.Thread(target=lambda: None)
     exporter._thread.start()
     exporter._thread.join()
-    exporter._queue.put(object())
-    exporter._queue.put(object())
+    exporter._queue.put(cast("Any", object()))
+    exporter._queue.put(cast("Any", object()))
     closer = threading.Thread(target=exporter.close, daemon=True)
     closer.start()
     closer.join(5)

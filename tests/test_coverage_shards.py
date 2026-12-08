@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import subprocess
 import sys
+from typing import Any
 lazy from pathlib import Path
 
 import pytest
@@ -640,6 +641,7 @@ def _collectable_declared_tests(path: Path) -> set[str]:
     def collect(body: list[ast.stmt], prefix: str, in_testclass: bool) -> None:
         for node in body:
             if _is_test_def(node) and (not prefix or in_testclass):
+                assert isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
                 found.add(f"{rel}::{prefix}{node.name}")
             elif isinstance(node, ast.ClassDef):
                 if node.name.startswith("Test") and not prefix:
@@ -763,8 +765,9 @@ def test_main_prints_shards_in_completion_order_with_own_elapsed(
         def sleep(_s: float) -> None:
             clock["now"] += 5.0
 
-    monkeypatch.setattr(shards_mod.time, "monotonic", _FakeClock.monotonic)
-    monkeypatch.setattr(shards_mod.time, "sleep", _FakeClock.sleep)
+    shards_time: Any = shards_mod.__dict__["time"]
+    monkeypatch.setattr(shards_time, "monotonic", _FakeClock.monotonic)
+    monkeypatch.setattr(shards_time, "sleep", _FakeClock.sleep)
     procs: list[object] = []
 
     class _Proc:

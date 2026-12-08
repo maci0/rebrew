@@ -588,15 +588,15 @@ def test_vectorized_tail_matches_scalar_count_and_verdict() -> None:
     rng = random.Random(3)
     for _ in range(300):
         n = rng.randint(0, 40)
-        obj = bytes(rng.randrange(256) for _ in range(n))
-        tgt = bytearray(obj)
+        obj0 = bytes(rng.randrange(256) for _ in range(n))
+        tgt0 = bytearray(obj0)
         for _ in range(rng.randint(0, 6)):
             if n:
-                tgt[rng.randrange(n)] ^= 0xFF
+                tgt0[rng.randrange(n)] ^= 0xFF
         offsets = [rng.randint(-2, n + 2) for _ in range(rng.randint(0, 4))]
-        matched, count, total, valid, _inv = smart_reloc_compare(obj, bytes(tgt), offsets)
-        assert (matched, count) == _scalar(obj, bytes(tgt), valid, {})
-        assert total == max(len(obj), len(bytes(tgt)))
+        matched, count, total, valid, _inv = smart_reloc_compare(obj0, bytes(tgt0), offsets)
+        assert (matched, count) == _scalar(obj0, bytes(tgt0), valid, {})
+        assert total == max(len(obj0), len(bytes(tgt0)))
 
     for _ in range(300):
         n = 32
@@ -614,15 +614,15 @@ def test_vectorized_tail_matches_scalar_count_and_verdict() -> None:
 
     for _ in range(200):
         n = rng.randint(0, 48)
-        obj = bytearray(rng.randrange(256) for _ in range(n))
-        tgt = bytearray(obj)
+        obj2 = bytearray(rng.randrange(256) for _ in range(n))
+        tgt2 = bytearray(obj2)
         for _ in range(rng.randint(0, 5)):
             if n:
                 i = rng.randrange(n)
-                obj[i] = 0
-                tgt[i] = rng.randrange(1, 256)
-        matched, count, _total, valid, _inv = smart_reloc_compare(bytes(obj), bytes(tgt), None)
-        assert (matched, count) == _scalar(bytes(obj), bytes(tgt), valid, {})
+                obj2[i] = 0
+                tgt2[i] = rng.randrange(1, 256)
+        matched, count, _total, valid, _inv = smart_reloc_compare(bytes(obj2), bytes(tgt2), None)
+        assert (matched, count) == _scalar(bytes(obj2), bytes(tgt2), valid, {})
 
 
 @pytest.mark.parametrize("strict", [False, True])

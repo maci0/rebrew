@@ -280,6 +280,7 @@ def test_cli_reference_counts_match_the_registered_tree() -> None:
             r"\| \[`rebrew (\w+)`\]\(#rebrew-\w+\) \| (\d+) \|", reference
         )
     }
+    assert isinstance(root, TyperGroup)
     actual = {name: surface_count(command) for name, command in root.commands.items()}
     assert documented == actual, (
         f"docs/CLI.md Entry Points counts drifted: documented={documented}, actual={actual}"

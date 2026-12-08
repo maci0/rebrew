@@ -1165,7 +1165,7 @@ class TestSinkCountPins:
             calls["n"] += 1
             result = orig(*args, **kwargs)
             if calls["n"] > 200:
-                result = dict(result)
+                result = dict(result or {})
                 result["summary"] = {**result["summary"], "total": 1}
             return result
 
