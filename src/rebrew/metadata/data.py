@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import threading
 from typing import TYPE_CHECKING, Any
+lazy import bisect
 lazy import contextlib
 lazy import copy
 lazy import hashlib
@@ -514,22 +515,46 @@ def data_address_owners(cfg: Any, addresses: list[int], *, width: int = 1) -> li
         and (row.get("size") or 0) > 0
         and row.get("storage_kind", "object") in {"object", "literal"}
     ]
+    # Sorted by VA so each address bisects to its candidate window instead of
+    # scanning every row: the old per-address scan was O(addresses * rows).
+    rows.sort(key=lambda entry: entry[1])
+    starts = [va for _module, va, _row in rows]
+    # ``prefix_end[i]`` is the furthest end among rows[0..i].  Walking back
+    # from the bisect point stops as soon as it drops below the probe end:
+    # no earlier row can contain the access.  Overlapping aliases still all
+    # report, because the walk visits every row that can reach the address.
+    prefix_end: list[int] = []
+    furthest = 0
+    for _module, va, row in rows:
+        furthest = max(furthest, va + row["size"])
+        prefix_end.append(furthest)
+
+    def _owners_for(address: int) -> list[dict[str, Any]]:
+        owners: list[dict[str, Any]] = []
+        probe_end = address + width
+        idx = bisect.bisect_right(starts, address) - 1
+        while idx >= 0 and prefix_end[idx] >= probe_end:
+            module, va, row = rows[idx]
+            if va <= address and probe_end <= va + row["size"]:
+                owners.append(
+                    {
+                        "module": module,
+                        "name": row["name"],
+                        "address": f"{va:#x}",
+                        "size": row["size"],
+                        "offset": address - va,
+                        "type": row.get("type"),
+                        "storage_kind": row.get("storage_kind", "object"),
+                        "link_symbol": row.get("link_symbol"),
+                    }
+                )
+            idx -= 1
+        owners.reverse()
+        return owners
+
     items = []
     for address in addresses:
-        owners = [
-            {
-                "module": module,
-                "name": row["name"],
-                "address": f"{va:#x}",
-                "size": row["size"],
-                "offset": address - va,
-                "type": row.get("type"),
-                "storage_kind": row.get("storage_kind", "object"),
-                "link_symbol": row.get("link_symbol"),
-            }
-            for module, va, row in rows
-            if va <= address and address + width <= va + row["size"]
-        ]
+        owners = _owners_for(address)
         state = "ambiguous" if len(owners) > 1 else "resolved" if owners else "unresolved"
         items.append({"address": f"{address:#x}", "state": state, "owners": owners})
     return items

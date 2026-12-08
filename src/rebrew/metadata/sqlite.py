@@ -3487,13 +3487,27 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             # the sidecar is the only copy of what the first restore
             # displaced.  Compare logical snapshots so a re-run is a no-op
             # for the sidecar even if the physical file was rewritten.
-            def _snapshot(db: Path) -> list[tuple[str, str]] | None:
+            def _snapshot(db: Path, connection: sqlite3.Connection) -> tuple[str, ...] | None:
+                # Hash each row while streaming it: comparing three full
+                # ``fetchall()`` snapshots held every document's text in
+                # memory at once; the digest tuple is the same equality
+                # test with O(rows) small strings instead of O(bytes).
+                try:
+                    return tuple(
+                        hashlib.sha256(f"{path}\0{content}".encode()).hexdigest()
+                        for path, content in connection.execute(
+                            "SELECT path, content FROM metadata_documents ORDER BY path"
+                        )
+                    )
+                except sqlite3.Error as exc:
+                    logger.warning("cannot snapshot metadata database %s for restore: %s", db, exc)
+                    return None
+
+            def _snapshot_file(db: Path) -> tuple[str, ...] | None:
                 try:
                     conn = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=30)
                     try:
-                        return conn.execute(
-                            "SELECT path, content FROM metadata_documents ORDER BY path"
-                        ).fetchall()
+                        return _snapshot(db, conn)
                     finally:
                         conn.close()
                 except sqlite3.Error as exc:
@@ -3507,15 +3521,17 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             location.chmod(0o644)
             try:
                 with contextlib.closing(sqlite3.connect(location, timeout=30)) as live:
-                    current_content = (
-                        live.execute(
-                            "SELECT path, content FROM metadata_documents ORDER BY path"
-                        ).fetchall()
-                        if live.execute(
-                            "SELECT 1 FROM sqlite_master WHERE name = 'metadata_documents'"
-                        ).fetchone()
-                        else []
-                    )
+                    if live.execute(
+                        "SELECT 1 FROM sqlite_master WHERE name = 'metadata_documents'"
+                    ).fetchone():
+                        current_content = _snapshot(location, live)
+                        if current_content is None:
+                            raise MetadataStorageError(
+                                f"{location}: cannot read the live database to preserve "
+                                "it before restore"
+                            )
+                    else:
+                        current_content = ()
             except sqlite3.Error as exc:
                 raise MetadataStorageError(
                     f"{location}: cannot read the live database to preserve it before "
@@ -3523,8 +3539,8 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                 ) from exc
             finally:
                 os.chmod(location, 0o444)
-            preserved_content = _snapshot(preserved) if preserved.is_file() else None
-            backup_content = _snapshot(backup)
+            preserved_content = _snapshot_file(preserved) if preserved.is_file() else None
+            backup_content = _snapshot_file(backup)
             # A re-run of the same restore finds the live database already
             # carrying the backup's content; preserving again would replace
             # the sidecar with the restored bytes.  A later restore of a

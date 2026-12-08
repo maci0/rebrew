@@ -249,6 +249,28 @@ def _pass_write(
         preview[path] = (text, encoding)
 
 
+def _literal_rows_by_name(
+    metadata_dir: Any, cfg: Any
+) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
+    """Visible ``literal`` data rows keyed by name, loaded once per run.
+
+    The per-file caller used to reload the whole data store and rebuild this
+    index for every source file; a whole-tree pass shares one snapshot.
+    """
+    by_name: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
+    for (row_module, va), row in load_data_metadata(metadata_dir, deepcopy=False).items():
+        name = row.get("name")
+        if not isinstance(name, str):
+            continue
+        if row.get("storage_kind") != "literal":
+            continue
+        if not module_visible_to_target(row_module, cfg):
+            # Another target's row does not describe the selected binary.
+            continue
+        by_name.setdefault(name, []).append((row_module, va, row))
+    return by_name
+
+
 def inline_g_literal_uses(
     path: Path,
     orig: bytes,
@@ -259,6 +281,7 @@ def inline_g_literal_uses(
     *,
     cache: dict[tuple[int, int | None], bytes | None] | None = None,
     preview: Preview | None = None,
+    literal_rows_by_name: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
 ) -> GLiteralResult:
     """Inline ``extern char g_x[]`` uses bound to ``storage_kind = "literal"`` rows.
 
@@ -283,18 +306,9 @@ def inline_g_literal_uses(
     if not externs:
         return result
 
-    rows = load_data_metadata(metadata_dir, deepcopy=False)
-    by_name: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
-    for (row_module, va), row in rows.items():
-        name = row.get("name")
-        if not isinstance(name, str) or name not in externs:
-            continue
-        if row.get("storage_kind") != "literal":
-            continue
-        if not module_visible_to_target(row_module, cfg):
-            # Another target's row does not describe the selected binary.
-            continue
-        by_name.setdefault(name, []).append((row_module, va, row))
+    if literal_rows_by_name is None:
+        literal_rows_by_name = _literal_rows_by_name(metadata_dir, cfg)
+    by_name = {name: literal_rows_by_name[name] for name in externs if name in literal_rows_by_name}
 
     if cache is None:
         cache = {}
@@ -1279,9 +1293,20 @@ def main(
     g_cache: dict[tuple[int, int | None], bytes | None] = {}
     g_inlined: dict[str, int] = {}
     g_skipped: dict[str, str] = {}
+    # One data-store snapshot for the whole pass: the per-file path used to
+    # reload and re-index the store for every target file.
+    g_rows = _literal_rows_by_name(cfg.metadata_dir, cfg)
     for f in targets:
         res = inline_g_literal_uses(
-            f, orig, data_base, cfg.metadata_dir, cfg, dry_run, cache=g_cache, preview=preview
+            f,
+            orig,
+            data_base,
+            cfg.metadata_dir,
+            cfg,
+            dry_run,
+            cache=g_cache,
+            preview=preview,
+            literal_rows_by_name=g_rows,
         )
         g_inlined.update(res.inlined)
         g_skipped.update(res.skipped)
