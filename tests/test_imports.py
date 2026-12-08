@@ -99,7 +99,7 @@ class TestParseImportTable:
         # IAT slots land right after the stub code inside .text.
         assert "MessageBoxA" in table.values()
         assert "GetProcAddress" in table.values()
-        assert len(table) >= 2, "expected at least the two named imports"
+        assert len(table) == 2, table
         for va in table:
             assert va >= IMAGE_BASE
 

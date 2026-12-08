@@ -1544,16 +1544,16 @@ class TestRenameData:
         assert scaffold.read_text() == "int g_new;\n"
 
     @pytest.mark.parametrize(
-        "body",
+        ("body", "reason"),
         [
-            "int other;\n",
-            "int g_old; int g_new;\n",
-            "int g_old(void) { return 1; }\n",
-            "#define g_new 1\nint g_old;\n",
+            ("int other;\n", "does not exclusively define data g_old"),
+            ("int g_old; int g_new;\n", "already uses g_new"),
+            ("int g_old(void) { return 1; }\n", "does not exclusively define data g_old"),
+            ("#define g_new 1\nint g_old;\n", "already uses g_new"),
         ],
     )
     def test_scaffold_must_define_old_without_collision(
-        self, tmp_path: Path, monkeypatch, body: str
+        self, tmp_path: Path, monkeypatch, body: str, reason: str
     ) -> None:
         import typer
         from typer.testing import CliRunner
@@ -1570,6 +1570,7 @@ class TestRenameData:
             app, ["g_old", "g_new", "--data", "--include-scaffold", "stubs/symbols.c", "--dry-run"]
         )
         assert result.exit_code == 2, result.output
+        assert reason in result.output
 
     @pytest.mark.parametrize("backing", ["stubs/symbols.c", "stubs/missing.c"])
     def test_additional_row_requires_its_bound_source(

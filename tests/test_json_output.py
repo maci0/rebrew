@@ -132,13 +132,26 @@ class TestDiffFunctionsAsDict:
         candidate = b"\x55\x8b\xec\xb8\x00\x10\x00\x10\x5d\xc3"
         without = diff_functions(target, candidate, as_dict=True)
         assert without is not None
-        assert without["summary"]["structural"] >= 1
-        assert "**" in {insn["match"] for insn in without["instructions"]}
+        assert without["summary"] == {
+            "exact": 4,
+            "reloc": 0,
+            "reg": 0,
+            "structural": 1,
+            "invalid": 0,
+            "total": 5,
+        }
+        assert [insn["match"] for insn in without["instructions"]] == [
+            "==",
+            "==",
+            "**",
+            "==",
+            "==",
+        ]
 
         with_reloc = diff_functions(target, candidate, reloc_offsets=[4], as_dict=True)
         assert with_reloc is not None
         assert with_reloc["summary"]["structural"] == 0
-        assert with_reloc["summary"]["reloc"] >= 1
+        assert with_reloc["summary"]["reloc"] == 1
         matches = [insn["match"] for insn in with_reloc["instructions"]]
         assert "~~" in matches
         assert "**" not in matches
@@ -150,7 +163,7 @@ class TestDiffFunctionsAsDict:
         result = diff_functions(target, candidate, as_dict=True)
         assert result is not None
         s = result["summary"]
-        assert s["total"] > 0
+        assert s == {"exact": 4, "reloc": 0, "reg": 0, "structural": 1, "invalid": 0, "total": 5}
         assert s["exact"] + s["reloc"] + s["structural"] == s["total"]
 
     def test_instruction_count_matches_total(self) -> None:

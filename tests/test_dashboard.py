@@ -1389,7 +1389,8 @@ class TestHandle:
         assert payload["summary"] is not None
         assert payload["summary"]["target"] == "server_dll"
         assert payload["functions"] is not None
-        assert payload["functions"]["count"] >= 1
+        assert payload["functions"]["count"] == 2
+        assert payload["functions"]["total"] == 2
         assert payload["functions"]["limit"] == _BOOTSTRAP_FUNCTION_LIMIT
         # A first-paint page, not the interactive one: this body shares the cold
         # connection with the shell and /app.js.  Paging continues from it.

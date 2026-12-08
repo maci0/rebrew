@@ -871,8 +871,8 @@ class TestDataCli:
         assert "summary" in data
         row = next(r for r in data["summary"]["sections"] if r["name"] == "unknown")
         # one annotated g_counter → 1 annotated global, 4-byte int.
-        assert row["annotated"] >= 1
-        assert row["annotated_bytes"] >= 4
+        assert row["annotated"] == 1
+        assert row["annotated_bytes"] == 4
 
     def test_conflicts_flag(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         cfg = _cfg(tmp_path)
@@ -957,7 +957,7 @@ class TestDataCli:
         assert result.exit_code == 0, result.output
         data = cli_payload(result)
         assert data["written"] is True
-        assert data["globals"] >= 1
+        assert data["globals"] == 1
         assert data["path"] == str(cfg.reversed_dir / "rebrew_globals.h")
         # Re-run with --force: identical body → written=False (nothing rewritten).
         result = self._invoke(tmp_path, monkeypatch, ["header", "--force", "--json"])
