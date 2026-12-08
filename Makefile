@@ -208,6 +208,7 @@ UV_RUN_TOOLS := uv run --no-project $(UV_RUN_MANAGED) --python $(PYTHON_PIN)
 
 help:
 	@printf '%s\n' \
+		'  make help               # this target list' \
 		'  make doctor             # check setup, test and lint prerequisites' \
 		'  make setup              # uv sync (locked + extras + similarity + m2c) + pre-commit/pre-push hooks' \
 		'  make add-dep ADD_DEP_SPEC=<spec>  # uv add --bounds major <spec> (pyproject.toml + uv.lock), then the license-table step' \
@@ -1026,11 +1027,28 @@ test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-cla
 	        exit 1; \
 	      fi; \
 	      case "$$t_only" in \
-	        *::*) t_item="$$t_path::$$t_suffix" ;; \
+	        *::*) \
+	          t_head=$$(printf '%s' "$$t_suffix" | cut -d: -f1); \
+	          if ! grep -qE "(^|[[:space:]])(class|def)[[:space:]]+$$t_head([[:space:](:]|$$)" "$$t_path" 2>/dev/null; then \
+	            echo "ERROR: make test-one T='$$t_only' names '$$t_head', which '$$t_path' does not define."; \
+	            echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
+	            echo "       make test-one T=tests/test_dashboard.py::TestSummaryRequests"; \
+	            echo "Find tests with: grep -n '^def test_\\|^class Test' $$t_path, or FLAGS=\"-k <expr>\"."; \
+	            exit 1; \
+	          fi; \
+	          t_item="$$t_path::$$t_suffix" ;; \
 	        *) t_item="$$t_path" ;; \
 	      esac; \
 	      t_resolved="$$t_resolved $$t_item" ;; \
-	    *) t_resolved="$$t_resolved $$t_only" ;; \
+	    *) \
+	      if [ ! -e "$$t_only" ] && [ ! -e "$$t_path" ] && [ ! -e "tests/$$t_path" ]; then \
+	        echo "ERROR: make test-one T='$(T)' does not exist (checked '$$t_path', 'tests/$$t_path')."; \
+	        echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
+	        echo "       make test-one T=tests/test_dashboard.py::TestSummaryRequests"; \
+	        echo "Find tests with: ls tests/test_*.py, or narrow with FLAGS=\"-k <expr>\"."; \
+	        exit 1; \
+	      fi; \
+	      t_resolved="$$t_resolved $$t_only" ;; \
 	  esac; \
 	done; \
 	t_resolved=$$(printf '%s' "$$t_resolved" | sed 's/^ //'); \

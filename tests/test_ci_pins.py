@@ -4690,6 +4690,17 @@ unshare() {
         # natural single-file spelling runs instead of refusing.
         assert '[ -e "tests/$$t_path" ]' in recipe
         assert 't_path="tests/$$t_path"' in recipe
+        # A bare nonexistent name (``T=nonexistent``, no slash/``.py``)
+        # missed the path branch above and fell through to pytest's cryptic
+        # "file or directory not found"; the fallthrough branch must name
+        # the same usage before pytest starts.
+        assert "'tests/$$t_path'" in recipe
+        assert recipe.rindex("does not exist (checked") < recipe.index("pytest $$t_resolved")
+        # A nodeid into an existing file (``T=...::NoSuchClass``) must fail
+        # with the same usage, not pytest's bare "not found: ...::NoSuchClass".
+        assert "does not define" in recipe
+        assert "t_head" in recipe
+        assert recipe.rindex("does not define") < recipe.index("pytest $$t_resolved")
 
     def test_all_warns_before_shipped_c_gates_skip(self) -> None:
         """``make all`` must name a missing shipped-C tool before its gate skips.
