@@ -1073,11 +1073,11 @@ class TestHandle:
         from rebrew.theme import TOKENS
 
         assert f'<meta name="theme-color" content="{TOKENS["ink"]}">' in html
-        # The description names the verdicts in the mark's voice (see report).
-        # No og/twitter block: its og:image was a relative URL, which scrapers
-        # ignore, so every byte of it was dead weight in the cold flight.
-        assert '<meta name="description" content="0x Rebrew coverage dashboard' in html
-        assert "byte-matched function verdicts per target" in html
+        # No description/og/twitter block: this loopback shell has no crawler
+        # or link-preview consumer (its og:image was a relative URL scrapers
+        # ignore), so every byte was dead weight in the cold flight.
+        assert 'name="description"' not in html
+        assert "byte-matched function verdicts per target" not in html
         assert 'property="og:' not in html
         assert 'name="twitter:' not in html
         assert '<label for="q">Search name, symbol, or address</label>' in body
@@ -3044,7 +3044,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11125), ("br", 9938), ("gzip", None)],
+        [("zstd", 11082), ("br", 9900), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
