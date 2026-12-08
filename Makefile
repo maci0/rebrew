@@ -573,11 +573,18 @@ warn-bun:
 
 # The shellcheck hook exits 0 when the binary is absent, so a contributor
 # without it sees `make check` pass and CI (which installs shellcheck) fail.
+# A broken binary on PATH (wrapper stub, missing runtime) reads the same
+# way: `command -v` passes while the hook's real run errors or skips, so
+# probe that it runs, like warn-vnu.
 warn-shellcheck:
 	@set -eu; \
 	if ! command -v shellcheck >/dev/null 2>&1; then \
 	  echo "SKIPPED-shellcheck: shellcheck not on PATH (pre-commit shell hook skipped; CI installs it)"; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
+	  echo "  apt install shellcheck / pacman -S shellcheck / dnf install shellcheck"; \
+	elif ! shellcheck --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-shellcheck: shellcheck launcher present but broken (pre-commit shell hook skipped; CI installs it)"; \
+	  echo "CI installs a working shellcheck, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install shellcheck / pacman -S shellcheck / dnf install shellcheck"; \
 	fi
 
@@ -587,6 +594,10 @@ warn-yamllint:
 	if ! command -v yamllint >/dev/null 2>&1; then \
 	  echo "SKIPPED-yaml: yamllint not on PATH (pre-commit YAML hook skipped; CI installs it)"; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
+	  echo "  apt install yamllint / pacman -S yamllint / dnf install yamllint"; \
+	elif ! yamllint --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-yaml: yamllint launcher present but broken (pre-commit YAML hook skipped; CI installs it)"; \
+	  echo "CI installs a working yamllint, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install yamllint / pacman -S yamllint / dnf install yamllint"; \
 	fi
 
@@ -785,6 +796,10 @@ warn-vnu:
 	  echo "SKIPPED-vnu: vnu not on PATH; the W3C HTML validation tests skip."; \
 	  echo "CI installs it, so invalid markup passes 'make test' here and fails after push:"; \
 	  echo "  make vnu    # then eval the line it prints"; \
+	elif ! vnu --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-vnu: vnu launcher present but broken; the W3C HTML validation tests skip."; \
+	  echo "CI installs a working validator, so invalid markup passes 'make test' here and fails after push:"; \
+	  echo "  make vnu    # then eval the line it prints"; \
 	fi
 
 # `make vnu` runs the validator jar on `java`; without a JDK the install
@@ -847,6 +862,9 @@ warn-git:
 	if ! command -v git >/dev/null 2>&1; then \
 	  echo "SKIPPED-git: git not on PATH (BinSync tests skip; tests/test_binsync_cli.py, tests/test_binsync_init.py)"; \
 	  echo "Install it before running the full suite: apt install git / pacman -S git / dnf install git"; \
+	elif ! git --version >/dev/null 2>&1; then \
+	  echo "SKIPPED-git: git launcher present but broken (BinSync tests skip; tests/test_binsync_cli.py, tests/test_binsync_init.py)"; \
+	  echo "Install a working git before running the full suite: apt install git / pacman -S git / dnf install git"; \
 	fi
 
 # One drift-gate case in tests/test_ci_pins.py skips without jq (CI

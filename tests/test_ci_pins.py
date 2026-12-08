@@ -4202,6 +4202,13 @@ unshare() {
         assert "command -v vnu" in text
         assert "warn-vnu" in _makefile_prereqs("test")
         assert "warn-vnu" in _makefile_prereqs("coverage")
+        # A launcher on PATH whose jar is gone (symlink to the cache
+        # install, jar removed) passes ``command -v`` while every HTML
+        # test still skips: warn-vnu must probe it runs, not just exists.
+        warn_vnu = text.split("\nwarn-vnu:\n", 1)[1].split("\n\n", 1)[0]
+        assert "vnu --version" in warn_vnu, "warn-vnu must probe a present launcher runs"
+        assert "SKIPPED-vnu:" in warn_vnu
+        assert "broken" in warn_vnu
         # `make test` and `make coverage` are full-suite gates: the
         # multi-arch assemblies skip without clang, so the same
         # warn-level preflight names that skip there too (test-one
@@ -4254,6 +4261,19 @@ unshare() {
         warn_git = text.split("\nwarn-git:\n", 1)[1].split("\n\n", 1)[0]
         assert "tests/test_binsync_cli.py" in warn_git
         assert "tests/test_binsync_init.py" in warn_git
+        # Presence alone is not the probe: a broken launcher on PATH
+        # (wrapper stub, missing runtime) passes ``command -v`` while
+        # the gated tests/hooks still skip or fail unseen, so the
+        # warn- probes for git/shellcheck/yamllint must run them.
+        assert "git --version" in warn_git, "warn-git must probe a present git runs"
+        assert "broken" in warn_git
+        for warn, probe in (
+            ("warn-shellcheck", "shellcheck --version"),
+            ("warn-yamllint", "yamllint --version"),
+        ):
+            recipe = text.split(f"\n{warn}:\n", 1)[1].split("\n\n", 1)[0]
+            assert probe in recipe, f"{warn} must probe a present binary runs"
+            assert "broken" in recipe, warn
         # Doctor names it too, beside the hard ensure-git failure.
         assert "warn-git" in text.split("\ndoctor:\n", 1)[1].split("\n\n", 1)[0]
         # The drift-gate case skips without jq (CI installs it); name it
