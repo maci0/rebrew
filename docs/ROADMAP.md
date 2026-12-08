@@ -686,6 +686,10 @@ rebrew coverage report                       # static HTML for the PR artifact
 ## 8. Brainstorm: Extra Console-Useful Features
 
 Ideas beyond "port the existing engine": native console strengths that would be *new* capabilities in Rebrew.
+Command names below are proposals, not shipped CLI (for example `rebrew todo --c++`,
+`rebrew match run --seed-project`, `rebrew binary resource --diff-iso`, and
+`rebrew intake --decomp-me` / `--splat` do not exist). Verify any flag against
+`rebrew <command> --help`.
 
 ### 8.1 Overlay/REL-Aware Editing
 - `rebrew source split` / `merge` already exist: extend to overlay boundaries (one file per overlay, like N64's `src/boot`, `src/ovl_Boss`). `cu_map` should infer CU boundaries *per overlay* (linker script = authoritative partition).
