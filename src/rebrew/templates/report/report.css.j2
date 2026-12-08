@@ -50,7 +50,11 @@ caption { caption-side: top; text-align: start; padding: 0.5rem 0.75rem;
                    margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0);
                    clip-path: inset(50%); white-space: nowrap; border: 0; }
 tr:last-child td { border-bottom: none; }
-td.mono, code { font-family: var(--rb-mono); }
+/* Mono cells wrap like the dashboard's shared th,td rule: a long symbol,
+   API name, or CFLAGS string otherwise forces horizontal scroll that hides
+   the VA and Status columns beside it. No max-width: the file/blocker
+   caps above stay the only column-specific limits. */
+td.mono, code { font-family: var(--rb-mono); overflow-wrap: anywhere; }
 td.blocker { max-width: 28rem; overflow-wrap: anywhere; }
 td.file { max-width: 18rem; overflow-wrap: anywhere; }
 td details { max-width: 40rem; overflow-wrap: anywhere; }

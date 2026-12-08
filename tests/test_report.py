@@ -228,6 +228,11 @@ class TestReportCli:
         assert "<td class='file'>func_b.c</td>" in index
         # A long path wraps instead of forcing the page to scroll sideways.
         assert "td.file{max-width:18rem;overflow-wrap:anywhere}" in index
+        # Mono cells (name, VA, size, CFLAGS) wrap the same way, or a long
+        # symbol or flag string hides the columns beside it behind
+        # horizontal scroll, matching the dashboard's shared th,td rule.
+        assert "td.mono,code{" in index
+        assert "overflow-wrap:anywhere" in index.split("td.mono,code{")[1].split("}")[0]
 
     def test_index_shows_blockers(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """The function table's Blocker column surfaces near-diag blockers."""
@@ -843,6 +848,11 @@ class TestReportPayloadShape:
         # The stub table is on this page, so no link sends the reader from
         # the table to itself.
         assert "import-stubs.html" not in imports_html
+        # The stub table IS the import data this parser found, so the note
+        # names it as listed below instead of sending the reader to fix a
+        # binary path the stubs just proved readable.
+        assert "listed below" in imports_html
+        assert "points at the intended PE binary" not in imports_html
 
     def test_long_stub_list_leaves_the_imports_page(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -875,6 +885,35 @@ class TestReportPayloadShape:
         assert "Stub0250" in pages["import-stubs-p2.html"]
         assert "Back to imported APIs" in pages["import-stubs.html"]
         assert pages["import-stubs.html"].count("<tr>") < _TABLE_PAGE_SIZE + 5
+
+    def test_stub_only_long_list_stays_reachable_from_imports_page(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A stub-only Imports page links to the spilled stub pages.
+
+        With no import rows the long-stub shape carries neither the
+        inline table (``extra_first``) nor is reached by the imports
+        pager, so without ``extra_all`` the stub pages are orphaned:
+        generated, linked from nowhere, and the note still sends the
+        reader to fix the binary path the stubs just proved readable.
+        """
+        from types import SimpleNamespace
+
+        import rebrew.coverage.report as report_mod
+        from rebrew.coverage.report import _TABLE_PAGE_SIZE
+
+        binary = tmp_path / "game.exe"
+        binary.write_bytes(b"MZ")
+        stubs = {0x2000 + i: f"Stub{i:04d}" for i in range(_TABLE_PAGE_SIZE + 1)}
+        monkeypatch.setattr(report_mod, "parse_imports", lambda path: [])
+        monkeypatch.setattr(report_mod, "find_import_stubs", lambda path: stubs)
+        cfg = SimpleNamespace(target_name="T", target_binary=binary)
+        pages = dict(report_mod._render_imports(cfg))
+        imports_html = pages["imports.html"]
+        assert "import-stubs.html" in imports_html
+        assert "Stub0000" not in imports_html
+        assert "points at the intended PE binary" not in imports_html
+        assert "Stub0000" in pages["import-stubs.html"]
 
     def test_large_mermaid_source_leaves_the_html_page(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

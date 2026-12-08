@@ -1452,16 +1452,29 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
         # dropping it there loses the only list of imports the page had.
         # ``extra_all`` is only a link to the stub pages: on this single
         # page the stub table below already covers it, so appending the
-        # link too would send the reader from the table to itself.
+        # link too would send the reader from the table to itself.  The
+        # long-stub shape instead carries only that link, so this page
+        # names the stub pages and they are reachable from here.
+        if stub_rows:
+            note = (
+                "No import table found in the target binary; the "
+                "jmp [IAT] stubs found in the same binary are listed below."
+            )
+            extra = extra_first + extra_all
+        else:
+            note = (
+                "No import table found in the target binary. Confirm the target "
+                "binary path in rebrew-project.toml points at the intended PE binary, "
+                "then regenerate this report."
+            )
+            extra = extra_first
         page = _note_page(
             "Imports",
             target,
             "imports.html",
             "Imports",
-            "No import table found in the target binary. Confirm the target "
-            "binary path in rebrew-project.toml points at the intended PE binary, "
-            "then regenerate this report.",
-            extra=extra_first,
+            note,
+            extra=extra,
         )
         return [("imports.html", page), *stub_pages]
 
