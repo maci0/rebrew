@@ -178,6 +178,7 @@
 - **Breaking:** `rebrew.coverage.dashboard.remove_identity` is removed; import `remove_identity` from `rebrew.utils`, which defines it.
 - **Fixed:** `src/rebrew/source/c_rename.py` is in ruff format again (a blank line after the `add_source` docstring), so `make format-check` passes.
 - **Fixed:** a PE section whose name is all NUL bytes no longer enters `BinaryInfo.sections` under the empty key `""`, where a second unnamed section replaced the first. It is skipped as the ELF loader skips unnamed sections; an executable one still backs the `.text` alias, so the image keeps its code region.
+- **Breaking:** `rebrew.todo.collectors.caller_boost` is removed; import `caller_boost` from `rebrew.todo.models`, which defines it.
 
 ## [6.118.0] - 2026-12-08
 
