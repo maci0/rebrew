@@ -247,10 +247,23 @@ jobs:
             echo "SKIPPED-kuna: kuna not on PATH and not installed;"
             echo "Kuna decompiler tests skip in this job"
           fi
-          if ! command -v i686-w64-mingw32-gcc >/dev/null 2>&1 \
-            && ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
-            echo "SKIPPED-mingw: no MinGW gcc on PATH and none installed;"
-            echo "MinGW-dependent tests skip in this job"
+          # One line per MinGW-dependent test (see warn-mingw): the
+          # i686 gcc, the x86_64 gcc and the x86_64 gcc+nm+strip trio
+          # gate different tests, so a joint "no gcc" line stayed
+          # silent when one gcc was present and another test skipped.
+          if ! command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then
+            echo "SKIPPED-mingw: i686-w64-mingw32-gcc not on PATH and not installed;"
+            echo "data-layout MinGW test (tests/test_data_layout.py) skips in this job"
+          fi
+          if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+            echo "SKIPPED-mingw: x86_64-w64-mingw32-gcc not on PATH and not installed;"
+            echo "PE64 dispatch test (tests/test_native_strict_dispatch.py) skips in this job"
+          fi
+          if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 \
+            || ! command -v x86_64-w64-mingw32-nm >/dev/null 2>&1 \
+            || ! command -v x86_64-w64-mingw32-strip >/dev/null 2>&1; then
+            echo "SKIPPED-mingw: x86_64-w64-mingw32 gcc/nm/strip not all on PATH and not installed;"
+            echo "MinGW discovery test (tests/test_discover.py) skips in this job"
           fi
           if ! command -v diec >/dev/null 2>&1; then
             echo "SKIPPED-diec: diec not on PATH and not installed;"

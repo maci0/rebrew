@@ -4260,6 +4260,29 @@ unshare() {
             assert warn in _makefile_prereqs("test"), warn
             assert warn in _makefile_prereqs("coverage"), warn
             assert warn not in _makefile_prereqs("test-one"), warn
+        # warn-pdbutil must name only the file that actually skips:
+        # test_pdb_info.py monkeypatches shutil.which, so listing it as
+        # skipping read green while its fakes ran (and blurred which
+        # coverage a missing llvm-pdbutil really removes).
+        warn_pdbutil = text.split("\nwarn-pdbutil:\n", 1)[1].split("\n\n", 1)[0]
+        assert "tests/test_pdb_export.py" in warn_pdbutil
+        assert "tests/test_pdb_info.py monkeypatches" in warn_pdbutil
+        # Each MinGW-dependent test gates on a different binary set, so
+        # warn-mingw names its skip per test: a joint "no gcc" line
+        # stayed silent when one gcc was present and the other test
+        # (or the gcc+nm+strip discovery test) still skipped.
+        warn_mingw = text.split("\nwarn-mingw:\n", 1)[1].split("\n\n", 1)[0]
+        assert "i686-w64-mingw32-gcc" in warn_mingw
+        assert "tests/test_data_layout.py" in warn_mingw
+        assert "x86_64-w64-mingw32-gcc" in warn_mingw
+        assert "tests/test_native_strict_dispatch.py" in warn_mingw
+        assert "x86_64-w64-mingw32-nm" in warn_mingw
+        assert "x86_64-w64-mingw32-strip" in warn_mingw
+        assert "tests/test_discover.py" in warn_mingw
+        ci_text = CI_YML.read_text(encoding="utf-8")
+        assert "tests/test_data_layout.py) skips in this job" in ci_text
+        assert "tests/test_native_strict_dispatch.py) skips in this job" in ci_text
+        assert "tests/test_discover.py) skips in this job" in ci_text
         # The sibling recompile-toolchains checkout gates the same way:
         # the catalog cases skip without it (tests/test_toolchain.py),
         # the vendored MSVC 1.52 compile cases skip without its media

@@ -731,7 +731,7 @@ warn-objconv:
 warn-pdbutil:
 	@set -eu; \
 	if ! command -v llvm-pdbutil >/dev/null 2>&1; then \
-	  echo "SKIPPED-pdbutil: llvm-pdbutil not on PATH (PDB export tests skip; tests/test_pdb_export.py, tests/test_pdb_info.py)"; \
+	  echo "SKIPPED-pdbutil: llvm-pdbutil not on PATH (PDB export tests skip; tests/test_pdb_export.py only — tests/test_pdb_info.py monkeypatches shutil.which and runs regardless)"; \
 	fi
 
 warn-kuna:
@@ -742,8 +742,14 @@ warn-kuna:
 
 warn-mingw:
 	@set -eu; \
-	if ! command -v i686-w64-mingw32-gcc >/dev/null 2>&1 && ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then \
-	  echo "SKIPPED-mingw: no MinGW gcc on PATH (MinGW-dependent tests skip; tests/test_data_layout.py, tests/test_discover.py, tests/test_native_strict_dispatch.py)"; \
+	if ! command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then \
+	  echo "SKIPPED-mingw: i686-w64-mingw32-gcc not on PATH (data-layout MinGW test skips; tests/test_data_layout.py)"; \
+	fi; \
+	if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then \
+	  echo "SKIPPED-mingw: x86_64-w64-mingw32-gcc not on PATH (PE64 dispatch test skips; tests/test_native_strict_dispatch.py)"; \
+	fi; \
+	if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 || ! command -v x86_64-w64-mingw32-nm >/dev/null 2>&1 || ! command -v x86_64-w64-mingw32-strip >/dev/null 2>&1; then \
+	  echo "SKIPPED-mingw: x86_64-w64-mingw32 gcc/nm/strip not all on PATH (MinGW discovery test skips; tests/test_discover.py)"; \
 	fi
 
 warn-openssl:
