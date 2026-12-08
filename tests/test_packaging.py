@@ -1807,6 +1807,43 @@ class TestWheelSmokeScript:
             f"missing file {package / 'agent-skills' / 'rebrew-workflow' / 'SKILL.md'}"
         ]
 
+    def test_names_unexpected_installed_files(self, tmp_path: Path) -> None:
+        """An installed file no source file accounts for fails the gate.
+
+        A stray test/bench file riding into the wheel beside the declared
+        set passes every named-present check (the runtime never reads it),
+        so the smoke gate must name the whole-set diff, not only missing
+        names. Declared = source tree minus contributor ``AGENTS.md``.
+        """
+        import rebrew
+        from tools.smoke_wheel_install import RUNTIME_ENTRIES, check
+
+        package = tmp_path / "pkg"
+        package.mkdir()
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        for entry, kind in RUNTIME_ENTRIES:
+            path = package / entry
+            if kind == "dir":
+                path.mkdir(parents=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("", encoding="utf-8")
+        (package / "agent-skills" / "rebrew-workflow").mkdir(parents=True)
+        (package / "agent-skills" / "rebrew-workflow" / "SKILL.md").write_text("", encoding="utf-8")
+        (package / "test_stray.py").write_text("", encoding="utf-8")
+        (package / "bench_stray.py").write_text("", encoding="utf-8")
+        monkey = pytest.MonkeyPatch()
+        monkey.setattr(rebrew, "__file__", str(package / "__init__.py"))
+        try:
+            missing = check(probe_scripts=False)
+        finally:
+            monkey.undo()
+        unexpected = [m for m in missing if m.startswith("unexpected installed file")]
+        assert unexpected == [
+            f"unexpected installed file {package / 'bench_stray.py'}",
+            f"unexpected installed file {package / 'test_stray.py'}",
+        ], missing
+
     def test_every_expected_runtime_entry_is_declared(self) -> None:
         from tools.smoke_wheel_install import RUNTIME_ENTRIES
 

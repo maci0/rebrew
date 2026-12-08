@@ -78,6 +78,40 @@ def missing_skill_manifests(package: Path) -> list[str]:
     ]
 
 
+def unexpected_installed_files(package: Path) -> list[str]:
+    """Installed files under *package* that no source file accounts for.
+
+    A named-present check passes when a stray test/bench file (or a stale
+    ``build/lib`` copy setuptools carried in) rides into the wheel beside
+    the declared set: the runtime never reads it, so nothing fails on the
+    user's box, but every install pays its bytes. The declared set is the
+    source tree's files minus the contributor ``AGENTS.md`` docs that
+    ``exclude-package-data`` drops (ignored on both sides: an editable
+    install's package directory is the source tree, where they legitimately
+    sit, and the wheel test owns the shipped-AGENTS.md ban); anything else
+    on disk is undeclared. ``__pycache__``/``.pyc`` residue from the smoke
+    run itself is ignored.
+    """
+    source = Path(__file__).resolve().parent.parent / "src" / "rebrew"
+    declared = {
+        p.relative_to(source).as_posix()
+        for p in source.rglob("*")
+        if p.is_file()
+        and "__pycache__" not in p.parts
+        and p.suffix != ".pyc"
+        and p.name != "AGENTS.md"
+    }
+    installed = {
+        p.relative_to(package).as_posix()
+        for p in package.rglob("*")
+        if p.is_file()
+        and "__pycache__" not in p.parts
+        and p.suffix != ".pyc"
+        and p.name != "AGENTS.md"
+    }
+    return [f"unexpected installed file {package / rel}" for rel in sorted(installed - declared)]
+
+
 def _is_ours(ep: EntryPoint) -> bool:
     """Whether *ep* belongs to the installed rebrew distribution.
 
@@ -153,6 +187,7 @@ def check(probe_scripts: bool = True) -> list[str]:
         if not present:
             missing.append(f"missing {kind} {path}")
     missing.extend(f"missing file {path}" for path in missing_skill_manifests(package))
+    missing.extend(unexpected_installed_files(package))
     if probe_scripts:
         missing.extend(unusable_console_scripts())
     return missing

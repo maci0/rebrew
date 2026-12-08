@@ -804,7 +804,7 @@ class TestTopLevelExports:
 
 
 class TestCollectedTestFiles:
-    """Every ``tests/test_*.py`` reaches collection or names its skip.
+    """Every pytest test file under ``tests/`` reaches collection or names its skip.
 
     Following imports proves a file was reached, not that its tests were
     collected: a renamed file, a ``python_files`` narrowing, or a new
@@ -812,7 +812,9 @@ class TestCollectedTestFiles:
     The child run is the full-suite collect (about 30 s here, once per
     session through ``build_once``); a file missing in it is excused only
     when ``-rs`` names it, which is how the declib/angr-gated files skip
-    whole in a venv without those extras.
+    whole in a venv without those extras. Discovery is recursive
+    (``rglob``): pytest collects ``tests/sub/test_*.py`` too, so a
+    top-level glob would leave a nested file's tests unchecked.
     """
 
     def test_every_test_file_is_collected_or_named_skipped(
@@ -855,7 +857,11 @@ class TestCollectedTestFiles:
 
         _, inventory = build_once(tmp_path_factory, "test-collection-inventory", _collect)
         accounted = set(inventory["collected"]) | set(inventory["skipped"])
-        files = {path.relative_to(ROOT).as_posix() for path in (ROOT / "tests").glob("test_*.py")}
+        files = {
+            path.relative_to(ROOT).as_posix()
+            for path in (ROOT / "tests").rglob("test_*.py")
+            if "__pycache__" not in path.parts
+        }
         assert files, "no test files found"
         assert accounted == files, (
             "collected-or-named-skipped test files differ from tests/test_*.py "
@@ -869,22 +875,23 @@ class TestCollectedTestFiles:
         Renaming ``test_x.py`` to ``checks_x.py`` keeps the file but loses
         every test; the glob above cannot see it. Top-level ``test_*``
         functions and ``Test*`` classes holding ``test_*`` methods are
-        what pytest would collect if the name matched.
+        what pytest would collect if the name matched. Recursive, like
+        pytest: a stray in a subdirectory runs nowhere too.
         """
         stray: list[str] = []
-        for path in sorted((ROOT / "tests").glob("*.py")):
-            if path.name.startswith("test_"):
+        for path in sorted((ROOT / "tests").rglob("*.py")):
+            if "__pycache__" in path.parts or path.name.startswith("test_"):
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in tree.body:
                 if isinstance(
                     node, (ast.FunctionDef, ast.AsyncFunctionDef)
                 ) and node.name.startswith("test_"):
-                    stray.append(f"{path.name}:{node.name}")
+                    stray.append(f"{path.relative_to(ROOT)}:{node.name}")
                 elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
                     for member in node.body:
                         if isinstance(
                             member, (ast.FunctionDef, ast.AsyncFunctionDef)
                         ) and member.name.startswith("test_"):
-                            stray.append(f"{path.name}:{node.name}.{member.name}")
+                            stray.append(f"{path.relative_to(ROOT)}:{node.name}.{member.name}")
         assert not stray, f"tests pytest never collects (file does not match test_*.py): {stray}"
