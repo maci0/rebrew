@@ -398,6 +398,24 @@ class TestStructSizes:
         assert [(name, off) for name, _spelling, off in s.fields] == [("expr", 0), ("tail", 4)]
         assert s.size == 8
 
+    def test_bitwise_not_folds_only_known_signed_nonnegative(self) -> None:
+        """``~`` folds as ``-x - 1`` only on a signed, nonnegative operand.
+
+        ``~0u`` is ``UINT_MAX``, not -1, and the fold carries no type, so an
+        operand with a ``u`` suffix, a ``sizeof`` or a cast stays unknown.
+        ``~(-5)`` is bitwise on a negative, which also stays unknown.
+        """
+        from rebrew.c_syntax.types import type_size
+
+        assert type_size("char[~0u / 0x10000000]") is None
+        assert type_size("char[1 + (~0u > 0)]") is None
+        assert type_size("char[~0u % 7]") is None
+        assert type_size("char[10 + ~sizeof(int)]") is None
+        assert type_size("char[10 + ~(unsigned)2]") is None
+        assert type_size("char[10 + ~(-5)]") is None
+        assert type_size("char[10 + ~2]") == 7
+        assert type_size("char[-~3]") == 4
+
     def test_signed_intermediate_array_bounds(self) -> None:
         """A negative constant may appear inside a nonnegative bound.
 

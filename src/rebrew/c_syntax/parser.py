@@ -1001,6 +1001,27 @@ def _has_nonempty_error(node: Any) -> bool:
     return walk_tree(node, step)
 
 
+def _may_be_unsigned(node: Any, source: bytes) -> bool:
+    """True when the expression at *node* may have an unsigned type.
+
+    A ``u``-suffixed literal, a ``sizeof`` (``size_t``) or a cast anywhere
+    in the expression may make it unsigned.
+    """
+
+    def step(node: Any) -> Generator[Any, bool, bool]:
+        if node.type in {"sizeof_expression", "cast_expression"}:
+            return True
+        if node.type == "number_literal":
+            text = node_text(node, source)
+            return "u" in text[len(text.rstrip("uUlL")) :].lower()
+        for child in node.children:
+            if (yield child):
+                return True
+        return False
+
+    return walk_tree(node, step)
+
+
 def array_type_shape(
     type_str: str, *, int_bits: int = 32
 ) -> tuple[str, tuple[int | str | None, ...]]:
@@ -1029,7 +1050,8 @@ def array_type_shape(
     ``char (__cdecl *row)[4]`` stays one pointer.
     A negative final bound is returned as that integer; callers
     reject it. Overflow, a negative shift, a shift count of 31 or more,
-    bitwise on a negative, and a cast that would truncate stay unknown.
+    bitwise on a negative, ``~`` on an operand that may be unsigned
+    (``~0u``), and a cast that would truncate stay unknown.
     """
     normalized = " ".join(type_str.split()).replace(" *", "*")
     # ``T (*name[N])[M]`` is ``T (*[N])[M]``. The name hid both bounds,
@@ -1098,9 +1120,12 @@ def array_type_shape(
                 case "!":
                     value = int(argument == 0)
                 case "~":
-                    # Signed-arithmetic bitwise not: ``~x == -x - 1`` in C,
-                    # independent of the operand's type. The final range
-                    # check below still applies.
+                    # ``~x == -x - 1`` holds for a signed operand only
+                    # (``~0u`` is ``UINT_MAX``). The fold carries no types,
+                    # so an operand that may be unsigned stays unknown, as
+                    # does bitwise on a negative.
+                    if argument < 0 or _may_be_unsigned(node, source):
+                        return None
                     value = -argument - 1
                 case _:
                     return None
