@@ -80,19 +80,54 @@ def disasm_signature(
     return {"histogram": mnemonics, "calls": calls, "branches": branches, "size": len(code)}
 
 
-def _cosine(hist_a: dict[str, int], hist_b: dict[str, int]) -> float:
-    """Cosine similarity between two mnemonic histograms (0.0-1.0)."""
-    from rebrew.binary.similarity import score_matrix
+def _hist_count(value: Any) -> float:
+    """One histogram count as ``score_matrix`` reads it: finite and > 0, else 0.0.
 
-    # Zero both count terms (ratio(0, 1) == 0.0) so score_matrix computes
-    # 60.0 * cosine via the shared vectorised numpy path.
-    scaled = float(
-        score_matrix(
-            [{"histogram": hist_a, "calls": 0, "branches": 0}],
-            [{"histogram": hist_b, "calls": 1, "branches": 1}],
-        )[0, 0]
-    )
-    return _unscale_cosine(scaled)
+    Mirrors ``_clean_count`` in binary similarity (bool/non-finite/negative
+    read as zero, huge int past float range saturates to 0.0 rather than
+    raising), so the scalar lane agrees with the vectorised one.
+    """
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        cleaned = float(value)
+    except OverflowError, TypeError, ValueError:
+        return 0.0
+    return cleaned if math.isfinite(cleaned) and cleaned > 0 else 0.0
+
+
+def _cosine(hist_a: dict[str, int], hist_b: dict[str, int]) -> float:
+    """Cosine similarity between two mnemonic histograms (0.0-1.0).
+
+    Scalar lane for the single-pair caller (``similarity_score``): building
+    a 1x1 numpy score matrix per call cost ~60us vs ~4us here (measured),
+    and callers score one candidate at a time in loops. Batch callers keep
+    the vectorised ``score_matrix`` path in :func:`similarity_scores`.
+    Counts are read via :func:`_hist_count`, matching ``score_matrix``'s
+    cleaning, its per-row max scale (which cancels in the cosine and keeps
+    huge counts finite), and its zero-norm -> 0.0 rule.
+    """
+    clean_a = {m: c for m, v in hist_a.items() if (c := _hist_count(v)) > 0}
+    clean_b = {m: c for m, v in hist_b.items() if (c := _hist_count(v)) > 0}
+    if not clean_a or not clean_b:
+        return 0.0
+    # Scale by each side's max like score_matrix: an unscaled 1e308 count
+    # overflows the dot/norm to inf, where the vectorised path reads 1.0
+    # for identical histograms. The scale cancels in the cosine.
+    scale_a = max(clean_a.values())
+    scale_b = max(clean_b.values())
+    # Iterate the smaller histogram for the dot product.
+    if len(clean_a) <= len(clean_b):
+        dot = sum((va / scale_a) * (clean_b.get(m, 0.0) / scale_b) for m, va in clean_a.items())
+    else:
+        dot = sum((vb / scale_b) * (clean_a.get(m, 0.0) / scale_a) for m, vb in clean_b.items())
+    if not dot > 0.0:
+        return 0.0
+    norm_a = math.sqrt(sum((c / scale_a) ** 2 for c in clean_a.values()))
+    norm_b = math.sqrt(sum((c / scale_b) ** 2 for c in clean_b.values()))
+    if not (norm_a > 0.0 and norm_b > 0.0):
+        return 0.0
+    return min(1.0, max(0.0, dot / (norm_a * norm_b)))
 
 
 def _unscale_cosine(scaled: float) -> float:
