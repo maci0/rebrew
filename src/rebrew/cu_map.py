@@ -271,7 +271,6 @@ def cluster_functions(
     text_va = info.text_va
     text_size = info.text_size
 
-    # Filter: no thunks, no zero-size, only .text functions
     text_end = text_va + text_size
     eligible: list[tuple[int, RegistryEntry]] = []
 

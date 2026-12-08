@@ -1766,7 +1766,6 @@ def mut_swap_adjacent_stmts(s: str, rng: random.Random) -> str | None:
     if not matches:
         return None
 
-    # Filter: only swap assignment statements, check no dependencies
     valid = []
     for match in matches:
         caps = first_caps(match[1])

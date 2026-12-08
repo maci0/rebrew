@@ -1063,7 +1063,6 @@ def _merge_discovered(
         _merge_union({k: found[k] for k in ("rizin aaa", "rizin aa;aap") if k in found})
     )
 
-    # Add capstone sweep candidates not already present.
     sweep = _run_providers(["capstone sweep"], binary, d, providers=providers, started=started)[
         "capstone sweep"
     ]

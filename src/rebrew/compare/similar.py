@@ -116,7 +116,6 @@ def _cosine(hist_a: dict[str, int], hist_b: dict[str, int]) -> float:
     # for identical histograms. The scale cancels in the cosine.
     scale_a = max(clean_a.values())
     scale_b = max(clean_b.values())
-    # Iterate the smaller histogram for the dot product.
     if len(clean_a) <= len(clean_b):
         dot = sum((va / scale_a) * (clean_b.get(m, 0.0) / scale_b) for m, va in clean_a.items())
     else:
