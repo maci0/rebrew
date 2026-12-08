@@ -139,21 +139,21 @@ def _uv_env_defaults() -> dict[str, str]:
 
 def _makefile_resembl_ref() -> str:
     text = MAKEFILE.read_text(encoding="utf-8")
-    m = re.search(r"(?m)^RESEMBL_REF\s*\?=\s*(\S+)\s*$", text)
+    m = re.search(r"(?m)^RESEMBL_REF\s*=\s*(\S+)\s*$", text)
     assert m is not None, "RESEMBL_REF missing from Makefile"
     return m.group(1)
 
 
 def _makefile_uv_version() -> str:
     text = MAKEFILE.read_text(encoding="utf-8")
-    m = re.search(r"(?m)^UV_VERSION\s*\?=\s*(\S+)\s*$", text)
+    m = re.search(r"(?m)^UV_VERSION\s*=\s*(\S+)\s*$", text)
     assert m is not None, "UV_VERSION missing from Makefile"
     return m.group(1)
 
 
 def _makefile_resembl_sha() -> str:
     text = MAKEFILE.read_text(encoding="utf-8")
-    m = re.search(r"(?m)^RESEMBL_SHA\s*\?=\s*(\S+)\s*$", text)
+    m = re.search(r"(?m)^RESEMBL_SHA\s*=\s*(\S+)\s*$", text)
     assert m is not None, "RESEMBL_SHA missing from Makefile"
     return m.group(1)
 
@@ -3364,7 +3364,7 @@ class TestCiPins:
         import tomllib
 
         text = MAKEFILE.read_text(encoding="utf-8")
-        m = re.search(r"(?m)^COV_FLOOR\s*\?=\s*(\d+)\s*$", text)
+        m = re.search(r"(?m)^COV_FLOOR\s*=\s*(\d+)\s*$", text)
         assert m is not None, "COV_FLOOR missing from Makefile"
         assert "--fail-under $(COV_FLOOR)" in text
         ini = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
@@ -3557,7 +3557,7 @@ class TestCiPins:
         # silently drifts the dashboard gate. The helper also pins the
         # release zip digest (SHASUMS256.txt): oven-sh/setup-bun verified
         # neither digest, so a republished asset ran unchecked.
-        m = re.search(r"(?m)^BUN_VERSION\s*\?=\s*(\S+)\s*$", text)
+        m = re.search(r"(?m)^BUN_VERSION\s*=\s*(\S+)\s*$", text)
         assert m is not None, "BUN_VERSION missing from Makefile"
         helper = (ROOT / "tools/ci_install_bun.sh").read_text(encoding="utf-8")
         ci_bun = re.search(r"(?m)^BUN_VERSION=\"(\S+)\"$", helper)
@@ -3598,7 +3598,7 @@ class TestCiPins:
         compiler than a contributor's `make setup`.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        m = re.search(r"(?m)^RUST_VERSION\s*\?=\s*(\S+)\s*$", text)
+        m = re.search(r"(?m)^RUST_VERSION\s*=\s*(\S+)\s*$", text)
         assert m is not None, "RUST_VERSION missing from Makefile"
         helper = (ROOT / "tools" / "ci_install_rust.sh").read_text(encoding="utf-8")
         ci_rust = re.search(r'(?m)^RUST_VERSION="(\S+)"$', helper)
@@ -3642,10 +3642,56 @@ class TestCiPins:
         # drifted install warns beside the pin instead of reading as the
         # same install; the helper hard-fails nothing on it (a newer
         # rustup still installs the pinned channel).
-        m_up = re.search(r"(?m)^RUSTUP_VERSION\s*\?=\s*(\S+)\s*$", text)
+        m_up = re.search(r"(?m)^RUSTUP_VERSION\s*=\s*(\S+)\s*$", text)
         assert m_up is not None, "RUSTUP_VERSION missing from Makefile"
         assert f"RUSTUP_VERSION={m_up.group(1)}" in helper
         assert "WARNING: rustup" in helper
+
+    def test_makefile_toolchain_pins_ignore_ambient_environment(self) -> None:
+        """Pins use plain ``=``, never ``?=`` fed by the environment.
+
+        GNU make takes ``?=`` from the environment, so an exported
+        RUST_VERSION=1.83.0 (distro/container images) silently replaced
+        the pin and landed in dist/rebrew.buildinfo as rust-version
+        while rustc reported the real pin. Command-line overrides
+        (``make FOO=bar``) still win over ``=``.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for name in (
+            "RESEMBL_REF",
+            "RESEMBL_SHA",
+            "UV_VERSION",
+            "BUN_VERSION",
+            "RUST_VERSION",
+            "MATURIN_VERSION",
+            "RUSTUP_VERSION",
+            "BIOME_VERSION",
+            "COV_FLOOR",
+        ):
+            assert re.search(rf"(?m)^{name} = \S+\s*$", text), f"{name} pin missing"
+            assert not re.search(rf"(?m)^{name} \?=", text), (
+                f"{name} must not take its pin from the ambient environment"
+            )
+        # The plain assignments must actually resolve to the file values
+        # when the environment disagrees.
+        import os
+        import subprocess
+
+        env = {**os.environ, "RUST_VERSION": "0.0.0-bogus", "UV_VERSION": "0.0.0-bogus"}
+        out = subprocess.run(
+            ["make", "--no-print-directory", "-p"],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+        assert out.returncode == 0, out.stderr
+        assert "RUST_VERSION = 1.99.1" in out.stdout
+        assert "UV_VERSION = 0.13.10" in out.stdout
 
     def test_biome_pin_aligned_across_makefile_ci_and_schema(self) -> None:
         """Biome version must match in Makefile, CI helper, and biome.json.
@@ -3655,7 +3701,7 @@ class TestCiPins:
         linters.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        m = re.search(r"(?m)^BIOME_VERSION\s*\?=\s*(\S+)\s*$", text)
+        m = re.search(r"(?m)^BIOME_VERSION\s*=\s*(\S+)\s*$", text)
         assert m is not None, "BIOME_VERSION missing from Makefile"
         helper = (ROOT / "tools" / "ci_install_biome.sh").read_text(encoding="utf-8")
         ci_biome = re.search(r'(?m)^BIOME_VERSION="(\d+\.\d+\.\d+)"$', helper)

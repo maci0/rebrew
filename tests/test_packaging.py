@@ -816,7 +816,7 @@ class TestPackagingMetadata:
         flirt bump moving the sdist pin would leave the advice stale.
         """
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-        m = re.search(r"(?m)^MATURIN_VERSION\s*\?=\s*(\S+)\s*$", makefile)
+        m = re.search(r"(?m)^MATURIN_VERSION\s*=\s*(\S+)\s*$", makefile)
         assert m is not None, "MATURIN_VERSION missing from Makefile"
         assert m.group(1) == "1.15.0", m.group(1)
 
@@ -2368,7 +2368,7 @@ class TestReleaseCheck:
         listed: list[str] = []
         monkeypatch.setattr(release_check, "_ls_remote_tag", lambda ref: listed.append(ref))
         problems = release_check._resembl_problems()
-        pinned = re.search(r"(?m)^RESEMBL_REF \?= (v\S+)$", (ROOT / "Makefile").read_text())
+        pinned = re.search(r"(?m)^RESEMBL_REF = (v\S+)$", (ROOT / "Makefile").read_text())
         assert pinned is not None and listed == [pinned.group(1)]
         assert len(problems) == 1 and "ls-remote failed" in problems[0]
 

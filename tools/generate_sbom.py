@@ -565,7 +565,10 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"error: generated SBOM is not scannable: {exc}", file=sys.stderr)
         return 1
-    payload = json.dumps(bom, indent=2, sort_keys=False) + "\n"
+    # ensure_ascii (the json default, spelled out): a license string with
+    # non-ASCII bytes must serialize identically under any locale/encoding
+    # the caller ran with, not as raw bytes whose meaning depends on it.
+    payload = json.dumps(bom, indent=2, sort_keys=False, ensure_ascii=True) + "\n"
     if args.output is None:
         sys.stdout.write(payload)
     else:

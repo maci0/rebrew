@@ -183,8 +183,8 @@ def _bump_problems(version: str, last: str, text: str) -> list[str]:
 def _resembl_pin() -> tuple[str, str]:
     """``RESEMBL_REF`` and ``RESEMBL_SHA`` as the Makefile pins them."""
     text = MAKEFILE.read_text(encoding="utf-8")
-    ref = re.search(r"(?m)^RESEMBL_REF\s*\?=\s*(\S+)\s*$", text)
-    sha = re.search(r"(?m)^RESEMBL_SHA\s*\?=\s*(\S+)\s*$", text)
+    ref = re.search(r"(?m)^RESEMBL_REF\s*=\s*(\S+)\s*$", text)
+    sha = re.search(r"(?m)^RESEMBL_SHA\s*=\s*(\S+)\s*$", text)
     if ref is None or sha is None:
         raise ValueError(f"{MAKEFILE} pins no RESEMBL_REF / RESEMBL_SHA")
     return ref.group(1), sha.group(1)

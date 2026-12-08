@@ -202,7 +202,7 @@ def render(text: str) -> str:
         for step in path:
             node = node[step]
         node["enum"] = list(values) if isinstance(values, tuple) else sorted(values)
-    return json.dumps(schema, indent=2, sort_keys=True) + "\n"
+    return json.dumps(schema, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
 
 
 def main() -> int:

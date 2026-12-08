@@ -48,8 +48,6 @@ SHELL := /bin/sh
 # RESEMBL_SHA is the commit that tag must resolve to: tags move, and a
 # same-version checkout on another commit passes the version string check
 # while CI clones this commit.
-RESEMBL_REF ?= v6.0.0
-RESEMBL_SHA ?= 453916018b58fd417a0ea89132c23376d389d9e3
 # Overridable (like RESEMBL_REF/SHA) so a checkout in another layout -- e.g.
 # a worktree whose sibling already exists at a shared path -- can point at
 # it without re-cloning; a relative override resolves against CURDIR.
@@ -58,16 +56,13 @@ RESEMBL_SHA ?= 453916018b58fd417a0ea89132c23376d389d9e3
 RESEMBL_DIR ?= $(abspath $(CURDIR)/../resembl)
 RESEMBL_LINK := $(abspath $(CURDIR)/../resembl)
 # Match the CI uv pin so local sync/audit behavior tracks CI.
-UV_VERSION ?= 0.13.10
 # Match the CI bun pin (tools/ci_install_bun.sh). Bun or
 # node presence is hard for `make test`, bun version drift only warns,
 # like uv above (the dashboard scripts run under either runtime).
-BUN_VERSION ?= 1.4.5
 # Rust toolchain pin for the python-flirt sdist build (see CONTRIBUTING.md).
 # Keep in step with rust-toolchain.toml at the repo root; `ensure-rust`
 # warns (never hard-fails) on drift, like the uv/bun checks, so a newer
 # toolchain that still builds the sdist does not block `make setup`.
-RUST_VERSION ?= 1.99.1
 # Maturin pin for the same sdist build. python-flirt's sdist pins
 # `maturin==1.15.0` exactly in its [build-system] requires (`uv.lock`
 # records only the dev-extra `maturin>=1.7.4`), and `uv sync` builds in an
@@ -75,15 +70,25 @@ RUST_VERSION ?= 1.99.1
 # `ensure-rust` warns (never hard-fails) on drift, like the uv/bun checks.
 # Keep in step with the sdist's pin; a flirt bump that moves it must move
 # this line too (tests/test_packaging.py pins both to the same value).
-MATURIN_VERSION ?= 1.15.0
 # rustup binary pin for the same install (tools/ci_install_rust.sh). The
 # helper only installs the pinned toolchain channel; rustup itself floats
 # with the runner image, so drift only warns there, like the uv/bun checks.
-RUSTUP_VERSION ?= 1.29.3
 
 # tests/test_ci_pins.py checks this version against the CI installer and the
 # schema in biome.json. Both CI and make biome use tools/ci_install_biome.sh.
-BIOME_VERSION ?= 2.6.6
+# Toolchain pins above must ignore ambient environment: GNU make takes
+# `?=` from the environment, so an exported RUST_VERSION=1.83.0 (common on
+# distro/container images) silently replaced the pin and was recorded in
+# dist/rebrew.buildinfo as rust-version while rustc reported the real pin.
+# Command-line overrides (make FOO=bar) still win over these plain `=`.
+RESEMBL_REF = v6.0.0
+RESEMBL_SHA = 453916018b58fd417a0ea89132c23376d389d9e3
+UV_VERSION = 0.13.10
+BUN_VERSION = 1.4.5
+RUST_VERSION = 1.99.1
+MATURIN_VERSION = 1.15.0
+RUSTUP_VERSION = 1.29.3
+BIOME_VERSION = 2.6.6
 
 # Single-file / nodeid override for the edit-test loop:
 #   make test-one T=tests/test_annotation_roundtrip.py
@@ -96,7 +101,7 @@ FLAGS ?=
 
 # `make coverage` fail-under percentage; keep in step with [tool.slipcover]
 # fail_under in pyproject.toml.
-COV_FLOOR ?= 85
+COV_FLOOR = 85
 
 # Build a second copy of the same commit at another path, with different
 # file modes, timezone and locale. The EXIT trap removes the scratch copy.
