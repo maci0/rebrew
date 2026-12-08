@@ -76,7 +76,7 @@ _EPILOG = (
     "  rebrew build cmake-toolchain --toolchain msvc-6.0\n\n"
     "  # Choose the output directory\n"
     "  rebrew build cmake-toolchain --toolchain msvc-6.0-sp5 --output cmake/\n\n"
-    "  cmake -B build --toolchain cmake/toolchain-msvc-6.0-sp5-docker.cmake\n\n"
+    "  cmake -B build --toolchain cmake/toolchain-msvc-6.0-sp5-docker.cmake -DCMAKE_BUILD_TYPE=Release\n\n"
     "Supports image-backed Wine profiles with Docker, Podman, or experimental unshare.\n\n"
     "[dim]Then configure and build as usual; the file routes cl/link/lib through rebrew build driver cl/link/lib.[/dim]\n"
 )
