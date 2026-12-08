@@ -61,12 +61,17 @@ fi
 # Drop the cargo knobs that change what the python-flirt sdist builds
 # without reaching the uv cache key or buildinfo: RUSTFLAGS (extra rustc
 # flags, e.g. --cfg), RUSTC_WRAPPER / RUSTC_WORKSPACE_WRAPPER (a different
-# compiler shim), CARGO_BUILD_TARGET (a different target triple), and
-# CARGO_TARGET_DIR (a stale target tree). Callers' Makefile scrub already
-# drops them, but CI steps invoke this helper directly, so the helper owns
-# the cut like the RUSTUP_TOOLCHAIN pin above.
+# compiler shim), CARGO_BUILD_TARGET (a different target triple),
+# CARGO_TARGET_DIR (a stale target tree), CARGO_INCREMENTAL (incremental
+# object reuse keyed to a prior build), and RUSTC / RUSTDOC / CARGO_HOME /
+# RUSTUP_HOME (a different compiler binary or a toolchain/registry tree
+# outside the pin above). Callers' Makefile scrub already drops them, but
+# CI steps invoke this helper directly, so the helper owns the cut like
+# the RUSTUP_TOOLCHAIN pin above. RUSTUP_TOOLCHAIN is pinned, not dropped:
+# it selects the recorded channel, so it stays.
 unset RUSTFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
-unset CARGO_BUILD_TARGET CARGO_TARGET_DIR
+unset CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL
+unset RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME
 
 # Same policy as tools/ci_apt_install.sh and tools/ci_clone_resembl.sh, which
 # state the same two values; tests/test_ci_pins.py holds them equal.

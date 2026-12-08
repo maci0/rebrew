@@ -50,6 +50,7 @@ jobs:
       - name: Install jq (drift result gate)
         # Install jq explicitly for the result gate. Use the same retrying helper
         # as nasm in tests and shellcheck in pre-commit.
+        shell: bash
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh jq

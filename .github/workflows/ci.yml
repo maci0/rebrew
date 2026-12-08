@@ -57,6 +57,7 @@ jobs:
         # python-flirt builds from its sdist; cargo links with cc. The Rust
         # toolchain is pinned (RUST_VERSION in tools/ci_install_rust.sh,
         # rust-toolchain.toml) rather than taken from the runner image.
+        shell: bash
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh build-essential
@@ -92,6 +93,7 @@ jobs:
         # The three compile modes warn and skip without cc/pkg-config/
         # json-c, so this install (with build-essential above providing
         # cc/gcc) is what keeps every mode running in CI.
+        shell: bash
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh clang-format clang-tidy pkg-config libjson-c-dev
@@ -182,6 +184,7 @@ jobs:
         # step below runs the W3C validator jar on this JDK. The Rust
         # toolchain is pinned (RUST_VERSION in tools/ci_install_rust.sh,
         # rust-toolchain.toml) rather than taken from the runner image.
+        shell: bash
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh default-jdk build-essential
@@ -206,6 +209,7 @@ jobs:
         # clang is probed for the same reason: the multi-arch cross-compile
         # tests skip on `shutil.which("clang")`, so an install that left it
         # off PATH (or at the wrong pin) would read green having never run.
+        shell: bash
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh nasm patch build-essential pkg-config libjson-c-dev clang cmake binutils openssl
@@ -269,6 +273,7 @@ jobs:
       - name: Enable native namespace tests
         # Ubuntu's AppArmor userns restriction blocks the real helper. Change
         # only this disposable runner and fail if namespaces still cannot run.
+        shell: bash
         run: |
           set -euo pipefail
           if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
@@ -283,6 +288,7 @@ jobs:
         # release zip by version and sha256 (SHASUMS256.txt) and verifies
         # the extracted binary's version before installing it, like the
         # biome/vnu helpers; oven-sh/setup-bun verified neither.
+        shell: bash
         run: |
           set -euo pipefail
           bin_dir="$(bash tools/ci_install_bun.sh)"
@@ -298,6 +304,7 @@ jobs:
         if: matrix.python-version != '3.15.2'
         env:
           MATRIX_PYTHON_VERSION: ${{ matrix.python-version }}
+        shell: bash
         run: |
           set -euo pipefail
           echo "SKIPPED-CI-COVERAGE-GATE: eleven steps gated to python 3.15.2"
@@ -333,6 +340,7 @@ jobs:
           CACHE_HIT: ${{ steps.cache-vnu.outputs.cache-hit }}
           CACHE_MATCHED_KEY: ${{ steps.cache-vnu.outputs.cache-matched-key }}
           CACHE_PRIMARY_KEY: ${{ steps.cache-vnu.outputs.cache-primary-key }}
+        shell: bash
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" = "true" ]; then
@@ -354,6 +362,7 @@ jobs:
         # key: a republished asset fails the job rather than changing what
         # the gate validates, and the message names both fields to bump.
         if: matrix.python-version == '3.15.2'
+        shell: bash
         run: |
           set -euo pipefail
           bin_dir="$(bash tools/ci_install_vnu.sh)"
@@ -368,6 +377,7 @@ jobs:
         # step. gh was the one lookup tool still taken from the runner
         # image unpinned and uninstalled when absent.
         if: matrix.python-version == '3.15.2'
+        shell: bash
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh jq gh
@@ -396,6 +406,7 @@ jobs:
           CURRENT_RUN_ID: ${{ github.run_id }}
           GH_REPO: ${{ github.repository }}
           WORKFLOW_NAME: ${{ github.workflow }}
+        shell: bash
         run: |
           set -euo pipefail
           if ! command -v gh >/dev/null 2>&1; then
@@ -456,6 +467,7 @@ jobs:
         if: matrix.python-version == '3.15.2'
         env:
           RESTORE_OUTCOME: ${{ steps.restore-coverage-timings.outcome }}
+        shell: bash
         run: |
           set -euo pipefail
           # Check every restored record, not just the first find hit:
@@ -605,7 +617,7 @@ jobs:
           unset GCC_COMPARE_DEBUG GCC_COMPARE_DEBUG_SECOND CFLAGS CPPFLAGS
           unset LDFLAGS CXXFLAGS CCACHE_DISABLE
           unset RUSTFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
-          unset CARGO_BUILD_TARGET CARGO_TARGET_DIR
+          unset CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME
           export BUILD_PATH_PREFIX_MAP="$PWD=."
           uv run --frozen --managed-python --python 3.15.2 --no-default-groups --group dev \
             python -m pytest tests/test_platforms.py -v -rP -rs \
@@ -676,6 +688,7 @@ jobs:
           CACHE_HIT: ${{ steps.cache-pre-commit.outputs.cache-hit }}
           CACHE_MATCHED_KEY: ${{ steps.cache-pre-commit.outputs.cache-matched-key }}
           CACHE_PRIMARY_KEY: ${{ steps.cache-pre-commit.outputs.cache-primary-key }}
+        shell: bash
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" = "true" ]; then
@@ -691,6 +704,7 @@ jobs:
         # only exists if this step runs. Install explicitly rather than
         # trusting the runner image to keep carrying it, through the same
         # retrying helper the test job installs nasm with.
+        shell: bash
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh shellcheck
@@ -698,6 +712,7 @@ jobs:
       - name: Install yamllint
         # Same reason as shellcheck: the yamllint hook skips itself when the
         # binary is missing, so the YAML gate exists only if this runs.
+        shell: bash
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh yamllint
@@ -732,6 +747,7 @@ jobs:
           CACHE_HIT: ${{ steps.cache-biome.outputs.cache-hit }}
           CACHE_MATCHED_KEY: ${{ steps.cache-biome.outputs.cache-matched-key }}
           CACHE_PRIMARY_KEY: ${{ steps.cache-biome.outputs.cache-primary-key }}
+        shell: bash
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" = "true" ]; then
@@ -748,6 +764,7 @@ jobs:
         # if this step runs.  The helper pins the release binary by version
         # and sha256 and bundles no Node.js/npm (biome has no apt package);
         # the version must match biome.json's schema pin.
+        shell: bash
         run: |
           set -euo pipefail
           bin_dir="$(bash tools/ci_install_biome.sh)"
@@ -764,6 +781,7 @@ jobs:
         # for no new verdict. Name that skip the same way.
         env:
           SKIP: ruff-check,ruff-format,ruff-config,mypy,clang-config
+        shell: bash
         run: |
           set -euo pipefail
           echo "SKIPPED-hooks: ruff-check,ruff-format,ruff-config,mypy (lint job runs them; see Lint job)"
@@ -822,6 +840,7 @@ jobs:
         # Use the contributor targets for building and checking dist/. This
         # step and the reproducibility step each export the commit timestamp
         # as SOURCE_DATE_EPOCH.
+        shell: bash
         run: |
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
@@ -835,6 +854,7 @@ jobs:
         # .git, so the original commit timestamp comes from the environment.
         # Compare the wheel, sdist and CycloneDX SBOM byte for byte, plus
         # dist/rebrew.buildinfo excluding source-commit and source-dirty.
+        shell: bash
         run: |
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
@@ -875,6 +895,7 @@ jobs:
         # recorded sbom-sha256 before attestation, so a regen that drifted
         # (clock/locale) cannot ship an attested BOM the buildinfo does not
         # name.
+        shell: bash
         run: |
           set -euo pipefail
           make sbom
@@ -913,6 +934,7 @@ jobs:
             dist/rebrew.buildinfo
       - name: Report attestation skipped on a fork PR
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        shell: bash
         run: |
           set -euo pipefail
           echo "SKIPPED-attest: fork PRs get read-only tokens, so no OIDC/Sigstore"
