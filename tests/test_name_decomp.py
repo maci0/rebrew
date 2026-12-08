@@ -361,7 +361,7 @@ class TestCli:
         )
         monkeypatch.setattr("rebrew.c_syntax.name_decomp.require_config", lambda **kw: cfg)
 
-        def _fake_fetch(backend, binary, va, root):
+        def _fake_fetch(backend, binary, va, root, **_kw: object):
             return "int a0;\n*(char *)(a0 + 0x10) = 1;\n*(int *)(a0 + 0x14) = 2;\n", backend
 
         monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", _fake_fetch)
@@ -403,7 +403,7 @@ class TestCli:
         )
         monkeypatch.setattr("rebrew.c_syntax.name_decomp.require_config", lambda **kw: cfg)
 
-        def _fake_fetch(backend, binary, va, root):
+        def _fake_fetch(backend, binary, va, root, **_kw: object):
             return "int a0;\n*(char *)(a0 + 0x10) = 1;\n", backend
 
         monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", _fake_fetch)
@@ -442,7 +442,7 @@ class TestCli:
         )
         monkeypatch.setattr("rebrew.c_syntax.name_decomp.require_config", lambda **kw: cfg)
 
-        def _fake_fetch(backend, binary, va, root):
+        def _fake_fetch(backend, binary, va, root, **_kw: object):
             return "int a0;\n*(char *)(a0 + 0x10) = 1;\n", backend
 
         monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", _fake_fetch)

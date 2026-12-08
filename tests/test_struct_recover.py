@@ -52,7 +52,9 @@ def _project_cfg(tmp_path: Path) -> SimpleNamespace:
     )
 
 
-def _player_decompiler(backend: str, binary: Path, va: int, root: Path) -> tuple[str, str]:
+def _player_decompiler(
+    backend: str, binary: Path, va: int, root: Path, **_kw: object
+) -> tuple[str, str]:
     """Stub decompiler backend returning one named-pointer function."""
     return "PlayerInfo *p;\np->field_0 = 1;\np->field_8 = 2;\n", backend
 
@@ -420,7 +422,7 @@ class TestCli:
         )
         monkeypatch.setattr("rebrew.c_syntax.struct_recover.require_config", lambda **kw: cfg)
 
-        def _fake_fetch(backend, binary, va, root):
+        def _fake_fetch(backend, binary, va, root, **_kw: object):
             return "PlayerInfo *p;\np->field_0 = 1;\np->field_8 = 2;\n", backend
 
         monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", _fake_fetch)
@@ -460,7 +462,7 @@ class TestCli:
         )
         monkeypatch.setattr("rebrew.c_syntax.struct_recover.require_config", lambda **kw: cfg)
 
-        def _fake_fetch(backend, binary, va, root):
+        def _fake_fetch(backend, binary, va, root, **_kw: object):
             return "int a0;\n*(char *)(a0 + 0x10) = 1;\n", backend
 
         monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", _fake_fetch)
@@ -521,7 +523,7 @@ class TestFailureEnvelope:
         )
         monkeypatch.setattr("rebrew.c_syntax.struct_recover.require_config", lambda **kw: cfg)
 
-        def _fake_fetch(backend, binary, va, root):
+        def _fake_fetch(backend, binary, va, root, **_kw: object):
             return None, backend
 
         monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", _fake_fetch)
@@ -613,7 +615,7 @@ class TestRecoverProjectStructs:
         monkeypatch.setattr("rebrew.c_syntax.struct_recover.require_config", lambda **kw: cfg)
         monkeypatch.setattr(
             "rebrew.decompiler.fetch_decompilation",
-            lambda *a: ("Player *p; p->field_0; *(short *)(p + 2);", "kuna"),
+            lambda *a, **_kw: ("Player *p; p->field_0; *(short *)(p + 2);", "kuna"),
         )
         target = tmp_path / "structs.h"
         result = CliRunner().invoke(

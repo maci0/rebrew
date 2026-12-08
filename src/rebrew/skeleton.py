@@ -954,6 +954,7 @@ def _fetch_extras(
             va,
             cfg.root,
             endpoint=endpoint,
+            program_path=cfg.ghidra_program_path,
         )
     if xrefs:
         resolved_path = ghidra.resolve_program_path(cfg)

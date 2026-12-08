@@ -1627,7 +1627,9 @@ class TestFunctionOps:
         )
         calls: list[Path] = []
 
-        def fetch(_backend: str, binary: Path, _va: int, _root: Path) -> tuple[str, str]:
+        def fetch(
+            _backend: str, binary: Path, _va: int, _root: Path, **_kw: Any
+        ) -> tuple[str, str]:
             calls.append(binary)
             return "int found(void) { return 1; }", "kuna"
 
@@ -1652,6 +1654,57 @@ class TestFunctionOps:
                 "the named target of project_dir does not have a binary with that sha256",
             )
             assert calls == []
+
+    @pytest.mark.parametrize(
+        ("own_path", "sent"), [("/srv/other.exe", "/srv/other.exe"), (None, "/2k-other.exe")]
+    )
+    def test_ghidra_decompile_asks_for_the_named_targets_program(
+        self,
+        world: tuple[WorkerConfig, Path],
+        monkeypatch: pytest.MonkeyPatch,
+        own_path: str | None,
+        sent: str,
+    ) -> None:
+        import rebrew.ghidra as ghidra
+        from rebrew.config import load_config
+
+        TestDecompilersOffered._engine(
+            monkeypatch, ghidra="http://localhost:8080/mcp/message", answers=True
+        )
+        config, project = _project_copy(world, f"decompile-ghidra-{own_path is None}")
+        current = load_config(project)
+        other = current.target_binary.with_name("2k-other.exe")
+        other.write_bytes(current.target_binary.read_bytes())
+        config_file = project / "rebrew-project.toml"
+        text = config_file.read_text()
+        default_header = f'[targets."{current.target_name}"]\n'
+        assert default_header in text
+        config_file.write_text(
+            text.replace(default_header, default_header + 'ghidra_program_path = "/default.exe"\n')
+            + f'\n[targets.t_2k_other]\nbinary = "{other.relative_to(project).as_posix()}"\n'
+            + 'format = "pe"\narch = "x86_32"\n'
+            + (f'ghidra_program_path = "{own_path}"\n' if own_path else "")
+        )
+        arguments: list[dict[str, Any]] = []
+
+        def tool_call(
+            _client: Any, _endpoint: str, _tool: str, args: dict[str, Any], **_kw: Any
+        ) -> str:
+            arguments.append(args)
+            return "int found(void) { return 1; }"
+
+        monkeypatch.setattr(ghidra, "init_mcp_session", lambda _client, _endpoint: "session")
+        monkeypatch.setattr(ghidra, "end_mcp_session", lambda _client, _endpoint, _session: None)
+        monkeypatch.setattr(ghidra, "fetch_mcp_tool_raw", tool_call)
+        request = {
+            **self._address(project),
+            "rebrew_target": "t_2k_other",
+            "backend": "ghidra",
+            "named": False,
+        }
+        status, body = dispatch(config, "rebrew.decompile", json.dumps(request).encode())
+        assert status == 200, body
+        assert [args["programPath"] for args in arguments] == [sent]
 
     @pytest.mark.parametrize(("va", "symbol"), [(ENTRY_VA, "_first"), (ENTRY_VA + 0x10, "_second")])
     def test_verify_function_tests_the_function_at_the_requested_va(
@@ -1734,7 +1787,9 @@ class TestFunctionOps:
             "  return *(int *)(param_1 + 3) + param_1[0] + *(int *)(param_2 + 3) + param_2->x;\n"
             "}\n"
         )
-        monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", lambda *_args: (code, "kuna"))
+        monkeypatch.setattr(
+            "rebrew.decompiler.fetch_decompilation", lambda *_args, **_kw: (code, "kuna")
+        )
         request = {**self._address(project), "backend": "kuna", "named": True}
         reply = _call(config, "rebrew.decompile", request)
         assert "param_1->at12" in reply["code"]
@@ -1971,7 +2026,9 @@ class TestFunctionOps:
         # The decompiler is an external engine; a fake one records the calls.
         calls: list[int] = []
 
-        def fake_decompiler(_backend: str, _binary: Path, va: int, _root: Path) -> tuple[str, str]:
+        def fake_decompiler(
+            _backend: str, _binary: Path, va: int, _root: Path, **_kw: Any
+        ) -> tuple[str, str]:
             calls.append(va)
             return "int f(int *p) { return p[1]; }", "kuna"
 
@@ -1990,7 +2047,9 @@ class TestFunctionOps:
     def test_structs_without_a_decompilation_is_refused(
         self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", lambda *_args: ("", "kuna"))
+        monkeypatch.setattr(
+            "rebrew.decompiler.fetch_decompilation", lambda *_args, **_kw: ("", "kuna")
+        )
         TestDecompilersOffered._engine(monkeypatch, kuna=True)
         config, project = world
         request = {"binary_id": 1, "project_dir": str(project), "decompiler": "kuna", "limit": 0}

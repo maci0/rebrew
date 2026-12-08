@@ -400,7 +400,9 @@ def decompile(config: WorkerConfig, req: DecompileRequest) -> dict[str, Any]:
     if not is_inside(load_binary(cfg.target_binary), va):
         raise invalid_request(f"VA 0x{va:x} is outside the binary image")
     try:
-        code, backend = fetch_decompilation(req.backend, cfg.target_binary, va, cfg.root)
+        code, backend = fetch_decompilation(
+            req.backend, cfg.target_binary, va, cfg.root, program_path=cfg.ghidra_program_path
+        )
     except McpError as exc:
         raise ghidra_outage(exc) from None
     if not code:
