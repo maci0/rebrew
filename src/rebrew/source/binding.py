@@ -525,8 +525,6 @@ def _change(
         }
         local = any(item.static for item in definitions(ParsedSource.parse(text), name))
         if not local:
-            from rebrew.utils import resolved_path
-
             for (other_module, other_va), other in load_metadata(
                 cfg.metadata_dir, deepcopy=False, slim=True
             ).items():
