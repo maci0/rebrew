@@ -54,6 +54,7 @@ lazy from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_prin
 lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import (
     atomic_write_text,
+    file_bytes_equal,
     is_safe_c_ident,
     load_tomllib,
     parse_c_integer_literal,
@@ -1845,7 +1846,7 @@ def _publish_selected_stubs(
 
     target = target.absolute()
     with file_transaction(target.parent, target.name):
-        if target.is_symlink() or not target.is_file() or target.read_bytes() != original:
+        if target.is_symlink() or not target.is_file() or not file_bytes_equal(target, original):
             raise ValueError("output changed since preview")
         mode = target.stat().st_mode & 0o777
         fd, name = tempfile.mkstemp(prefix=".rebrew-stubs-", dir=target.parent)
@@ -1857,17 +1858,17 @@ def _publish_selected_stubs(
             os.replace(target, backup)
             moved = True
             stage[target] = backup
-            if backup.read_bytes() != original or backup.stat().st_mode & 0o777 != mode:
+            if not file_bytes_equal(backup, original) or backup.stat().st_mode & 0o777 != mode:
                 raise ValueError("output changed during staging")
-            if specials.is_symlink() or specials.read_bytes() != spec:
+            if specials.is_symlink() or not file_bytes_equal(specials, spec):
                 raise ValueError("specials changed during update")
             stage.publish(target, content, mode=mode)
             if (
-                backup.read_bytes() != original
+                not file_bytes_equal(backup, original)
                 or backup.stat().st_mode & 0o777 != mode
                 or not stage.is_unchanged_publication(target)
                 or specials.is_symlink()
-                or specials.read_bytes() != spec
+                or not file_bytes_equal(specials, spec)
             ):
                 raise ValueError("selected update inputs changed during publication")
         except BaseException as publication_error:
@@ -2016,7 +2017,7 @@ def main(
                     raise ValueError("specials must not be a symlink")
                 spec_bytes = specials.read_bytes()
                 selected_spec = _load_specials(specials)
-                if specials.is_symlink() or specials.read_bytes() != spec_bytes:
+                if specials.is_symlink() or not file_bytes_equal(specials, spec_bytes):
                     raise ValueError("specials changed while loading")
             content, changes = _update_selected_stubs(original, selected_spec, update_symbol or [])
             data_rows: list[tuple[str, typing.Any, typing.Any, typing.Any]] = []

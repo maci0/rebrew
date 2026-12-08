@@ -90,6 +90,15 @@ class AddressCommentFormat:
     template: str = ""
 
     def __post_init__(self) -> None:
+        # Built-in default: import-time validation would re-run on every
+        # ``import rebrew.config``; its dialect/regex pair is compile-time
+        # known-good and pinned by ``tests/test_config.py``.
+        if (
+            self.style == "c89"
+            and self.regex == DEFAULT_ADDRESS_COMMENT_REGEX
+            and not self.template
+        ):
+            return
         from string import Template
 
         if self.style not in ADDRESS_COMMENT_TEMPLATES:

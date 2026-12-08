@@ -37,6 +37,7 @@ lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
     atomic_write_bytes,
     detect_source_encoding,
+    file_bytes_equal,
     is_safe_c_ident,
     resolved_path,
     run_process_group,
@@ -1071,7 +1072,7 @@ def _review(
                 policy += json.dumps((str(linked[0]), linked[1])).encode("utf-8")
             digest = hashlib.sha256(raw + b"\0" + candidate + b"\0" + ids + policy).hexdigest()
             if expected_digest is not None and not (dry_run or check):
-                if expected_digest != digest or source.read_bytes() != raw:
+                if expected_digest != digest or not file_bytes_equal(source, raw):
                     raise ValueError("review input or candidate changed")
                 if headers is not None:
                     headers.verify()

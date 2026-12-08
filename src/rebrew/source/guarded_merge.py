@@ -9,6 +9,7 @@ lazy from typing import Any
 lazy from rebrew.c_syntax.parser import parse_c_source
 lazy from rebrew.source.guard_context import guard_contexts
 lazy from rebrew.source.layout import mask_for_parse, source_layout, span_extent
+lazy from rebrew.utils import file_bytes_equal
 
 _SIMPLE_OPEN = re.compile(r"\s*#\s*ifn?def\s+[A-Za-z_]\w*\s*")
 _SIMPLE_CLOSE = re.compile(r"\s*#\s*endif\s*")
@@ -64,7 +65,7 @@ def prepare_guarded_inputs(
     newline_styles = set()
     for path, (text, _encoding) in readings.items():
         raw = text.encode("utf-8")
-        if raw != path.read_bytes():
+        if not file_bytes_equal(path, raw):
             raise ValueError(f"{path}: guarded interleave requires exact UTF-8 source")
         if b"\r" in raw.replace(b"\r\n", b"") or (
             b"\r\n" in raw and b"\n" in raw.replace(b"\r\n", b"")

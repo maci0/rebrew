@@ -41,6 +41,7 @@ lazy from rebrew.source.rename_ops import RenameError
 lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
     detect_source_encoding,
+    file_bytes_equal,
     preset_module_key,
     read_json_text,
     read_source_text,
@@ -437,7 +438,7 @@ def _change(
         raw = path.read_bytes()
         if parsed_text is not None:
             text = raw.decode(detect_source_encoding(raw), errors="replace")
-            if text != parsed_text or path.read_bytes() != raw:
+            if text != parsed_text or not file_bytes_equal(path, raw):
                 raise ValueError(f"binding review input changed while parsing: {path}")
         digest = hashlib.sha256(raw).hexdigest()
         if inputs.setdefault(path.resolve(), digest) != digest:

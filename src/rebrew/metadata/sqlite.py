@@ -1724,7 +1724,7 @@ def preserve_prune_snapshot(root: Path, logical: Path, current: bytes) -> Path:
     overwrite the live file's own restore copy.  Returns the snapshot
     path.  Raises on a failed copy so the caller aborts before deleting.
     """
-    from rebrew.utils import atomic_write_bytes
+    from rebrew.utils import atomic_write_bytes, file_bytes_equal
 
     try:
         rel = logical.relative_to(root)
@@ -1741,7 +1741,7 @@ def preserve_prune_snapshot(root: Path, logical: Path, current: bytes) -> Path:
                 return target
             rotate_preserved_copy(target, held)
         atomic_write_bytes(target, current, mode=0o444)
-        if target.read_bytes() != current:
+        if not file_bytes_equal(target, current):
             raise MetadataStorageError(f"{target}: prune snapshot verification failed")
     return target
 
@@ -1785,11 +1785,13 @@ def rotate_preserved_copy(target: Path, held: bytes) -> None:
     with file_transaction(target.parent, target.name):
         # Bounded: one sibling per prior rotation of this sidecar; past the
         # bound the directory holds copies no restore path will reach.
+        from rebrew.utils import file_bytes_equal
+
         for index in range(1, 1025):
             sibling = target.with_name(f"{target.name}.{index}")
             if not sibling.exists():
                 break
-            if sibling.is_file() and sibling.read_bytes() == held:
+            if sibling.is_file() and file_bytes_equal(sibling, held):
                 from rebrew.utils import unlink_readonly
 
                 unlink_readonly(target)
@@ -1799,7 +1801,7 @@ def rotate_preserved_copy(target: Path, held: bytes) -> None:
         from rebrew.utils import atomic_write_bytes, unlink_readonly
 
         atomic_write_bytes(sibling, held, mode=target.stat().st_mode & 0o777)
-        if sibling.read_bytes() != held:
+        if not file_bytes_equal(sibling, held):
             raise OSError(f"preserved copy verification failed for {sibling}")
         unlink_readonly(target)
 
@@ -3000,7 +3002,7 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
     project has no TOML stores. Raise ``ValueError`` when *backup_dir* is
     inside *root*: an in-tree bundle shares the tree's failure domain.
     """
-    from rebrew.utils import atomic_write_bytes
+    from rebrew.utils import atomic_write_bytes, file_bytes_equal
 
     _refuse_pgsql_config(root)
     backup_dir = _require_off_tree(root, backup_dir)
@@ -3050,7 +3052,7 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
                 payload = source.read_bytes()
                 mode = _BINSYNC_MODE if _is_in_binsync_state(root, source) else _extra_mode(source)
                 atomic_write_bytes(dest, payload, mode=mode)
-                if dest.read_bytes() != payload:
+                if not file_bytes_equal(dest, payload):
                     raise MetadataStorageError(f"{dest}: backup verification failed")
                 written.append((str(source.relative_to(root)), payload))
             _write_backup_manifest(bundle, written)
@@ -3068,7 +3070,7 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
     paths still resolve. Preserve bytes displaced or removed by the restore
     as ``<file>.before-restore``.
     """
-    from rebrew.utils import atomic_write_bytes, load_tomllib
+    from rebrew.utils import atomic_write_bytes, file_bytes_equal, load_tomllib
 
     if not bundle.is_dir():
         raise FileNotFoundError(f"no metadata backup bundle at {bundle}")
@@ -3149,7 +3151,7 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
                     preserve_displaced(dest, *original)
                 changed.append(dest)
                 atomic_write_bytes(dest, raw, mode=mode)
-                if dest.read_bytes() != raw:
+                if not file_bytes_equal(dest, raw):
                     raise MetadataStorageError(f"{dest}: restored copy verification failed")
                 installed.append(dest)
             for rel in removed:
@@ -3338,7 +3340,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
     bundle shares the tree's failure domain.  Internal snapshot callers
     staging inside the tree use :func:`snapshot_metadata_database`.
     """
-    from rebrew.utils import atomic_write_bytes
+    from rebrew.utils import atomic_write_bytes, file_bytes_equal
 
     _refuse_pgsql_config(root)
     backup_dir = _require_off_tree(root, backup_dir)
@@ -3358,7 +3360,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
             payload = (root / rel).read_bytes()
             copied = bundle / rel
             atomic_write_bytes(copied, payload, mode=0o444)
-            if copied.read_bytes() != payload:
+            if not file_bytes_equal(copied, payload):
                 raise MetadataStorageError(f"{copied}: backup verification failed")
             written.append((str(rel), payload))
         config = _project_config(root)
@@ -3373,7 +3375,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
             copied_extra = bundle / extra.relative_to(root)
             mode = extra.stat().st_mode & 0o777 if extra == config else _extra_mode(extra)
             atomic_write_bytes(copied_extra, payload, mode=mode)
-            if copied_extra.read_bytes() != payload:
+            if not file_bytes_equal(copied_extra, payload):
                 raise MetadataStorageError(f"{copied_extra}: backup verification failed")
             written.append((str(extra.relative_to(root)), payload))
         for rel in binsync_state_relpaths(root, required=True):
@@ -3381,7 +3383,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
                 payload = source.read_bytes()
                 copied_file = bundle / source.relative_to(root)
                 atomic_write_bytes(copied_file, payload, mode=_BINSYNC_MODE)
-                if copied_file.read_bytes() != payload:
+                if not file_bytes_equal(copied_file, payload):
                     raise MetadataStorageError(f"{copied_file}: backup verification failed")
                 written.append((str(source.relative_to(root)), payload))
         _write_backup_manifest(bundle, written)
@@ -3656,6 +3658,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         import time
 
         from rebrew.utils import atomic_write_bytes as _awb
+        from rebrew.utils import file_bytes_equal as _fbe
 
         # Snapshot the extras' current bytes first, so a failure while
         # staging the database rolls the extras back instead of leaving a
@@ -3694,7 +3697,7 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                     mode = _extra_mode(_dest)
                 _installed.append(_dest)
                 _awb(_dest, _raw, mode=mode)
-                if _dest.read_bytes() != _raw:
+                if not _fbe(_dest, _raw):
                     raise MetadataStorageError(f"{_dest}: restored copy verification failed")
         except BaseException as original_error:
             restore_errors = rollback_siblings()

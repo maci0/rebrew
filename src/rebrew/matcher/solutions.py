@@ -35,6 +35,7 @@ lazy import msgspec
 from rebrew.utils import BoundedLRU
 lazy from rebrew.utils import (
     atomic_write_bytes,
+    file_bytes_equal,
     file_lock,
     is_racy_stat,
     parse_int_literal,
@@ -1051,13 +1052,13 @@ def backup_ga_runs(project_root: Path, backup_dir: Path) -> Path:
             # Keep the earlier generation: a scheduled backup to the same
             # directory must not destroy the previous point-in-time copy.
             rotated = dest.with_name(dest.name + ".1")
-            if rotated.is_file() and rotated.read_bytes() != previous:
+            if rotated.is_file() and not file_bytes_equal(rotated, previous):
                 # Bound the rotation search: suffixes are distinct files,
                 # but an unbounded scan would run until the filesystem
                 # rejects an overlong name instead of failing cleanly.
                 for n in range(1, _GA_BACKUP_ROTATION_MAX + 1):
                     candidate = dest.with_name(f"{dest.name}.{n + 1}")
-                    if not candidate.is_file() or candidate.read_bytes() == previous:
+                    if not candidate.is_file() or file_bytes_equal(candidate, previous):
                         rotated = candidate
                         break
                 else:
@@ -1065,10 +1066,10 @@ def backup_ga_runs(project_root: Path, backup_dir: Path) -> Path:
                         f"GA run log backup rotation exhausted at {dest} "
                         f"({_GA_BACKUP_ROTATION_MAX} generations)"
                     )
-            if not rotated.is_file() or rotated.read_bytes() != previous:
+            if not rotated.is_file() or not file_bytes_equal(rotated, previous):
                 atomic_write_bytes(rotated, previous, mode=0o644)
         atomic_write_bytes(dest, payload, mode=0o644)
-        if dest.read_bytes() != payload:
+        if not file_bytes_equal(dest, payload):
             raise ValueError(f"GA run log backup verification failed for {dest}")
     return dest
 
@@ -1123,6 +1124,6 @@ def restore_ga_runs(backup: Path, project_root: Path) -> Path:
 
                 preserve_displaced(dest, current, 0o644)
         atomic_write_bytes(dest, raw, mode=0o644)
-        if dest.read_bytes() != raw:
+        if not file_bytes_equal(dest, raw):
             raise ValueError(f"GA run log restore verification failed for {dest}")
     return dest

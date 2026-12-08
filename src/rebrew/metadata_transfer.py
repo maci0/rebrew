@@ -35,6 +35,7 @@ lazy from rebrew.metadata.storage import (
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
+    file_bytes_equal,
     load_toml_for_write_strict,
     sha256_file,
 )
@@ -314,7 +315,7 @@ def _snapshot_destination(
             if sqlite_snapshot.is_file():
                 _rotate_snapshot(sqlite_snapshot, sqlite_snapshot.read_bytes())
             atomic_write_bytes(sqlite_snapshot, payload, mode=0o444)
-            if sqlite_snapshot.read_bytes() != payload:
+            if not file_bytes_equal(sqlite_snapshot, payload):
                 raise ValueError(
                     f"metadata destination snapshot verification failed for {sqlite_snapshot}"
                 )
@@ -344,7 +345,7 @@ def _snapshot_destination(
         elif target.exists():
             _rotate_snapshot(target, target.read_bytes())
         atomic_write_bytes(target, data, mode=0o444)
-        if target.read_bytes() != data:
+        if not file_bytes_equal(target, data):
             raise ValueError(f"metadata destination snapshot verification failed for {target}")
 
 
