@@ -145,7 +145,7 @@ def build_cfg(
     the byte offset into *code* (address - va).  For the absolute-VA render
     view of the same segmentation, see :func:`build_cfg_view`.
     """
-    blocks, edges = _segment_blocks(code, va, cs_mode, cs_arch=cs_arch)
+    blocks, edges = _segment_blocks(code, va, cs_mode, cs_arch=cs_arch, include_text=False)
     return {
         "blocks": [(b["start"], b["insn_count"], b["mnems"]) for b in blocks],
         "edges": list(dict.fromkeys((a, b) for a, b, _ in edges)),
@@ -249,6 +249,7 @@ def _segment_blocks(
     switches: bool = False,
     read_image: ImageReader | None = None,
     cs_arch: int = capstone.CS_ARCH_X86,
+    include_text: bool = True,
 ) -> tuple[list[dict[str, Any]], list[tuple[int, int, str]]]:
     """Segment *code* into basic blocks and intra-function ``(from, to, kind)`` edges.
 
@@ -259,57 +260,109 @@ def _segment_blocks(
     Edges are unique per ``(from, to, kind)``.  With *switches* (32-bit mode
     only) jump tables are resolved as :func:`build_cfg_view` describes.
     """
+    insns: list[Any]
     if switches and cs_arch == capstone.CS_ARCH_X86:
         layout = jump_table_layout(code, va, cs_mode, read_image)
         insns, tables = layout.insns, layout.tables
     else:
-        insns = decode(capstone_handle(cs_arch, cs_mode), code, va)
+        insns = list(capstone_handle(cs_arch, cs_mode).disasm_lite(code, va))
         tables = {}
-    if not insns:
+    n_insns = len(insns)
+    if not n_insns:
         return [], []
-    # Keyed by int; probed with a direct jump's target offset, None for an indirect one.
-    index_of_offset: dict[int | None, int] = {insn.address - va: i for i, insn in enumerate(insns)}
+    # Both Decoded (NamedTuple) and disasm_lite tuples share (address, size, mnemonic, op_str).
+    index_of_offset: dict[int, int] = {insn[0] - va: i for i, insn in enumerate(insns)}
 
     # Leaders: the first instruction, the one after each terminator or
     # conditional jump or a skipped table, and each direct jump or case
     # target that starts an instruction.  Resolving a target to the block
     # merely containing it put a loop head's edge on its pre-header.
-    leaders = {0}
+    leaders: set[int] = {0}
+    jump_targets: dict[int, int] = {}
+    end_mnems = _BLOCK_END_MNEMONICS
+    cond_jumps = _COND_JUMPS
+    last_idx = n_insns - 1
     for i, insn in enumerate(insns):
-        if insn.mnemonic in _BLOCK_END_MNEMONICS or insn.mnemonic in _COND_JUMPS:
+        mnem = insn[2]
+        if mnem in cond_jumps or mnem == "jmp":
             leaders.add(i + 1)
-            target = index_of_offset.get(_jump_target_off(insn, va))
-            if target is not None:
-                leaders.add(target)
-        elif i + 1 < len(insns) and not _flows_into(insn, insns[i + 1]):
+            op = insn[3]
+            if len(op) > 2 and op[0] == "0" and op[1] == "x":
+                tail = op[2:]
+                if tail.isascii() and tail.isalnum():
+                    try:
+                        target_idx = index_of_offset.get(int(tail, 16) - va)
+                    except ValueError:
+                        target_idx = None
+                    if target_idx is not None:
+                        leaders.add(target_idx)
+                        jump_targets[i] = target_idx
+        elif mnem in end_mnems or (i < last_idx and insn[0] + insn[1] != insns[i + 1][0]):
             leaders.add(i + 1)
-    for case_vas in tables.values():
-        leaders.update(index_of_offset[t - va] for t in case_vas if t - va in index_of_offset)
-    starts = sorted(i for i in leaders if i < len(insns))
-    ends = [*starts[1:], len(insns)]
-    blocks = [_seal(insns[s:e], va, s) for s, e in zip(starts, ends, strict=True)]
+    if tables:
+        for case_vas in tables.values():
+            for t in case_vas:
+                case_idx = index_of_offset.get(t - va)
+                if case_idx is not None:
+                    leaders.add(case_idx)
+    leaders.discard(n_insns)
+    starts = sorted(leaders)
+    ends = [*starts[1:], n_insns]
+    if include_text:
+        blocks = [_seal(insns[s:e], va, s) for s, e in zip(starts, ends, strict=True)]
+    else:
+        blocks = [
+            {
+                "start": insns[s][0] - va,
+                "byte_size": insns[e - 1][0] + insns[e - 1][1] - insns[s][0],
+                "insn_count": e - s,
+                "mnems": [insns[k][2] for k in range(s, e)],
+                "first": "",
+                "last": "",
+                "start_idx": s,
+            }
+            for s, e in zip(starts, ends, strict=True)
+        ]
     block_of_index = {s: idx for idx, s in enumerate(starts)}
 
     edges: list[tuple[int, int, str]] = []
     edge_set: set[tuple[int, int, str]] = set()
     for idx, end in enumerate(ends):
-        last = insns[end - 1]
-        has_next = end < len(insns) and _flows_into(last, insns[end])
-        conditional = last.mnemonic in _COND_JUMPS
-        if conditional or last.mnemonic == "jmp":
-            target = index_of_offset.get(_jump_target_off(last, va))
+        last_i = end - 1
+        last = insns[last_i]
+        has_next = end < n_insns and last[0] + last[1] == insns[end][0]
+        last_mnem = last[2]
+        conditional = last_mnem in cond_jumps
+        if conditional or last_mnem == "jmp":
+            target = jump_targets.get(last_i)
             if target is not None:
-                kind = EDGE_TAKEN if conditional else EDGE_UNCONDITIONAL
-                _add_edge(edges, edge_set, (idx, block_of_index[target], kind))
+                edge = (
+                    idx,
+                    block_of_index[target],
+                    EDGE_TAKEN if conditional else EDGE_UNCONDITIONAL,
+                )
+                if edge not in edge_set:
+                    edge_set.add(edge)
+                    edges.append(edge)
             if conditional and has_next:
-                _add_edge(edges, edge_set, (idx, idx + 1, EDGE_NOT_TAKEN))
-            for case_va in tables.get(last.address, []):
-                case = index_of_offset.get(case_va - va)
-                if case is not None:
-                    _add_edge(edges, edge_set, (idx, block_of_index[case], EDGE_SWITCH))
-        elif last.mnemonic not in _BLOCK_END_MNEMONICS and has_next:
+                edge = (idx, idx + 1, EDGE_NOT_TAKEN)
+                if edge not in edge_set:
+                    edge_set.add(edge)
+                    edges.append(edge)
+            if tables:
+                for case_va in tables.get(last[0], ()):
+                    case = index_of_offset.get(case_va - va)
+                    if case is not None:
+                        edge = (idx, block_of_index[case], EDGE_SWITCH)
+                        if edge not in edge_set:
+                            edge_set.add(edge)
+                            edges.append(edge)
+        elif last_mnem not in end_mnems and has_next:
             # The next instruction is a jump target: plain flow into its block.
-            _add_edge(edges, edge_set, (idx, idx + 1, EDGE_UNCONDITIONAL))
+            edge = (idx, idx + 1, EDGE_UNCONDITIONAL)
+            if edge not in edge_set:
+                edge_set.add(edge)
+                edges.append(edge)
 
     return blocks, edges
 
@@ -791,46 +844,69 @@ def cfg_similarity(
     # weighted by instruction count.
     import numpy as np
 
+    n_t = len(tb)
+    n_c = len(cb)
     vocab: dict[str, int] = {}
-    for _, _, mnems in tb:
-        for m in mnems:
-            vocab.setdefault(m, len(vocab))
-    for _, _, mnems in cb:
-        for m in mnems:
-            vocab.setdefault(m, len(vocab))
-    dim = len(vocab)
-    mt = np.zeros((len(tb), dim), dtype=np.float64)
+    t_flat: list[int] = []
+    c_flat: list[int] = []
+    # First assign vocab IDs and collect (row, col) pairs in Python lists so
+    # numpy builds the histogram matrices in two C-level bincount calls instead
+    # of millions of Python->numpy scalar index updates.
+    t_rows: list[int] = []
+    t_cols: list[int] = []
     for row_i, (_, _, mnems) in enumerate(tb):
         for m in mnems:
-            mt[row_i, vocab[m]] += 1.0
-    mc = np.zeros((len(cb), dim), dtype=np.float64)
+            col = vocab.get(m)
+            if col is None:
+                col = len(vocab)
+                vocab[m] = col
+            t_rows.append(row_i)
+            t_cols.append(col)
+    c_rows: list[int] = []
+    c_cols: list[int] = []
     for row_i, (_, _, mnems) in enumerate(cb):
         for m in mnems:
-            mc[row_i, vocab[m]] += 1.0
-    nt = np.linalg.norm(mt, axis=1)
-    nc = np.linalg.norm(mc, axis=1)
-    denom = np.outer(nt, nc)
-    sim_mat = mt @ mc.T
-    # A zero norm means an empty histogram, whose dot product is already zero.
-    np.divide(sim_mat, denom, out=sim_mat, where=denom > 0)
-    np.clip(sim_mat, 0.0, 1.0, out=sim_mat)
+            col = vocab.get(m)
+            if col is None:
+                col = len(vocab)
+                vocab[m] = col
+            c_rows.append(row_i)
+            c_cols.append(col)
+    dim = len(vocab)
+    if dim == 0:
+        sim_mat = np.zeros((n_t, n_c), dtype=np.float64)
+    else:
+        t_flat = [r * dim + c_idx for r, c_idx in zip(t_rows, t_cols, strict=True)]
+        c_flat = [r * dim + c_idx for r, c_idx in zip(c_rows, c_cols, strict=True)]
+        mt = np.bincount(t_flat, minlength=n_t * dim).reshape(n_t, dim).astype(np.float64)
+        mc = np.bincount(c_flat, minlength=n_c * dim).reshape(n_c, dim).astype(np.float64)
+        # Pre-normalize rows before the matmul so mt @ mc.T is already cosine
+        # similarity — avoids allocating the N x M np.outer(nt, nc) denominator.
+        nt = np.linalg.norm(mt, axis=1)
+        nc = np.linalg.norm(mc, axis=1)
+        mt /= np.where(nt > 0.0, nt, 1.0)[:, None]
+        mc /= np.where(nc > 0.0, nc, 1.0)[:, None]
+        sim_mat = mt @ mc.T
+        np.clip(sim_mat, 0.0, 1.0, out=sim_mat)
 
     sizes_t = [s for _, s, _ in tb]
     total_weights = sum(sizes_t)
     match_map: dict[int, int] = {}
     score_weight = 0.0
+    # 1D contiguous mask avoids strided sim_mat[:, best_c] = 0.0 column writes.
+    avail = np.ones(n_c, dtype=np.float64)
     # Order target blocks by size (largest first) for a stable greedy.
-    for ti in sorted(range(len(tb)), key=lambda i: -sizes_t[i]):
-        row = sim_mat[ti]
+    for ti in sorted(range(n_t), key=lambda i: -sizes_t[i]):
+        row = sim_mat[ti] * avail
         best_c = int(row.argmax())
         best_score = float(row[best_c])
         if best_score > 0.0:
             match_map[ti] = best_c
             score_weight += best_score * sizes_t[ti]
-            if len(match_map) == len(cb):
+            if len(match_map) == n_c:
                 break
             # Zero scores cannot win. argmax keeps the first candidate on ties.
-            sim_mat[:, best_c] = 0.0
+            avail[best_c] = 0.0
 
     node_sim = score_weight / total_weights if total_weights else 0.0
 
