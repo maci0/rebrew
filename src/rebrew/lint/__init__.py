@@ -115,6 +115,8 @@ def lint_file(
     preloaded_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
+    preloaded_data_section_names: frozenset[str] | None = None,
+    preloaded_known_folded: frozenset[str] | None = None,
     preloaded_historical_sources: set[Path] | None = None,
     preloaded_source_files: frozenset[str] | None = None,
     preloaded_provenance: dict[str, list[Any]] | None = None,
@@ -136,6 +138,8 @@ def lint_file(
         preloaded_metadata=preloaded_metadata,
         preloaded_data_metadata=preloaded_data_metadata,
         preloaded_data_index=preloaded_data_index,
+        preloaded_data_section_names=preloaded_data_section_names,
+        preloaded_known_folded=preloaded_known_folded,
         preloaded_historical_sources=preloaded_historical_sources,
         preloaded_source_files=preloaded_source_files,
         preloaded_provenance=preloaded_provenance,
@@ -313,22 +317,34 @@ def main(
     _preloaded_metadata: dict[tuple[str, int], dict[str, Any]] | None = None
     _preloaded_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = None
     if cfg:
-        _preloaded_metadata = load_metadata(metadata_directory, deepcopy=False)
+        _preloaded_metadata = load_metadata(metadata_directory, deepcopy=False, slim=True)
         _preloaded_data_metadata = load_data_metadata(metadata_directory, deepcopy=False)
     historical_sources: set[Path] | None = None
     source_files: frozenset[str] | None = None
     provenance_by_file: dict[str, list[Any]] | None = None
+    provenance_records: list[Any] | None = None
+    provenance_error: Exception | None = None
     data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None
+    data_section_names: frozenset[str] | None = None
+    known_folded: frozenset[str] | None = None
     if cfg is not None:
+        from rebrew.lint.source_rules import data_section_names_for
         from rebrew.metadata.binding_history import historical_source_paths
         from rebrew.metadata.data import data_file_index
         from rebrew.metadata.source_provenance import load_source_files, load_source_provenance
+        from rebrew.utils import preset_module_key
 
         assert metadata_directory is not None
         if _preloaded_data_metadata is not None:
             data_index = data_file_index(
                 metadata_directory, copy=False, data_entries=_preloaded_data_metadata
             )
+            data_section_names = data_section_names_for(_preloaded_data_metadata)
+        own_module = getattr(cfg, "module", None)
+        target_modules = getattr(cfg, "target_modules", None) or (
+            {own_module} if own_module else set()
+        )
+        known_folded = frozenset(preset_module_key(str(item)) for item in target_modules if item)
         historical_sources = historical_source_paths(
             _preloaded_metadata or {}, metadata_directory, cfg.root
         )
@@ -338,10 +354,12 @@ def main(
         source_files = frozenset(record.file for record in load_source_files(metadata_directory))
         provenance_by_file = {}
         try:
-            for prov in load_source_provenance(metadata_directory):
+            provenance_records = list(load_source_provenance(metadata_directory))
+            for prov in provenance_records:
                 provenance_by_file.setdefault(prov.file, []).append(prov)
-        except OSError, ValueError:
+        except (OSError, ValueError) as exc:
             provenance_by_file = {}
+            provenance_error = exc
     # Pre-load the function list once for the whole batch (W028).
     function_index = build_function_index(cfg) if cfg else None
     # Section resolver for W016 autofix (DATA/GLOBAL bindings missing SECTION):
@@ -421,6 +439,8 @@ def main(
             preloaded_metadata=_preloaded_metadata,
             preloaded_data_metadata=_preloaded_data_metadata,
             preloaded_data_index=data_index,
+            preloaded_data_section_names=data_section_names,
+            preloaded_known_folded=known_folded,
             preloaded_historical_sources=historical_sources,
             preloaded_source_files=source_files,
             preloaded_provenance=provenance_by_file,
@@ -526,7 +546,9 @@ def main(
         raw_docs: dict[Path, tuple[Any, Exception | None]] = {}
         for artifact_result in (
             *_check_W031_metadata_store(cfg, raw_docs=raw_docs),
-            *_check_W031_source_provenance(cfg),
+            *_check_W031_source_provenance(
+                cfg, preloaded_records=provenance_records, preloaded_error=provenance_error
+            ),
             *_check_W031_type_metadata(cfg),
             *_check_W036_stray_metadata_store(cfg),
             *_check_W034_identity_paths(cfg, raw_docs=raw_docs),

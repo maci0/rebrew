@@ -319,6 +319,8 @@ def check_W030_va_order(result: LintResult, all_headers: list[Any], lines: list[
     and count as one definition, placed by its lowest VA.  Each module is
     checked on its own: a binding for another build carries that build's VA.
     """
+    if len(all_headers) < 2:
+        return
     groups: list[dict[str, tuple[int, int]]] = []
     prev_line = -1
     prev_definition = 0
@@ -1110,7 +1112,7 @@ def check_style_rules(
 
     # Max line length (W027).
     max_len = getattr(cfg, "lint_max_line_length", DEFAULT_LINT_MAX_LINE_LENGTH)
-    if max_len and max_len > 0:
+    if max_len and max_len > 0 and max(map(len, lines), default=0) > max_len:
         for i, line in enumerate(lines, start=1):
             if len(line) > max_len:
                 result.warning(i, "W027", f"Line too long ({len(line)} > {max_len})")
@@ -1118,11 +1120,13 @@ def check_style_rules(
 
 def check_body_rules(result: LintResult, lines: list[str], has_new: bool) -> None:
     """Check code presence (W003); struct size comments are not required."""
-    has_code = any(
-        line.strip() and not line.strip().startswith(("//", "/*", "*")) for line in lines
-    )
-    if not has_code and has_new:
-        result.warning(1, "W003", "File has no function implementation")
+    if not has_new:
+        return
+    for line in lines:
+        s = line.lstrip()
+        if s and not s.startswith(("//", "/*", "*")):
+            return
+    result.warning(1, "W003", "File has no function implementation")
 
 
 def data_section_names_for(entries: dict[tuple[str, int], dict[str, Any]]) -> frozenset[str]:
@@ -1182,6 +1186,8 @@ def lint_file(
     preloaded_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
+    preloaded_data_section_names: frozenset[str] | None = None,
+    preloaded_known_folded: frozenset[str] | None = None,
     preloaded_historical_sources: set[Path] | None = None,
     preloaded_source_files: frozenset[str] | None = None,
     preloaded_provenance: dict[str, list[Any]] | None = None,
@@ -1211,6 +1217,8 @@ def lint_file(
         preloaded_metadata: Pre-loaded metadata dict (avoids per-file I/O in batch).
         preloaded_data_metadata: Pre-loaded data metadata dict (avoids per-file I/O in batch).
         preloaded_data_index: Pre-indexed data rows keyed by normalized relative path.
+        preloaded_data_section_names: Precomputed ``.data``/``.bss`` global names for W022.
+        preloaded_known_folded: Precomputed folded target module keys shared by a batch.
         preloaded_historical_sources: Resolved retired paths shared by a batch.
         preloaded_source_files: Metadata-root-relative names that hold a
                         source-purpose row, shared by a batch. Without this,
@@ -1290,6 +1298,14 @@ def lint_file(
     try:
         from rebrew.metadata.bindings import source_bindings, strict_bindings
 
+        file_data_rows: list[tuple[str, int, dict[str, Any]]] | None = None
+        if preloaded_data_index is not None:
+            from rebrew.metadata.data import data_rows_for_path
+
+            file_data_rows = data_rows_for_path(
+                resolved_dir, resolved_file, index=preloaded_data_index
+            )
+
         # Lint reports a record its source disagrees with; reads skip it.
         with strict_bindings():
             bindings = source_bindings(
@@ -1299,11 +1315,25 @@ def lint_file(
                 None,
                 directory,
                 project_root=getattr(cfg, "root", None),
+                with_prototypes=False,
                 function_entries=preloaded_metadata,
+                preloaded_data_rows=file_data_rows,
                 data_entries=preloaded_data_metadata,
             )
         definition_lines: dict[str, int] = {}
-        if any(a.is_function for a in bindings):
+        needs_def_lines = False
+        seen_fn_mods: set[str] = set()
+        for a in bindings:
+            if a.is_function:
+                if not a.line:
+                    needs_def_lines = True
+                    break
+                if a.kind in ("FUNCTION", "STUB"):
+                    if a.module in seen_fn_mods:
+                        needs_def_lines = True
+                        break
+                    seen_fn_mods.add(a.module)
+        if needs_def_lines:
             from rebrew.c_syntax.parser import find_c_function_definitions
 
             definition_lines = dict(find_c_function_definitions(text))
@@ -1320,7 +1350,8 @@ def lint_file(
             )
             for a in bindings
         ]
-        all_headers.sort(key=lambda header: int(header[0]["_LINE"]))
+        if len(all_headers) > 1:
+            all_headers.sort(key=lambda header: int(header[0]["_LINE"]))
     except ValueError as exc:
         # A leftover of a move can still carry an anchor whose VA now belongs to
         # another claim; that is history, not a conflicting new definition.
@@ -1354,7 +1385,7 @@ def lint_file(
     _metadata_entries = (
         preloaded_metadata
         if preloaded_metadata is not None
-        else load_metadata(_metadata_dir, deepcopy=False)
+        else load_metadata(_metadata_dir, deepcopy=False, slim=True)
     )
     _data_metadata_entries = (
         preloaded_data_metadata
@@ -1402,10 +1433,14 @@ def lint_file(
     # upper of every binding in cfg.target_modules is per-annotation work below
     # otherwise, on a tree with thousands of annotated blocks.
     _own_module = getattr(cfg, "module", None) if cfg is not None else None
-    _target_modules = getattr(cfg, "target_modules", None) or (
-        {_own_module} if _own_module else set()
-    )
-    _known_folded = {preset_module_key(str(item)) for item in _target_modules if item}
+    _own_key = preset_module_key(_own_module) if _own_module else ""
+    if preloaded_known_folded is not None:
+        _known_folded: frozenset[str] | set[str] = preloaded_known_folded
+    else:
+        _target_modules = getattr(cfg, "target_modules", None) or (
+            {_own_module} if _own_module else set()
+        )
+        _known_folded = {preset_module_key(str(item)) for item in _target_modules if item}
 
     # Statuses claimed by this file's annotations (for E023 diagnostics).
     _file_statuses: set[str] = set()
@@ -1424,7 +1459,7 @@ def lint_file(
         ):
             if _row_module:
                 _file_modules.add(str(_row_module))
-            if _own_module and preset_module_key(_row_module) != preset_module_key(_own_module):
+            if _own_module and preset_module_key(_row_module) != _own_key:
                 continue
             _row_status = canonical_status(str(_row.get("status") or ""))
             if _row_status:
@@ -1513,7 +1548,6 @@ def lint_file(
                 # A stacked shared-source block for ANOTHER target answers to
                 # its own target's defaults, not this one's — flagging it for
                 # missing CFLAGS here is misattribution (ADR-010).
-                _own_key = preset_module_key(_own_module) if _own_module else ""
                 _mod_key = preset_module_key(mod) if mod else ""
                 if not (
                     cfg is not None
@@ -1575,10 +1609,24 @@ def lint_file(
     result.context_prefix = ""
     # Names of globals annotated section=".data" in rebrew-data.toml — W022
     # exemption (the original binary stored the zero-init data in .data).
-    _data_section_names = data_section_names_for(_data_metadata_entries)
-    code_lines, code_text = _strip_all_with_text(
-        lines, strip_line=strip_line
-    )  # one strip pass shared by E023/W020/W022
+    _data_section_names = (
+        preloaded_data_section_names
+        if preloaded_data_section_names is not None
+        else data_section_names_for(_data_metadata_entries)
+    )
+    _needs_strip = (
+        (strip_line is not None and strip_line is not strip_c_comments_strings)
+        or "__declspec" in text
+        or "__asm" in text
+        or "_emit" in text
+        or ("=" in text and "0" in text)
+    )
+    if _needs_strip:
+        code_lines, code_text = _strip_all_with_text(
+            lines, strip_line=strip_line
+        )  # one strip pass shared by E023/W020/W022
+    else:
+        code_lines, code_text = [], ""
     if not _file_modules and _own_module:
         _file_modules.add(_own_module)
     if "__declspec(naked)" in code_text or "__declspec( naked" in code_text:

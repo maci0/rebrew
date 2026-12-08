@@ -582,20 +582,28 @@ def check_W031_metadata_store(
                 )
             else:
                 identities[identity] = key
-            lower: set[str] = set()
+            has_similarity = False
+            has_updated_by = False
+            has_updated_at = False
+            updated_by_val: Any = None
             for name, value in entry.items():
-                name_str = name if isinstance(name, str) else str(name)
+                name_str = name if type(name) is str else str(name)
                 if name_str in known_fields_lower:
-                    lower.add(name_str)
                     name_lower = name_str
                 else:
                     name_lower = name_str.lower()
-                    lower.add(name_lower)
                     if name_str.upper() not in known_fields_upper:
                         problems.append(f"{key}: unknown field {name!r} (every reader ignores it)")
                         continue
                     if name_str != name_lower:
                         problems.append(f"{key}: field {name!r} must use lower-case spelling")
+                if name_lower == "similarity":
+                    has_similarity = True
+                elif name_lower == "updated_by":
+                    has_updated_by = True
+                    updated_by_val = value
+                elif name_lower == "updated_at":
+                    has_updated_at = True
                 try:
                     if data_store:
                         validate_data_field(name_str, value)
@@ -613,7 +621,7 @@ def check_W031_metadata_store(
                     problems.append(f"{key}: {exc}")
             if (
                 not data_store
-                and "similarity" in lower
+                and has_similarity
                 and (
                     not entry.get("status")
                     or not isinstance(entry.get("verification"), dict)
@@ -621,13 +629,14 @@ def check_W031_metadata_store(
                 )
             ):
                 problems.append(f"{key}: similarity requires a comparison verdict")
-            if ("updated_by" in lower) != ("updated_at" in lower):
+            if has_updated_by != has_updated_at:
                 problems.append(
                     f"{key}: half a provenance pair (updated_by / updated_at are written together)"
                 )
-            tag = str(entry.get("updated_by") or "")
-            if tag and tag not in PROVENANCE_TAGS:
-                problems.append(f"{key}: unknown provenance tag {tag!r}")
+            if has_updated_by:
+                tag = str(updated_by_val or "")
+                if tag and tag not in PROVENANCE_TAGS:
+                    problems.append(f"{key}: unknown provenance tag {tag!r}")
         if problems:
             res = LintResult(path)
             for problem in problems:
@@ -1146,17 +1155,28 @@ def check_W033_agent_scaffold(
     return [res]
 
 
-def check_W031_source_provenance(cfg: ProjectConfig) -> list[LintResult]:
+def check_W031_source_provenance(
+    cfg: ProjectConfig,
+    *,
+    preloaded_records: list[Any] | None = None,
+    preloaded_error: Exception | None = None,
+) -> list[LintResult]:
     """Surface invalid or stale source evidence rather than silently trusting it."""
     result = LintResult(Path(SOURCE_PROVENANCE_FILENAME))
     # The store root does not move while the check runs; the property walks the
     # ancestors, and one file can carry many provenance records.
     metadata_dir = cfg.metadata_dir
-    try:
-        records = load_source_provenance(metadata_dir)
-    except (OSError, ValueError) as exc:
-        result.warning(1, "W031", f"invalid source provenance store: {exc}")
+    if preloaded_error is not None:
+        result.warning(1, "W031", f"invalid source provenance store: {preloaded_error}")
         return [result]
+    if preloaded_records is not None:
+        records = preloaded_records
+    else:
+        try:
+            records = load_source_provenance(metadata_dir)
+        except (OSError, ValueError) as exc:
+            result.warning(1, "W031", f"invalid source provenance store: {exc}")
+            return [result]
     known = {
         preset_module_key(str(module))
         for module in (getattr(cfg, "target_modules", None) or [cfg.module])
