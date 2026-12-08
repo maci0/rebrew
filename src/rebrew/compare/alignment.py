@@ -92,6 +92,7 @@ class AlignedMatcher(SequenceMatcher[str]):
 
     @override
     def get_matching_blocks(self) -> list[Match]:
+        """Equal blocks via LCSseq, cached; stdlib fallback when junk filtering applies."""
         if self.matching_blocks is not None:
             return self.matching_blocks
         if self.isjunk is not None or self.autojunk:

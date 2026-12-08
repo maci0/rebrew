@@ -168,11 +168,13 @@ class NoPickleDisk(diskcache.Disk):  # type: ignore[misc]
     """
 
     def get(self, key: object, raw: bool) -> object:
+        """Raw-mode read only; a pickled key row raises instead of loading."""
         if not raw:
             raise ValueError("refusing pickled cache key")
         return super().get(key, raw)
 
     def put(self, key: object) -> tuple[object, bool]:
+        """Store a primitive key raw; refuse keys that would be pickled."""
         # Upstream Disk.put pickle-dumps any non-primitive key (raw=False row);
         # reading such a row back would need pickle.load. Refuse at write time
         # so this store never holds a pickled key, mirroring store() below.
@@ -190,6 +192,7 @@ class NoPickleDisk(diskcache.Disk):  # type: ignore[misc]
     def store(
         self, value: object, read: bool, key: object = diskcache.UNKNOWN
     ) -> tuple[int, int, str | None, object]:
+        """Store a primitive value raw; refuse values that would be pickled."""
         if not read and type(value) not in (bytes, str, int, float):
             raise TypeError(
                 f"NoPickleDisk refuses non-primitive values ({type(value).__name__}); "
@@ -198,6 +201,7 @@ class NoPickleDisk(diskcache.Disk):  # type: ignore[misc]
         return super().store(value, read, key=key)  # type: ignore[no-any-return]
 
     def fetch(self, mode: int, filename: str | None, value: object, read: bool) -> object:
+        """Fetch a stored value, refusing MODE_PICKLE rows (mode 4)."""
         # MODE_PICKLE == 4 in diskcache.core; compare by int to avoid importing
         # a private constant that is not part of the public package API.
         if mode == 4:
@@ -413,18 +417,39 @@ class CompileCache:
 class CacheBackend(Protocol):
     """Store interface for compile-cache backends."""
 
-    def get(self, key: str) -> bytes | None: ...
-    def put(self, key: str, obj_bytes: bytes) -> None: ...
+    def get(self, key: str) -> bytes | None:
+        """Cached object bytes for *key*, or ``None`` on miss."""
+        ...
+
+    def put(self, key: str, obj_bytes: bytes) -> None:
+        """Store *obj_bytes* under *key*."""
+        ...
 
     @property
-    def volume(self) -> int: ...
-    @property
-    def count(self) -> int: ...
+    def volume(self) -> int:
+        """Bytes the store occupies, when attributable."""
+        ...
 
-    def clear(self) -> None: ...
-    def is_open(self) -> bool: ...
-    def close(self) -> None: ...
-    def stats(self) -> dict[str, int | float]: ...
+    @property
+    def count(self) -> int:
+        """Entry count, when attributable."""
+        ...
+
+    def clear(self) -> None:
+        """Drop every entry."""
+        ...
+
+    def is_open(self) -> bool:
+        """True when the store is usable; must not block (registry lock)."""
+        ...
+
+    def close(self) -> None:
+        """Release the store."""
+        ...
+
+    def stats(self) -> dict[str, int | float]:
+        """Reporting counters for ``rebrew cache stats`` (see module note)."""
+        ...
 
 
 #: setuptools entry-point group whose members register compile-cache

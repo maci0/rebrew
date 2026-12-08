@@ -145,9 +145,11 @@ class ParsedSource:
         return cls(text=text, data=text.encode("utf-8", errors="surrogateescape"), tree=tree)
 
     def node_text(self, node: Any) -> str:
+        """Source slice for *node*, decoded as surrounding text (offsets are bytes)."""
         return self.data[node.start_byte : node.end_byte].decode("utf-8", errors="surrogateescape")
 
     def line_col(self, offset: int) -> tuple[int, int]:
+        """1-based ``(line, column)`` for byte *offset*; column counts characters."""
         index = bisect.bisect_right(self._line_starts, offset) - 1
         line_start = self._line_starts[index]
         return index + 1, len(self.data[line_start:offset].decode("utf-8", errors="replace")) + 1
@@ -690,6 +692,7 @@ class TypeIndex:
         return keys
 
     def add_source(self, path: str, src: ParsedSource) -> None:
+        """Index tag, typedef, and record-member names from one parsed source."""
         def anon_key(node: Any) -> str:
             return f"anon:{path}:{node.start_byte}"
 

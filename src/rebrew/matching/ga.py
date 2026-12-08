@@ -784,6 +784,7 @@ class BinaryMatchingGA:
         table[key] = value
 
     def compile_source(self, src: str, *, use_memo: bool = True) -> BuildResult:
+        """Compile *src* to a build result; memo hits carry no ``obj_bytes``."""
         # Same-run memo (plain dict): elites persist across generations
         # unchanged, and a resumed run replays its population.  Only the
         # native raw path persists across runs (`self.compile_cache`); image

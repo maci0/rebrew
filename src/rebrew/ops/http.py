@@ -367,6 +367,7 @@ class OpsServer(ThreadingHTTPServer):
 
     @override
     def process_request_thread(self, request: Any, client_address: Any) -> None:
+        """Run one request thread, releasing its connection slot on exit."""
         try:
             super().process_request_thread(request, client_address)
         finally:
@@ -551,6 +552,7 @@ class OpsServer(ThreadingHTTPServer):
             entry.done.set()
 
     def record_request(self, code: int, elapsed_ms: float, op: str = "/unknown") -> None:
+        """Record one answered request; bad latencies count as zero."""
         # A non-finite or negative latency poisons every aggregate:
         # NaN makes the average NaN (invalid JSON, invalid Prometheus
         # text), ``max`` keeps NaN depending on argument order, and a
@@ -689,6 +691,7 @@ class OpsServer(ThreadingHTTPServer):
     def metrics_snapshot(
         self,
     ) -> tuple[dict[str, float | int], list[int], dict[str, dict[str, float]]]:
+        """Metrics snapshot: counters, connection gauge, per-op latencies."""
         # ``_active`` is written under ``_idle`` by the admission/release
         # paths, not under ``_metrics_lock``; read it under its own lock
         # first (sequentially, never nested) so the gauge is not a torn
@@ -868,6 +871,7 @@ class OpsHandler(BaseHTTPRequestHandler):
 
     @override
     def handle_one_request(self) -> None:  # (http.server API)
+        """Stamp a fresh request id and start timing before dispatch."""
         self._request_started = time.perf_counter()
         self._answer_elapsed_ms = None
         self.request_id = next_request_id()
@@ -951,6 +955,7 @@ class OpsHandler(BaseHTTPRequestHandler):
 
     @override
     def send_response(self, code: int, message: str | None = None) -> None:
+        """Record the answer, then send the status line (no Server banner)."""
         self._record_answer(code)
         self._send_status_line(code, message)
 
@@ -1000,6 +1005,7 @@ class OpsHandler(BaseHTTPRequestHandler):
     def send_error(  # (http.server API)
         self, code: int, message: str | None = None, explain: str | None = None
     ) -> None:
+        """Answer stdlib errors with the JSON envelope, never an HTML page."""
         # http.server's own errors (400/414/431/505) must not leak the
         # stdlib HTML page or the request line; answer with the JSON envelope.
         # 501 means a method with no do_* handler (e.g. TRACE): route it
@@ -1209,6 +1215,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         return True
 
     def do_POST(self) -> None:  # (http.server API)
+        """Traced POST dispatch."""
         self._traced("POST", self._post)
 
     def _post(self) -> None:

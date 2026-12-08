@@ -54,7 +54,8 @@ _DISTRIBUTION_TO_IMPORT_NAME = {v: k for k, v in _IMPORT_NAME_TO_DISTRIBUTION.it
 # Imports exempt from the declaration check below. Each reason names the
 # distribution, extra, or tool environment that supplies the module.
 _OPTIONAL_IMPORTS = {
-    "angr": "prove extra; prove.py / doctor.py raise a clear error without it",
+    "angr": "prove extra; matching/prove.py raises a clear error without it, "
+    "and doctor/ reports it as missing",
     "declib": "binsync extra; only rebrew.binsync.serial touches it",
     "m2c": "m2c dependency group (commit-pinned), never in wheel METADATA; "
     "decompiler.py find_spec-probes it and drops the backend when absent",
@@ -413,11 +414,18 @@ _GROUP_TOOL_ONLY = {
 _DEV_TREES = ("tests", "tools")
 
 #: Dev-tree imports that never run in rebrew's environment, with the reason.
-#: Each is imported only by a script a test runs under another interpreter.
+#: Each is imported only by a script a test runs under another interpreter,
+#: or probed by name for an optional user-installed backend no gate ships.
 _EXTERNAL_INTERPRETER_IMPORTS = {
     "tests/binsync_peer.py": {
         "binsync": "run under REBREW_BINSYNC_PYTHON; "
         "BinSync (with PySide6) is not a rebrew dependency",
+    },
+    "tests/test_fingerprints.py": {
+        "ppdeep": "user-installed PyPI distribution; fingerprints.py probes it "
+        "and omits the ssdeep key when absent (see _OPTIONAL_IMPORTS)",
+        "tlsh": "user-installed PyPI distribution; fingerprints.py probes it "
+        "and omits the tlsh key when absent (see _OPTIONAL_IMPORTS)",
     },
 }
 
@@ -695,7 +703,13 @@ _GATED_TEST_IMPORTS = {
     "lief": "core requirement",
     "m2c": "m2c dependency group",
     "pefile": "transitive of angr/cle in the lock; gates one checksum test",
+    "ppdeep": "user-installed PyPI distribution; test_fingerprints probes it "
+    "by name to prove the stub backend is reachable, absent key is the "
+    "expected bare-run state (see _OPTIONAL_IMPORTS)",
     "resembl": "similarity dependency group",
+    "tlsh": "user-installed PyPI distribution; test_fingerprints probes it "
+    "by name to prove the stub backend is reachable, absent key is the "
+    "expected bare-run state (see _OPTIONAL_IMPORTS)",
 }
 
 #: Calls that gate a test file or test on one module name.  The plain

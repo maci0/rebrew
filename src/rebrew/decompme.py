@@ -283,14 +283,22 @@ class HttpResponse(Protocol):
     """
 
     @property
-    def status_code(self) -> int: ...
+    def status_code(self) -> int:
+        """HTTP status code."""
+        ...
 
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """Decoded body text."""
+        ...
 
-    def json(self) -> Any: ...
+    def json(self) -> Any:
+        """Decoded JSON body."""
+        ...
 
-    def close(self) -> None: ...
+    def close(self) -> None:
+        """Release the underlying connection, if any."""
+        ...
 
 
 @runtime_checkable
@@ -302,9 +310,13 @@ class HttpClient(Protocol):
     Its replies must satisfy :class:`HttpResponse`.
     """
 
-    def post(self, url: str, **kwargs: Any) -> HttpResponse: ...
+    def post(self, url: str, **kwargs: Any) -> HttpResponse:
+        """POST *url* and return the reply."""
+        ...
 
-    def get(self, url: str, **kwargs: Any) -> HttpResponse: ...
+    def get(self, url: str, **kwargs: Any) -> HttpResponse:
+        """GET *url* and return the reply."""
+        ...
 
 
 class DecompmeError(RebrewError, RuntimeError):

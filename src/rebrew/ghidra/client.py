@@ -104,19 +104,31 @@ class McpResponse(Protocol):
     """
 
     @property
-    def status_code(self) -> int: ...
+    def status_code(self) -> int:
+        """HTTP status code."""
+        ...
 
     @property
-    def headers(self) -> Mapping[str, str]: ...
+    def headers(self) -> Mapping[str, str]:
+        """Response headers (Mcp-Session-Id source)."""
+        ...
 
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """Decoded body text."""
+        ...
 
-    def json(self) -> Any: ...
+    def json(self) -> Any:
+        """Decoded JSON body."""
+        ...
 
-    def raise_for_status(self) -> Any: ...
+    def raise_for_status(self) -> Any:
+        """Raise for a 4xx/5xx status, as ``httpx`` does."""
+        ...
 
-    def iter_bytes(self) -> Any: ...
+    def iter_bytes(self) -> Any:
+        """Stream body chunks for capped reads; absent on buffered stand-ins."""
+        ...
 
 
 @runtime_checkable
@@ -140,7 +152,9 @@ class McpHttpClient(Protocol):
         json: Any = None,
         headers: Mapping[str, str] | None = None,
         timeout: float | None = None,
-    ) -> McpResponse: ...
+    ) -> McpResponse:
+        """POST a JSON-RPC body and return the reply."""
+        ...
 
     def delete(
         self,
@@ -148,7 +162,9 @@ class McpHttpClient(Protocol):
         *,
         headers: Mapping[str, str] | None = None,
         timeout: float | None = None,
-    ) -> McpResponse: ...
+    ) -> McpResponse:
+        """DELETE *url* (session teardown) and return the reply."""
+        ...
 
     def stream(
         self,
@@ -158,7 +174,9 @@ class McpHttpClient(Protocol):
         json: Any = None,
         headers: Mapping[str, str] | None = None,
         timeout: float | None = None,
-    ) -> Any: ...
+    ) -> Any:
+        """Stream a reply for capped reads; stand-ins may omit it."""
+        ...
 
 
 MCP_HEADERS = {

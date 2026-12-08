@@ -81,6 +81,7 @@ class NeSegment:
 
     @property
     def is_iterated(self) -> bool:
+        """True when the segment uses iterated (run-length) loading."""
         return self.flags & SEG_ITERATED != 0
 
     @property

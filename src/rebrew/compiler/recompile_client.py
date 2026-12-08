@@ -434,18 +434,28 @@ class HttpResponse(Protocol):
     """
 
     @property
-    def status_code(self) -> int: ...
+    def status_code(self) -> int:
+        """HTTP status code."""
+        ...
 
     @property
-    def text(self) -> str: ...
+    def text(self) -> str:
+        """Decoded body text (error message source)."""
+        ...
 
     @property
-    def content(self) -> bytes: ...
+    def content(self) -> bytes:
+        """Raw body bytes (artifact)."""
+        ...
 
     @property
-    def headers(self) -> Mapping[str, str]: ...
+    def headers(self) -> Mapping[str, str]:
+        """Response headers (Content-Length bound)."""
+        ...
 
-    def json(self) -> Any: ...
+    def json(self) -> Any:
+        """Decoded JSON body."""
+        ...
 
 
 @runtime_checkable
@@ -464,7 +474,9 @@ class HttpClient(Protocol):
         json: Any = None,
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
-    ) -> HttpResponse: ...
+    ) -> HttpResponse:
+        """POST *url* and return the reply (``httpx.Client.post`` shape)."""
+        ...
 
     def get(
         self,
@@ -473,7 +485,9 @@ class HttpClient(Protocol):
         headers: Mapping[str, str] | None = None,
         follow_redirects: bool = False,
         timeout: Any = None,
-    ) -> HttpResponse: ...
+    ) -> HttpResponse:
+        """GET *url* and return the reply (``httpx.Client.get`` shape)."""
+        ...
 
 
 #: The request header that names the Workbench work a compile is for (recompile

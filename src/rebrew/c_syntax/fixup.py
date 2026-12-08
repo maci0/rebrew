@@ -41,6 +41,7 @@ class FixupResult:
     iterations: int = 0
 
     def to_dict(self) -> dict[str, Any]:
+        """Result summary as a plain dict (``changed`` mirrors ``changes`` non-empty)."""
         return {
             "changed": bool(self.changes),
             "changes": self.changes,

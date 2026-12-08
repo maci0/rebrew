@@ -34,6 +34,7 @@ class Component:
     kids: list[Component] = field(default_factory=list)
 
     def walk(self) -> Iterator[Component]:
+        """Yield self, then each descendant depth-first in declaration order."""
         yield self
         for kid in self.kids:
             yield from kid.walk()
@@ -62,6 +63,7 @@ class Value:
     type_byte: int = 0
 
     def encode(self) -> bytes:
+        """Payload bytes (type byte excluded); bare ``Value`` has no wire form."""
         raise DfmError(f"cannot encode a bare value of type {type(self).__name__!r}")
 
 
@@ -75,6 +77,7 @@ class Int8(Value):
 
     @override
     def encode(self) -> bytes:
+        """Little-endian signed byte; range-checked."""
         if not -128 <= self.value <= 127:
             raise DfmError("Int8 value is outside its signed byte range")
         return struct.pack("<b", self.value)
@@ -90,6 +93,7 @@ class Int16(Value):
 
     @override
     def encode(self) -> bytes:
+        """Little-endian signed short; range-checked."""
         if not -32768 <= self.value <= 32767:
             raise DfmError("Int16 value is outside its signed 16-bit range")
         return struct.pack("<h", self.value)
@@ -105,6 +109,7 @@ class Int32(Value):
 
     @override
     def encode(self) -> bytes:
+        """Little-endian signed int; range-checked."""
         if not -2147483648 <= self.value <= 2147483647:
             raise DfmError("Int32 value is outside its signed 32-bit range")
         return struct.pack("<i", self.value)
@@ -120,6 +125,7 @@ class Str(Value):
 
     @override
     def encode(self) -> bytes:
+        """Length-prefixed Latin-1 bytes."""
         return _short_string(self.value)
 
 
@@ -138,6 +144,7 @@ class Bool(Value):
 
     @override
     def encode(self) -> bytes:
+        """No payload; the wire type byte carries the boolean."""
         # The wire type byte is the value: keep it in sync so a mutated
         # ``value`` re-encodes as the other boolean, not the old byte.
         self.type_byte = _TYPE_TRUE if self.value else _TYPE_FALSE
@@ -154,6 +161,7 @@ class Binary(Value):
 
     @override
     def encode(self) -> bytes:
+        """Length-word-prefixed raw bytes."""
         return struct.pack("<I", len(self.data)) + self.data
 
 
@@ -167,6 +175,7 @@ class SetOfIdentifiers(Value):
 
     @override
     def encode(self) -> bytes:
+        """Zero-terminated short strings, one per identifier."""
         return b"".join(_short_string(item) for item in self.items) + b"\x00"
 
 
@@ -249,6 +258,7 @@ class Reader:
         return self.data[self.pos]
 
     def short_string(self) -> str:
+        """Read one length-prefixed Latin-1 string."""
         length = self._take(1)[0]
         return self._take(length).decode("latin1")
 

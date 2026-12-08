@@ -100,26 +100,32 @@ class LzexeResult:
 
     @property
     def crlc(self) -> int:
+        """Relocation count (header word 3)."""
         return self.header_words[3]
 
     @property
     def cparhdr(self) -> int:
+        """Header size in paragraphs (header word 4)."""
         return self.header_words[4]
 
     @property
     def ss(self) -> int:
+        """Initial stack segment (header word 7)."""
         return self.header_words[7]
 
     @property
     def sp(self) -> int:
+        """Initial stack pointer (header word 8)."""
         return self.header_words[8]
 
     @property
     def ip(self) -> int:
+        """Initial instruction pointer (header word 0x0A)."""
         return self.header_words[0x0A]
 
     @property
     def cs(self) -> int:
+        """Initial code segment (header word 0x0B)."""
         return self.header_words[0x0B]
 
     def to_bytes(self) -> bytes:

@@ -951,6 +951,7 @@ class Dashboard:
         limit: int = _DEFAULT_LIMIT,
         offset: int = 0,
     ) -> dict[str, Any]:
+        """Paged function rows for *target*, filtered by status/module/query."""
         snapshot = self.snapshots().get(target)
         rows: Sequence[Function] = snapshot.code_functions if snapshot is not None else ()
         if snapshot is not None and (status or module is not None or q):
@@ -994,6 +995,7 @@ class Dashboard:
         }
 
     def sections(self, target: str) -> dict[str, Any]:
+        """Unpaged section rows for *target* (bucket counts under ``cols``)."""
         # One pass: the section_name is the key of the document's
         # ``[sections."…"]`` table, so the join the SQLite reader used to reach
         # the section's own size is a field lookup.  Rows ship as arrays under
@@ -1032,6 +1034,7 @@ class Dashboard:
         limit: int = _DEFAULT_LIMIT,
         offset: int = 0,
     ) -> dict[str, Any]:
+        """Paged global rows for *target*, filtered by module/query."""
         snapshot = self.snapshots().get(target)
         rows: Sequence[Global] = snapshot.ordered_globals if snapshot is not None else ()
         if snapshot is not None and (module is not None or q):
@@ -1063,6 +1066,7 @@ class Dashboard:
     def history(
         self, target: str, *, q: str | None = None, limit: int = _DEFAULT_LIMIT, offset: int = 0
     ) -> dict[str, Any]:
+        """Paged status-history rows for *target*, filtered by query."""
         snapshot = self.snapshots().get(target)
         all_rows = snapshot.history if snapshot is not None else ()
         by_va = snapshot.functions_by_va if snapshot is not None else {}

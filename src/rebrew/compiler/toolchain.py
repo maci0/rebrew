@@ -184,6 +184,7 @@ class RunResult:
 
     @property
     def ok(self) -> bool:
+        """True when the run exited 0."""
         return self.returncode == 0
 
 

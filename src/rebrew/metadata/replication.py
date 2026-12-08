@@ -901,6 +901,7 @@ class RoutedStore:
         roundtrip: bool = False,
         clone: bool = True,
     ) -> dict[str, Any]:
+        """Winning replica document as a dict; untracked keys read their backend."""
         direct = self._untracked_store()
         if direct is not None:
             if isinstance(direct, (TomlStore, SqliteStore)):
@@ -938,6 +939,7 @@ class RoutedStore:
         return self._read_from(probe, local)
 
     def exists(self) -> bool:
+        """True when the winning record exists and is not a deletion."""
         direct = self._untracked_store()
         if direct is not None:
             return direct.exists()
@@ -945,10 +947,12 @@ class RoutedStore:
         return record is not None and not record.deleted
 
     def snapshot(self) -> bytes | None:
+        """Winning document bytes, or ``None`` when absent or deleted."""
         record = self._view()
         return record.content.encode("utf-8") if record is not None and not record.deleted else None
 
     def digest(self) -> str | None:
+        """Content SHA-256 of the winning record, or ``None`` when absent."""
         direct = self._untracked_store()
         if direct is not None:
             return direct.digest()
@@ -956,6 +960,7 @@ class RoutedStore:
         return record.content_sha256 if record is not None and not record.deleted else None
 
     def fingerprint(self) -> Fingerprint:
+        """Version fingerprint; empty when the document is absent or deleted."""
         direct = self._untracked_store()
         if direct is not None:
             return direct.fingerprint()
@@ -965,6 +970,7 @@ class RoutedStore:
         return ((self.key, record.updated_at_ns, int(record.content_sha256, 16), 0, 1),)
 
     def inputs(self) -> tuple[Path, ...]:
+        """Journal plus every read backend's input paths, sorted."""
         return tuple(
             sorted(
                 {
@@ -979,6 +985,7 @@ class RoutedStore:
         )
 
     def documents(self, *, recursive: bool = False) -> tuple[Path, ...]:
+        """Live document paths across replicas after winner selection."""
         local, _ = _load(TomlStore(self.root / JOURNAL_PATH, self.root))
 
         def discover(store: MetadataStore, records: dict[str, _Record]) -> tuple[Path, ...]:
@@ -1059,25 +1066,31 @@ class RoutedStore:
             _ACTIVE.sessions[self.root].adopt(source)
 
     def write(self, doc: dict[str, Any], _description: str) -> None:
+        """Stage *doc* rendered as TOML (empty render becomes a newline)."""
         self.write_text(render(doc) or "\n")
 
     def text(self) -> str | None:
+        """Winning document text, or ``None`` when absent or deleted."""
         record = self._view()
         return record.content if record is not None and not record.deleted else None
 
     def write_text(self, content: str) -> None:
+        """Stage *content* as the document in the active transaction."""
         with self.transaction():
             _ACTIVE.sessions[self.root].stage(self.key, content)
 
     def provisioned(self) -> bool:
+        """True when any read backend already holds this document."""
         return any(self.store(name, self.key).provisioned() for name in self.read_backends)
 
     def remove(self) -> None:
+        """Stage a deletion of this document for the active transaction."""
         with self.transaction():
             _ACTIVE.sessions[self.root].stage(self.key, None)
 
     @contextlib.contextmanager
     def transaction(self) -> Generator[None]:
+        """Replicated transaction scope; nested use joins the active session."""
         with project_transaction(self.root, self.path.name):
             sessions: dict[Path, _Session] | None = getattr(_ACTIVE, "sessions", None)
             if sessions is None:

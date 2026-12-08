@@ -142,6 +142,7 @@ class SectionMeta:
     chars: int
 
     def as_dict(self) -> dict[str, Any]:
+        """Section row as a plain dict (name, VA, sizes, raw pointer, characteristics)."""
         return {
             "name": self.name,
             "va": self.va,
@@ -162,6 +163,7 @@ class ImportMeta:
     iat_va: int  # reference IAT slot address
 
     def as_dict(self) -> dict[str, Any]:
+        """Import row as a plain dict; ordinal-only imports omit ``name``."""
         out: dict[str, Any] = {"dll": self.dll, "iat": self.iat_va}
         if self.name is not None:
             out["name"] = self.name
@@ -196,6 +198,7 @@ class LayoutMetadata:
     # -- convenience accessors -------------------------------------------
 
     def section(self, name: str) -> SectionMeta:
+        """The section named *name*, or ``KeyError`` when absent."""
         for s in self.sections:
             if s.name == name:
                 return s

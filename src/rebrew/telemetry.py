@@ -516,6 +516,7 @@ class EscapingFormatter(logging.Formatter):
 
     @override
     def format(self, record: logging.LogRecord) -> str:
+        """Escape newlines/home paths so one record stays on one log line."""
         return escape_log_text(super().format(record))
 
 

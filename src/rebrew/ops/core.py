@@ -106,6 +106,7 @@ class CorrelatedFormatter(_EscapingFormatter):
 
     @override
     def format(self, record: logging.LogRecord) -> str:
+        """Prefix request/trace ids when stamped; escape embedded newlines."""
         req_id = request_id()
         line = super().format(record)
         if req_id == "-":
@@ -1435,6 +1436,7 @@ class WorkerConfig:
     call_scans: CallScans | None = None
 
     def require_filestore(self) -> Path:
+        """Configured filestore path, or ``OpsError`` when unset."""
         if self.filestore is None:
             raise OpsError("the rebrew worker has no filestore configured (--filestore)")
         return self.filestore
@@ -1454,6 +1456,7 @@ class WorkerConfig:
                 raise OpsError(f"{name} must be an integer in 1..{ceiling}")
 
     def require_workspace(self) -> Path:
+        """Configured workspace path, or ``OpsError`` when unset."""
         if self.workspace is None:
             raise OpsError("the rebrew worker has no workspace configured (--workspace)")
         return self.workspace

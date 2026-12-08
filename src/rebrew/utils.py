@@ -1197,16 +1197,19 @@ class BoundedLRU[K, V]:
         self.lock = threading.Lock()
 
     def get(self, key: K, default: V | None = None) -> V | None:
+        """Cached value for *key*, or *default*; thread-safe."""
         with self.lock:
             if key in self._cache:
                 return self._cache[key]
             return default
 
     def put(self, key: K, value: V) -> None:
+        """Store *value*; silently drops when the size bound is exceeded."""
         with self.lock, contextlib.suppress(ValueError):
             self._cache[key] = value
 
     def clear(self) -> None:
+        """Drop every entry; thread-safe."""
         with self.lock:
             self._cache.clear()
 

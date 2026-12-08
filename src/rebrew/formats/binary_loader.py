@@ -1182,6 +1182,8 @@ def extract_bytes_many(binary_path: Path, requests: list[tuple[int, int]]) -> li
 def function_extent_from_disasm(
     binary_path: Path | str, va: int, max_size: int = 65536
 ) -> int | None: ...
+
+
 @overload
 def function_extent_from_disasm(
     binary_path: Path | str, va: int, max_size: int = 65536, *, with_kind: Literal[True]
