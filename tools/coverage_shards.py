@@ -358,6 +358,16 @@ def main() -> int:
         help="previous run's junit records to balance by; left untouched (default: --out-dir)",
     )
     args = parser.parse_args()
+    if sys.flags.optimize:
+        # Shards spawn a bare ``sys.executable -m slipcover`` (standard mode,
+        # asserts live) regardless of this parent's flag, but the parent
+        # strips its own asserts and any timing record it writes would mix
+        # modes silently. Refuse like the bench tools and pytest_ansi_env.
+        parser.error(
+            "refusing to run coverage under -O: asserts are stripped, so "
+            "shard timings and coverage cannot stand in for the shipped "
+            "(standard) interpreter; re-run without -O"
+        )
     if args.shards < 1:
         parser.error("--shards must be at least 1")
     root = _project_root()

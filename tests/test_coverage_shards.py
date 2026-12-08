@@ -630,3 +630,95 @@ def test_shard_wait_timeout_counts_down_one_shared_deadline() -> None:
     assert shard_wait_timeout(deadline, 90.0) == 10.0
     assert shard_wait_timeout(deadline, 100.0) == 1.0
     assert shard_wait_timeout(deadline, 150.0) == 1.0
+
+
+def _collectable_declared_tests(path: Path) -> set[str]:
+    """Nodeids pytest collection reaches in *path* (bare, no params)."""
+    found: set[str] = set()
+    rel = path.name
+
+    def collect(body: list[ast.stmt], prefix: str, in_testclass: bool) -> None:
+        for node in body:
+            if _is_test_def(node) and (not prefix or in_testclass):
+                found.add(f"{rel}::{prefix}{node.name}")
+            elif isinstance(node, ast.ClassDef):
+                if node.name.startswith("Test") and not prefix:
+                    if any(
+                        isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
+                        and n.name == "__init__"
+                        for n in node.body
+                    ):
+                        continue
+                    if any(_is_falsy_literal(_dunder_test_value(sub)) for sub in node.body):
+                        continue
+                    collect(node.body, f"{node.name}::", True)
+            elif isinstance(node, ast.If):
+                collect(node.body, prefix, in_testclass)
+                collect(node.orelse, prefix, in_testclass)
+            elif isinstance(node, ast.Try):
+                collect(node.body, prefix, in_testclass)
+                for handler in node.handlers:
+                    collect(handler.body, prefix, in_testclass)
+                collect(node.orelse, prefix, in_testclass)
+                collect(node.finalbody, prefix, in_testclass)
+
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    if any(_is_falsy_literal(_dunder_test_value(node)) for node in tree.body):
+        return set()
+    collect(tree.body, "", False)
+    return found
+
+
+def test_pytest_collection_contains_every_declared_test() -> None:
+    # AST proves a def could be collected; --collect-only proves this
+    # pytest + config actually lists it. A framework upgrade renaming
+    # the collection rule would drop tests while the AST check stays
+    # green. Whole-module importorskip files collect zero when their
+    # extra is absent: exempt (named gated skip, not a loss).
+    root = Path(__file__).resolve().parents[1]
+    files = discover_test_files(root / "tests")
+    declared: set[str] = set()
+    for path in files:
+        declared |= _collectable_declared_tests(path)
+    assert declared, "no collectable declared tests found"
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "tests/", "--collect-only", "-q", "-p", "no:xdist"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        cwd=root,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+    collected: set[str] = set()
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if "::" in line and line.startswith("tests/"):
+            nodeid = line.split("[", 1)[0]
+            parts = nodeid.split("::")
+            if len(parts) >= 2:
+                collected.add(parts[0].removeprefix("tests/") + "::" + "::".join(parts[1:]))
+    missing = sorted(declared - collected)
+    collected_files = {nodeid.split("::", 1)[0] for nodeid in collected}
+    missing = [m for m in missing if m.split("::", 1)[0] in collected_files]
+    assert not missing, "declared tests absent from pytest --collect-only:\n" + "\n".join(
+        missing[:50]
+    )
+
+
+def test_coverage_shards_refuses_optimize(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Parent -O strips driver asserts and mixes timing modes; shards
+    # spawn bare sys.executable (standard), so refusal is explicit.
+    import tools.coverage_shards as shards_mod
+
+    fake_flags = type("F", (), {"optimize": 1})()
+    fake_sys = type(
+        "S", (), {"flags": fake_flags, "argv": sys.argv, "executable": sys.executable}
+    )()
+    monkeypatch.setattr(shards_mod, "sys", fake_sys)
+    monkeypatch.setattr(sys, "argv", ["coverage_shards.py", "--fail-under", "0"], raising=False)
+    fake_sys.argv = sys.argv
+    with pytest.raises(SystemExit) as excinfo:
+        shards_mod.main()
+    assert excinfo.value.code == 2
