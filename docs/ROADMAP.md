@@ -758,9 +758,15 @@ The listed Switch, PS3 PPU and PS4 ABIs use eight-byte pointers.
 
 <a id="b-binary-container-at-a-glance-rev"></a>
 
-### B. Binary-container at a glance
+### B. Binary-container at a glance (proposed)
 
-| Console | Container(s) | Detected by | Loader synthesis | Round-trip check |
+The built-in formats are `pe`, `elf`, `macho`, `ne`, and `mz`
+(`KNOWN_FORMATS`); `elf` already covers PS2 EE/IOP. The console
+containers below are proposed loaders, not shipped detection — a
+`rebrew.binary_loaders` plugin is the current extension point for a
+novel container.
+
+| Console | Container(s) | Detected by (proposed) | Loader synthesis (proposed) | Round-trip check |
 |---------|--------------|-------------|------------------|------------------|
 | PS1 | PS-X EXE (inside ISO9660) | `PS-X EXE` magic + `CD001` | 1 Section `@0x80010000`, off `0x800` | `SYSTEM.CNF` entry + EXE header |
 | N64 | ROM (`z64` BE) | `0x80371240` / IPL3 | 1 outer + overlay Sections from `splat.yaml` | N64 checksum (`CRC1/CRC2`) |

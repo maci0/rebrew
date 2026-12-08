@@ -243,7 +243,7 @@ help:
 		'  make build-repro        # rebuild HEAD under .scratch/ at another path/mode/TZ/locale and diff the hashes (clean tree)' \
 		'  make verify-dist        # re-check dist/rebrew.buildinfo against the artifacts actually in dist/' \
 		'  make smoke-wheel        # install dist/*.whl into .venv-pkg and smoke-import it (CI package job)' \
-		'  make all                # lint+test(+coverage floor)+cli-contract+platforms C gates (make pr-check adds hooks, platforms, package)' \
+		'  make all                # lint+test(+coverage floor)+cli-contract+shipped-C compile gates (make pr-check adds hooks, platforms, package)' \
 		'  make pr-check           # full local CI verification (all + check + platforms + build + sdist-check + smoke-wheel + build-repro + verify-dist + sbom)' \
 		'  make gen-fixtures       # regenerate tests/fixtures/ from tools/gen_fixtures.py' \
 		'  make gen-fixtures-check # tools/gen_fixtures.py --check' \

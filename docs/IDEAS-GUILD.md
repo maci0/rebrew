@@ -1,7 +1,9 @@
 # Rebrew ideas: features the guild-rebrew effort needed but lacked
 
 Guild `server.dll` byte-matching proposals, shipped fixes, and evidence.
-Dates and statuses record dispositions. See the [CLI reference](CLI.md).
+Dates and statuses record dispositions. Evidence paths name files in the
+sibling `guild-rebrew` checkout, not this repository. See the
+[CLI reference](CLI.md).
 
 - [October 24 follow-up audit](#october-24-follow-up-audit) summarizes the
   confirmed fixes and open library-provider work as of that pass.
