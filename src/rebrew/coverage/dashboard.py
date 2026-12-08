@@ -112,9 +112,15 @@ from rebrew.coverage.dashboard_assets import (
     app_js_br,
     app_js_gzip,
     app_js_zstd,
+    favicon_br,
+    favicon_gzip,
+    favicon_zstd,
     index_html_br,
     index_html_gzip,
     index_html_zstd,
+    social_br,
+    social_gzip,
+    social_zstd,
     views_js_br,
     views_js_gzip,
     views_js_zstd,
@@ -182,6 +188,12 @@ _index_html_zstd = index_html_zstd
 _views_js_br = views_js_br
 _views_js_gzip = views_js_gzip
 _views_js_zstd = views_js_zstd
+_favicon_br = favicon_br
+_favicon_gzip = favicon_gzip
+_favicon_zstd = favicon_zstd
+_social_br = social_br
+_social_gzip = social_gzip
+_social_zstd = social_zstd
 _REQUEST_ID_VALUE = 0
 _DEFAULT_LIMIT = 100
 _MAX_LIMIT = 5000
@@ -2102,11 +2114,21 @@ class _Handler(BaseHTTPRequestHandler):
                     raw=_VIEWS_JS_BYTES,
                 )
             elif body is _FAVICON_SVG:
-                # 324 B, fetched once under its hashed immutable URL: raw
-                # saves a negotiated-encoding blob pair for under 100 B.
-                body_bytes, encoding = _FAVICON_SVG_BYTES, None
+                body_bytes, encoding = _precompressed_static(
+                    accept,
+                    zstd_blob=_favicon_zstd,
+                    br_blob=_favicon_br,
+                    gzip_blob=_favicon_gzip,
+                    raw=_FAVICON_SVG_BYTES,
+                )
             elif body is _SOCIAL_SVG:
-                body_bytes, encoding = _SOCIAL_SVG_BYTES, None
+                body_bytes, encoding = _precompressed_static(
+                    accept,
+                    zstd_blob=_social_zstd,
+                    br_blob=_social_br,
+                    gzip_blob=_social_gzip,
+                    raw=_SOCIAL_SVG_BYTES,
+                )
             else:
                 body_bytes, encoding = _maybe_compress(
                     body.encode("utf-8"), accept, cold_start=parsed.path == _BOOTSTRAP_PATH

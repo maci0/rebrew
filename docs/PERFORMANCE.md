@@ -3030,9 +3030,10 @@ plus that one script's `sha256`, never `'unsafe-inline'`. Gates:
 Repeat loads: the shell links `/app.js?v=<content hash>` and
 `/favicon.svg?v=<content hash>`, both served
 `private, max-age=31536000, immutable` (the 324 B mark and the 644 B
-`/og.svg?v=<content hash>` card ship raw: fetched once, a compressed copy
-would save under 100 B / 340 B for a negotiated-encoding blob pair each;
-gate `test_handler_serves_tiny_svgs_raw`), and the mark is served from
+`/og.svg?v=<content hash>` card ride the same precompressed serving:
+188 B br / 226 B zstd / 232 B gzip and 252 B br / 306 B zstd / 307 B gzip;
+gate the favicon/og cases in
+`test_handler_serves_precompressed_static`), and the mark is served from
 that route instead of being requested as an implicit
 `/favicon.ico` (a no-store 404). A warm reload is two requests
 (shell 304, bootstrap 200): the client and the mark are answered from
@@ -3121,7 +3122,7 @@ fetched once for the site and cached after that, the same trade the
 dashboard shell makes with its own `/favicon.svg` route. Every page also
 ships its `.gz`/`.zst` sidecars, so a static server that prefers them serves
 the pages precompressed (the dashboard serves its copy of the mark and the
-`/og.svg` card raw; see its repeat-loads note above).
+`/og.svg` card from precompressed blobs too; see its repeat-loads note above).
 
 ## Idempotency
 

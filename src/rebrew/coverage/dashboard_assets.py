@@ -1822,13 +1822,14 @@ FAVICON_ETAG = f'"{FAVICON_VERSION}"'
 #: head beside the two entry assets and the preloaded bootstrap, all four on
 #: the one cold connection: an unprioritized icon queues with the resources
 #: that paint and spends its 324 raw bytes and ~600 B of header reserve on
-#: the initial window ahead of them. Served raw: at 324 B the precompressed
-#: zstd/br/gzip blobs saved under 100 B for whole extra
-#: negotiated-encoding cache entries each, and the icon is fetched once.
+#: the initial window ahead of them. Precompressed like the entry assets
+#: (324 B raw -> 188 B br / 226 B zstd / 232 B gzip): the immutable URL is
+#: fetched once, so the negotiated-encoding cache variants cost no repeat
+#: transfer, and the first fetch rides the same cold connection smaller.
 FAVICON_URL = f"{FAVICON_PATH}?v={FAVICON_VERSION}"
 #: The share card rides the same content-hashed serving as the mark: a
-#: crawler fetches it once, and a token retune is a new URL. Served raw for
-#: the same reason: 644 B raw vs 306/307 B compressed, fetched once.
+#: crawler fetches it once, and a token retune is a new URL. Precompressed
+#: like the mark: 644 B raw -> 252 B br / 306 B zstd / 307 B gzip.
 SOCIAL_SVG_BYTES = SOCIAL_SVG.encode("utf-8")
 SOCIAL_VERSION = hashlib.sha256(SOCIAL_SVG_BYTES).hexdigest()[:16]
 SOCIAL_ETAG = f'"{SOCIAL_VERSION}"'
@@ -1945,6 +1946,42 @@ def views_js_gzip() -> bytes:
     return precompress(VIEWS_JS_BYTES, "gzip") or VIEWS_JS_BYTES
 
 
+@lru_cache(maxsize=1)
+def favicon_zstd() -> bytes:
+    """Zstd-compressed dashboard favicon, built lazily on first request."""
+    return precompress(FAVICON_SVG_BYTES, "zstd") or FAVICON_SVG_BYTES
+
+
+@lru_cache(maxsize=1)
+def favicon_br() -> bytes:
+    """Brotli-compressed dashboard favicon, built lazily on first request."""
+    return precompress(FAVICON_SVG_BYTES, "br") or FAVICON_SVG_BYTES
+
+
+@lru_cache(maxsize=1)
+def favicon_gzip() -> bytes:
+    """Gzip-compressed dashboard favicon, built lazily on first request."""
+    return precompress(FAVICON_SVG_BYTES, "gzip") or FAVICON_SVG_BYTES
+
+
+@lru_cache(maxsize=1)
+def social_zstd() -> bytes:
+    """Zstd-compressed dashboard share card, built lazily on first request."""
+    return precompress(SOCIAL_SVG_BYTES, "zstd") or SOCIAL_SVG_BYTES
+
+
+@lru_cache(maxsize=1)
+def social_br() -> bytes:
+    """Brotli-compressed dashboard share card, built lazily on first request."""
+    return precompress(SOCIAL_SVG_BYTES, "br") or SOCIAL_SVG_BYTES
+
+
+@lru_cache(maxsize=1)
+def social_gzip() -> bytes:
+    """Gzip-compressed dashboard share card, built lazily on first request."""
+    return precompress(SOCIAL_SVG_BYTES, "gzip") or SOCIAL_SVG_BYTES
+
+
 __all__ = [
     "APP_JS",
     "APP_JS_BYTES",
@@ -1984,10 +2021,16 @@ __all__ = [
     "app_js_br",
     "app_js_gzip",
     "app_js_zstd",
+    "favicon_br",
+    "favicon_gzip",
+    "favicon_zstd",
     "index_html_br",
     "index_html_gzip",
     "index_html_zstd",
     "script_for_wire",
+    "social_br",
+    "social_gzip",
+    "social_zstd",
     "views_js_br",
     "views_js_gzip",
     "views_js_zstd",
