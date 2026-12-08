@@ -138,6 +138,7 @@ def inspect_coff(member: str, body: bytes) -> dict[str, Any]:
     defined: list[dict[str, Any]] = []
     common: list[dict[str, Any]] = []
     undefined: list[str] = []
+    seen_undefined: set[str] = set()
     external = lief.COFF.Symbol.STORAGE_CLASS.EXTERNAL
     for sym, name in zip(symbols, names, strict=True):
         if sym.storage_class != external:
@@ -154,7 +155,8 @@ def inspect_coff(member: str, body: bytes) -> dict[str, Any]:
             defined.append({"name": name, "section": None, "section_index": index})
         elif sym.value:
             common.append({"name": name, "size": int(sym.value)})
-        elif name not in undefined:
+        elif name not in seen_undefined:
+            seen_undefined.add(name)
             undefined.append(name)
     aliases = [{"name": a, "target": t} for a, t in parse_coff_aliases(body)]
     return {

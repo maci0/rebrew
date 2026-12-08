@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import logging
 import re
-lazy import copy
 lazy import unicodedata
 lazy import warnings
 lazy from collections.abc import Callable, Sequence
@@ -708,8 +707,16 @@ def local_sync_records(
             for field, (attr, _direction) in SYNC_FIELD_RULES[kind].items()
         }
         if kind == "global":
-            metadata = copy.deepcopy(data_rows.get(key) or {})
-            fields.update({k: metadata[k] for k in fields if k in metadata})
+            row = data_rows.get(key)
+            if row:
+                from rebrew.utils import clone_plain
+
+                for k in fields:
+                    if k in row:
+                        v = row[k]
+                        fields[k] = (
+                            v if type(v) in (str, int, float, bool, type(None)) else clone_plain(v)
+                        )
             fields["name"] = fields.get("name") or names.get(va) or f"g_{va:08x}"
             fields["type"] = fields.get("type") or types.get(va) or "char"
         else:
@@ -732,9 +739,21 @@ def local_sync_records(
                 "name", fields["name"]
             ):
                 fields["ghidra"] = ""
-            metadata = copy.deepcopy(function_rows.get(key) or {})
-            fields["stack_vars"] = metadata.get("locals") or fields.get("stack_vars") or {}
-            fields["comments"] = metadata.get("comments") or fields.get("comments") or {}
+            row = function_rows.get(key)
+            if row:
+                from rebrew.utils import clone_plain
+
+                raw_locals = row.get("locals")
+                raw_comments = row.get("comments")
+                fields["stack_vars"] = (
+                    clone_plain(raw_locals) if raw_locals else fields.get("stack_vars") or {}
+                )
+                fields["comments"] = (
+                    clone_plain(raw_comments) if raw_comments else fields.get("comments") or {}
+                )
+            else:
+                fields["stack_vars"] = fields.get("stack_vars") or {}
+                fields["comments"] = fields.get("comments") or {}
         records[sync_key(kind, module, va)] = fields
     records.update(type_sync_records(cfg))
     return records

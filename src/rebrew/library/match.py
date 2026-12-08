@@ -321,12 +321,20 @@ def resolve_native_callees(
     provider. Missing callees, aliases, self-calls and unavailable native bytes
     remain unresolved. No identity or verdict is written.
     """
+    needed_owners = {owner for _, owner in matches}
+    needed_archives = {owner.split(":", 1)[0] for owner in needed_owners if ":" in owner}
     contents: dict[str, list[bytes]] = {}
     for archive in archives:
+        if archive.name not in needed_archives:
+            continue
+        prefix = f"{archive.name}:"
         for member, data in parse_archive(str(archive)):
-            contents.setdefault(f"{archive.name}:{member}", []).append(data)
+            key = f"{prefix}{member}"
+            if key in needed_owners:
+                contents.setdefault(key, []).append(data)
     for path in objects:
-        contents.setdefault(path.name, []).append(path.read_bytes())
+        if path.name in needed_owners:
+            contents.setdefault(path.name, []).append(path.read_bytes())
     kept: list[tuple[str, str]] = []
     evidence: list[dict[str, Any]] = []
     for symbol, owner in matches:
@@ -463,10 +471,27 @@ def _findings(
     cfg: Any, index: Index, allow: set[int]
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     from rebrew.catalog.loaders import scan_reversed_dir
+    from rebrew.formats.binary_loader import (
+        extract_bytes_at_va,
+        load_binary,
+    )
+    from rebrew.formats.binary_loader import (
+        extract_raw_bytes as _real_extract_raw_bytes,
+    )
 
     found: list[dict[str, Any]] = []
     unchecked: list[dict[str, str]] = []
     sizes = native_sizes(cfg)
+    by_len: dict[int, list[tuple[str, str, bytes, frozenset[int]]]] = {}
+    for sym, entries in index.items():
+        for obj, body, relocs in entries:
+            by_len.setdefault(len(body), []).append((sym, obj, body, relocs))
+    binary_info = None
+    if extract_raw_bytes is _real_extract_raw_bytes:
+        try:
+            binary_info = load_binary(cfg.target_binary)
+        except Exception:
+            binary_info = None
     for entry in scan_reversed_dir(cfg.reversed_dir, cfg=cfg):
         module = getattr(entry, "module", "") or ""
         address = getattr(entry, "va", None)
@@ -485,7 +510,13 @@ def _findings(
                     {"module": module, "va": f"0x{va:08x}", "reason": "no native inventory extent"}
                 )
                 continue
-            data = extract_raw_bytes(cfg.target_binary, va, size)
+            if binary_info is not None:
+                extracted = extract_bytes_at_va(binary_info, va, size)
+                if extracted is None:
+                    raise ValueError(f"VA 0x{va:08x} ({size} bytes) not found in binary")
+                data = extracted
+            else:
+                data = extract_raw_bytes(cfg.target_binary, va, size)
         except Exception as exc:
             unchecked.append(
                 {
@@ -495,7 +526,28 @@ def _findings(
                 }
             )
             continue
-        hit = match_complete_body(index, data)
+        n_data = len(data)
+        hit: list[tuple[str, str]] = []
+        if n_data >= MIN_BYTES:
+            seen_hits: set[tuple[str, str]] = set()
+            d0 = data[0] if n_data >= 1 else -1
+            d1 = data[1] if n_data >= 2 else -1
+            min_fixed = MIN_FIXED_FRACTION * n_data
+            for blen in range(n_data, n_data + 16):
+                bucket = by_len.get(blen)
+                if not bucket:
+                    continue
+                for sym, obj, body, relocs in bucket:
+                    if blen > n_data and any(byte not in (0x90, 0xCC) for byte in body[n_data:]):
+                        continue
+                    if relocs and any(i >= n_data for i in relocs):
+                        continue
+                    if not relocs:
+                        if body[:n_data] == data:
+                            _record_match(hit, seen_hits, (sym, obj))
+                        continue
+                    if _matches_fixed(body, relocs, data, d0, d1, min_fixed):
+                        _record_match(hit, seen_hits, (sym, obj))
         if hit:
             found.append(
                 {
