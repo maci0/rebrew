@@ -497,6 +497,44 @@ class TestBinsyncWriters:
             )
         assert path.read_text() == "preserved"
 
+    def test_struct_member_float_and_bool_sizes_do_not_truncate(self, tmp_path: Path) -> None:
+        """Remote member size/offset go through _as_int: 12.9 must not become
+        12, True must not become 1, and inf must not raise OverflowError."""
+        from rebrew.binsync.export import _write_struct_toml
+        from rebrew.binsync.serial import load_artifact
+
+        out = tmp_path / "S.toml"
+        _write_struct_toml(
+            out,
+            "S",
+            fields=[
+                {"name": "a", "type": "int", "offset": 0, "size": 12.9},
+                {"name": "b", "type": "int", "offset": 4, "size": True},
+                {"name": "c", "type": "int", "offset": 8, "size": float("inf")},
+            ],
+        )
+        struct = load_artifact(out, "struct")
+        assert struct is not None
+        assert struct.members[0].size == 0
+        assert struct.members[4].size == 0
+        assert struct.members[8].size == 0
+
+    def test_struct_member_negative_offset_or_size_raises(self, tmp_path: Path) -> None:
+        from rebrew.binsync.export import _write_struct_toml
+
+        with pytest.raises(ValueError, match="negative offset"):
+            _write_struct_toml(
+                tmp_path / "S.toml",
+                "S",
+                fields=[{"name": "a", "type": "int", "offset": -4, "size": 4}],
+            )
+        with pytest.raises(ValueError, match="negative size"):
+            _write_struct_toml(
+                tmp_path / "S.toml",
+                "S",
+                fields=[{"name": "a", "type": "int", "offset": 0, "size": -3}],
+            )
+
     def test_global_vars_sizes(self, tmp_path: Path) -> None:
         from rebrew.binsync.export import _write_global_vars_toml
 

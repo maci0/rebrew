@@ -200,9 +200,23 @@ def _write_struct_toml(
         offset = field.get("offset")
         if offset is None:
             offset = next_offset
-        member_size = int(size) if size is not None else (type_size(member_type) or 0)
-        members[int(offset)] = (member_name, member_type, member_size)
-        next_offset = int(offset) + member_size
+        # Remote records are untrusted: bare int() truncated 12.9 to 12,
+        # invented 1 from True, and raised OverflowError on inf. Route
+        # through _as_int like every other size/offset in this module.
+        member_offset = _as_int(offset, field=f"struct {name} member {member_name} offset")
+        if member_offset < 0:
+            raise ValueError(
+                f"struct {name}: member {member_name} has negative offset {member_offset}"
+            )
+        member_size = (
+            _as_int(size, field=f"struct {name} member {member_name} size")
+            if size is not None
+            else (type_size(member_type) or 0)
+        )
+        if member_size < 0:
+            raise ValueError(f"struct {name}: member {member_name} has negative size {member_size}")
+        members[member_offset] = (member_name, member_type, member_size)
+        next_offset = member_offset + member_size
     extent = max((off + (m[2] or 0) for off, m in members.items()), default=0)
     size_total = total_size if total_size is not None else extent
     if size_total < extent:

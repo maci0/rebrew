@@ -85,6 +85,12 @@ _IMAGE_SYM_CLASS_EXTERNAL = 2
 _SECTION_CHARS = _IMAGE_SCN_CNT_CODE | _IMAGE_SCN_MEM_EXECUTE | _IMAGE_SCN_MEM_READ
 
 
+#: Largest ``.text`` body either writer can name: COFF stores the section
+#: size in a u32, so a bigger placement would wrap/truncate there and, in the
+#: packer, attempt a multi-gigabyte zero pad before any pack could refuse it.
+_MAX_PLACED_SECTION_BYTES = 0xFFFFFFFF
+
+
 def _pack_placed_functions(
     functions: list[tuple[str, int, bytes]],
 ) -> tuple[bytes, list[tuple[str, int, int]]]:
@@ -94,6 +100,19 @@ def _pack_placed_functions(
     body = bytearray()
     symbols: list[tuple[str, int, int]] = []
     for name, offset, blob in functions:
+        # ``type(offset) is int`` excludes bool (``True`` silently placed at
+        # 1) and float (``1.5`` died mid-pack on the pad multiply); a negative
+        # offset only read as "overlap" against a body that had already grown.
+        if type(offset) is not int:
+            raise ValueError(
+                f"placement offset for {name!r} must be an int, got {type(offset).__name__}"
+            )
+        if offset < 0:
+            raise ValueError(f"negative placement offset {offset} for {name!r}")
+        if offset + len(blob) > _MAX_PLACED_SECTION_BYTES:
+            raise ValueError(
+                f"placement for {name!r} at offset {offset} ({len(blob)} bytes) exceeds the {_MAX_PLACED_SECTION_BYTES}-byte section limit"
+            )
         pad = offset - len(body)
         if pad > 0:
             body += b"\x00" * pad
