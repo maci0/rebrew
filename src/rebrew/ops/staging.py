@@ -9,7 +9,6 @@ lazy import dataclasses
 lazy import hashlib
 lazy import ipaddress
 lazy import os
-lazy import re
 lazy import shutil
 lazy import tempfile
 lazy from collections.abc import Generator
@@ -461,13 +460,12 @@ def stage_retained_files(config: WorkerConfig, root: Path, files: Any, *, exclus
             raise invalid_request(
                 f"retained source manifest names a file and a path below it: {parent}, {path}"
             )
-    hex64_re = re.compile(r"[0-9a-f]{64}")
     created_dirs: set[Path] = set()
     for entry in files:
         if (
             entry.size < 0
             or entry.size > max_file_bytes
-            or hex64_re.fullmatch(entry.digest) is None
+            or SHA256_RE.fullmatch(entry.digest) is None
         ):
             raise invalid_request("invalid retained source manifest entry")
         if ENGINE_STATE_DIRS.intersection(entry.path.split("/")):

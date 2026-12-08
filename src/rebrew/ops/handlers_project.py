@@ -1000,7 +1000,7 @@ def decompile_snapshot(config: WorkerConfig, req: DecompileSnapshotRequest) -> d
     from rebrew.decompiler import fetch_decompilation
     from rebrew.ghidra import McpError
     from rebrew.ops.named_snapshot import retained_snapshot
-    from rebrew.source.discovery import iter_library_headers, iter_sources
+    from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 
     if req.backend not in DECOMPILER_BACKENDS:
         raise invalid_request("invalid retained decompilation request")
@@ -1009,9 +1009,10 @@ def decompile_snapshot(config: WorkerConfig, req: DecompileSnapshotRequest) -> d
     with retained_snapshot(config, req) as (root, cfg, retained, verify_files):
         if not is_inside(load_binary(cfg.target_binary), va):
             raise invalid_request(f"VA 0x{va:x} is outside the binary image")
+        scanned = scan_files(cfg.reversed_dir)
         sources = [
-            *iter_sources(cfg.reversed_dir, cfg),
-            *iter_library_headers(cfg.reversed_dir, cfg),
+            *iter_sources(cfg.reversed_dir, cfg, scanned=scanned),
+            *iter_library_headers(cfg.reversed_dir, cfg, scanned=scanned),
         ]
         if any(path.is_symlink() or path.resolve() not in retained for path in sources):
             raise invalid_request("source is not in the retained snapshot")

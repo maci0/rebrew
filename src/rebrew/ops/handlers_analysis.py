@@ -406,11 +406,12 @@ def decompile(config: WorkerConfig, req: DecompileRequest) -> dict[str, Any]:
     if req.named:
         from rebrew.c_syntax.name_decomp import apply_known_names
         from rebrew.c_syntax.struct_recover import existing_structs
-        from rebrew.source.discovery import iter_library_headers, iter_sources
+        from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 
+        scanned = scan_files(cfg.reversed_dir)
         sources = [
-            *iter_sources(cfg.reversed_dir, cfg),
-            *iter_library_headers(cfg.reversed_dir, cfg),
+            *iter_sources(cfg.reversed_dir, cfg, scanned=scanned),
+            *iter_library_headers(cfg.reversed_dir, cfg, scanned=scanned),
         ]
         pointer_width = int(getattr(cfg, "pointer_size", 4) or 4)
         code = apply_known_names(code, existing_structs(sources), pointer_width=pointer_width).code
@@ -1394,13 +1395,18 @@ def capture_project(
     max_files = ops_binding("MAX_READSET_FILES", MAX_READSET_FILES)
     max_bytes = ops_binding("MAX_READSET_BYTES", MAX_READSET_BYTES)
     max_file_bytes = ops_binding("MAX_READSET_FILE_BYTES", MAX_READSET_FILE_BYTES)
-    captured_count = sum(1 for path in paths if path.resolve().is_relative_to(root))
+    target_binary = cfg.target_binary.resolve()
+    # Resolve each readset path once: the count pass and the capture loop
+    # both need the resolved spelling, and resolve() is a per-component
+    # lstat walk.
+    resolved_paths = {path: path.resolve() for path in paths}
+    captured_count = sum(1 for r in resolved_paths.values() if r.is_relative_to(root))
     if captured_count > max_files:
         raise readset_limit(f"{what} capture", captured_count, max_files)
     for path in sorted(
         paths, key=lambda value: str(value).encode("utf-8", errors="surrogateescape")
     ):
-        resolved = path.resolve()
+        resolved = resolved_paths[path]
         if not resolved.is_relative_to(root):
             if path.exists() or path.is_symlink():
                 raise capture_failed(f"{what} reads an ambient input")
@@ -1417,7 +1423,7 @@ def capture_project(
             raise capture_failed(f"{what} readset contains an unsupported directory")
         if "verify_cache" in path.name:
             raise capture_failed(f"{what} capture must not contain verification cache")
-        if resolved == cfg.target_binary.resolve():
+        if resolved == target_binary:
             entries.append(
                 {
                     "path": relative,
