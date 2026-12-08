@@ -1025,6 +1025,9 @@ class TestReload:
     def test_lazy_chunk_failure_is_visible_and_retryable(self) -> None:
         _run_script("dashboard_lazy_chunk_failure.mjs", core_only=True)
 
+    def test_lazy_chunk_warms_on_first_intent(self) -> None:
+        _run_script("dashboard_lazy_warm.mjs", core_only=True)
+
 
 class TestHandle:
     def test_index_html(self, dashboard: Dashboard) -> None:
@@ -3043,7 +3046,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11054), ("br", 9881), ("gzip", None)],
+        [("zstd", 11059), ("br", 9892), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

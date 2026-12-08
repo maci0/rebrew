@@ -840,14 +840,19 @@ function bindControls() {
   // First-intent warm for the lazy chunk: hovering or focusing a lazy tab,
   // or opening the Status reference, starts its download while the reader
   // is still deciding, so the switch itself does not wait on the network.
-  // A Functions-only visit downloads nothing. loadCurrentView and the
-  // WhenReady wrappers import on use either way, with a visible Retry when
-  // the chunk fails; these handlers only move that fetch earlier.
+  // pointerover (not pointerenter): entering the tablist from the Functions
+  // tab never re-fires pointerenter, so a per-tab hover is the intent that
+  // must warm. Touch has no hover and focuses only at tap, so pointerdown
+  // warms at contact, before the click's import. A Functions-only visit
+  // downloads nothing. loadCurrentView and the WhenReady wrappers import
+  // on use either way, with a visible Retry when the chunk fails; these
+  // handlers only move that fetch earlier.
   const warmOnIntent = (ev) => {
     const btn = ev.target.closest && ev.target.closest("button[data-view]");
     if (btn && btn.getAttribute("data-view") !== "functions") void ensureLazyViews();
   };
-  $("views").onpointerenter = warmOnIntent;
+  $("views").onpointerover = warmOnIntent;
+  $("views").onpointerdown = warmOnIntent;
   $("views").onfocusin = warmOnIntent;
   $("status-reference").ontoggle = (ev) => {
     if (ev.newState === "open" || $("status-reference").open) loadStatusReference();
