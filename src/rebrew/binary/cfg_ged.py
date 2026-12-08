@@ -145,7 +145,7 @@ def build_cfg(
     the byte offset into *code* (address - va).  For the absolute-VA render
     view of the same segmentation, see :func:`build_cfg_view`.
     """
-    blocks, edges = _segment_blocks(code, va, cs_mode, cs_arch=cs_arch, include_text=False)
+    blocks, edges = _segment_blocks(code, va, cs_mode, cs_arch=cs_arch, render_text=False)
     return {
         "blocks": [(b["start"], b["insn_count"], b["mnems"]) for b in blocks],
         "edges": list(dict.fromkeys((a, b) for a, b, _ in edges)),
@@ -249,7 +249,7 @@ def _segment_blocks(
     switches: bool = False,
     read_image: ImageReader | None = None,
     cs_arch: int = capstone.CS_ARCH_X86,
-    include_text: bool = True,
+    render_text: bool = True,
 ) -> tuple[list[dict[str, Any]], list[tuple[int, int, str]]]:
     """Segment *code* into basic blocks and intra-function ``(from, to, kind)`` edges.
 
@@ -259,18 +259,19 @@ def _segment_blocks(
     list, first/last instruction text, and the start instruction index.
     Edges are unique per ``(from, to, kind)``.  With *switches* (32-bit mode
     only) jump tables are resolved as :func:`build_cfg_view` describes.
+    *render_text=False* (the similarity path) leaves first/last empty.
     """
     insns: list[Any]
     if switches and cs_arch == capstone.CS_ARCH_X86:
         layout = jump_table_layout(code, va, cs_mode, read_image)
         insns, tables = layout.insns, layout.tables
     else:
-        insns = list(capstone_handle(cs_arch, cs_mode).disasm_lite(code, va))
+        insns = decode(capstone_handle(cs_arch, cs_mode), code, va)
         tables = {}
     n_insns = len(insns)
     if not n_insns:
         return [], []
-    # Both Decoded (NamedTuple) and disasm_lite tuples share (address, size, mnemonic, op_str).
+    # Decoded fields are (address, size, mnemonic, op_str), indexed below.
     index_of_offset: dict[int, int] = {insn[0] - va: i for i, insn in enumerate(insns)}
 
     # Leaders: the first instruction, the one after each terminator or
@@ -308,7 +309,7 @@ def _segment_blocks(
     leaders.discard(n_insns)
     starts = sorted(leaders)
     ends = [*starts[1:], n_insns]
-    if include_text:
+    if render_text:
         blocks = [_seal(insns[s:e], va, s) for s, e in zip(starts, ends, strict=True)]
     else:
         blocks = [
@@ -761,18 +762,22 @@ def _table_bytes(code: bytes, va: int, read_image: ImageReader | None, at: int, 
     return read_image(at, size)[:size]
 
 
-def _seal(cur: list[Any], base_va: int, start_idx: int) -> dict[str, Any]:
+def _seal(
+    cur: list[Any], base_va: int, start_idx: int, *, render_text: bool = True
+) -> dict[str, Any]:
     """Seal a block: start byte offset (into the code buffer), byte span,
     instruction count, mnemonic list, first/last instruction text, and the
-    start instruction index."""
+    start instruction index.  *render_text* is False on the similarity path,
+    which discards first/last: formatting them per block was pure overhead
+    there (512 blocks × 2 ``instruction_text`` calls per compared function)."""
     first, last = cur[0], cur[-1]
     return {
         "start": first.address - base_va,
         "byte_size": last.address + last.size - first.address,
         "insn_count": len(cur),
         "mnems": [insn.mnemonic for insn in cur],
-        "first": instruction_text(first),
-        "last": instruction_text(last),
+        "first": instruction_text(first) if render_text else "",
+        "last": instruction_text(last) if render_text else "",
         "start_idx": start_idx,
     }
 

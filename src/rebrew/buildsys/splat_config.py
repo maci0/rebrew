@@ -98,6 +98,7 @@ lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
     TerminalTable,
     atomic_write_text,
+    files_equal,
     library_header_name,
     parse_int_literal,
     untrusted_ident,
@@ -1549,7 +1550,7 @@ def apply_plan(plan: ImportPlan, force: bool = False, dry_run: bool = False) -> 
     if plan.copy_binary:
         dest = root / plan.binary_dest
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if not dest.exists() or dest.read_bytes() != plan.binary.read_bytes():
+        if not dest.exists() or not files_equal(dest, plan.binary):
             shutil.copy2(plan.binary, dest)
             written.append(plan.binary_dest)
 

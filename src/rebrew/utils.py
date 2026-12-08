@@ -28,7 +28,7 @@ groups its commonly used helpers by purpose.
   ``_git`` the source-check commands share), ``interruptible_pool``
   (leaving the pool does not wait on the queue), ``watch_files``
 - **Host environment**: ``xdg_cache_home``, ``container_runtime`` / ``DEFAULT_CONTAINER_RUNTIME`` /
-  ``CONTAINER_RUNTIMES``, ``find_install_tool``, ``sha256_file`` / ``md5_file``,
+  ``CONTAINER_RUNTIMES``, ``find_install_tool``, ``sha256_file`` / ``md5_file`` / ``files_equal``,
   ``SOURCE_CHECKOUT`` (the contributor checkout, ``None`` in an install),
   ``rel_display_path``
 - **Presentation helpers**: ``TerminalTable`` (width-aware reports), ``console`` (the stderr sink every module imports,
@@ -1360,6 +1360,27 @@ def sha256_file(path: Path) -> str:
     """Streamed SHA-256 hex digest of *path*'s bytes."""
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def files_equal(left: Path, right: Path) -> bool:
+    """Whether two files hold identical bytes, without loading either whole.
+
+    Size first (one stat each, the common unequal case), then chunked
+    compare: a whole-image ``read_bytes() == read_bytes()`` pins two full
+    copies in memory to answer a yes/no question.  Raises ``OSError`` like
+    the reads it replaces; callers that probe existence check first.
+    """
+    if left == right:
+        return True
+    if left.stat().st_size != right.stat().st_size:
+        return False
+    with left.open("rb") as a, right.open("rb") as b:
+        while True:
+            ca, cb = a.read(1024 * 1024), b.read(1024 * 1024)
+            if ca != cb:
+                return False
+            if not ca:
+                return True
 
 
 def md5_file(path: Path) -> str:

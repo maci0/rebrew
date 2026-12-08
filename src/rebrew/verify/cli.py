@@ -93,6 +93,7 @@ lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS, STATUS_LEG
 lazy from rebrew.utils import (
     TerminalTable,
     atomic_write_text,
+    files_equal,
     floor_pct,
     interruptible_pool,
     preset_module_key,
@@ -1336,9 +1337,7 @@ def main(
             span_placements=span_data_placements(cfg, built_path),
             # Only the acknowledged raw link counts: a postlinked image that copied sections
             # from the reference would place every record by construction.
-            image_identical=raw_link
-            and built_path.stat().st_size == Path(cfg.target_binary).stat().st_size
-            and built_path.read_bytes() == Path(cfg.target_binary).read_bytes(),
+            image_identical=bool(raw_link) and files_equal(built_path, Path(cfg.target_binary)),
         )
         data_report["link_map"] = str(map_path) if built_symbols is not None else None
         # Library statics are placed from cached stock archives only (a scan never extracts).

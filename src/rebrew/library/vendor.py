@@ -18,6 +18,7 @@ from rebrew.errors import RebrewError
 lazy from rebrew.utils import (
     argv_operand,
     atomic_write_bytes,
+    files_equal,
     read_toml_text,
     run_process_group,
     sha256_file,
@@ -241,7 +242,7 @@ def check(manifest: Manifest, staged: Path) -> None:
     errors += [
         f"{manifest.output.name}/{name}: differs from pristine + patches"
         for name in manifest.files
-        if name in present and (manifest.output / name).read_bytes() != (staged / name).read_bytes()
+        if name in present and not files_equal(manifest.output / name, staged / name)
     ]
     if errors:
         raise VendorError(
