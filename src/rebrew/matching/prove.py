@@ -556,11 +556,6 @@ def _proof_signature(proto: str) -> _Signature:
     return _Signature(cc, args, result, scoped)
 
 
-# ---------------------------------------------------------------------------
-# Core equivalence prover
-# ---------------------------------------------------------------------------
-
-
 def _mem_value(state: Any, va: int) -> Any:
     """Load a 32-bit value at *va* from *state*, or ``None`` if unmapped.
 

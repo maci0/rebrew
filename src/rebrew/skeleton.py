@@ -1745,7 +1745,6 @@ def main(
 
     module_val = cfg.module
 
-    # --append mode: add a definition and its ADDRESS anchor to an existing file
     if append:
         _run_append_mode(
             cfg,
@@ -1766,7 +1765,6 @@ def main(
         )
         return
 
-    # Default: single VA mode — create a new skeleton file
     _run_single_va_mode(
         cfg,
         va_int,

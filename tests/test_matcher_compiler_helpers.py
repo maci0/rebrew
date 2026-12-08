@@ -1,6 +1,5 @@
 """Tests for matcher/compiler.py pure helpers."""
 
-import os
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,17 +24,12 @@ class TestCompilerCmdPartsRunner:
         the runner comes from ``[compiler] runner`` via msvc_env.
         """
         monkeypatch.setenv("REBREW_COMPILER_RUNNER", "/tmp/evil-runner")
-        assert _compiler_cmd_parts("cl.exe", os.environ) == ["cl.exe"]
-        # A copy of the ambient env is still ambient: msvc_env_from_config
-        # pops the key, so a copy carrying it did not come through it.
-        assert _compiler_cmd_parts("cl.exe", dict(os.environ)) == ["cl.exe"]
+        assert _compiler_cmd_parts("cl.exe") == ["cl.exe"]
 
     def test_msvc_env_runner_is_honored(self) -> None:
-        """The runner in cl_cmd (resolve_cl_command's output) wins; env never adds one."""
-        env = {"REBREW_COMPILER_RUNNER": "wine"}
-        assert _compiler_cmd_parts("cl.exe", env) == ["cl.exe"]
-        env = {"REBREW_COMPILER_RUNNER": "/proj/tools/wibo"}
-        assert _compiler_cmd_parts("/proj/tools/wibo cl.exe", env) == [
+        """The runner in cl_cmd (resolve_cl_command's output) wins."""
+        assert _compiler_cmd_parts("cl.exe") == ["cl.exe"]
+        assert _compiler_cmd_parts("/proj/tools/wibo cl.exe") == [
             "/proj/tools/wibo",
             "cl.exe",
         ]

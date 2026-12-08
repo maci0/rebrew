@@ -343,11 +343,6 @@ __all__ = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
 def validate_data_field(key: str, value: Any) -> Any:
     """Validate and normalize one lower-case data metadata field.
 

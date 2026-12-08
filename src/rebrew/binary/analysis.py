@@ -207,11 +207,6 @@ class StringEntry:
     section: str
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
 # Capstone ``Cs`` objects wrap a libcapstone handle mutated on every
 # ``disasm`` call, so one instance cannot be shared across threads.
 # ``iter_instructions`` runs per function over whole code sections; a

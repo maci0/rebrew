@@ -808,11 +808,6 @@ def _page(
 _INTER_TAG_WS_RE = re.compile(r">\s*\n\s*<")
 
 
-# ---------------------------------------------------------------------------
-# Data collection
-# ---------------------------------------------------------------------------
-
-
 def _target_name(cfg: ProjectConfig) -> str:
     """Best-effort human-readable target name for page titles."""
     return getattr(cfg, "target_name", "") or getattr(cfg, "module", "") or "rebrew"
@@ -974,11 +969,6 @@ def _target_binary(cfg: ProjectConfig) -> Path | None:
     return path if path.is_file() else None
 
 
-# ---------------------------------------------------------------------------
-# Page renderers
-# ---------------------------------------------------------------------------
-
-
 def _ne_summary(cfg: ProjectConfig) -> dict[str, Any] | None:
     """16-bit NE summary for the report index (None for non-NE targets)."""
     bin_path = getattr(cfg, "target_binary", None)
@@ -1070,7 +1060,6 @@ def _render_index(
         ("STUB", str(sc.get("STUB", 0))),
         ("Code account", text_card),
     ]
-    # Any non-standard statuses (MISMATCH, COMPILE_ERROR, ...) get their own card.
     standard = set(DISPLAY_STATUSES)
     cards.extend(
         (status, str(count)) for status, count in sorted(sc.items()) if status not in standard
@@ -1086,7 +1075,6 @@ def _render_index(
         shown.add("UNKNOWN")
     legend_html = _status_legend(shown)
 
-    # 16-bit NE targets get their own card set (segments, VMTs).
     ne_cards_html: str | None = None
     if ne:
         ne_cards_html = _cards(
@@ -1785,11 +1773,6 @@ def _adjacency_list(
             parts.append(f"(dispatch: {', '.join(dispatch)})")
         lines.append(" ".join(parts))
     return "\n".join(lines)
-
-
-# ---------------------------------------------------------------------------
-# Report generation
-# ---------------------------------------------------------------------------
 
 
 def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> dict[str, Any]:

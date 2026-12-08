@@ -181,11 +181,6 @@ __all__ = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
 def resolve_metadata_dir(directory: Path | str | Any) -> Path:
     """Resolve *directory* to a :class:`pathlib.Path`, extracting ``cfg.metadata_dir`` if given config."""
     if isinstance(directory, Path):

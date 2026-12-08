@@ -44,11 +44,6 @@ lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.formats.import_table import parse_import_table
 lazy from rebrew.utils import TerminalTable
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
 #: Minimum length for a prefix-less all-letter hex token to read as a VA.
 #: Shorter all-letter tokens (``dead``, ``beef``, ``face``) read as plain
 #: words/names; a full 32-bit width (``deadbeef``) reads as an address.

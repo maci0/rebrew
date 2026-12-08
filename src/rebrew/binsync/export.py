@@ -69,10 +69,6 @@ app = typer.Typer(
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 
 @dataclass(frozen=True)
 class _CatalogFunction:

@@ -44,10 +44,6 @@ logger = logging.getLogger(__name__)
 
 _stdout_console = make_stdout_console()
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 _SKILLS_DIR = Path(__file__).parent / "agent-skills"
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)

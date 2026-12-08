@@ -54,10 +54,6 @@ DEFAULT_SECTIONS = (".rdata", ".data", ".rodata")
 #: Default minimum string length when ``--min-len`` is not given.
 DEFAULT_MIN_LEN = 4
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
 
 def _data_sections(info: BinaryInfo) -> list[str]:
     """Return the data-ish section names present in *info* (default scan set)."""

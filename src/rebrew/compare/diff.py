@@ -101,11 +101,6 @@ def classify_blockers(diff_summary: dict[str, Any]) -> list[str]:
     return sorted(blockers)
 
 
-# ---------------------------------------------------------------------------
-# Core diff logic
-# ---------------------------------------------------------------------------
-
-
 def _global_name_map(cfg: Any) -> dict[int, str]:
     """Build a VA → global-name map (inverse of build_name_to_va)."""
     from rebrew.compare.coff_reloc import build_name_to_va

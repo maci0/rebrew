@@ -411,20 +411,11 @@ except Exception as exc:  # import cycle or a plugin that raises: resolve on fir
     logging.getLogger(__name__).debug("docker profile probe deferred to first use: %s", exc)
 
 
-def _compiler_cmd_parts(cl_cmd: str, env: dict[str, str] | None) -> list[str]:
+def _compiler_cmd_parts(cl_cmd: str) -> list[str]:
     from rebrew.compiler.toolchain import select_host_pe_runner
 
-    # REBREW_COMPILER_RUNNER is an internal handoff from
-    # ``msvc_env_from_config`` (written from ``[compiler] runner``), never an
-    # operator knob: honoring an ambient value here would let a shell export
-    # run a different program than the project configures on every path that
-    # forwards ``os.environ`` — e.g. build_candidate with env=None falls back
-    # to it in ``_ensure_wine_env`` — bypassing the pop in msvc_env.
-    # ``resolve_cl_command`` already embeds cfg's runner as argv[0], so ignore
-    # the env copy entirely: a copied dict cannot prove provenance, and a
-    # caller that built env by hand must put the runner in cl_cmd instead.
-    # ``env`` stays in the signature for its callers; it no longer decides argv.
-    _ = env
+    # The runner comes from ``resolve_cl_command`` (argv[0] in *cl_cmd*);
+    # ``REBREW_COMPILER_RUNNER`` in *env* is ambient and must never add one.
     parts = safe_shlex_split(cl_cmd)
     if parts:
         parts[0] = select_host_pe_runner(parts[0])
@@ -723,15 +714,11 @@ def build_candidate_obj_only(
     cflags_key = all_flags + ["/c"]
     include_dirs: list[str] = []
 
-    # The compile command is built from this env.  Later wine/headless
-    # adjustments must not change which binaries the cache identity hashes.
-    key_env = env
-
     def _host_toolchain_id() -> str | None:
         from rebrew.compiler.compile import native_binary_id
 
         parts: list[str] = []
-        for part in _compiler_cmd_parts(cl_cmd, key_env):
+        for part in _compiler_cmd_parts(cl_cmd):
             ident = native_binary_id(part, _resolve_executable(part))
             if ident is None:
                 return None
@@ -774,7 +761,7 @@ def build_candidate_obj_only(
         )
 
         cmd = (
-            _compiler_cmd_parts(cl_cmd, env)
+            _compiler_cmd_parts(cl_cmd)
             + all_flags
             + (
                 ["-c"]
@@ -857,9 +844,7 @@ def build_candidate(
             source_code, encoding="utf-8", errors="surrogateescape", newline=""
         )
 
-        cmd = (
-            _compiler_cmd_parts(cl_cmd, env) + safe_shlex_split(cflags) + [f"/I{inc_dir}", src_name]
-        )
+        cmd = _compiler_cmd_parts(cl_cmd) + safe_shlex_split(cflags) + [f"/I{inc_dir}", src_name]
         if extra_sources:
             for es in extra_sources:
                 shutil.copy2(es, workdir)

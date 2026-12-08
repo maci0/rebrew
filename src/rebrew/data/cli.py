@@ -167,7 +167,6 @@ def _generate_bss_fix(
                 return
             console.print(f"[yellow]{message}[/yellow]")
             return
-        # char gap_XXXXXXXX[N]; — recover the declared size
         for m in _GAP_DECL_RE.finditer(text):
             existing_decls[int(m.group(1), 16)] = int(m.group(2))
 

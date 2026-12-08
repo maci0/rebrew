@@ -250,11 +250,6 @@ def _call_graph_boost(
     return boost, evidence
 
 
-# ---------------------------------------------------------------------------
-# Main algorithm
-# ---------------------------------------------------------------------------
-
-
 def cluster_functions(
     registry: dict[int, RegistryEntry],
     info: BinaryInfo,
