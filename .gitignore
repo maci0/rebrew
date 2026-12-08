@@ -40,9 +40,8 @@ __pycache__/
 /out4.txt
 /stderr.txt
 
-# Local branding provenance and review prompts
+# Local branding provenance
 /brand-source.json
-/repo-review.md
 
 # Local performance experiments (reports, profiles, candidate patches)
 /docs/benchmarks/
