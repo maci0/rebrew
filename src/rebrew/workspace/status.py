@@ -243,12 +243,32 @@ def effective_status(ann_status: str, cached: str | None) -> str:
 
     Metadata PROVEN and SKIP win: ``rebrew prove`` compiles after any cached
     verdict (the next verify/test replaces PROVEN), and SKIP is user parking.
-    Metadata STUB wins over the cache's SIZE_MISMATCH/MISSING_SIZE/STUB (a
-    stub's size mismatch is expected); every other cached verdict wins.
-    A sourced function without either status defaults to STUB.
+    An earned metadata status (EXACT/RELOC/PROVEN) also wins over a cached
+    tooling failure (:data:`INFRASTRUCTURE_STATUSES`, MISSING_SIZE): the
+    failure says the tool could not compare, not that the match stopped
+    holding — the same guard ``should_promote_status`` applies to the
+    persisted status, so a report never disagrees with the store about
+    whether earned work stands.  A cached spelling outside every known
+    vocabulary (a hand-edited typo, ``UNKNOWN`` included) is not a verdict:
+    it is dropped in favour of the annotation, mirroring
+    ``data_status_bucket``'s read path, so a typo can neither masquerade as
+    a status nor erase an earned one.  Metadata STUB wins over the cache's
+    SIZE_MISMATCH/MISSING_SIZE/STUB (a stub's size mismatch is expected);
+    every other cached verdict wins.  A sourced function without either
+    status defaults to STUB.
     """
     ann = canonical_status(ann_status or "")
-    cache = canonical_status(cached) if cached and str(cached).strip() else None
+    # A non-string cached value (hand-edited cache) is not a verdict, and
+    # neither is a spelling outside the known vocabularies.
+    cache = (
+        canonical_status(cached)
+        if cached and isinstance(cached, str) and cached.strip()
+        else None
+    )
+    if cache is not None and cache not in KNOWN_STATUSES and cache not in INFRASTRUCTURE_STATUSES:
+        cache = None
+    if ann not in KNOWN_STATUSES and ann not in INFRASTRUCTURE_STATUSES:
+        ann = ""
     if ann in ("PROVEN", "SKIP"):
         return ann
     if (
@@ -256,6 +276,8 @@ def effective_status(ann_status: str, cached: str | None) -> str:
         and cache is not None
         and (cache == "STUB" or cache in STUB_PLACEHOLDER_STATUSES)
     ):
+        return ann
+    if ann in EARNED_STATUSES and cache in (*INFRASTRUCTURE_STATUSES, "MISSING_SIZE"):
         return ann
     return cache or ann or "STUB"
 

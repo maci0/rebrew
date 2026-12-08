@@ -1007,7 +1007,9 @@ class TestCollectStatus:
         ]
         (src / "function_structure.json").write_text(json.dumps(funcs), encoding="utf-8")
 
-        # All annotated as RELOC (via metadata; inline STATUS no longer parses)
+        # func_a annotated RELOC (via metadata; inline STATUS no longer parses);
+        # func_b/func_c carry no stored STATUS, so they report as STUB until
+        # the verify-cache verdict below overlays them.
         write_source(
             src / "func_a.c",
             "/* ADDRESS: TEST 0x1000 */\nvoid func_a(void) {}\n",
@@ -1028,11 +1030,14 @@ class TestCollectStatus:
         )
         write_store_fixture(
             tmp_path / "rebrew-functions.toml",
-            'format = 3\n["TEST.0x1000"]\nstatus = "RELOC"\n["TEST.0x2000"]\nstatus = "RELOC"\n["TEST.0x3000"]\nstatus = "RELOC"\n',
+            'format = 3\n["TEST.0x1000"]\nstatus = "RELOC"\n["TEST.0x2000"]\nkind = "FUNCTION"\n["TEST.0x3000"]\nkind = "FUNCTION"\n',
             encoding="utf-8",
         )
 
-        # Verify cache says func_b is MISMATCH and func_c is COMPILE_ERROR
+        # Verify cache says func_b is NEAR_MATCHING and func_c is COMPILE_ERROR.
+        # func_b/func_c annotations are unearned (STUB) so the cached verdicts
+        # are the whole story; with earned RELOC annotations a cached
+        # COMPILE_ERROR would be shielded and func_c would stay RELOC.
         cache_dir = tmp_path / ".rebrew"
         cache_dir.mkdir(exist_ok=True)
         cache_data = {
@@ -1052,7 +1057,7 @@ class TestCollectStatus:
                     "source_hash": "b",
                     "filepath": "func_b.c",
                     "mtime_ns": 0,
-                    "status": "MISMATCH",
+                    "status": "NEAR_MATCHING",
                     "va": "0x2000",
                     "size": 200,
                     "passed": False,
@@ -1073,7 +1078,7 @@ class TestCollectStatus:
         report = collect_status(cfg)  # type: ignore[arg-type]
         # Only func_a should count as RELOC; b and c overridden by verify
         assert report.status_counts.get("RELOC") == 1
-        assert report.status_counts.get("MISMATCH") == 1
+        assert report.status_counts.get("NEAR_MATCHING") == 1
         assert report.status_counts.get("COMPILE_ERROR") == 1
         # matched_pct should reflect only the 1 actual RELOC out of 3
         assert report.matched_pct == round(100.0 * 1 / 3, 1)
@@ -1132,7 +1137,9 @@ class TestCollectStatus:
         assert report.verify_overrides == 0
 
     def test_missing_size_overlay_surfaced(self, tmp_path: Path) -> None:
-        """MISSING_SIZE (metadata SIZE absent) shows up as its own bucket."""
+        """MISSING_SIZE overlays an unearned annotation as its own bucket;
+        an earned EXACT is shielded from it by the same guard that keeps
+        should_promote_status from demoting earned work to MISSING_SIZE."""
         cfg = _make_cfg(tmp_path)
         src = tmp_path / "src"
         src.mkdir()
@@ -1146,9 +1153,13 @@ class TestCollectStatus:
             encoding="utf-8",
             metadata_fields={"TEST.0x1000": {"kind": "FUNCTION"}},
         )
-        from rebrew.metadata.functions import update_source_status
-
-        update_source_status(tmp_path, "EXACT", "TEST", 0x1000, clear_blockers=False)
+        # The annotation starts unearned (no stored STATUS): the cached
+        # MISSING_SIZE is the whole verdict, so it surfaces in its bucket.
+        write_store_fixture(
+            tmp_path / "rebrew-functions.toml",
+            'format = 3\n["TEST.0x1000"]\nkind = "FUNCTION"\n',
+            encoding="utf-8",
+        )
         cache_dir = tmp_path / ".rebrew"
         cache_dir.mkdir(exist_ok=True)
         (cache_dir / "verify_cache.toml").write_text(
@@ -2346,6 +2357,52 @@ class TestEffectiveStatus:
         assert effective_status("skip", "RELOC") == "SKIP"
         assert effective_status("near_match", None) == "NEAR_MATCHING"
         assert effective_status("STUB", "near_match") == "NEAR_MATCHING"
+
+    @pytest.mark.parametrize(
+        "cached",
+        ["INTERNAL_ERROR", "NOT_RUN", "COMPILE_ERROR", "EXTRACT_ERROR", "MISSING_SIZE"],
+    )
+    def test_earned_status_survives_a_cached_tooling_failure(self, cached: str) -> None:
+        """A cached failure says the tool could not compare, not that the
+        match stopped holding — the same guard should_promote_status
+        applies to the persisted status, so status/todo never report an
+        earned match erased by one broken run."""
+        assert effective_status("EXACT", cached) == "EXACT"
+        assert effective_status("RELOC", cached) == "RELOC"
+
+    @pytest.mark.parametrize(
+        "ann_status,cached,expected",
+        [
+            ("STUB", "INTERNAL_ERROR", "INTERNAL_ERROR"),
+            ("NEAR_MATCHING", "COMPILE_ERROR", "COMPILE_ERROR"),
+            ("STUB", "MISSING_SIZE", "STUB"),
+            ("EXACT", "NEAR_MATCHING", "NEAR_MATCHING"),
+        ],
+    )
+    def test_tooling_failure_still_overrides_an_unearned_status(
+        self, ann_status: str, cached: str, expected: str
+    ) -> None:
+        """Only earned metadata shields against a cached failure; a cached
+        byte verdict still replaces even an earned status."""
+        assert effective_status(ann_status, cached) == expected
+
+    @pytest.mark.parametrize(
+        "ann_status,cached,expected",
+        [
+            ("STUB", "EXACTT", "STUB"),
+            ("EXACT", "EXACTT", "EXACT"),
+            ("EXACT", "UNKNOWN", "EXACT"),
+            ("EXACTT", None, "STUB"),
+            ("EXACTT", "EXACT", "EXACT"),
+            ("", "UNKNOWN", "STUB"),
+        ],
+    )
+    def test_unknown_spelling_is_not_a_verdict(
+        self, ann_status: str, cached: str | None, expected: str
+    ) -> None:
+        """A hand-edited typo (UNKNOWN included) can neither masquerade as
+        a status nor erase an earned one, mirroring data_status_bucket."""
+        assert effective_status(ann_status, cached) == expected
 
 
 class TestAccounting:
