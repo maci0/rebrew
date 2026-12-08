@@ -9,7 +9,7 @@ lazy from typing import Any
 lazy from rebrew.c_syntax.parser import parse_c_source
 lazy from rebrew.source.guard_context import guard_contexts
 lazy from rebrew.source.layout import mask_for_parse, source_layout, span_extent
-lazy from rebrew.utils import file_bytes_equal
+lazy from rebrew.utils import file_bytes_equal, resolved_path
 
 _SIMPLE_OPEN = re.compile(r"\s*#\s*ifn?def\s+[A-Za-z_]\w*\s*")
 _SIMPLE_CLOSE = re.compile(r"\s*#\s*endif\s*")
@@ -42,7 +42,9 @@ def prepare_guarded_inputs(
     report = guard_contexts(list(readings))
     definitions_by_file: dict[Path, list[dict[str, Any]]] = {}
     for _item in report["definitions"]:
-        definitions_by_file.setdefault(Path(_item["file"]).resolve(), []).append(_item)
+        # resolved_path memoizes on lstat identity; bare resolve() re-walks
+        # every component for each guarded source.
+        definitions_by_file.setdefault(resolved_path(Path(_item["file"])), []).append(_item)
     if report["declaration_conflicts"]:
         raise ValueError("guarded interleave has incompatible or unassessed declarations")
     masks: dict[Path, str] = {}
@@ -139,7 +141,7 @@ def prepare_guarded_inputs(
                     explicit_conventions[name] = modifier.group().decode("ascii")
                 continue
             pending_nodes.extend(node.named_children)
-        rows = definitions_by_file.get(path.resolve(), [])
+        rows = definitions_by_file.get(resolved_path(path), [])
         chains = {tuple(g["directive"] for g in item["guards"]) for item in rows}
         if len(chains) != 1 or len(next(iter(chains))) > 1:
             raise ValueError(f"{path}: nested or differing guard groups require manual review")

@@ -26,6 +26,7 @@ lazy from rebrew.utils import (
     preset_module_key,
     read_source_text,
     rel_display_path,
+    resolved_path,
     split_source_lines,
     try_parse_int,
 )
@@ -1405,10 +1406,11 @@ def iter_source_bindings(
                 child = posix_child(str(src), metadata_root_str)
                 if child is not None:
                     store_rel = child or "."
-                else:
-                    store_rel = os.path.relpath(src.resolve(), metadata_root).replace(os.sep, "/")
+                # A walked source is already absolute; resolved_path memoizes
+                # on lstat identity where bare resolve() re-walks per file.
+                store_rel = os.path.relpath(resolved_path(src), metadata_root).replace(os.sep, "/")
             elif metadata_root is not None:
-                store_rel = os.path.relpath(src.resolve(), metadata_root).replace(os.sep, "/")
+                store_rel = os.path.relpath(resolved_path(src), metadata_root).replace(os.sep, "/")
             else:
                 store_rel = ""
             if not store_rel.isascii():

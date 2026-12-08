@@ -2555,10 +2555,12 @@ def scope_entries(
         # component, so per-entry base resolution was O(entries × depth)
         # identical syscalls.
         reversed_root = Path(cfg.reversed_dir).resolve()
+        # resolved_path memoizes on lstat identity; bare resolve() re-walks
+        # every component per entry.
         unique_entries = [
             e
             for e in unique_entries
-            if (reversed_root / e.filepath).resolve().is_relative_to(batch_root)
+            if resolved_path(reversed_root / e.filepath).is_relative_to(batch_root)
         ]
     if origin_filter:
         want = preset_module_key(origin_filter)
@@ -2574,7 +2576,7 @@ def scope_entries(
             target = root_hit if root_hit.is_file() else (Path(cfg.reversed_dir) / raw).resolve()
         reversed_root = Path(cfg.reversed_dir).resolve()
         unique_entries = [
-            e for e in unique_entries if (reversed_root / e.filepath).resolve() == target
+            e for e in unique_entries if resolved_path(reversed_root / e.filepath) == target
         ]
     if not unique_entries and (batch_dir or origin_filter or batch_file):
         # A scope filter that matched nothing (a mistyped --dir or --module)
