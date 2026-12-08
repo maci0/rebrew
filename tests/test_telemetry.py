@@ -46,7 +46,7 @@ class _Collector:
                 self.end_headers()
 
             @override
-            def log_message(self, fmt: str, *args: Any) -> None:
+            def log_message(self, format: str, *args: Any) -> None:
                 return
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -597,7 +597,7 @@ def test_supervised_child_exports_its_span_under_the_calls_trace(
         "POST /rebrew.rename_identifier", kind=telemetry.KIND_SERVER, traceparent=INBOUND
     ):
         handed = telemetry.child_environment()
-        server_span_id = telemetry.current().span_id  # type: ignore[union-attr]
+        server_span_id = telemetry.current().span_id  # ty: ignore[missing-union-attribute]
     stop()
 
     context = multiprocessing.get_context("spawn")

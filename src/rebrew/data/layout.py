@@ -486,8 +486,8 @@ class _IndexedReferences(list[tuple[Path, dict[str, int]]]):
 
     __slots__ = ("_by_ident", "_indexed_len")
 
-    def __init__(self, items: list[tuple[Path, dict[str, int]]] = ()) -> None:  # type: ignore[assignment]
-        super().__init__(items)
+    def __init__(self, items: list[tuple[Path, dict[str, int]]] | tuple[()] = ()) -> None:
+        super().__init__(list(items))
         self._by_ident: dict[str, list[tuple[int, int]]] = {}
         self._indexed_len = -1
 

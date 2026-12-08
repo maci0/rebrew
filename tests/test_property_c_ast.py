@@ -23,7 +23,7 @@ _MAX = 4096
 
 
 def _assert_tree(source: bytes, tree: object) -> None:
-    root = tree.root_node  # type: ignore[attr-defined]
+    root = tree.root_node  # ty: ignore[missing-attribute]
     assert root is not None
     assert root.type in ("translation_unit", "ERROR")
     assert 0 <= root.start_byte <= root.end_byte <= len(source)

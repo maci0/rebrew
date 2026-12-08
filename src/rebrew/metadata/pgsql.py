@@ -3,7 +3,7 @@
 import contextlib
 import threading
 from collections import OrderedDict
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import TYPE_CHECKING, LiteralString, NamedTuple, cast
 lazy import hashlib
 lazy import tomllib
 lazy from collections.abc import Generator
@@ -747,7 +747,7 @@ class PgsqlStore:
                     connection.execute("SELECT pg_advisory_xact_lock(%s)", (_DDL_LOCK,))
                     connection.execute(_DDL)
                     for _name, ddl in _INDEXES:
-                        connection.execute(ddl)
+                        connection.execute(cast("LiteralString", ddl))
                     # Clear any connection-local schema validation after DDL.
                     cache = getattr(connection, "_rebrew_present_cache", None)
                     if isinstance(cache, dict):

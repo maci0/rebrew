@@ -226,7 +226,7 @@ def test_ne_tables_robust_on_structured_blobs(data: tuple[bytes, int, NeSpec]) -
             if imp.name is not None:
                 assert imp.name in set(spec.imported_names) | set(spec.module_names)
             else:
-                assert 0 <= imp.ordinal <= 0xFFFE
+                assert 0 <= imp.ordinal <= 0xFFFE  # ty: ignore[unsupported-operator]
 
     exports = parse_exports(blob, ne_offset, header)
     assert isinstance(exports, list)

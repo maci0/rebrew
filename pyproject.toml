@@ -233,8 +233,8 @@ preview = false
 # rule teeth. B904 is enforced, not ignored. ANN204/ANN205/ANN206 cover the
 # self/cls-only signature shapes; ANN001/ANN002/ANN003/ANN201/ANN202 are
 # selected globally but per-file-ignored under tests/ (see below): --strict
-# mypy verifies the same annotations on the src/+tools/ tree it covers,
-# while tests/ is only partially mypy-checked.
+# ty verifies the same annotations on the src/+tools/ tree it covers,
+# while tests/ is only partially ty-checked.
 #
 # Deliberately off: D203/D213 (conflict with D211) and PT004/PT005
 # (removed upstream; selecting them fails). D300 and ISC001/ISC002 are
@@ -391,9 +391,9 @@ ignore = ["E501", "B008"]
 # The codes below are selected globally but waived under tests/: each is
 # zero-finding on src/+tools/ (verified with `ruff check --select <code>
 # src/rebrew tools`) but still fires on test helpers/fixtures, which are
-# only partially mypy-checked (see [tool.ty.src] include). Waiving per-code
+# only partially ty-checked (see [tool.ty.src] include). Waiving per-code
 # instead of leaving the code unselected keeps the shipped tree gated;
-# drop an entry as tests/ comes clean, mirroring the mypy allowlist ratchet.
+# drop an entry as tests/ comes clean, mirroring the ty allowlist ratchet.
 # ANN001/2/3/201/202, N812/4/7, PT006/012/017/019/030, RUF029, PTH108,
 # PLW1510 and TC002 left this tests-wide list: they are now waived only in
 # the test files that still fire (per-file entries below, verified with
@@ -764,6 +764,9 @@ allowed-unresolved-imports = [
     "atheris", "binsync.**", "capstone.**", "diskcache.**",
     "declib.**", "flirt.**", "resembl.**", "yaml.**",
 ]
+
+[tool.ty.rules]
+redundant-condition = "ignore"
 
 # src/ is the shipped library; tools/ are the repo's own dev scripts (CI and
 # the pre-commit hook both run plain `uv run ty check`, which checks both).  The

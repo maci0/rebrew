@@ -91,7 +91,7 @@ class TestLoadFunctions:
             lambda cfg: [{"va": 0x1000, "size": 12.9, "name": "func_a"}],
         )
         with pytest.raises(ValueError, match="malformed"):
-            load_functions(cfg)  # type: ignore[arg-type]
+            load_functions(cfg)  # ty: ignore[invalid-argument-type]
 
     def test_no_inventory_raises(self, tmp_path: Path) -> None:
         cfg = _make_cfg(tmp_path)

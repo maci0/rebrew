@@ -222,7 +222,7 @@ def _load_pe_fuzz() -> object:
 def test_atheris_twin_raw_bytes(data: bytes) -> None:  # type: ignore[misc]
     """The shared harness body over arbitrary bytes."""
     module = _load_pe_fuzz()
-    run_one = module.run_one_input  # type: ignore[attr-defined]
+    run_one = module.run_one_input  # ty: ignore[missing-attribute]
     run_one(data)
 
 
@@ -231,14 +231,14 @@ def test_atheris_twin_raw_bytes(data: bytes) -> None:  # type: ignore[misc]
 def test_atheris_twin_structure_aware(descriptors: bytes, tail: bytes) -> None:  # type: ignore[misc]
     """Structure-aware descriptors through the Atheris body (mapped VAs)."""
     module = _load_pe_fuzz()
-    run_one = module.run_one_input  # type: ignore[attr-defined]
+    run_one = module.run_one_input  # ty: ignore[missing-attribute]
     run_one(descriptors + tail)
 
 
 def test_atheris_twin_seed_corpus() -> None:
     """Every committed PE seed parses or refuses cleanly through the harness."""
     module = _load_pe_fuzz()
-    run_one = module.run_one_input  # type: ignore[attr-defined]
+    run_one = module.run_one_input  # ty: ignore[missing-attribute]
     corpus = Path(__file__).parent / "fixtures"
     seeds = sorted(corpus.glob("*.exe"))
     assert seeds, "PE seed corpus must not be empty"

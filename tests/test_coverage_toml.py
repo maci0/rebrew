@@ -545,7 +545,7 @@ class TestHistory:
         before = datetime.now(UTC)
         doc = tomllib.loads(render_coverage_toml(TARGET, copy.deepcopy(data), previous=previous))
         assert len(doc["history"]) == 2
-        assert datetime.fromisoformat(doc["history"][1]["changed_at"]) >= before.replace(
+        assert datetime.fromisoformat(doc["history"][1]["changed_at"]) >= before.replace(  # ty: ignore[unsupported-operator]
             microsecond=0
         )
 

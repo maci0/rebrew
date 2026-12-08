@@ -220,8 +220,8 @@ def _optional_fields_survive(record: dict[str, Any]) -> bool:
 def test_entry_from_record_optional_coercions_are_exact() -> None:
     """Anchors for the oracle above: each coercion/rejection is pinned."""
     base = {"symbol": "_f", "cflags": "/O2", "size": 32, "source_file": "a.c", "target": "GAME"}
-    assert _entry_from_record({**base, "score": None}).score == 0.0  # type: ignore[union-attr]
-    assert _entry_from_record({**base, "mutations": ["a"]}).mutations == ("a",)  # type: ignore[union-attr]
+    assert _entry_from_record({**base, "score": None}).score == 0.0  # ty: ignore[missing-union-attribute]
+    assert _entry_from_record({**base, "mutations": ["a"]}).mutations == ("a",)  # ty: ignore[missing-union-attribute]
     for bad in (
         {"score": True},
         {"score": float("nan")},

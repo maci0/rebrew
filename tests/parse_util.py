@@ -16,7 +16,7 @@ lazy import pytest
 
 def assert_scan_parses_once[T](monkeypatch: pytest.MonkeyPatch, scan: Callable[[], T]) -> None:
     """Clear *scan*'s cache, count parses, assert the second call adds none."""
-    scan.cache_clear()  # type: ignore[attr-defined]  # functools.cache wrapper
+    scan.cache_clear()  # ty: ignore[missing-attribute]  # functools.cache wrapper
     parses = 0
     real_parse = ast.parse
 

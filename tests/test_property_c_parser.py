@@ -196,7 +196,7 @@ def _load_c_fuzz() -> object:
 def test_atheris_twin_arbitrary_bytes(blob: bytes) -> None:  # type: ignore[misc]
     """The shared harness body over arbitrary bytes (template-biased decode)."""
     module = _load_c_fuzz()
-    run_one = module.run_one_input  # type: ignore[attr-defined]
+    run_one = module.run_one_input  # ty: ignore[missing-attribute]
     run_one(blob)
 
 
@@ -205,5 +205,5 @@ def test_atheris_twin_arbitrary_bytes(blob: bytes) -> None:  # type: ignore[misc
 def test_atheris_twin_structure_aware(source: str) -> None:  # type: ignore[misc]
     """Built translation units through the Atheris body (extern/mask/pseudo)."""
     module = _load_c_fuzz()
-    run_one = module.run_one_input  # type: ignore[attr-defined]
+    run_one = module.run_one_input  # ty: ignore[missing-attribute]
     run_one(source.encode("utf-8", "surrogateescape"))

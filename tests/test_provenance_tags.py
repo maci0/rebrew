@@ -190,7 +190,7 @@ class TestStampTimezone:
 
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
         before = datetime.now(UTC).replace(microsecond=0)
-        assert datetime.fromisoformat(stamp_now(None, timespec="seconds")) >= before
+        assert datetime.fromisoformat(stamp_now(None, timespec="seconds")) >= before  # ty: ignore[unsupported-operator]
 
 
 class TestUtcFromEpochNs:

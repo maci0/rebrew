@@ -452,7 +452,7 @@ def _write_doc_cache(
 def _publish_doc_cache(
     target_cache: MetadataDocCache,
     path: Path,
-    cache_key: Fingerprint,
+    cache_key: MetadataDocFingerprint,
     digest: str | None,
     publish_seq: int,
     result: dict[tuple[str, int], dict[str, Any]],
@@ -570,9 +570,7 @@ def load_metadata_doc(
     # set joins the key too: it changes which rows parse_metadata_doc rejects,
     # so a hit parsed under a broader set must not answer a narrower reader.
     fields_key = ",".join(sorted(known_fields)) if known_fields is not None else ""
-    cache_key: Fingerprint = Fingerprint(
-        current_fp + (((digest, fields_key),) if digest else ())  # type: ignore[operator]
-    )
+    cache_key: MetadataDocFingerprint = current_fp + (((digest, fields_key),) if digest else ())
     use_slim = slim and path.name == "rebrew-functions.toml"
     with _METADATA_DOC_CACHE_LOCK:
         publish_seq = _METADATA_DOC_PUBLISH_SEQ

@@ -230,7 +230,7 @@ class TestListUncoveredExtras:
             FunctionEntry(va=0x1000, size=50, name="wanted"),
             FunctionEntry(va=0x2000, size=50, name="_chkstk"),
         ]
-        uncovered = list_uncovered(funcs, {}, cfg)  # type: ignore[arg-type]
+        uncovered = list_uncovered(funcs, {}, cfg)  # ty: ignore[invalid-argument-type]
         assert [u[2] for u in uncovered] == ["wanted"]
 
     def test_size_bounds(self) -> None:
@@ -242,7 +242,7 @@ class TestListUncoveredExtras:
             FunctionEntry(va=0x2000, size=5000, name="huge"),
             FunctionEntry(va=0x3000, size=100, name="ok"),
         ]
-        uncovered = list_uncovered(funcs, {}, cfg, min_size=10, max_size=999)  # type: ignore[arg-type]
+        uncovered = list_uncovered(funcs, {}, cfg, min_size=10, max_size=999)  # ty: ignore[invalid-argument-type]
         assert [u[2] for u in uncovered] == ["ok"]
 
 

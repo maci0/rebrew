@@ -378,7 +378,7 @@ class TestReviewedNativeIdentity:
         monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
         before = datetime.now(UTC).replace(microsecond=0)
         receipt = native_identity_receipt("_helper", 4, "a" * 64, "b" * 64, {}, {}, "review")
-        assert datetime.fromisoformat(receipt["reviewed_at"]) >= before
+        assert datetime.fromisoformat(receipt["reviewed_at"]) >= before  # ty: ignore[unsupported-operator]
         receipt = native_identity_receipt(
             "_helper",
             4,

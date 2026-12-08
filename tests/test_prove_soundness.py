@@ -69,7 +69,7 @@ def _install_fake_angr(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     from angr import claripy
 
     fake = types.ModuleType("angr")
-    fake.claripy = claripy  # type: ignore[attr-defined]
+    fake.claripy = claripy  # ty: ignore[missing-attribute]
 
     class _FakeProject:
         def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -89,27 +89,27 @@ def _install_fake_angr(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             pass
 
-    fake.Project = _FakeProject  # type: ignore[attr-defined]
-    fake.SimProcedure = _FakeSimProcedure  # type: ignore[attr-defined]
+    fake.Project = _FakeProject  # ty: ignore[missing-attribute]
+    fake.SimProcedure = _FakeSimProcedure  # ty: ignore[missing-attribute]
     sim_stubs = {"ReturnUnconstrained": _FakeSimProcedure, "PathTerminator": _FakeSimProcedure}
-    fake.SIM_PROCEDURES = {"stubs": sim_stubs}  # type: ignore[attr-defined]
-    fake.exploration_techniques = types.SimpleNamespace(  # type: ignore[attr-defined]
+    fake.SIM_PROCEDURES = {"stubs": sim_stubs}  # ty: ignore[missing-attribute]
+    fake.exploration_techniques = types.SimpleNamespace(  # ty: ignore[missing-attribute]
         LoopSeer=lambda *a, **k: object()
     )
-    fake.calling_conventions = types.SimpleNamespace(  # type: ignore[attr-defined]
+    fake.calling_conventions = types.SimpleNamespace(  # ty: ignore[missing-attribute]
         SimCCCdecl=lambda arch: object(),
         SimCCStdcall=lambda arch: object(),
         SimCCMicrosoftThiscall=lambda arch: object(),
         SimCCMicrosoftFastcall=lambda arch: object(),
     )
-    fake.sim_type = types.SimpleNamespace(  # type: ignore[attr-defined]
+    fake.sim_type = types.SimpleNamespace(  # ty: ignore[missing-attribute]
         SimTypeFunction=lambda args, ret: object(),
         SimTypeInt=lambda signed=True: object(),
     )
-    fake.options = types.SimpleNamespace(  # type: ignore[attr-defined]
+    fake.options = types.SimpleNamespace(  # ty: ignore[missing-attribute]
         ZERO_FILL_UNCONSTRAINED_MEMORY=1, ZERO_FILL_UNCONSTRAINED_REGISTERS=2
     )
-    fake.factory = _unavailable  # type: ignore[attr-defined]
+    fake.factory = _unavailable  # ty: ignore[missing-attribute]
     monkeypatch.setitem(sys.modules, "angr", fake)
     monkeypatch.setattr(prove_mod, "_run_simulation", real_simulation)
     monkeypatch.setattr(simprocs_mod, "_WIN32_SIMPROCS", None)
@@ -196,7 +196,8 @@ class TestTimeoutFailClosed:
 
         def _capture(proj: object, state: object, **kw: object) -> tuple[list[Any], str | None]:
             seen.append(kw.get("clock"))
-            return real_fake(proj, state, **kw)  # type: ignore[arg-type]
+            fn: Any = real_fake
+            return fn(proj, state, **kw)
 
         _install_fake_angr(monkeypatch)
         monkeypatch.setattr(prove_mod, "_run_simulation", _capture)

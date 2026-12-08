@@ -1420,8 +1420,8 @@ class TestCompareVerdict:
     def test_unsized_samples_are_inconclusive_not_crash(self) -> None:
         # None / bare-number samples have no length: the verdict must
         # fail closed to inconclusive, not raise TypeError.
-        assert bench.compare_verdict(1.0, None, 0.5, [0.4, 0.5, 0.6]) == "inconclusive"  # type: ignore[arg-type]
-        assert bench.compare_verdict(1.0, [0.9, 1.0, 1.1], 0.5, 0.5) == "inconclusive"  # type: ignore[arg-type]
+        assert bench.compare_verdict(1.0, None, 0.5, [0.4, 0.5, 0.6]) == "inconclusive"  # ty: ignore[invalid-argument-type]
+        assert bench.compare_verdict(1.0, [0.9, 1.0, 1.1], 0.5, 0.5) == "inconclusive"  # ty: ignore[invalid-argument-type]
 
     def test_clear_shift_outside_spread_verdicts(self) -> None:
         assert bench.compare_verdict(2.0, [1.9, 2.0, 2.1], 1.0, [0.9, 1.0, 1.1]) == "speedup"
@@ -1518,8 +1518,8 @@ class TestCompareVerdict:
         # Non-list samples with a matching median read as a clean speedup
         # when no wall figures were present to pair-check them; stored
         # reports carry lists, so the verdict itself refuses the shape.
-        assert bench.compare_verdict(2.0, [2.0, 2.0, 2.1], 1.0, (0.9, 1.0, 1.1)) == "inconclusive"  # type: ignore[arg-type]
-        assert bench.compare_verdict(2.0, (1.9, 2.0, 2.1), 1.0, [0.9, 1.0, 1.1]) == "inconclusive"  # type: ignore[arg-type]
+        assert bench.compare_verdict(2.0, [2.0, 2.0, 2.1], 1.0, (0.9, 1.0, 1.1)) == "inconclusive"  # ty: ignore[invalid-argument-type]
+        assert bench.compare_verdict(2.0, (1.9, 2.0, 2.1), 1.0, [0.9, 1.0, 1.1]) == "inconclusive"  # ty: ignore[invalid-argument-type]
 
     def test_unverifiable_figures_are_inconclusive(self) -> None:
         # NaN/inf shifts compare false against every spread and read as
@@ -2314,7 +2314,8 @@ class TestDelegatedRunnerFingerprints:
             elif isinstance(_exp, dict):
                 _digest = _exp["digest"]
             else:
-                _digest = mod._output_sha256(tuple(_exp))
+                digest_fn: Any = getattr(mod, "_output_sha256")
+                _digest = digest_fn(tuple(_exp))
             mod.WORKLOADS[_name] = lambda _digest=_digest: {
                 "output_sha256": _digest,
                 "cpu_median_seconds": 0.001,

@@ -416,7 +416,7 @@ def _mutation_weight_list(
     # reads as 0.0 (never drawn), like the all-zero fallback below.
     weights = [
         w if _finite_positive_weight(w) else 0.0
-        for w in (mapping.get(m.__name__, 1.0) for m in ALL_MUTATIONS)
+        for w in (mapping.get(getattr(m, "__name__", type(m).__name__), 1.0) for m in ALL_MUTATIONS)
     ]
     if not any(w > 0 for w in weights):
         return None
