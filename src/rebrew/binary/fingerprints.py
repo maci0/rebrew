@@ -333,11 +333,36 @@ def _entropy_from_counts(counts: Iterable[int], total: int) -> float:
     scalar sum, which could flip the floored 4-decimal reading at a
     boundary. Term values themselves are plain Python floats on both sides.
     """
-    terms: list[float] = []
+    if total <= 0:
+        return 0.0
+    # Materialise the in-domain counts first: a negative count, or one
+    # past float range, is not a probability and log2 of it is undefined.
+    # The denominator is the summed counts, not the caller's *total*:
+    # every production lane passes total == sum(counts), so the reduction
+    # stays bit-identical there, while a mismatched total (each count
+    # individually within it, the sum past it) cannot silently read as
+    # constant data. Dividing a huge int past float range raises
+    # OverflowError; such a count is skipped, not crashed on.
+    valid: list[int] = []
     for count in counts:
-        if count:
-            p = int(count) / total
-            terms.append(p * math.log2(p))
+        try:
+            n = int(count)
+        except OverflowError, TypeError, ValueError:
+            continue
+        if n > 0:
+            valid.append(n)
+    counted = sum(valid)
+    if counted <= 0:
+        return 0.0
+    terms: list[float] = []
+    for n in valid:
+        try:
+            p = n / counted
+        except OverflowError:
+            continue
+        if not math.isfinite(p) or p <= 0.0:
+            continue
+        terms.append(p * math.log2(p))
     entropy = -math.fsum(terms)
     # Constant data sums to -0.0 (``-1.0 * log2(1.0)`` negated); normalise
     # so JSON/text output reads 0.0, and clamp float dust past the [0, 8]

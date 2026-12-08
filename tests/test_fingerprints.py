@@ -427,6 +427,18 @@ class TestSectionEntropies:
         assert _one(8.0) == 8.0
         assert _one(7.99997) == 7.9999
 
+    def test_entropy_from_counts_out_of_domain_reads_zero_or_renormalised(self) -> None:
+        # Zero/negative total, negative counts, and a total that does not
+        # match the counts must not raise ZeroDivisionError/ValueError or
+        # silently read as constant data: ([2, 2], 2) is one bit, not 0.0.
+        from rebrew.binary.fingerprints import _entropy_from_counts
+
+        assert _entropy_from_counts([1, 1], 0) == 0.0
+        assert _entropy_from_counts([1, 1], -2) == 0.0
+        assert _entropy_from_counts([-1, 2], 1) == 0.0
+        assert _entropy_from_counts([2, 2], 2) == 1.0
+        assert _entropy_from_counts([1, 1], 2) == 1.0
+
     def test_shannon_constant_data_is_positive_zero(self) -> None:
         from rebrew.binary.fingerprints import _shannon_entropy
 
