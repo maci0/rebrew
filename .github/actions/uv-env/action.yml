@@ -101,7 +101,11 @@ runs:
     # setup-uv reports hit/miss only as step outputs, which no step log
     # names: a cache key that stopped matching would read as a warm
     # restore while every job re-downloaded. Name both caches here, in
-    # the shared action, so every job's log carries the verdict.
+    # the shared action, so every job's log carries the verdict. A
+    # restore-keys prefix hit reports cache-hit=false yet restores a
+    # tree, so the partial branch names it instead of reading as a
+    # cold miss; setup-uv exposes no matched/primary key outputs, so
+    # the partial message names the restore without claiming exactness.
     - name: Report uv cache result
       shell: bash
       env:
@@ -112,12 +116,14 @@ runs:
         if [ "$CACHE_HIT" = "true" ]; then
           echo "CACHE-HIT-uv: restored uv cache (exact key); sync reuses downloaded and source-built artifacts"
         else
-          echo "CACHE-MISS-uv: no exact uv cache entry; sync downloads and rebuilds source artifacts"
+          echo "CACHE-MISS-uv: no exact uv cache entry (cold miss or restore-keys prefix restore)"
+          echo "sync downloads and rebuilds source artifacts"
         fi
         if [ "$PYTHON_CACHE_HIT" = "true" ]; then
           echo "CACHE-HIT-python: restored managed CPython (exact key); pinned-python install below is a no-op check"
         else
-          echo "CACHE-MISS-python: no exact managed-CPython cache entry; pinned-python install below downloads it"
+          echo "CACHE-MISS-python: no exact managed-CPython cache entry (cold miss or restore-keys prefix restore)"
+          echo "pinned-python install below re-verifies the interpreter"
         fi
 
     # setup-uv only sets UV_PYTHON: the interpreter comes from the

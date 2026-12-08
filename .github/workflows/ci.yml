@@ -235,10 +235,15 @@ jobs:
         if: matrix.python-version == '3.15.2'
         env:
           CACHE_HIT: ${{ steps.cache-vnu.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.cache-vnu.outputs.cache-matched-key }}
+          CACHE_PRIMARY_KEY: ${{ steps.cache-vnu.outputs.cache-primary-key }}
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" = "true" ]; then
             echo "CACHE-HIT-vnu: restored ~/.cache/rebrew/vnu (exact key); install step re-verifies version+sha256"
+          elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
+            echo "CACHE-PARTIAL-vnu: restored via restore-keys prefix (matched key differs from primary)"
+            echo "install step re-verifies version+sha256 and replaces a mismatched tree"
           else
             echo "CACHE-MISS-vnu: no exact cache entry; install step downloads or replaces a stale restore"
           fi
@@ -596,10 +601,15 @@ jobs:
         # otherwise read as a verified no-op install every run.
         env:
           CACHE_HIT: ${{ steps.cache-biome.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.cache-biome.outputs.cache-matched-key }}
+          CACHE_PRIMARY_KEY: ${{ steps.cache-biome.outputs.cache-primary-key }}
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" = "true" ]; then
             echo "CACHE-HIT-biome: restored ~/.cache/rebrew/biome (exact key); install step re-verifies version+sha256"
+          elif [ -n "$CACHE_MATCHED_KEY" ] && [ "$CACHE_MATCHED_KEY" != "$CACHE_PRIMARY_KEY" ]; then
+            echo "CACHE-PARTIAL-biome: restored via restore-keys prefix (matched key differs from primary)"
+            echo "install step re-verifies version+sha256 and replaces a mismatched tree"
           else
             echo "CACHE-MISS-biome: no exact cache entry; install step downloads or replaces a stale restore"
           fi

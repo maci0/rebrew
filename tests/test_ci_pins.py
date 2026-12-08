@@ -448,6 +448,9 @@ class TestCiPins:
         assert "steps.setup-uv.outputs.python-cache-hit" in report["env"]["PYTHON_CACHE_HIT"]
         for token in ("CACHE-HIT-uv:", "CACHE-MISS-uv:", "CACHE-HIT-python:", "CACHE-MISS-python:"):
             assert token in report["run"], token
+        # A prefix restore reports cache-hit=false yet restores a tree;
+        # the miss line must not claim a cold miss for it.
+        assert "restore-keys prefix restore" in report["run"]
 
     def test_token_permissions_read_only(self) -> None:
         """GITHUB_TOKEN stays contents:read; the Actions cache uses the runner token.
@@ -667,6 +670,17 @@ class TestCiPins:
             if str(step.get("uses", "")).startswith("actions/upload-artifact@")
         )
         assert "if" not in upload, upload
+        # The complement notice names the skip on fork PRs; the runner
+        # applies the attest gate before any step starts and prints
+        # nothing for it, so without the notice the skip is silent.
+        notice = next(
+            step for step in steps if step["name"] == "Report attestation skipped on a fork PR"
+        )
+        assert notice["if"] == (
+            "github.event_name == 'pull_request' && "
+            "github.event.pull_request.head.repo.full_name != github.repository"
+        ), notice
+        assert "SKIPPED-attest:" in notice["run"], notice["run"]
 
     def test_platforms_run_step_uses_bash_on_every_leg(self) -> None:
         """The Windows default shell is pwsh, which cannot parse the step.
@@ -1055,7 +1069,10 @@ class TestCiPins:
         CACHE-MISS- with what the miss costs.  The pre-commit key also
         hashes .python-version: its saved envs embed the interpreter,
         so restoring them across a Python bump is a stale reuse, not a
-        hit.
+        hit.  A restore-keys prefix hit reports cache-hit=false yet
+        restores a tree, so the vnu/biome reports branch on
+        cache-matched-key vs cache-primary-key and name the partial
+        restore instead of reading it as a cold miss.
         """
         import yaml
 
@@ -1087,6 +1104,20 @@ class TestCiPins:
             if leg_gate is not None:
                 assert cache.get("if") == leg_gate, cache_id
                 assert report.get("if") == leg_gate, cache_id
+        # Partial restores (restore-keys prefix) must not read as cold
+        # misses: the report compares matched vs primary key.
+        for cache_id, label in (("cache-vnu", "vnu"), ("cache-biome", "biome")):
+            job_name = "test" if cache_id == "cache-vnu" else "pre-commit"
+            steps = ci["jobs"][job_name]["steps"]
+            cache = next(step for step in steps if step.get("id") == cache_id)
+            report = steps[steps.index(cache) + 1]
+            assert f"CACHE-PARTIAL-{label}:" in report["run"], cache_id
+            assert (
+                f"steps.{cache_id}.outputs.cache-matched-key" in report["env"]["CACHE_MATCHED_KEY"]
+            ), cache_id
+            assert (
+                f"steps.{cache_id}.outputs.cache-primary-key" in report["env"]["CACHE_PRIMARY_KEY"]
+            ), cache_id
         pre_commit = next(
             step
             for step in ci["jobs"]["pre-commit"]["steps"]
@@ -3035,6 +3066,9 @@ class TestCiPins:
         assert "SKIPPED-biome: not on PATH" in hook, (
             "bare SKIPPED token names no reason; the skip must say why"
         )
+        # biome.json selects the includes and rules the hook runs, so a
+        # config-only edit must trigger the hook, not slip past it.
+        assert "biome\\.json" in hook, "biome hook files must cover biome.json"
 
     def test_native_runner_prerequisites_cover_every_python_matrix_entry(self) -> None:
         import yaml

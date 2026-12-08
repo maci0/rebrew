@@ -108,7 +108,9 @@ repos:
       # Dashboard interaction tests are the repo's only JS; biome is the
       # de-facto linter/formatter for that tree. Same skip-if-absent shape
       # as shellcheck/yamllint: CI's pre-commit job installs biome, and
-      # `make check` warns locally when missing (warn-biome).
+      # `make check` warns locally when missing (warn-biome). biome.json
+      # is in the files list too: it selects the includes and linter
+      # rules the hook runs, so a config-only edit must trigger it.
       - id: biome-check
         name: Biome Check (dashboard JS)
         entry: >-
@@ -116,7 +118,7 @@ repos:
           { echo "SKIPPED-biome: not on PATH (CI installs it)"; exit 0; };
           exec biome check "$@"' --
         language: system
-        files: ^tests/dashboard_.*\.mjs$
+        files: ^(tests/dashboard_.*\.mjs|biome\.json)$
 
       - id: mypy
         name: Mypy type check
