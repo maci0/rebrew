@@ -10,6 +10,7 @@ import logging
 import os
 import threading
 from collections import OrderedDict
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 lazy import unicodedata
@@ -97,6 +98,17 @@ def utc_from_epoch_ns(ns: int) -> datetime:
     return datetime.fromtimestamp(seconds, UTC) + timedelta(microseconds=remainder_ns // 1_000)
 
 
+@lru_cache(maxsize=4096)
+def _parse_iso_stamp(raw: str) -> datetime | None:
+    """Parse stripped ISO 8601 *raw*; return None on syntax error (caller formats message)."""
+    if raw.endswith(("Z", "z")):
+        raw = raw[:-1] + "+00:00"
+    try:
+        return datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
 def parse_stamp(value: str, *, field: str) -> datetime:
     """Parse an ISO 8601 stamp that must name its zone, as an aware datetime.
 
@@ -106,15 +118,12 @@ def parse_stamp(value: str, *, field: str) -> datetime:
     string`` for a stamp that simply lacks its zone.
     """
     raw = value.strip()
-    if raw.endswith(("Z", "z")):
-        raw = raw[:-1] + "+00:00"
-    try:
-        stamp = datetime.fromisoformat(raw)
-    except ValueError:
+    stamp = _parse_iso_stamp(raw)
+    if stamp is None:
         # An unparseable stamp is not a zone-less one: naming the timezone
         # here sent hand-edited metadata repair after an offset the row
         # already had (or never could parse), hiding the real defect.
-        raise ValueError(f"{field} is not an ISO 8601 timestamp: {value.strip()!r}") from None
+        raise ValueError(f"{field} is not an ISO 8601 timestamp: {raw!r}")
     if stamp.tzinfo is None or stamp.utcoffset() is None:
         raise ValueError(f"{field} requires a timezone")
     return stamp
