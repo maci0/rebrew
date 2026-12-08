@@ -2939,8 +2939,12 @@ def cleanup_batch_obj_dirs(only: list[Path] | None = None) -> None:
         except OSError:
             remaining.append(path)
     if remaining:
+        # A peer sweep may have removed a claimed dir while this sweep's
+        # remove was still failing busy (duplicate tracking across sweeps):
+        # re-appending it would resurrect a deleted dir in the retry queue.
+        remaining = [p for p in remaining if p.exists()]
         remaining_lasting = [p for p in remaining if p in lasting_pending]
-        if len(remaining) > _BATCH_OBJ_DIRS_MAX:
+        if remaining and len(remaining) > _BATCH_OBJ_DIRS_MAX:
             logging.getLogger(__name__).debug(
                 "%d temp dirs still busy, keeping the newest %d for a later pass",
                 len(remaining),

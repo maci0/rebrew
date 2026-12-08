@@ -3134,6 +3134,66 @@ class TestPrecompileBatchCleanup:
         assert not lasting.exists()
         assert compile_mod._BATCH_LASTING_DIRS == []
 
+    def test_failed_remove_not_reappended_after_peer_deleted_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A sweep whose remove fails busy must not resurrect the dir when a
+        peer sweep deleted it meanwhile.
+
+        The first sweep stalls inside its remove; a concurrent sweep claims
+        the re-tracked entry and deletes it; the first sweep then reports
+        busy and re-appends its remaining dirs.  Without the existence
+        check the deleted dir re-enters the retry queue (and burns a
+        ``_BATCH_OBJ_DIRS_MAX`` slot) until a later pass drops it.
+        """
+        import threading
+
+        import rebrew.compiler.compile as compile_mod
+        import rebrew.compiler.temp_dirs as temp_dirs
+
+        busy = tmp_path / "busy_objs"
+        busy.mkdir()
+        monkeypatch.setattr(compile_mod, "_BATCH_OBJ_DIRS", [busy])
+        monkeypatch.setattr(compile_mod, "_BATCH_LASTING_DIRS", [])
+
+        entered = threading.Event()
+        release = threading.Event()
+        real_remove = temp_dirs.remove_temp_dir
+        stalled = False
+
+        def _stalled_remove(path: Path) -> None:
+            nonlocal stalled
+            if path == busy and not stalled:
+                stalled = True
+                entered.set()
+                assert release.wait(10)
+                real_remove(path)
+                raise OSError("busy")
+            real_remove(path)
+
+        monkeypatch.setattr(temp_dirs, "remove_temp_dir", _stalled_remove)
+        errors: list[BaseException] = []
+
+        def _sweep() -> None:
+            try:
+                compile_mod.cleanup_batch_obj_dirs()
+            except BaseException as exc:
+                errors.append(exc)
+
+        first = threading.Thread(target=_sweep)
+        first.start()
+        assert entered.wait(10)
+        # Peer sweep: the stalled sweep cleared the queue, so re-track the
+        # dir as a busy retry would, then sweep it to completion.
+        compile_mod._BATCH_OBJ_DIRS.append(busy)
+        compile_mod.cleanup_batch_obj_dirs()
+        assert not busy.exists()
+        release.set()
+        first.join(10)
+        assert not first.is_alive()
+        assert errors == []
+        assert busy not in compile_mod._BATCH_OBJ_DIRS
+
     def test_lasting_dirs_bounded_at_cap(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
