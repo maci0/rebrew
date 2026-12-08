@@ -3114,9 +3114,23 @@ unshare() {
         (path-dep resolution, leaving a half-created default-groups
         ``.venv``) naming neither the sibling nor ``make clone-resembl``.
         Artifact targets run ``--no-project``/``--no-sources`` and stay
-        sibling-free by construction.
+        sibling-free by construction. The venv probes (``ensure-extras``,
+        ``ensure-test-extras``, ``warn-test-extras``) run ``--no-sync`` over an
+        existing venv and never resolve the path dep (``TestRequireExtras`` runs
+        them without a sibling). ``warn-uv-version`` runs only ``uv --version``.
         """
-        sibling_free = {"build", "sbom", "sdist-check", "smoke-wheel", "verify-dist", "add-dep"}
+        sibling_free = {
+            "build",
+            "sbom",
+            "sdist-check",
+            "smoke-wheel",
+            "verify-dist",
+            "add-dep",
+            "ensure-extras",
+            "ensure-test-extras",
+            "warn-test-extras",
+            "warn-uv-version",
+        }
         for target in sorted(_makefile_uv_targets() - sibling_free):
             assert "ensure-resembl" in _makefile_prereqs(target), (
                 f"make {target} runs project uv without ensure-resembl"

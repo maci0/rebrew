@@ -10,6 +10,7 @@ everything else (data rows, exports, FUNCTION names) must stay in.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 lazy from pathlib import Path
 
@@ -252,6 +253,9 @@ def test_stored_address_is_not_reread(tmp_path: Path, monkeypatch: pytest.Monkey
         encoding="utf-8",
         metadata_fields={"GAME.0x401000": {"kind": "GLOBAL"}},
     )
+    # Age past the racy-stat window: a racily fresh source is never a cover hit.
+    st = (src / "g.c").stat()
+    os.utime(src / "g.c", ns=(st.st_atime_ns, st.st_mtime_ns - 10 * 10**9))
     cfg = load_config(root=tmp_path)
     data_scan._NAME_COVER_CACHE.clear()
     assert build_name_to_va(cfg, annotations=[]).get("shared_value") == 0x401000

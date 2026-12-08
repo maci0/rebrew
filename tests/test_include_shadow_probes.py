@@ -209,6 +209,11 @@ with patch.object(cache, "scan_include_closure", wraps=cache.scan_include_closur
             ).splitlines()
             return digest, int(scans)
 
+        # Age the tree past the racy-stat window: a fresh search directory
+        # keys the closure by a per-call marker, which never persists.
+        for p in (tmp_path, *tmp_path.rglob("*")):
+            st = p.lstat()
+            os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns - 10 * 10**9), follow_symlinks=False)
         before, scans = run()
         assert scans == 2
         assert run() == (before, 0)

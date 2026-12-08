@@ -53,8 +53,9 @@ FLOOR = {
 #: answers.  Empty is the goal; an entry leaves when its count reaches the floor.
 OVER_FLOOR: dict[tuple[str, str], int] = {
     # The retained snapshot's SQLite store: its validation (schema, integrity
-    # check, every document), one reader's schema check, and the document reads.
-    ("coverage_report retained", "sql"): 82,
+    # check, every document), one reader's schema check, the document reads, and
+    # each load's store digest (cache keys carry it since 08ea10ab).
+    ("coverage_report retained", "sql"): 89,
 }
 
 #: SQLite connections per call: the retained snapshot's validation and one reader.
@@ -77,10 +78,15 @@ BINDINGS = {
     "imports": 0,
 }
 
-#: Files opened per call at this fixture: a ceiling, not a floor.
+#: Fixture input mtime: well outside the 2 s racily-clean window.
+AGED_MTIME_NS = 1_700_000_000_000_000_000
+
+#: Files opened per call at this fixture: a ceiling, not a floor.  Cached
+#: metadata loads hash the store (08ea10ab), and the retained snapshot, staged
+#: fresh each call, is hashed on every racily-clean cache hit.
 OPENS = {
-    "coverage_report retained": 74,
-    "coverage_report project": 9,
+    "coverage_report retained": 84,
+    "coverage_report project": 11,
     "instruction_listing": 10,
     "pe_info": 8,
     "strings": 4,
@@ -163,6 +169,11 @@ def world(
         "strings": ("rebrew.strings", binary),
         "imports": ("rebrew.imports", binary),
     }
+    # Stamp every input older than the racily-clean window (rebrew.utils.is_racy_stat):
+    # a fresh file is hashed on each cached read, so the counts would depend on how
+    # long ago this fixture ran. Files a call stages itself stay fresh and are counted.
+    for path in config.filestore.parent.rglob("*"):
+        os.utime(path, ns=(AGED_MTIME_NS, AGED_MTIME_NS))
     return config, cases
 
 

@@ -88,7 +88,12 @@ def test_span_continues_the_inbound_traceparent(collector: _Collector) -> None:
     child = collector.named("child")
     assert (server["traceId"], server["parentSpanId"], server["kind"]) == (TRACE_ID, PARENT_ID, 2)
     assert (child["traceId"], child["parentSpanId"]) == (TRACE_ID, server["spanId"])
-    assert _attributes(server) == {"http.response.status_code": "200"}
+    assert _attributes(server) == {
+        "trace_id": TRACE_ID,
+        "span_id": server["spanId"],
+        "traceparent": f"00-{TRACE_ID}-{server['spanId']}-01",
+        "http.response.status_code": "200",
+    }
 
 
 def test_span_duration_survives_a_wall_clock_step(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -313,6 +318,9 @@ def test_compile_request_carries_a_child_traceparent(
     assert client_span["kind"] == 3
     assert client_span["parentSpanId"] == collector.named("POST /rebrew.verify.cli")["spanId"]
     assert _attributes(client_span) == {
+        "trace_id": TRACE_ID,
+        "span_id": client_span["spanId"],
+        "traceparent": sent[0]["traceparent"],
         "rebrew.compiler": "msvc-6.0",
         "http.response.status_code": "200",
     }
@@ -469,6 +477,14 @@ def test_run_rebrew_hands_its_open_span_to_the_child(
     assert (child["traceId"], child["parentSpanId"]) == (TRACE_ID, server["spanId"])
 
 
+def _child_run(config: Any, request: Any) -> dict[str, Any]:
+    return {"ok": True}
+
+
+def _child_answer(config: Any, name: str, run: Any, request: Any) -> dict[str, Any]:
+    return run(config, request)
+
+
 def test_supervised_child_exports_its_span_under_the_calls_trace(
     tmp_path: Path, collector: _Collector, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -479,7 +495,10 @@ def test_supervised_child_exports_its_span_under_the_calls_trace(
     spans (a compiling child's recompile client span) never export, while
     the server span claims a trace that then has a hole where the child ran.
     Driven through _child_main directly: supervision itself (ceilings
-    proved on this host) is test_ops' subject, not telemetry's.
+    proved on this host) is test_ops' subject, not telemetry's.  It runs in
+    a child process because it sets RLIMIT_CPU/RLIMIT_AS and clears
+    os.environ in the calling process: in the pytest worker that kills a
+    worker past 30 CPU seconds and leaks into later tests.
     """
     import multiprocessing
 
@@ -499,31 +518,38 @@ def test_supervised_child_exports_its_span_under_the_calls_trace(
         server_span_id = telemetry.current().span_id  # type: ignore[union-attr]
     stop()
 
-    def _run(config: Any, request: Any) -> dict[str, Any]:
-        return {"ok": True}
-
-    def _answer(config: Any, name: str, run: Any, request: Any) -> dict[str, Any]:
-        return run(config, request)
-
-    monkeypatch.setattr(supervise, "OOM_SCORE_ADJ", tmp_path / "oom_score_adj")
-    receiver, sender = multiprocessing.Pipe(duplex=False)
+    context = multiprocessing.get_context("forkserver")
+    receiver, sender = context.Pipe(duplex=False)
     ceilings = supervise.Ceilings(cpu_seconds=30, address_space_bytes=536870912)
     environment = {"REBREW_OTLP_ENDPOINT": collector.url, **handed}
-    supervise._child_main(
-        sender,
-        config,
-        "rebrew.rename_identifier",
-        _run,
-        ceilings,
-        {},
-        _answer,
-        None,
-        20,
-        None,
-        environment,
-        False,
+    process = context.Process(
+        target=supervise._child_main,
+        args=(
+            sender,
+            config,
+            "rebrew.rename_identifier",
+            _child_run,
+            ceilings,
+            {},
+            _child_answer,
+            None,
+            20,
+            None,
+            environment,
+            False,
+        ),
     )
-    message = receiver.recv()
+    process.start()
+    sender.close()
+    try:
+        assert receiver.poll(WAIT_SECONDS), "the child sent no answer"
+        message = receiver.recv()
+    finally:
+        process.join(WAIT_SECONDS)
+        if process.exitcode is None:
+            process.kill()
+            process.join()
+    assert process.exitcode == 0
     assert message[0] == "reply"
     child = collector.named("rebrew.rename_identifier")
     assert child["traceId"] == TRACE_ID

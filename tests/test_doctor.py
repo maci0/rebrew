@@ -1272,7 +1272,13 @@ class TestCheckBinsyncState:
         # state-dir behaviour tests below only pin their expected WARN/OK
         # when declib is actually installed.
         pytest.importorskip("declib")
-        return check_binsync_state(_make_cfg(tmp_path, **cfg_overrides))
+        # These tests commit at the wall clock, so judge staleness from it,
+        # not from the SOURCE_DATE_EPOCH the test plugin pins to 1980.
+        import datetime as dt
+
+        return check_binsync_state(
+            _make_cfg(tmp_path, **cfg_overrides), now=dt.datetime.now(dt.UTC)
+        )
 
     def test_no_config_warns(self, tmp_path: Path) -> None:
         r = self._check(tmp_path)
