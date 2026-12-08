@@ -994,3 +994,27 @@ class TestCollectedTestFiles:
                 undriven.append(failure)
         assert driven, "no fuzz harness driven"
         assert not undriven, f"fuzz harnesses no collected test drives: {undriven}"
+
+
+class TestRuffSelectorList:
+    """The ruff select list carries each code once.
+
+    A duplicate selector is inert (ruff unions the set), so nothing fails
+    when one creeps back in: the list silently claims more gating than it
+    does. RUF201 would catch it, but it also rewrites all 1200+
+    convention-coded selectors to names, so it stays off and this test
+    pins the dedup instead.
+    """
+
+    def test_no_duplicate_rule_selectors(self) -> None:
+        data = _pyproject()
+        tool = data["tool"]
+        assert isinstance(tool, dict)
+        ruff = tool["ruff"]
+        assert isinstance(ruff, dict)
+        lint = ruff["lint"]
+        assert isinstance(lint, dict)
+        select = lint["select"]
+        kept = [code for code in select if isinstance(code, str)]
+        duplicates = sorted({code for code in kept if kept.count(code) > 1})
+        assert not duplicates, f"duplicate ruff selectors: {duplicates}"

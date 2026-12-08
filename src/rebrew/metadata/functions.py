@@ -1474,9 +1474,8 @@ def update_field(
         now: Instant the ``updated_at`` stamp records, for a run replaying its
             own writes (see :func:`stamp_provenance`).  Unset reads the wall clock.
 
-    Raises:
-        ValueError: If *key* is ``"status"`` — use :func:`update_source_status`.
-        ValueError: If *key* is unknown or *value* has the wrong type.
+    A *key* of ``"status"`` is rejected (use :func:`update_source_status`);
+    an unknown key or a wrongly typed *value* is rejected by validation.
 
     """
     key = key.casefold()
@@ -1616,9 +1615,8 @@ def update_source_status(
         current or the policy refused it. Callers coordinating another write
         can read the stored status to distinguish those cases.
 
-    Raises:
-        ValueError: If *module* is empty — nothing would be written (the
-            loader only reads qualified ``MODULE.0xVA`` keys).
+    An empty *module* writes nothing (the loader only reads qualified
+    ``MODULE.0xVA`` keys) and is rejected before the write.
 
     """
     _require_module(module)

@@ -825,11 +825,9 @@ def _write_manifest(
 
     Idempotent: when ``content_hash`` / ``target`` / ``binary_hash`` match the
     existing manifest, the file is left untouched (``exported_at`` preserved).
-
-    Raises:
-        OSError: An artifact under *outdir* cannot be read.  The manifest is
-            left unchanged — a hash that skipped that file would report the
-            tree unchanged while it still differed on disk.
+    An unreadable artifact under *outdir* propagates unread; the manifest is
+    left unchanged — a hash that skipped that file would report the tree
+    unchanged while it still differed on disk.
     """
     from rebrew.metadata.document import FORMAT_VERSION, stamp_now
 

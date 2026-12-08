@@ -236,11 +236,8 @@ def build_xrefs_payload(
     The same object the ``rebrew binary xrefs`` callback prints under ``--json``:
     the target VA, the import-table name when the target is an IAT slot, and
     one ``{kind, from_va, instruction}`` record per reference, optionally
-    narrowed to *kinds*.  An empty reference list is a valid result.
-
-    Raises:
-        OSError: The binary cannot be read.
-        ValueError: The binary cannot be parsed.
+    narrowed to *kinds*.  An empty reference list is a valid result.  An
+    unreadable or unparsable binary propagates the underlying error.
     """
     info = load_binary(binary)
     refs = scan_references(info, target_va=target_va, include_indexed=True)

@@ -995,11 +995,8 @@ def hex_disassembly(cfg: ProjectConfig, va_int: int, size: int) -> str:
     ``  0xADDR:  BYTES  MNEMONIC OPERANDS`` line per instruction with the
     default call annotations, or the raw hex dump when capstone is missing.
     The header and stale-size warning the CLI writes to stderr are not part
-    of the returned text.
-
-    Raises:
-        FileNotFoundError: The target binary does not exist.
-        ValueError: No bytes are readable at *va_int*.
+    of the returned text.  A missing target binary, or no readable bytes at
+    *va_int*, propagates the underlying error.
     """
     view = _hex_view(
         cfg,

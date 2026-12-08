@@ -113,10 +113,8 @@ def resolve_user(cfg: Any, state_dir: Path, explicit: str | None = None) -> str:
     user ``rebrew binsync init`` recorded in the state repo, then
     :data:`DEFAULT_USER`.  ``git config user.name`` is never used: it is a
     person's display name, usually with spaces, and BinSync derives the
-    branch from the same string.
-
-    Raises:
-        ValueError: the selected name cannot be a BinSync user branch.
+    branch from the same string.  A name that cannot be a BinSync user
+    branch propagates as an error from validation.
     """
     configured = str(getattr(cfg, "binsync_user", "") or "")
     user = explicit or configured or recorded_user(state_dir) or DEFAULT_USER
@@ -194,10 +192,8 @@ def fetch_peers(state_dir: Path, remote: str) -> subprocess.CompletedProcess[str
 
     Returns ``None`` when the repo has no such remote (a local-only state
     repo), else git's result.  Only tracking refs move: no local branch,
-    index or working tree changes.
-
-    Raises:
-        ValueError: *remote* is not safe to pass to ``git fetch``.
+    index or working tree changes.  An unsafe *remote* never reaches
+    ``git fetch``: validation rejects it first.
     """
     remote = validate_remote(remote)
     remotes = run_git(state_dir, "remote")

@@ -435,12 +435,15 @@ def main(argv: list[str] | None = None) -> int:
         )
     validate_current(parser, results, extract=extract, outputs=dict(EXPECTED_DIGEST))
     if saved is not None:
-        flat = lambda row: {  # noqa: E731
-            "cpu_median": row["cpu_ns"]["median"],
-            "cpu_samples": row["cpu_ns"]["samples"],
-            "wall_median": row["wall_ns"]["median"],
-            "wall_samples": row["wall_ns"]["samples"],
-        }
+
+        def flat(row: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "cpu_median": row["cpu_ns"]["median"],
+                "cpu_samples": row["cpu_ns"]["samples"],
+                "wall_median": row["wall_ns"]["median"],
+                "wall_samples": row["wall_ns"]["samples"],
+            }
+
         _flat_results = {
             name: flat(row) | {"output_sha256": row["output_sha256"]}
             for name, row in results.items()

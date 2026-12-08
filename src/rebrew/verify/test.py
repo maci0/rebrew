@@ -1375,11 +1375,8 @@ def _lint_preamble(
     The map is reused across single-file invocations while its inputs match.
     One changed source is read again; the other files' facts stay.
     A failed scan still exits: the relocations are not checked against an
-    empty map, and the failure is not cached.
-
-    Raises:
-        typer.Exit: The VA-map scan failed (fail closed, never mask the
-            relocations against an empty map).
+    empty map (fail closed, never mask the relocations against an empty
+    map), and the failure is not cached.
     """
     try:
         name_to_va = _load_test_name_map(cfg)
@@ -2042,10 +2039,8 @@ def run_test(
     is returned for both match and mismatch, and *no_promote* keeps the
     engine from writing STATUS/SIZE back into the project metadata.
 
-    Raises:
-        UnboundVaError: *va* is no address a binding of the source has.
-        typer.Exit: A tooling failure that the CLI reports through
-            ``error_exit`` (compile error, unextractable target bytes).
+    An unbound *va* propagates as an error; a tooling failure (compile
+    error, unextractable target bytes) exits through ``error_exit``.
     """
     resolved = str(require_source_arg(cfg, str(source), json_mode=json_output))
     no_promote, status_skip_reason = _status_skip_for_source(cfg, resolved, no_promote)

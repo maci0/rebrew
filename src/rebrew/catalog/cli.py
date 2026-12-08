@@ -69,11 +69,9 @@ def run_catalog(
     default action set applies (summary), matching a bare
     ``rebrew coverage catalog`` invocation.
 
-    Returns the object the CLI prints under ``--json``.
-
-    Raises:
-        ValueError: ``function_structure.json`` is corrupt.  The CLI turns
-            this into ``error_exit``; an in-process caller gets the exception.
+    Returns the object the CLI prints under ``--json``.  A corrupt
+    ``function_structure.json`` propagates as an error: the CLI turns it
+    into ``error_exit``; an in-process caller gets the exception.
     """
     bin_path = cfg.target_binary
     reversed_dir = cfg.reversed_dir

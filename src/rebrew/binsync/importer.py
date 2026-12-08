@@ -1417,10 +1417,8 @@ def import_from_repo(
     The state repo's branches and working tree stay in place.
 
     The result has :func:`import_state`'s shape with counts summed and lists
-    concatenated, plus ``peers`` (the users imported).
-
-    Raises:
-        ValueError: the user is invalid or a git step failed.
+    concatenated, plus ``peers`` (the users imported).  An invalid user or a
+    failed git step propagates the underlying error.
     """
     from rebrew.binsync.repo import is_binsync_repo, peer_refs, peer_snapshot, resolve_user
 

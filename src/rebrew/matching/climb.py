@@ -152,8 +152,7 @@ def _span_of(code: list[str], symbol: str) -> tuple[int, int]:
 def function_span(lines: list[str], symbol: str) -> tuple[int, int]:
     """Return the line indices of the definition of *symbol* and its closing brace.
 
-    Raises:
-        ValueError: when no definition or no matching closing brace is found.
+    No definition or no matching closing brace propagates as an error.
     """
     return _span_of(_code_lines(lines), symbol)
 

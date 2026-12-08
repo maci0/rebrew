@@ -92,12 +92,9 @@ def collect_strings(
     ``kind`` / ``size`` / ``text`` / ``xrefs``).
 
     An empty result is valid; when *json_output* is false the matching
-    "nothing to scan" note is printed to stderr, mirroring the CLI.
-
-    Raises:
-        OSError, ValueError, KeyError: The binary cannot be loaded.
-        RuntimeError: String analysis failed (e.g. capstone unavailable).
-        re.error: *filter_regex* is not a valid regular expression.
+    "nothing to scan" note is printed to stderr, mirroring the CLI.  An
+    unloadable binary, a failed string analysis, or an invalid
+    *filter_regex* propagates the underlying error to the caller.
     """
     # Compile the filter before loading: an invalid regex otherwise costs a
     # full binary load (and, with xrefs, a whole-.text disassembly) to fail.

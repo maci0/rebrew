@@ -127,8 +127,7 @@ def variants(decl: str) -> list[tuple[str, str]]:
 def function_span(lines: list[str], symbol: str) -> tuple[int, int]:
     """Half-open line range of *symbol*'s definition, closing brace included.
 
-    Raises:
-        ValueError: when no definition or no matching closing brace is found.
+    No definition or no matching closing brace propagates as an error.
     """
     lo, last = climb_function_span(lines, symbol)
     return lo, last + 1
