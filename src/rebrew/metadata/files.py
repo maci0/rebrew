@@ -26,6 +26,7 @@ lazy from rebrew.utils import (
     is_racy_stat,
     load_toml_for_write_strict,
     read_toml_text,
+    sha256_file,
     unlink_readonly,
 )
 
@@ -82,7 +83,7 @@ def metadata_fingerprint(
         )
         if is_racy_stat(stat.st_mtime_ns):
             try:
-                main_entry = (*main_entry, hashlib.sha256(path.read_bytes()).hexdigest())
+                main_entry = (*main_entry, sha256_file(path))
             except OSError as exc:
                 logger.debug("metadata fingerprint: cannot hash %s: %s", path, exc)
                 main_entry = (*main_entry, "unreadable")
@@ -113,7 +114,7 @@ def metadata_fingerprint(
                     try:
                         member = (
                             *member,
-                            hashlib.sha256(Path(entry.path).read_bytes()).hexdigest(),
+                            sha256_file(Path(entry.path)),
                         )
                     except OSError as exc:
                         logger.debug("metadata fingerprint: cannot hash %s: %s", entry.path, exc)

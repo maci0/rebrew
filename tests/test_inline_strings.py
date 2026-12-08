@@ -728,19 +728,22 @@ class TestNamedScanBudget:
             'char s_a[] = "a"; char s_b[] = "b";\nint f(void) { return s_a[0] + s_b[0]; }\n'
         )
         other = tmp_path / "other.c"
-        from rebrew.utils import read_source_text
+        other.write_text("/* s_a s_b */\n")
 
-        read = read_source_text
-        calls = 0
+        parse = inline_strings._parse_source
+        parses = 0
 
-        def changing_read(path: Path) -> tuple[str, str]:
-            nonlocal calls
-            if path == other:
-                calls += 1
-                return ("/* s_a s_b */" if calls == 1 else "#define EXTERNAL s_b\n", "utf-8")
-            return read(path)
+        def editing_parse(text: str, prefix: str) -> tuple[object, object]:
+            nonlocal parses
+            result = parse(text, prefix)
+            parses += 1
+            if parses == 2:
+                # Real edit landing mid-scan, after `other` was parsed for
+                # s_a: the stat-validated cache must re-read it for s_b.
+                other.write_text("#define EXTERNAL s_b\n")
+            return result  # type: ignore[return-value]
 
-        monkeypatch.setattr(inline_strings, "read_source_text", changing_read)
+        monkeypatch.setattr(inline_strings, "_parse_source", editing_parse)
         result = inline_strings.inline_named_strings(source, "s_", [other], True)
         assert result.inlined == {"s_a": 1}
         assert result.skipped == {"s_b": f"used from {other}"}
@@ -793,7 +796,6 @@ class TestOccurrenceIndex:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from rebrew.source import inline_strings
-        from rebrew.utils import read_source_text
 
         source = tmp_path / "owner.c"
         source.write_text(
@@ -802,16 +804,22 @@ class TestOccurrenceIndex:
             )
         )
         other = tmp_path / "other.c"
-        reads = 0
+        other.write_text("/* s_0 s_1 s_2 s_3 */\n")
 
-        def changing_read(path: Path) -> tuple[str, str]:
-            nonlocal reads
-            if path == other:
-                reads += 1
-                return ("/* s_0 s_1 s_2 s_3 */" if reads < 4 else "#define X s_3\n", "utf-8")
-            return read_source_text(path)
+        parse = inline_strings._parse_source
+        parses = 0
 
-        monkeypatch.setattr(inline_strings, "read_source_text", changing_read)
+        def editing_parse(text: str, prefix: str) -> tuple[object, object]:
+            nonlocal parses
+            result = parse(text, prefix)
+            parses += 1
+            if parses == 2:
+                # Real edit mid-scan, after `other` was parsed once; stat
+                # validation must re-read it before s_3, not reuse text.
+                other.write_text("#define X s_3\n")
+            return result  # type: ignore[return-value]
+
+        monkeypatch.setattr(inline_strings, "_parse_source", editing_parse)
         result = inline_strings.inline_named_strings(source, "s_", [other], True)
         assert result.inlined == {"s_0": 1, "s_1": 1, "s_2": 1}
         assert result.skipped == {"s_3": f"used from {other}"}

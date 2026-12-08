@@ -80,6 +80,7 @@ from rebrew.utils import (
     path_identity,
     path_is_relative_to,
     resolved_path,
+    sha256_file,
     split_source_lines,
 )
 
@@ -1565,7 +1566,7 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
             out.append((-1, -1, -1, -1, "unreadable"))
             continue
         try:
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            digest = sha256_file(path)
             after = path.stat()
         except OSError:
             out.append((-1, -1, -1, -1, "unreadable"))
@@ -1867,11 +1868,7 @@ def _header_key_entries(
                 anchor_idx = idx
                 break
         try:
-            digest = (
-                digests[p_str]
-                if digests is not None
-                else hashlib.sha256(p.read_bytes()).hexdigest()
-            )
+            digest = digests[p_str] if digests is not None else sha256_file(p)
         except OSError:
             # Omitting the header makes this key identical to one where the
             # file does not exist, so a .obj compiled before the read failure

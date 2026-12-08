@@ -1157,16 +1157,14 @@ class TestHeaderDependencyHash:
         good = _header_key_entries((str(header),), None, [str(inc)])
         assert good == [(0, "a.h", hashlib.sha256(b"typedef int A;\n").hexdigest())]
 
-        real_read = Path.read_bytes
-
-        def _fail(self: Path) -> bytes:
-            if self.name == "a.h":
-                raise OSError("simulated read failure")
-            return real_read(self)
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(Path, "read_bytes", _fail)
+        # sha256_file streams via open(); make the file itself unreadable.
+        header.chmod(0)
+        try:
             unreadable = _header_key_entries((str(header),), None, [str(inc)])
+        finally:
+            header.chmod(0o644)
+        if unreadable == good:
+            pytest.skip("running as root: mode 0 still readable")
         assert unreadable == [(0, "a.h", "unreadable")]
         assert unreadable != good
 

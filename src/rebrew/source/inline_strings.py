@@ -519,6 +519,15 @@ _DECLARING_PARENTS = frozenset(
 
 
 @dataclass
+class _OtherEntry:
+    """One cached other-source text, its lazy parse, and stat key."""
+
+    text: str
+    parsed: _ParsedSource | None = None
+    stat_key: tuple[int, int, int] | None = None
+
+
+@dataclass
 class _ParsedSource:
     """One source's UTF-8 bytes, non-code spans, and identifier nodes by name."""
 
@@ -697,11 +706,96 @@ def _removal_span(data: bytes, start: int, end: int) -> tuple[int, int]:
     return line_start, line_end
 
 
+class _OtherSourceCache:
+    """Lazy, bounded cache of ``others`` texts/parses shared across targets.
+
+    ``_run_named`` inlines many target files against every other source.
+    Re-reading each other per (target, name) was O(targets × names × others)
+    disk reads.  Texts are cached by path as given (the driver passes one
+    consistent spelling per file; bounded by entry count and total chars,
+    LRU-evicted) and validated by ``(mtime_ns, size, ino)`` on every look-up
+    — one ``stat`` replaces a read+decode, and an edit landing mid-scan
+    (mtime/size change) is re-read, as before.  Parses are built lazily only
+    for a file containing the queried name and dropped with their text.
+    ``_code_counts`` inside a parse already answers every name from one
+    token scan.
+    """
+
+    _MAX_ENTRIES = 512
+    _MAX_CHARS = 32 * 1024 * 1024
+
+    def __init__(self, prefix: str) -> None:
+        self._prefix = prefix
+        # Insertion order = LRU (oldest first).
+        self._entries: dict[Path, _OtherEntry] = {}
+        self._chars = 0
+
+    @staticmethod
+    def _stat_key(path: Path) -> tuple[int, int, int] | None:
+        try:
+            st = path.stat()
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+    def text(self, path: Path) -> str:
+        """Cached text for *path*, re-read when its stat key changed."""
+        key = path
+        entry = self._entries.get(key)
+        if entry is not None and entry.stat_key == self._stat_key(path):
+            del self._entries[key]
+            self._entries[key] = entry
+            return entry.text
+        if entry is not None:
+            self._chars -= len(entry.text)
+            del self._entries[key]
+        text, _enc = read_source_text(path)
+        if len(text) <= self._MAX_CHARS:
+            self._entries[key] = _OtherEntry(text, stat_key=self._stat_key(path))
+            self._chars += len(text)
+            while len(self._entries) > self._MAX_ENTRIES or self._chars > self._MAX_CHARS:
+                old_key, old_entry = next(iter(self._entries.items()))
+                if old_key == key:
+                    break
+                del self._entries[old_key]
+                self._chars -= len(old_entry.text)
+        return text
+
+    def invalidate(self, path: Path) -> None:
+        """Drop *path*'s cached text/parse (its file was rewritten)."""
+        entry = self._entries.pop(path, None)
+        if entry is not None:
+            self._chars -= len(entry.text)
+
+    def parsed(self, path: Path, text: str) -> _ParsedSource:
+        """Parse for *path*/*text*, reusing the cached parse for that text."""
+        key = path
+        entry = self._entries.get(key)
+        if entry is not None and entry.text == text and entry.parsed is not None:
+            return entry.parsed
+        parsed = _parse_source(text, self._prefix)[1]
+        if entry is not None and entry.text == text:
+            entry.parsed = parsed
+        return parsed
+
+    def used_from(self, name: str, others: list[Path], exclude: Path) -> Path | None:
+        """First other (in order) with a code occurrence of *name*, else None."""
+        for other in others:
+            if other == exclude:
+                continue
+            other_text = self.text(other)
+            if name in other_text and _code_occurrences(self.parsed(other, other_text), name):
+                return other
+        return None
+
+
 def inline_named_strings(
     path: Path,
     prefix: str,
     others: list[Path],
     dry_run: bool,
+    *,
+    other_cache: _OtherSourceCache | None = None,
 ) -> NamedInline:
     """Inline *path*'s own ``char <prefix>x[] = "...";`` definitions at their uses.
 
@@ -717,7 +811,7 @@ def inline_named_strings(
     data = parsed.data
     definitions = _named_definitions(tree.root_node, data, prefix)
     externs = _extern_declarations(tree.root_node, data, set(definitions))
-    other_parses: dict[str, _ParsedSource] = {}
+    cache = other_cache if other_cache is not None else _OtherSourceCache(prefix)
     edits: list[tuple[int, int, bytes]] = []
 
     for name in sorted(definitions):
@@ -756,15 +850,8 @@ def inline_named_strings(
             uses.append(ident)
         if not reason and _code_occurrences(parsed, name) != len(parsed.identifiers.get(name, [])):
             reason = "used where the parser sees no identifier (macro body?)"
-        if not reason:
-            for other in others:
-                other_text, _enc = read_source_text(other)
-                if name in other_text:
-                    if other_text not in other_parses:
-                        other_parses[other_text] = _parse_source(other_text, prefix)[1]
-                    if _code_occurrences(other_parses[other_text], name):
-                        reason = f"used from {other}"
-                        break
+        if not reason and (hit := cache.used_from(name, others, exclude=path)) is not None:
+            reason = f"used from {hit}"
         if not reason and not uses:
             reason = "no uses"
         if reason:
@@ -824,8 +911,18 @@ def _run_named(
 ) -> None:
     """``--named`` driver: inline per file, retype data rows, report."""
     files: list[dict[str, Any]] = []
+    # One cache for every target: each other is read/parsed once, not once
+    # per (target, name).  Writes are applied per target below, so a later
+    # target must not see stale text for an earlier target it lists as an
+    # other — drop that entry's cache slot when its file is rewritten by
+    # clearing parses (text() re-reads only after eviction); targets are
+    # processed in order and each target's own text is read fresh above.
+    cache = _OtherSourceCache(prefix)
     for f in targets:
-        res = inline_named_strings(f, prefix, [o for o in others if o != f], dry_run)
+        res = inline_named_strings(f, prefix, others, dry_run, other_cache=cache)
+        if not dry_run and (res.inlined or res.skipped):
+            # File may have been rewritten; next target must re-read it.
+            cache.invalidate(f)
         rows = retype_data_rows(cfg.metadata_dir, f, set(res.inlined), dry_run)
         if res.inlined or res.skipped:
             files.append(

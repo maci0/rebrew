@@ -16,7 +16,7 @@ lazy from rebrew.metadata.storage import (
     pin_metadata_stores,
     toml_fragment_paths,
 )
-lazy from rebrew.utils import atomic_write_bytes, path_identity, unlink_readonly
+lazy from rebrew.utils import atomic_write_bytes, path_identity, sha256_file, unlink_readonly
 
 
 def _unlink_one_name(
@@ -89,7 +89,7 @@ def coordinated_inputs(
         result[str(path)] = (
             metadata_store(path).digest()
             if path.name in managed_metadata_filenames()
-            else hashlib.sha256(path.read_bytes()).hexdigest()
+            else sha256_file(path)
             if path.is_file()
             else None
         )
@@ -113,9 +113,7 @@ def coordinated_inputs(
         result[str(directory / name)] = store.digest()
     config = metadata_store(directory / "rebrew-functions.toml").root / "rebrew-project.toml"
     result["path-identity:" + str(config.absolute())] = path_identity_digest(config)
-    result[str(config)] = (
-        hashlib.sha256(config.read_bytes()).hexdigest() if config.is_file() else None
-    )
+    result[str(config)] = sha256_file(config) if config.is_file() else None
     return result
 
 
@@ -180,7 +178,7 @@ class CoordinatedStage(dict[Path, Path]):
         return (
             stat.st_dev,
             stat.st_ino,
-            hashlib.sha256(path.read_bytes()).hexdigest(),
+            sha256_file(path),
             stat.st_mode & 0o777,
         ) == expected
 
@@ -205,7 +203,7 @@ class CoordinatedStage(dict[Path, Path]):
                 and (
                     stat.st_dev,
                     stat.st_ino,
-                    hashlib.sha256(held.read_bytes()).hexdigest(),
+                    sha256_file(held),
                     stat.st_mode & 0o777,
                 )
                 == expected
@@ -378,7 +376,7 @@ def coordinated_transaction(
                         backup.is_symlink()
                         or not backup.is_file()
                         or not os.path.samestat(original_stat, backup.lstat())
-                        or hashlib.sha256(backup.read_bytes()).hexdigest() != expected
+                        or sha256_file(backup) != expected
                         or oct(backup.stat().st_mode & 0o777) != expected_mode
                     ):
                         raise ValueError(f"source changed during staging; edit preserved: {path}")
@@ -395,8 +393,7 @@ def coordinated_transaction(
                     if (
                         backup.is_symlink()
                         or not backup.is_file()
-                        or hashlib.sha256(backup.read_bytes()).hexdigest()
-                        != expected_inputs.get(key)
+                        or sha256_file(backup) != expected_inputs.get(key)
                         or oct(backup.stat().st_mode & 0o777)
                         != expected_inputs.get("source-mode:" + key)
                     ):
@@ -413,9 +410,7 @@ def coordinated_transaction(
                         )
                 for path in set(paths) - set(stage_paths):
                     key = str(path.resolve())
-                    digest = (
-                        hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
-                    )
+                    digest = sha256_file(path) if path.is_file() else None
                     source_mode = oct(path.stat().st_mode & 0o777) if path.is_file() else None
                     if digest != expected_inputs.get(key) or source_mode != expected_inputs.get(
                         "source-mode:" + key
