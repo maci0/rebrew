@@ -75,6 +75,7 @@ class CheckResult:
     fix: str = ""
 
     def to_dict(self) -> dict[str, str]:
+        """JSON shape of this check; ``fix`` appears only when set."""
         d: dict[str, str] = {
             "name": self.name,
             "status": self.status,
@@ -118,6 +119,7 @@ class DoctorReport:
         return sum(1 for c in self.checks if c.status == SKIP)
 
     def to_dict(self) -> dict[str, Any]:
+        """JSON shape of the report, with per-status counts in ``summary``."""
         return {
             "target": self.target,
             "passed": self.passed,

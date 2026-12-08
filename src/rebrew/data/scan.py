@@ -107,6 +107,7 @@ class GlobalEntry:
         return self.annotated or self.va != 0
 
     def to_dict(self) -> dict[str, Any]:
+        """JSON shape of this global; address-bearing keys appear only when set."""
         d: dict[str, Any] = {"name": self.name, "type": self.type_str}
         if self.has_address:
             d["va"] = f"0x{self.va:08x}"
@@ -140,6 +141,7 @@ class ScanResult:
     type_conflicts: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
+        """JSON shape of the scan, with per-category counts in ``summary``."""
         annotated = unannotated = multiple_definitions = library_owned = 0
         for g in self.globals.values():
             if g.annotated:
@@ -199,6 +201,7 @@ class DispatchTable:
         return self.resolved / self.num_entries if self.num_entries else 0.0
 
     def to_dict(self) -> dict[str, Any]:
+        """JSON shape of the table; ``coverage`` is floored, never rounded up."""
         return {
             "va": f"0x{self.va:08x}",
             "section": self.section,
@@ -1659,6 +1662,7 @@ class BssEntry:
     source_file: str = ""
 
     def to_dict(self) -> dict[str, Any]:
+        """JSON shape of this known BSS global."""
         return {
             "name": self.name,
             "va": f"0x{self.va:08x}",
@@ -1677,6 +1681,7 @@ class BssGap:
     after: str  # name of global after the gap
 
     def to_dict(self) -> dict[str, Any]:
+        """JSON shape of this gap; neighbours ride under ``between``."""
         return {
             "offset": f"0x{self.offset:08x}",
             "size": self.size,
@@ -1700,6 +1705,7 @@ class BssReport:
         return floor_pct(self.coverage_bytes, self.bss_size)
 
     def to_dict(self) -> dict[str, Any]:
+        """JSON shape of the report, with gap totals in ``summary``."""
         return {
             "bss_va": f"0x{self.bss_va:08x}",
             "bss_size": self.bss_size,

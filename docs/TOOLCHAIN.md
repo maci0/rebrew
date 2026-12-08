@@ -1208,8 +1208,8 @@ Two consequences:
   just the seven table rows, add
   `--exclude-toolchains msvc-6.0-sp5-crt,msvc-6.0-sp5-pp,msvc-6.0-win9x`
   and compare their reported `bytes` counts for the same seed.
-- **CRT and code generation.** In those builds, the 8168 profiles with a
-  `LIBCMT.LIB` shared one copy. SP4, SP5, and SP6 each had a different one,
+- **CRT and code generation.** In those builds, the 8168 (RTM..SP3) profiles
+  with a `LIBCMT.LIB` shared one copy. SP4, SP5, and SP6 each had a different one,
   including differences in the CRT small-block-heap family (`___sbh_*`,
   `___old_sbh_*`). In a sweep of a target's near-miss functions, the seven
   builds produced byte-identical objects for all but one function,
