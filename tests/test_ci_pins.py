@@ -1909,6 +1909,7 @@ class TestCiPins:
             "-fno-ident",
             "-Wdate-time",
             "-Wl,--build-id=none",
+            "ZERO_AR_DATE=1",
         ):
             assert knob in recipe, knob
         # Same compiler-search neutralization as the sibling C gates:
@@ -4148,7 +4149,7 @@ unshare() {
         assert "-c" in recipe
         assert '-o "$$tmp/runner"' in recipe
         assert "env -u CPATH" in recipe
-        assert "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)" in recipe
+        assert "LC_ALL=C TZ=UTC ZERO_AR_DATE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)" in recipe
         assert '[ "$$rc" -eq 125 ]' in recipe
         import yaml
 
