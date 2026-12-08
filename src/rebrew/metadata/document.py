@@ -142,6 +142,13 @@ _METADATA_DOC_CACHE_LOCK = threading.Lock()
 #: large pytest session with unique tmp_path TOMLs) cannot retain every
 #: parsed table until exit.  Eviction is FIFO on insertion order.
 _METADATA_DOC_CACHE_MAX = 64
+#: Publication counter for in-memory doc entries, bumped under the lock on
+#: every store/pop/clear.  A reader snapshots it before parsing; a changed
+#: value at publish time means a writer (and possibly a post-write reader)
+#: raced the parse, so the stale parse must not be published over theirs.
+#: A pre-existing stale entry (same-stat rewrite, no race) keeps the old
+#: publication value and is overwritten normally.
+_METADATA_DOC_PUBLISH_SEQ = 0
 #: Version of the on-disk parsed-row sidecar.  The file fingerprint only says
 #: the input did not change; it says nothing about the parser that produced the
 #: rows, so a deploy must not read sidecars written by older row semantics.
@@ -172,18 +179,23 @@ def pop_metadata_doc_cache(
     half of the token catches that case too; unlinking keeps the stale
     sidecar from being parsed on every read until something rewrites it.
     """
+    global _METADATA_DOC_PUBLISH_SEQ
+    sidecar = _doc_cache_file(path)
     with _METADATA_DOC_CACHE_LOCK:
         cache.pop(path, None)
-        _WRITTEN_DOC_CACHES.pop(_doc_cache_file(path), None)
-    _doc_cache_file(path).unlink(missing_ok=True)
+        _WRITTEN_DOC_CACHES.pop(sidecar, None)
+        _METADATA_DOC_PUBLISH_SEQ += 1
+    sidecar.unlink(missing_ok=True)
 
 
 def clear_metadata_doc_cache(
     cache: MetadataDocCache,
 ) -> None:
     """Clear a metadata-doc cache under the shared lock."""
+    global _METADATA_DOC_PUBLISH_SEQ
     with _METADATA_DOC_CACHE_LOCK:
         cache.clear()
+        _METADATA_DOC_PUBLISH_SEQ += 1
 
 
 def copy_file_index(
@@ -375,6 +387,7 @@ def load_metadata_doc(
     overlays (annotation finalize, skip checks) pass ``deepcopy=False``
     to avoid cloning the whole table once per source file.
     """
+    global _METADATA_DOC_PUBLISH_SEQ
     if not resolved:
         path = path.resolve()
     version = metadata_format(path)
@@ -430,6 +443,7 @@ def load_metadata_doc(
         current_fp + (((digest, fields_key),) if digest else ())  # type: ignore[operator]
     )
     with _METADATA_DOC_CACHE_LOCK:
+        publish_seq = _METADATA_DOC_PUBLISH_SEQ
         cached = cache.get(path)
         if cached is not None and cached[0] == cache_key and digest is not None:
             # Deep copy: callers mutate the entries they get (merge overlays,
@@ -460,18 +474,28 @@ def load_metadata_doc(
             "detaches_validated_rows", False
         ):
             result = clone_plain(result)
+        with _METADATA_DOC_CACHE_LOCK:
+            # Re-check: a writer may have invalidated (or another reader
+            # filled) while we parsed — prefer a fresher entry if one landed.
+            cached = cache.get(path)
+            if cached is not None and cached[0] == cache_key and digest is not None:
+                return clone_plain(cached[1]) if deepcopy else cached[1]
+            if cached is not None and publish_seq != _METADATA_DOC_PUBLISH_SEQ:
+                # A fresher entry landed while we parsed (writer + post-write
+                # reader): the store changed after our fingerprint snapshot.
+                # Publishing our stale parse would evict it, and the sidecar
+                # write below would regress the on-disk cache to pre-write
+                # rows, so serve the fresher entry instead.  A pre-existing
+                # stale entry (no publication since our snapshot) falls
+                # through: that is the same-stat rewrite this read parsed.
+                return clone_plain(cached[1]) if deepcopy else cached[1]
+            if len(cache) >= _METADATA_DOC_CACHE_MAX and path not in cache:
+                oldest = next(iter(cache))
+                cache.pop(oldest, None)
+            # Key the entry on the digest so the next same-stat rewrite misses.
+            cache[path] = (cache_key, result)
+            _METADATA_DOC_PUBLISH_SEQ += 1
         _write_doc_cache(path, current_fp, known_fields, result, digest)
-    with _METADATA_DOC_CACHE_LOCK:
-        # Re-check: a writer may have invalidated (or another reader filled)
-        # while we parsed — prefer a fresher entry if one landed.
-        cached = cache.get(path)
-        if cached is not None and cached[0] == cache_key and digest is not None:
-            return clone_plain(cached[1]) if deepcopy else cached[1]
-        if len(cache) >= _METADATA_DOC_CACHE_MAX and path not in cache:
-            oldest = next(iter(cache))
-            cache.pop(oldest, None)
-        # Key the entry on the digest so the next same-stat rewrite misses.
-        cache[path] = (cache_key, result)
     # Deep copy for the same reason as the cache-hit path above.
     return clone_plain(result) if deepcopy else result
 
