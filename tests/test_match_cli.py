@@ -324,9 +324,7 @@ class TestResolveBuildParamsSymbol:
             cfg, str(f), r"wine tools\CL.EXE", None, None, "_first_fn", None, None, False, True
         )
         parts = safe_shlex_split(params.cl)
-        assert parts[0] == "wine"
-        assert Path(parts[1]).name == "CL.EXE"
-        assert chr(92) not in parts[1] or str(tmp_path) in parts[1]
+        assert parts == ["wine", str(cl_dir / "CL.EXE")]
 
     def test_va_selects_matching_annotation(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

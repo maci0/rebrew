@@ -652,6 +652,35 @@ def test_filtered_schema_skips_sibling_commands() -> None:
     assert reflected == [inferred_name]
 
 
+def test_schema_multiple_paths_and_unknown_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`rebrew schema <a b> <c d>` segments words into known commands.
+
+    The fallback in ``schema_cmd`` exists because a single joined path
+    (``test verify skills list``) matches nothing; a regression that
+    dropped it would error on every multi-path invocation, and one that
+    mistook the longest match would silently return the wrong subtree.
+    """
+    multi = _invoke(["schema", "test", "verify", "skills", "list"], tmp_path, monkeypatch)
+    assert multi.exit_code == 0, multi.output
+    # `paths=` keeps each matched command plus its group parent row.
+    assert sorted(_commands(cli_payload(multi))) == ["skills list", "test", "verify"]
+
+    nested = _invoke(["schema", "binary", "functions"], tmp_path, monkeypatch)
+    assert nested.exit_code == 0, nested.output
+    assert list(_commands(cli_payload(nested))) == ["binary functions"]
+
+    unknown = _invoke(["schema", "no-such-command-xyz"], tmp_path, monkeypatch)
+    assert unknown.exit_code == 2
+    assert "no command matches 'no-such-command-xyz'" in unknown.output
+    assert unknown.stdout.strip() == ""
+
+    half_known = _invoke(["schema", "test", "no-such-leaf"], tmp_path, monkeypatch)
+    assert half_known.exit_code == 2
+    assert "no command matches 'test no-such-leaf'" in half_known.output
+
+
 def test_plugin_leaf_names_do_not_grant_read_only_effects() -> None:
     import typer
 

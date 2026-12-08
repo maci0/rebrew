@@ -902,11 +902,14 @@ class TestCLISet:
         monkeypatch.chdir(tmp_path)
         api_key = "sk-live-super-secret-value"
         result = runner.invoke(cfg_app, ["set", "llm.api_key", api_key])
-        assert result.exit_code != 0
+        assert result.exit_code == 2
         assert api_key not in result.output
-        assert "refusing" in result.output.lower() or "REBREW_LLM_API_KEY" in result.output
+        # One message names both the refusal and the env alternative; a
+        # bare `or` here passed if either half vanished.
+        assert "refusing to set llm.api_key via CLI" in result.output
+        assert "REBREW_LLM_API_KEY" in result.output
         doc, _ = load_toml(tmp_path)
-        assert "llm" not in doc or doc.get("llm", {}).get("api_key") in (None, "")
+        assert "llm" not in doc
 
     def test_set_api_key_empty_clears(self, tmp_path: Path, monkeypatch) -> None:
         """Empty value clears a committed key without putting a secret on argv."""
@@ -1440,11 +1443,13 @@ class TestCLIAddTargetMissingBinary:
             cfg_app,
             ["target", "add", "ghost", "--binary", "original/ghost.exe"],
         )
-        assert result.exit_code != 0
+        assert result.exit_code == 2
         combined = result.output + (result.stderr or "")
-        assert (
-            "does not exist" in combined or "not found" in combined or "place" in combined.lower()
-        )
+        assert "does not exist" in combined
+        assert "ghost.exe" in combined
+        assert "--force" in combined
+        doc, _ = load_toml(tmp_path)
+        assert "ghost" not in doc["targets"]
 
     def test_missing_binary_allowed_with_force(self, tmp_path: Path, monkeypatch) -> None:
         """add-target --force writes a stanza with default format/arch when binary missing."""
@@ -1500,7 +1505,8 @@ class TestCLISetCompiler:
         compiler_tbl = doc["targets"]["server.dll"]["compiler"]
         assert compiler_tbl["command"] == ""
         assert compiler_tbl["runner"] == ""
-        assert "Include" in compiler_tbl["includes"] or "include" in compiler_tbl["includes"]
+        assert compiler_tbl["includes"] == "toolchain/msvc/6.0-win32/source/VC98/Include"
+        assert compiler_tbl["libs"] == "toolchain/msvc/6.0-win32/source/VC98/Lib"
         # profile is the routing key every tool reads — must be written too
         # (the old code wrote only command/includes/libs,
         # so the target stayed on the default profile with wrong flag routing).

@@ -320,7 +320,8 @@ def test_data_summary_full_section_bar_is_solid() -> None:
     render_summary(console, scan, {".data": {"va": 0x1000, "size": 4}})
     bar = _bar_line(buf.getvalue())
     assert "░" not in bar
-    assert "100.0%" in buf.getvalue() or "100%" in buf.getvalue()
+    assert "█" in bar
+    assert "100.0%" in buf.getvalue()
 
 
 def test_todo_headline_bar(monkeypatch: pytest.MonkeyPatch) -> None:

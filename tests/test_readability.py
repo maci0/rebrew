@@ -1,9 +1,13 @@
 """Changed-line readability reports require agreement across target contexts."""
 
+import json
 import os
 import subprocess
 from unittest.mock import patch
 lazy from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
 
 from rebrew.c_syntax.readability import changed_lines, findings
 from rebrew.c_syntax.symbolize import SiteReport
@@ -66,3 +70,99 @@ class TestReadability:
             assert [(item["kind"], item["line"]) for item in report["items"]] == [
                 ("duplicate-declaration", 2),
             ]
+
+
+def _cli_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    (tmp_path / "rebrew-project.toml").write_text(
+        '[project]\nname = "x"\ndefault_target = "first"\n'
+        '[targets.first]\nbinary = "a.exe"\nreversed_dir = "src"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "a.exe").touch()
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+_REPORT = {
+    "items": [
+        {
+            "kind": "duplicate-declaration",
+            "file": "src/unit.c",
+            "line": 2,
+            "name": "fresh",
+            "header": "api.h",
+        },
+        {
+            "kind": "raw-address",
+            "file": "src/unit.c",
+            "line": 3,
+            "value": "0x401000",
+            "expression": "&g",
+        },
+    ],
+    "unavailable": [{"file": "src/x.c", "reason": "no compiler"}],
+}
+
+
+class TestReadabilityCli:
+    """Source check-readability exit codes and line format (CLI layer)."""
+
+    def test_findings_exit_1_and_format_each_kind(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.source.readability_cli import app
+
+        _cli_project(tmp_path, monkeypatch)
+        with (
+            patch("rebrew.source.readability_cli.changed_lines", return_value={}),
+            patch("rebrew.source.readability_cli.findings", return_value=_REPORT),
+        ):
+            text = CliRunner().invoke(app, [])
+            assert text.exit_code == 1, text.output
+            assert "src/unit.c:2: fresh in api.h" in text.output
+            assert "src/unit.c:3: 0x401000 can use &g" in text.output
+            assert "src/x.c: no compiler" in text.output
+
+            as_json = CliRunner().invoke(app, ["--json"])
+            assert as_json.exit_code == 1, as_json.output
+            payload = json.loads(as_json.output.strip().splitlines()[-1])
+            assert payload == _REPORT
+
+    def test_no_findings_exit_0_but_unavailable_still_printed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.source.readability_cli import app
+
+        _cli_project(tmp_path, monkeypatch)
+        clean = {"items": [], "unavailable": [{"file": "src/x.c", "reason": "no compiler"}]}
+        with (
+            patch("rebrew.source.readability_cli.changed_lines", return_value={}),
+            patch("rebrew.source.readability_cli.findings", return_value=clean),
+        ):
+            text = CliRunner().invoke(app, [])
+            assert text.exit_code == 0, text.output
+            assert "src/x.c: no compiler" in text.output
+            as_json = CliRunner().invoke(app, ["--json"])
+            assert as_json.exit_code == 0, as_json.output
+            payload = json.loads(as_json.output.strip().splitlines()[-1])
+            assert payload == clean
+
+    def test_changed_lines_failure_is_error_not_mismatch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.source.readability_cli import app
+
+        _cli_project(tmp_path, monkeypatch)
+        with patch(
+            "rebrew.source.readability_cli.changed_lines",
+            side_effect=ValueError("bad base rev"),
+        ):
+            as_json = CliRunner().invoke(app, ["--json"])
+            assert as_json.exit_code == 2
+            assert json.loads(as_json.output.strip().splitlines()[-1]) == {
+                "error": {"kind": "failure", "message": "bad base rev", "hint": ""}
+            }
+            text = CliRunner().invoke(app, [])
+            assert text.exit_code == 2
+            assert "bad base rev" in text.output
