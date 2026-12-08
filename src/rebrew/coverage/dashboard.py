@@ -2940,6 +2940,19 @@ def main(
     # has nothing to wait on and returns while an idle keep-alive client is
     # still up; block_on_close is deliberately not set either.
     server.daemon_threads = True
+    # Warm the entry blobs' max-effort precompression (measured ~52 ms for
+    # shell + client across zstd/br/gzip) here, off the first visitor's cold
+    # flight: lazy-on-first-request otherwise makes that visitor pay the
+    # brotli passes (~40 ms) before the shell and client can paint/boot.
+    for warm in (
+        _index_html_zstd,
+        _index_html_br,
+        _index_html_gzip,
+        _app_js_zstd,
+        _app_js_br,
+        _app_js_gzip,
+    ):
+        warm()
     _Handler.dashboard = Dashboard(
         source,
         snapshots=snapshots is not None,

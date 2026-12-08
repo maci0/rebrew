@@ -2190,6 +2190,50 @@ class TestCli:
         assert "serving" not in result.output.lower()
         assert "Rebrew dashboard" not in result.output
 
+    def test_serve_warms_entry_precompression_before_serving(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Startup builds the shell/client blobs, off the first cold flight."""
+        from rebrew.coverage.dashboard import app
+
+        _write_document(tmp_path / "db", "t")
+        warmed: list[str] = []
+
+        def _spy(name: str) -> Any:
+            def _warm() -> bytes:
+                warmed.append(name)
+                return b""
+
+            return _warm
+
+        for name in (
+            "_index_html_zstd",
+            "_index_html_br",
+            "_index_html_gzip",
+            "_app_js_zstd",
+            "_app_js_br",
+            "_app_js_gzip",
+        ):
+            monkeypatch.setattr(dashboard_module, name, _spy(name))
+        monkeypatch.setattr(
+            dashboard_module.telemetry, "configure_from_env", lambda *_a, **_k: lambda: None
+        )
+
+        def _stop(self: object) -> None:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr("rebrew.coverage.dashboard._DashboardServer.serve_forever", _stop)
+        result = CliRunner().invoke(app, ["--snapshots", str(tmp_path / "db"), "--port", "0"])
+        assert result.exit_code == 0, result.output
+        assert warmed == [
+            "_index_html_zstd",
+            "_index_html_br",
+            "_index_html_gzip",
+            "_app_js_zstd",
+            "_app_js_br",
+            "_app_js_gzip",
+        ]
+
     def test_invalid_telemetry_closes_the_bound_listener(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
