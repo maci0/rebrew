@@ -6996,7 +6996,9 @@ carries the `--fields` names: `name`, `image`, `binary`, `runtime`,
 runner searches for `binary`, or null for an image-only profile),
 `description`, `withdrawn`, `origin`, and `docker`. Omitting
 `--limit` lists every toolchain; a truncated page says so instead of silently
-cutting the list.
+cutting the list. `items` is the canonical key, the collection key every list
+command uses; `toolchains` is the same page under the original key, kept for
+SDK readers.
 
 ### `rebrew toolchain status`
 
