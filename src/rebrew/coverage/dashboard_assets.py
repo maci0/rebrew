@@ -145,30 +145,6 @@ function bindEmptyClear(btnId, inputId) {
   const btn = $(btnId);
   if (btn) btn.onclick = () => { $(inputId).focus(); $("clear-filters").click(); };
 }
-function setHistoryEmptyMessage() {
-  const el = $("history-empty");
-  const action = $("empty-hq-action");
-  if ($("hq").value.trim()) {
-    el.textContent = "No history entries match this search.";
-    action.innerHTML = "<button type='button' id='empty-clear-hq' class='link-button'>Clear search</button> or try another query.";
-    bindEmptyClear("empty-clear-hq", "hq");
-  } else {
-    el.textContent = "No status changes recorded for this target yet. Comparisons record history, then Reload.";
-    action.innerHTML = "<button type='button' id='empty-r-history' class='link-button'>Reload</button>.";
-  }
-}
-function setGlobalsEmptyMessage() {
-  const el = $("globals-empty");
-  const action = $("empty-gq-action");
-  if (filtersActive("globals")) {
-    el.textContent = "No globals match this search.";
-    action.innerHTML = "<button type='button' id='empty-clear-gq' class='link-button'>Clear search</button> or try another query.";
-    bindEmptyClear("empty-clear-gq", "gq");
-  } else {
-    el.textContent = "No globals recorded for this target yet. Register globals in data metadata, then Reload.";
-    action.innerHTML = "<button type='button' id='empty-r-gq' class='link-button'>Reload</button>.";
-  }
-}
 function syncError() {
   const message = loadErrors.summary
     || (currentView === "functions" ? loadErrors.functions : "")
@@ -1541,6 +1517,32 @@ const globalRowHtml = (r) => {
     + "</td><td>" + esc(r[2] || "") + "</td><td>" + esc(r[3] ?? "")
     + "</td><td>" + esc(r[4] || "") + "</td></tr>";
 };
+// Only renderGlobals/renderHistory call these, so they ride the lazy chunk
+// instead of the cold entry script; ensureLazyViews gates every caller.
+function setHistoryEmptyMessage() {
+  const el = $("history-empty");
+  const action = $("empty-hq-action");
+  if ($("hq").value.trim()) {
+    el.textContent = "No history entries match this search.";
+    action.innerHTML = "<button type='button' id='empty-clear-hq' class='link-button'>Clear search</button> or try another query.";
+    bindEmptyClear("empty-clear-hq", "hq");
+  } else {
+    el.textContent = "No status changes recorded for this target yet. Comparisons record history, then Reload.";
+    action.innerHTML = "<button type='button' id='empty-r-history' class='link-button'>Reload</button>.";
+  }
+}
+function setGlobalsEmptyMessage() {
+  const el = $("globals-empty");
+  const action = $("empty-gq-action");
+  if (filtersActive("globals")) {
+    el.textContent = "No globals match this search.";
+    action.innerHTML = "<button type='button' id='empty-clear-gq' class='link-button'>Clear search</button> or try another query.";
+    bindEmptyClear("empty-clear-gq", "gq");
+  } else {
+    el.textContent = "No globals recorded for this target yet. Register globals in data metadata, then Reload.";
+    action.innerHTML = "<button type='button' id='empty-r-gq' class='link-button'>Reload</button>.";
+  }
+}
 function renderGlobals(data, options) {
   ensureLazyTable("globals-results");
   const append = !!(options && options.append);

@@ -2963,7 +2963,7 @@ shell's inline stylesheet is squeezed to one line (dead space around
 readable in source; the bun harness runs the commented copy). The served
 body markup likewise drops the template's inter-tag line breaks (only
 whitespace between `>` and the next `<`, never inside text). At this
-checkpoint, both entry assets totaled 11652 bytes zstd / 12142 gzip (the Sections/Globals/History loaders, their table skeletons, and the status meanings ride a lazy `/views.js` chunk, 2690 bytes zstd, fetched on first intent only: a lazy-tab hover/focus, opening the Status reference, or switching views, which imports with a visible Retry on failure; a Functions-only visit downloads nothing beyond the entry flight and the preloaded bootstrap; excluded from the entry total), inside
+checkpoint, both entry assets totaled 11524 bytes zstd / 12002 gzip (the Sections/Globals/History loaders, their table skeletons, and the status meanings ride a lazy `/views.js` chunk, 2932 bytes zstd, fetched on first intent only: a lazy-tab hover/focus, opening the Status reference, or switching views, which imports with a visible Retry on failure; a Functions-only visit downloads nothing beyond the entry flight and the preloaded bootstrap; excluded from the entry total), inside
 the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before
@@ -2973,10 +2973,10 @@ the RFC 6928
 Gzip size also depends on the host's zlib version. These byte counts are a
 measurement checkpoint; tests enforce the 13600-byte budget on every host.
 
-At the current checkpoint, gzip uses 12142 of 13600 budgeted body
-bytes, leaving 1458
-(zstd has 1948). With the measured response headers (617 shell, 649 `/app.js`)
-the two entry responses total 13408 bytes, 1192 under the 14600-byte window,
+At the current checkpoint, gzip uses 12002 of 13600 budgeted body
+bytes, leaving 1598
+(zstd has 2076). With the measured response headers (617 shell, 649 `/app.js`)
+the two entry responses total 13268 bytes, 1332 under the 14600-byte window,
 the preloaded bootstrap rides past it, as below. Any shell or client growth
 has to come out of that remaining space, so trim copy before adding an asset.
 `test_cold_flight_fits_the_window_against_measured_headers` is the check that
