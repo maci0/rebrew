@@ -58,7 +58,7 @@ directly.
 - The lint job runs `make audit` against the lock. See the
   [security policy](../SECURITY.md) for the scope of dependency checks.
 - The lint job also runs `make clang-format-check`, `make clang-tidy-check`,
-  `make c-unoptimized-check` (-O0 syntax check of every shipped C source),
+  `make c-unoptimized-check` (-O0 compile of every shipped C source to a temp object),
   `make c-optimized-check` (shipped `-O2` compile of every shipped C source,
   link+usage run of the unshare helper), and `make c-sanitizer-check`
   (ASan/UBSan compile of every shipped C source, usage run of the helper).

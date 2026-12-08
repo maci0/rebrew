@@ -224,7 +224,7 @@ help:
 		'  make format-check       # ruff format --check' \
 		'  make clang-format-check # clang-format on shipped C source (CI lint job; warns and skips without it)' \
 		'  make clang-tidy-check       # clang-tidy the shipped C source (warns and skips without clang-tidy)' \
-		'  make c-unoptimized-check  # cc -O0 syntax-check every shipped C source (warns and skips without cc/json-c)' \
+		'  make c-unoptimized-check  # cc -O0 compile every shipped C source to a temp object (warns and skips without cc/json-c)' \
 		'  make c-optimized-check    # cc -O2 shipped-mode compile of every shipped C source, link+usage run of the unshare helper (warns and skips without cc/json-c)' \
 		'  make c-sanitizer-check  # ASan/UBSan compile of every shipped C source, usage run of the unshare helper (warns and skips without gcc/pkg-config/json-c)' \
 		'  make mypy               # mypy (matches CI lint job)' \
@@ -1165,7 +1165,7 @@ c-unoptimized-check:
 # unshare_runner.c links and runs (the shipped binary, in a temp dir:
 # this gate installs nothing and leaves any cached helper untouched),
 # every other source compiles to an object in that temp dir.
-# c-unoptimized-check syntax-checks at -O0 without fortify and
+# c-unoptimized-check compiles at -O0 without fortify and
 # c-sanitizer-check links at -O1 with sanitizers, so neither compiles the
 # shipped mode; the native unshare tests that would are skipped where
 # namespaces are unavailable. Warns and skips without
@@ -1811,7 +1811,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # `make check` before a PR.
 # `all` checks .agents/skills/ directly. CI covers test_skills_sync.py via make
 # coverage, and the pre-commit pytest hook covers it only on push. `all` is
-# the sole owner of the shipped-C compile modes (-O0 syntax, -O2 shipped,
+# the sole owner of the shipped-C compile modes (-O0 unoptimized, -O2 shipped,
 # ASan/UBSan): CI's lint job runs each once and `test` builds the helper at
 # runtime, so no other target repeats them (`check` intentionally omits them).
 all: warn-clang-format warn-clang-tidy warn-gcc warn-unshare-build format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check lint mypy audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract

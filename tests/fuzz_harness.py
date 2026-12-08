@@ -48,7 +48,12 @@ def run_main(test_one_input: Callable[[bytes], None]) -> None:
 
 
 def apply_mutations(
-    draw: Any, seed: bytes, *, span_limit: int | None, max_patches: int = 10, floor_one: bool = False
+    draw: Any,
+    seed: bytes,
+    *,
+    span_limit: int | None,
+    max_patches: int = 10,
+    floor_one: bool = False,
 ) -> bytes:
     """*seed* with drawn byte patches in the span and optional truncation."""
     from hypothesis import strategies as st

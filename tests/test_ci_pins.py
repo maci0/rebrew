@@ -4597,9 +4597,10 @@ unshare() {
         # as a profiling command, so match the invocation shape only.
         recipe = re.compile(
             r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+-\S*O\S*"
-            r"\s+(?:-m\s+cProfile|.*(?:bench_|cProfile|slipcover|\.venv/bin/rebrew))"
-            r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?python3?(?:\.\d+)*\s+"
-            r".*(?:cProfile|bench_|slipcover|\.venv/bin/rebrew)"
+            r"\s+(?:-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler)"
+            r"|.*(?:bench_|cProfile|py[-_]spy|memray|scalene|line_profiler|slipcover|\.venv/bin/rebrew|--benchmark))"
+            r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?(?:python3?(?:\.\d+)*|py[-_]spy)\s+"
+            r".*(?:cProfile|bench_|py[-_]spy|memray|scalene|line_profiler|slipcover|\.venv/bin/rebrew|--benchmark)"
         )
         # Silent-mix recipes: a timed/profiled command whose figure a
         # gate or record takes, with no fail-closed runner in between.
@@ -4619,7 +4620,16 @@ unshare() {
             r"|`?perf\s+(?:stat|record)\b[^\n]*?\bon\s+`?rebrew\b"
             r"|`?perf\s+(?:stat|record)\s+-[A-Za-z]*r\s+\d+`?[^\n]*,\s*same\s+host:"
             r"|\bhyperfine\b[^`]*?(?:rebrew|python)"
-            r"|-m\s+cProfile\b"
+            r"|-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler)\b"
+            # External sampling profilers and pytest benchmark runs
+            # take the same figure with no runner refusal between
+            # recipe and figure, so an ambient ``PYTHONOPTIMIZE=1``
+            # silently optimizes them like ``perf`` above; they must
+            # pin standard mode on the line. ``py-spy`` is the binary
+            # spelling (``py_spy`` the module), ``--benchmark-only``
+            # the pytest-benchmark spelling.
+            r"|\bpy[-_]spy\b[^`\n]*?(?:rebrew|python)"
+            r"|\b(?:python3?(?:\.\d+)*\s+-m\s+pytest|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*\s+-m\s+pytest|pytest)\b[^`\n]*?--benchmark(?:-only)?\b"
             # Bare slipcover only: ``tools/coverage_shards.py`` refuses
             # ``-O`` for its own entry (like the bench runners), so its
             # lines fail closed and need no pin; a bare
@@ -4843,7 +4853,7 @@ unshare() {
         """Every shipped C source must compile at -O2 in a gate, from the graph.
 
         ``compiler/unshare.py`` builds ``unshare_runner.c`` at ``-O2`` with
-        ``-D_FORTIFY_SOURCE=2``; ``c-unoptimized-check`` only syntax-checks
+        ``-D_FORTIFY_SOURCE=2``; ``c-unoptimized-check`` only compiles
         at ``-O0`` without fortify and ``c-sanitizer-check`` links at
         ``-O1`` with sanitizers, so an ``-O2``-only error (fortify, link,
         hardening flags) reached the first unshare-backend build first —
@@ -6065,8 +6075,16 @@ class TestBenchBuildModeGate:
     # (non-optimized) is the shipped mode here: every Makefile recipe pins
     # it by unsetting PYTHONOPTIMIZE, so -O is the mixing direction.
     _FIGURE = re.compile(
-        r"(bench_(?:hotpaths|perf10_\w+|source_scans)\b|perf\s+(?:stat|record)\b|hyperfine\b|cProfile\b"
+        r"(bench_\w+\b|perf\s+(?:stat|record)\b|hyperfine\b|cProfile\b"
         r"|slipcover\b|coverage_shards\b"
+        # Any ``bench_*.py`` runner, not only the three names on disk
+        # when the gate was written: a new runner spelling slipped the
+        # closed list whole. ``py-spy``/``py_spy`` and the other
+        # sampling profilers (``memray``, ``scalene``,
+        # ``line_profiler``) take the same speed figure with no runner
+        # refusal in between, and ``pytest --benchmark-only`` is a
+        # bench figure command, not a plain test run.
+        r"|\bpy[-_]spy\b|\bmemray\b|\bscalene\b|\bline_profiler\b|--benchmark(?:-only)?\b"
         # Any ``timeit`` figure command, not only ``python -m timeit``:
         # ``python -O -m timeit``, a path/versioned interpreter, and a
         # ``uv run`` prefix all timed shipped code under -O while the
@@ -6131,6 +6149,25 @@ class TestBenchBuildModeGate:
             # (``env -u PYTHONOPTIMIZE python -O ...``) caught.
             if self._EXPLICIT_OPT.search(line[: figure.start()]) or self._OPT_BEFORE_FIGURE.search(
                 line[: figure.start()]
+            ):
+                hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
+            # External profilers carry the timed command after ``--``,
+            # so an explicit ``-O`` sits after the figure token
+            # (``py-spy record -- python -O ...``): scan the segment
+            # after the first ``--`` following the figure for the same
+            # flag shapes. Only for those profilers: a cProfile/bench
+            # line's later ``--`` is a flag of the timed command
+            # itself (``--target ...``), and prose naming ``python
+            # -O`` after it is not a command.
+            if not re.match(
+                r"(?:py[-_]spy|memray|scalene|line_profiler)\b", line[figure.start() :]
+            ):
+                sep = -1
+            else:
+                sep = line.find("--", figure.start())
+            if sep >= 0 and (
+                self._EXPLICIT_OPT.search(line[sep:]) or self._OPT_BEFORE_FIGURE.search(line[sep:])
             ):
                 hits.append(f"{path}:{lineno}: {line.strip()}")
                 continue
@@ -6244,6 +6281,33 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 6, offenders
+
+    def test_offenders_catch_new_bench_and_profiler_spellings(self, tmp_path: Path) -> None:
+        # A bench runner or profiler the closed name list never named
+        # (``bench_newthing.py``, ``-m py_spy``/``memray``/``scalene``/
+        # ``line_profiler``, ``pytest --benchmark-only``) timed shipped
+        # code under ``-O`` while matching no figure shape; an external
+        # profiler putting ``-O`` after ``--`` (``py-spy record --
+        # python -O``) put the flag after the figure token where the
+        # prefix scan never looks. Standard spellings stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "python -O tools/bench_newthing.py\n"
+            "python -O -m py_spy record -- x\n"
+            "py-spy record -- python -O x.py\n"
+            "PYTHONOPTIMIZE=1 py-spy record -- rebrew status\n"
+            "python -O -m pytest tests/ --benchmark-only\n"
+            "python -O -m memray run x.py\n"
+            "python -O -m scalene x.py\n"
+            "python -O -m line_profiler x.py\n"
+            "python tools/bench_newthing.py\n"
+            "py-spy record -- rebrew status\n"
+            "PYTHONOPTIMIZE=0 py-spy record -- rebrew status\n"
+            "python -m pytest tests/ --benchmark-only\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 8, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
