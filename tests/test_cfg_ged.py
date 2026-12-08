@@ -261,6 +261,74 @@ def _with_table(entries: list[int]) -> bytes:
     return INFLATE[:off] + b"".join(e.to_bytes(4, "little") for e in entries)
 
 
+def _scalar(target_code: bytes, candidate_code: bytes, va: int) -> dict[str, Any]:
+    """Scalar reference for ``cfg_similarity`` (greedy cosine matching)."""
+    import math
+    from collections import Counter
+
+    from rebrew.utils import floor_pct
+
+    def _cosine(left: list[str], right: list[str]) -> float:
+        lcounts, rcounts = Counter(left), Counter(right)
+        if not lcounts or not rcounts:
+            return 0.0
+        dot = sum(lcounts[m] * rcounts.get(m, 0) for m in lcounts)
+        lnorm = math.sqrt(sum(v * v for v in lcounts.values()))
+        rnorm = math.sqrt(sum(v * v for v in rcounts.values()))
+        if lnorm == 0.0 or rnorm == 0.0:
+            return 0.0
+        cosine = min(1.0, max(0.0, dot / (lnorm * rnorm)))
+        # Mirror the production few-ulp snap to 1.0.
+        return 1.0 if cosine > 1.0 - 1e-12 else cosine
+
+    target = build_cfg(target_code, va, capstone.CS_MODE_32)
+    cand = build_cfg(candidate_code, va, capstone.CS_MODE_32)
+    tblocks, cblocks = target["blocks"], cand["blocks"]
+    tedges, cedges = target["edges"], cand["edges"]
+    if not tblocks or not cblocks:
+        return {
+            "node_sim": 0.0,
+            "edge_sim": 0.0,
+            "overall": 0.0,
+            "target_blocks": len(tblocks),
+            "candidate_blocks": len(cblocks),
+            "matched_blocks": 0,
+        }
+    sizes = [s for _, s, _ in tblocks]
+    used: set[int] = set()
+    match_map: dict[int, int] = {}
+    score_weight = 0.0
+    for ti in sorted(range(len(tblocks)), key=lambda i: -sizes[i]):
+        best_c, best_score = None, 0.0
+        for ci in range(len(cblocks)):
+            if ci in used:
+                continue
+            score = _cosine(tblocks[ti][2], cblocks[ci][2])
+            if score > best_score:  # argmax keeps the first on ties
+                best_c, best_score = ci, score
+        if best_c is not None and best_score > 0.0:
+            match_map[ti] = best_c
+            used.add(best_c)
+            score_weight += best_score * sizes[ti]
+    node_sim = score_weight / sum(sizes) if sum(sizes) else 0.0
+    cedge_set = set(cedges)
+    edge_matches = sum(
+        1
+        for a, b in tedges
+        if a in match_map and b in match_map and (match_map[a], match_map[b]) in cedge_set
+    )
+    edge_union = len(tedges) + len(cedges) - edge_matches
+    edge_sim = edge_matches / edge_union if edge_union else 1.0
+    return {
+        "node_sim": floor_pct(node_sim, 1.0, 1),
+        "edge_sim": floor_pct(edge_sim, 1.0, 1),
+        "overall": floor_pct(0.5 * node_sim + 0.5 * edge_sim, 1.0, 1),
+        "target_blocks": len(tblocks),
+        "candidate_blocks": len(cblocks),
+        "matched_blocks": len(match_map),
+    }
+
+
 class TestJumpTables:
     def test_inflate_dispatch_has_one_switch_edge_per_case(self) -> None:
         view = build_cfg_view(INFLATE, INFLATE_VA)
@@ -491,72 +559,6 @@ class TestCfgSimilarity:
         here is compared on the full returned dict (node/edge/overall plus
         block counts) for identical, disjoint, empty and tied inputs.
         """
-        import math
-        from collections import Counter
-
-        def _scalar(target_code: bytes, candidate_code: bytes, va: int) -> dict[str, Any]:
-            target = build_cfg(target_code, va, capstone.CS_MODE_32)
-            cand = build_cfg(candidate_code, va, capstone.CS_MODE_32)
-            tblocks, cblocks = target["blocks"], cand["blocks"]
-            tedges, cedges = target["edges"], cand["edges"]
-            if not tblocks or not cblocks:
-                return {
-                    "node_sim": 0.0,
-                    "edge_sim": 0.0,
-                    "overall": 0.0,
-                    "target_blocks": len(tblocks),
-                    "candidate_blocks": len(cblocks),
-                    "matched_blocks": 0,
-                }
-
-            def _cosine(left: list[str], right: list[str]) -> float:
-                lcounts, rcounts = Counter(left), Counter(right)
-                if not lcounts or not rcounts:
-                    return 0.0
-                dot = sum(lcounts[m] * rcounts.get(m, 0) for m in lcounts)
-                lnorm = math.sqrt(sum(v * v for v in lcounts.values()))
-                rnorm = math.sqrt(sum(v * v for v in rcounts.values()))
-                if lnorm == 0.0 or rnorm == 0.0:
-                    return 0.0
-                cosine = min(1.0, max(0.0, dot / (lnorm * rnorm)))
-                # Mirror the production few-ulp snap to 1.0.
-                return 1.0 if cosine > 1.0 - 1e-12 else cosine
-
-            sizes = [s for _, s, _ in tblocks]
-            used: set[int] = set()
-            match_map: dict[int, int] = {}
-            score_weight = 0.0
-            for ti in sorted(range(len(tblocks)), key=lambda i: -sizes[i]):
-                best_c, best_score = None, 0.0
-                for ci in range(len(cblocks)):
-                    if ci in used:
-                        continue
-                    score = _cosine(tblocks[ti][2], cblocks[ci][2])
-                    if score > best_score:  # argmax keeps the first on ties
-                        best_c, best_score = ci, score
-                if best_c is not None and best_score > 0.0:
-                    match_map[ti] = best_c
-                    used.add(best_c)
-                    score_weight += best_score * sizes[ti]
-            node_sim = score_weight / sum(sizes) if sum(sizes) else 0.0
-            cedge_set = set(cedges)
-            edge_matches = sum(
-                1
-                for a, b in tedges
-                if a in match_map and b in match_map and (match_map[a], match_map[b]) in cedge_set
-            )
-            edge_union = len(tedges) + len(cedges) - edge_matches
-            edge_sim = edge_matches / edge_union if edge_union else 1.0
-            from rebrew.utils import floor_pct
-
-            return {
-                "node_sim": floor_pct(node_sim, 1.0, 1),
-                "edge_sim": floor_pct(edge_sim, 1.0, 1),
-                "overall": floor_pct(0.5 * node_sim + 0.5 * edge_sim, 1.0, 1),
-                "target_blocks": len(tblocks),
-                "candidate_blocks": len(cblocks),
-                "matched_blocks": len(match_map),
-            }
 
         cases = [
             (IFELSE, IFELSE),
@@ -639,71 +641,6 @@ class TestCfgSimilarity:
         greedy availability over a short row) would stay green there.
         Both directions must equal the scalar dict exactly.
         """
-        import math
-        from collections import Counter
-
-        def _scalar(target_code: bytes, candidate_code: bytes, va: int) -> dict[str, Any]:
-            target = build_cfg(target_code, va, capstone.CS_MODE_32)
-            cand = build_cfg(candidate_code, va, capstone.CS_MODE_32)
-            tblocks, cblocks = target["blocks"], cand["blocks"]
-            tedges, cedges = target["edges"], cand["edges"]
-            if not tblocks or not cblocks:
-                return {
-                    "node_sim": 0.0,
-                    "edge_sim": 0.0,
-                    "overall": 0.0,
-                    "target_blocks": len(tblocks),
-                    "candidate_blocks": len(cblocks),
-                    "matched_blocks": 0,
-                }
-
-            def _cosine(left: list[str], right: list[str]) -> float:
-                lcounts, rcounts = Counter(left), Counter(right)
-                if not lcounts or not rcounts:
-                    return 0.0
-                dot = sum(lcounts[m] * rcounts.get(m, 0) for m in lcounts)
-                lnorm = math.sqrt(sum(v * v for v in lcounts.values()))
-                rnorm = math.sqrt(sum(v * v for v in rcounts.values()))
-                if lnorm == 0.0 or rnorm == 0.0:
-                    return 0.0
-                cosine = min(1.0, max(0.0, dot / (lnorm * rnorm)))
-                return 1.0 if cosine > 1.0 - 1e-12 else cosine
-
-            sizes = [s for _, s, _ in tblocks]
-            used: set[int] = set()
-            match_map: dict[int, int] = {}
-            score_weight = 0.0
-            for ti in sorted(range(len(tblocks)), key=lambda i: -sizes[i]):
-                best_c, best_score = None, 0.0
-                for ci in range(len(cblocks)):
-                    if ci in used:
-                        continue
-                    score = _cosine(tblocks[ti][2], cblocks[ci][2])
-                    if score > best_score:
-                        best_c, best_score = ci, score
-                if best_c is not None and best_score > 0.0:
-                    match_map[ti] = best_c
-                    used.add(best_c)
-                    score_weight += best_score * sizes[ti]
-            node_sim = score_weight / sum(sizes) if sum(sizes) else 0.0
-            cedge_set = set(cedges)
-            edge_matches = sum(
-                1
-                for a, b in tedges
-                if a in match_map and b in match_map and (match_map[a], match_map[b]) in cedge_set
-            )
-            edge_union = len(tedges) + len(cedges) - edge_matches
-            edge_sim = edge_matches / edge_union if edge_union else 1.0
-            from rebrew.utils import floor_pct
-
-            return {
-                "node_sim": floor_pct(node_sim, 1.0, 1),
-                "edge_sim": floor_pct(edge_sim, 1.0, 1),
-                "overall": floor_pct(0.5 * node_sim + 0.5 * edge_sim, 1.0, 1),
-                "target_blocks": len(tblocks),
-                "candidate_blocks": len(cblocks),
-                "matched_blocks": len(match_map),
-            }
 
         chunks = [
             bytes.fromhex("85 c0 74 02 40 48"),

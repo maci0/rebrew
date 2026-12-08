@@ -18,7 +18,7 @@ lazy from tomlkit import TOMLDocument
 lazy from tomlkit.items import Item
 
 lazy from rebrew.metadata import rendered_toml
-lazy from rebrew.utils import clone_plain
+lazy from rebrew.utils import BARE_TOML_KEY_CHARS, clone_plain
 
 #: Below this size a full tomlkit parse is cheap and keeps the plain path.
 LAZY_MIN_CHARS = 256 * 1024
@@ -29,7 +29,6 @@ LAZY_MIN_CHARS = 256 * 1024
 # `[name]` after one is comment text, not a header.
 _LINE_BREAKS = "\n\r"
 _HEADER_BODY = re.compile(r"\[\[?([^" + _LINE_BREAKS + "]*)")
-_BARE_KEY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
 
 #: A document split at its top-level records: preamble text, preamble values and
 #: ``(key, record text, value)`` per record, in document order.
@@ -244,7 +243,7 @@ def _first_key(header: str) -> str | None:
         except tomllib.TOMLDecodeError:
             return None
     end = 0
-    while end < len(text) and text[end] in _BARE_KEY_CHARS:
+    while end < len(text) and text[end] in BARE_TOML_KEY_CHARS:
         end += 1
     return text[:end] or None
 

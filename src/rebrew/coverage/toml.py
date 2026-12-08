@@ -48,6 +48,7 @@ lazy from rebrew.coverage.db import (
 lazy from rebrew.metadata.bindings import FUNCTION_KINDS, SYMBOL_KINDS
 lazy from rebrew.metadata.functions import canonical_status
 lazy from rebrew.utils import (
+    BARE_TOML_KEY_CHARS,
     atomic_write_text,
     clip_span,
     file_lock,
@@ -184,10 +185,8 @@ _VERIFY_RESULTS_COLUMNS: tuple[str, ...] = (
     "effective_match",
 )
 
-#: A bare TOML key is these characters only; anything else (``.text``, a
-#: section name with a dot or a space) has to be quoted or the document fails
-#: to parse.
-_BARE_KEY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+# Anything outside ``BARE_TOML_KEY_CHARS`` (``.text``, a section name with a
+# dot or a space) has to be quoted or the document fails to parse.
 # Column names repeat on every row; the bare-key scan was 600k ``all()`` calls
 # per 8000-row render.  ``lru_cache`` bounds it at 4096 keys and is thread-safe,
 # which matters because a dashboard can render two targets at once.
@@ -221,7 +220,7 @@ def _string(value: str) -> str:
 @lru_cache(maxsize=_BARE_KEY_CACHE_MAX)
 def _key(name: str) -> str:
     """Render a TOML key, bare when it can be and quoted when it cannot."""
-    return name if name and all(ch in _BARE_KEY_CHARS for ch in name) else _string(name)
+    return name if name and all(ch in BARE_TOML_KEY_CHARS for ch in name) else _string(name)
 
 
 def _value(value: Any) -> str:

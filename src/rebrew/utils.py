@@ -1964,6 +1964,9 @@ def read_toml_text(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig", newline="")
 
 
+#: Characters allowed in a bare TOML key; anything else must be quoted.
+BARE_TOML_KEY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+
 #: Every surrogate code point, for the :func:`toml_safe` membership test.
 _SURROGATE_CHARS = frozenset(chr(code) for code in range(0xD800, 0xE000))
 #: What a surrogate becomes in stored text (see :func:`toml_safe`).
