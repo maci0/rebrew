@@ -905,6 +905,14 @@ class TestCiPins:
             MAKEFILE.read_text(encoding="utf-8").split("\ntest:", 1)[1].split("\n\n", 1)[0]
         )
         assert "mkdir -p build/coverage" in test_recipe
+        # The record must actually feed the balancer: ``coverage_shards``
+        # reads shard records plus this named gauge, and never deletes
+        # it, so the hook's durations balance the next local coverage
+        # run instead of byte size. (A partial test-one record is
+        # excluded on purpose; see test_coverage_shards.)
+        shards = (ROOT / "tools" / "coverage_shards.py").read_text(encoding="utf-8")
+        assert '"junit-test.xml"' in shards
+        assert "_timing_records" in shards
 
     def test_platforms_and_clispec_gates_keep_per_test_times(self) -> None:
         """The platforms and cli-contract gates must not discard their timings.
@@ -2952,6 +2960,12 @@ unshare() {
         assert "command -v vnu" in text
         assert "warn-vnu" in _makefile_prereqs("test")
         assert "warn-vnu" in _makefile_prereqs("coverage")
+        # `make test` and `make coverage` are full-suite gates: the
+        # multi-arch assemblies skip without clang, so the same
+        # warn-level preflight names that skip there too (test-one
+        # already warns; see test_one's prereqs).
+        assert "warn-clang" in _makefile_prereqs("test")
+        assert "warn-clang" in _makefile_prereqs("coverage")
         # Single-file loop stays soft, like nasm and bun: the HTML tests skip
         # on their own, so unrelated work does not need the jar.
         assert "warn-vnu" not in _makefile_prereqs("test-one")

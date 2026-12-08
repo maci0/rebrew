@@ -34,7 +34,10 @@ covers it), never treated as a zero load.  ``--timings-dir`` reads the
 balancing records from a separate directory (CI restores the last run's
 upload artifact there, since a fresh runner has no previous run beside
 the output) and leaves them untouched; without it the previous run's
-records in ``--out-dir`` are read, then cleared for this run's.
+records in ``--out-dir`` are read, then cleared for this run's. The
+whole-suite ``junit-test.xml`` ``make test`` writes beside them also
+balances (never proves a file ran, never cleared here), so the
+pre-push hook's durations feed the next local coverage run.
 
 Usage: coverage_shards.py --fail-under PERCENT [--shards N] [--out-dir DIR]
        [--timings-dir DIR]
@@ -215,7 +218,17 @@ def _shard_records(out_dir: Path) -> list[Path]:
     )
 
 
-def _balancing_records(out_dir: Path) -> list[Path]:
+#: Gauges whose records may balance shards: this gate's own
+#: ``junit-<digits>.xml``, plus ``make test``'s whole-suite
+#: ``junit-test.xml`` -- the pre-push hook's only full-suite timing
+#: record. Naming it here lets a local ``make coverage`` after the
+#: hook balance by durations instead of byte size; a partial
+#: ``make test-one`` record still never counts, and ``make test``'s
+#: record never proves a file ran (only shard records do that).
+_TIMING_RECORDS = frozenset({"junit-test.xml"})
+
+
+def _timing_records(out_dir: Path) -> list[Path]:
     """Records that may balance shards: shard records plus ``make test``'s.
 
     ``make test`` runs the whole suite and writes ``junit-test.xml``;
@@ -226,13 +239,16 @@ def _balancing_records(out_dir: Path) -> list[Path]:
     a partial or stale ``make test`` record only misbalances, never a
     false pass. ``junit-test-one.xml`` stays excluded on both paths: a
     single-file run's times for one file must not stand in for the
-    suite, and its file would win every least-loaded pick.
+    suite, and its file would win every least-loaded pick. The
+    ``make test`` record beside the shard records is never deleted by
+    the clearing pass, so a ``make coverage`` run keeps reading it
+    until the next ``make test`` refreshes it.
     """
-    records = _shard_records(out_dir)
-    full = out_dir / "junit-test.xml"
-    if full.is_file() and full not in records:
-        records = [*records, full]
-    return records
+    return sorted(
+        record
+        for record in out_dir.glob("junit-*.xml")
+        if record.stem.removeprefix("junit-").isdigit() or record.name in _TIMING_RECORDS
+    )
 
 
 def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
@@ -250,7 +266,7 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     case carrying no time must not be credited as a measured zero load.
     """
     weights: dict[Path, float] = {}
-    for record in _balancing_records(out_dir):
+    for record in _timing_records(out_dir):
         try:
             tree = ET.parse(record)
         except (OSError, ET.ParseError) as error:
@@ -349,8 +365,9 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     # Read the previous run's timings before clearing them: they balance
     # this run, and the cleared names are rewritten below.  With an
-    # explicit --timings-dir the restored records are read-only and the
-    # clear below only touches this run's --out-dir.
+    # explicit --timings-dir the restored records are read-only; the
+    # clear below still removes this run's own previous shard records
+    # from --out-dir.
     timings_dir = (
         (args.timings_dir if args.timings_dir.is_absolute() else root / args.timings_dir)
         if args.timings_dir is not None
@@ -359,9 +376,13 @@ def main() -> int:
     weights = recorded_weights(root, timings_dir)
     for stale in out_dir.glob("shard-*"):
         stale.unlink()
-    if timings_dir == out_dir:
-        for stale in _shard_records(out_dir):
-            stale.unlink()
+    # Always clear this run's previous shard records from --out-dir:
+    # a stale ``junit-0.xml`` left beside a restored --timings-dir would
+    # otherwise be read as this run's proof by ``junit_problems``
+    # (duplicate testcase, or a pass for a file no shard ran), and the
+    # ``junit-test.xml`` gauge beside them is left for the next run.
+    for stale in _shard_records(out_dir):
+        stale.unlink()
     files = discover_test_files(root / "tests")
     shards = partition(files, args.shards, weights or None)
     if weights:
@@ -445,6 +466,22 @@ def main() -> int:
         raise
     if failed:
         print(f"coverage_shards.py: shards {failed} failed", file=sys.stderr)
+        return 1
+    # A shard that exited 0 but wrote no record leaves this run only
+    # stale shard records (cleared above, so none survive), and the
+    # merge below would read the missing shard JSON as an error only
+    # after ``junit_problems`` already passed on whatever remains.
+    # Name a missing record here, before merge, so the failure says
+    # which shard never reported instead of a merge traceback.
+    missing_records = [
+        index for index in range(len(shards)) if not (out_dir / f"junit-{index}.xml").is_file()
+    ]
+    if missing_records:
+        for index in missing_records:
+            print(
+                f"coverage_shards.py: shard {index} wrote no junit record",
+                file=sys.stderr,
+            )
         return 1
     problems = junit_problems(root, out_dir, files)
     if problems:

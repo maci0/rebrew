@@ -461,12 +461,13 @@ def test_non_shard_junit_records_are_ignored(tmp_path: Path) -> None:
 
 def test_make_test_record_balances_but_never_proves(tmp_path: Path) -> None:
     # ``make test`` writes the whole-suite junit-test.xml beside the shard
-    # records. Its times must balance the next local coverage run (the
-    # digit-only filter discarded them, so that run balanced by byte
-    # size alone despite the record sitting beside it), but it must not
-    # prove a file ran: proof stays with this gate's own shard records,
-    # or a stale full-suite record would certify a coverage run that
-    # never executed the file.
+    # records: a local ``make coverage`` after the pre-push hook must
+    # balance by those whole-suite durations (the hook's only timing
+    # record; the digit-only filter discarded them, so that run balanced
+    # by byte size alone despite the record sitting beside it), but the
+    # record must never prove a file ran -- only this gate's shard
+    # records do that, or a stale full-suite record would certify a
+    # coverage run that never executed the file.
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     case = '<testcase classname="tests.test_alpha" name="test_a" time="4"/>'
@@ -558,6 +559,61 @@ def test_main_balances_from_separate_timings_dir_without_clearing_it(
     assert shards_mod.main() == 0
     assert seen["timings_dir"] == timings
     assert (timings / "junit-0.xml").read_text(encoding="utf-8") == record
+
+
+def test_main_clears_stale_out_dir_records_with_a_timings_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # --timings-dir leaves the restored records untouched, but this
+    # run's previous shard records in --out-dir must still be cleared:
+    # a stale junit-0.xml beside them read as this run's proof (the
+    # fake shard below writes none, so only the stale file could
+    # cover test_alpha) and passed a file no shard ran.
+    import tools.coverage_shards as shards_mod
+
+    root = tmp_path
+    (root / "tests").mkdir()
+    (root / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    out_dir = root / "build" / "coverage"
+    out_dir.mkdir(parents=True)
+    stale = (
+        '<testsuites><testsuite><testcase classname="tests.test_alpha" '
+        'name="test_a" time="3"/></testsuite></testsuites>'
+    )
+    (out_dir / "junit-0.xml").write_text(stale, encoding="utf-8")
+    monkeypatch.setattr(shards_mod, "_project_root", lambda: root)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "coverage_shards.py",
+            "--fail-under",
+            "0",
+            "--shards",
+            "1",
+            "--out-dir",
+            str(out_dir),
+            "--timings-dir",
+            str(root / "prev"),
+        ],
+    )
+
+    class _Proc:
+        returncode = 0
+
+        def wait(self) -> int:
+            return 0
+
+    # The exiting-0 shard writes no record at all.
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: _Proc())
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **k: type("R", (), {"returncode": 0})(),
+    )
+    assert shards_mod.main() != 0
+    assert "shard 0 wrote no junit record" in capsys.readouterr().err
+    assert not (out_dir / "junit-0.xml").exists()
 
 
 def test_shard_bound_stays_below_the_ci_job_timeout() -> None:
