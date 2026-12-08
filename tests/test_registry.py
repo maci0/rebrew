@@ -2458,6 +2458,64 @@ class TestConcurrentEntryPoints:
         finally:
             registry._entry_points_snapshot = old
 
+    def test_slow_scan_does_not_overwrite_fresh_listing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A scan paused across a plugin install must not publish its stale listing."""
+        import os
+        import threading
+        import time
+
+        from thread_util import join_all
+
+        from rebrew import registry
+
+        (tmp_path / "a-1.dist-info").mkdir()
+        monkeypatch.setattr(sys, "path", [str(tmp_path)])
+        with registry._IMPORT_DIRECTORY_LOCK:
+            registry._IMPORT_DIRECTORY_CONTENTS.clear()
+        real_scandir = os.scandir
+        paused = threading.Event()
+        release = threading.Event()
+        first = [True]
+
+        def slow_scandir(path: Any) -> Any:
+            entries = list(real_scandir(path))
+            if first[0] and str(path) == str(tmp_path):
+                first[0] = False
+                paused.set()
+                release.wait(timeout=10)
+
+            class _Ctx:
+                def __enter__(self) -> Any:
+                    return iter(entries)
+
+                def __exit__(self, *args: Any) -> bool:
+                    return False
+
+            return _Ctx()
+
+        monkeypatch.setattr(registry.os, "scandir", slow_scandir)
+        result: dict[str, Any] = {}
+
+        def _reader() -> None:
+            result["fp"] = registry._sys_path_fingerprint()
+
+        thread = threading.Thread(target=_reader, daemon=True)
+        thread.start()
+        assert paused.wait(timeout=10)
+        (tmp_path / "b-2.dist-info").mkdir()
+        # Nudge the directory mtime past the slow scan's stamp tick.
+        future = time.time_ns() + 2_000_000_000
+        os.utime(tmp_path, ns=(future, future))
+        fresh = registry._sys_path_fingerprint()
+        assert "b-2.dist-info" in [m[0] for m in fresh[0][2]]
+        release.set()
+        join_all([thread])
+        assert "b-2.dist-info" in [m[0] for m in result["fp"][0][2]]
+        again = registry._sys_path_fingerprint()
+        assert "b-2.dist-info" in [m[0] for m in again[0][2]]
+
 
 def test_project_outputs_do_not_rescan_installed_distributions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
