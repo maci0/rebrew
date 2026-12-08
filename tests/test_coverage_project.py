@@ -341,7 +341,16 @@ class TestLiveProjectCoverage:
             patch.setattr(coverage_project, "_inputs", change_config)
             with pytest.raises(ProjectCoverageError, match="configuration changed"):
                 load_project_coverage(tmp_path, refresh=True)
-        assert load_project_coverage(tmp_path) is not first
+        # The failed refresh must not leave the stale poll cache serving
+        # ``first``: a fresh object with the same snapshot/failures but
+        # versions reflecting the appended newline (one byte larger).
+        rebuilt = load_project_coverage(tmp_path)
+        assert rebuilt is not first
+        assert rebuilt.snapshots == first.snapshots
+        assert rebuilt.failures == first.failures
+        assert set(rebuilt.snapshots) == {"good"}
+        assert not rebuilt.failures
+        assert rebuilt.versions[0][2] == first.versions[0][2] + 1
 
     def test_failed_refresh_does_not_serve_stale_view(self, tmp_path: Path) -> None:
         _project(tmp_path)

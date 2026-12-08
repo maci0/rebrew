@@ -103,19 +103,25 @@ class TestRelocationSpans:
             relocation_spans(info)
 
     def test_rebased_pointer_masks_only_the_declared_field(self, tmp_path: Path) -> None:
+        from rebrew.matcher.scoring import normalize_with_reloc_offsets
+
         info = _image(tmp_path, lief.PE.RelocationEntry.BASE_TYPES.HIGHLOW)
         address, width = relocation_spans(info)[0]
         raw = extract_bytes_at_va(info, info.image_base + 0x1000, 16, trim_padding=False)
         assert raw is not None and len(raw) == 16
         offset = address - (info.image_base + 0x1000)
+        assert offset == 4 and width == 4
         rebased = bytearray(raw)
         rebased[offset : offset + width] = (0x12345678).to_bytes(width, "little")
-        masked = bytearray(raw)
-        masked[offset : offset + width] = bytes(width)
-        rebased[offset : offset + width] = bytes(width)
-        assert masked == rebased
+        # Production masking: a wrong width or offset in relocation_spans
+        # must surface here, not be re-implemented by the test itself.
+        masked = normalize_with_reloc_offsets(bytes(rebased), [4], reloc_widths={4: width})
+        expected = bytearray(rebased)
+        expected[offset : offset + width] = bytes(width)
+        assert masked == bytes(expected)
+        assert masked[offset : offset + width] == bytes(width)
         rebased[0] ^= 1
-        assert masked != rebased
+        assert normalize_with_reloc_offsets(bytes(rebased), [4], reloc_widths={4: width}) != masked
 
 
 class TestElfRelocationSpans:

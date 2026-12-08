@@ -89,7 +89,6 @@ def promote_in_process(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         # every later test in the worker).
         monkeypatch.chdir(root)
         result = CliRunner().invoke(umbrella, [str(a) for a in args])
-        print("CLIOUT", result.output[:800], result.exception)
         return json.loads(result.stdout)  # type: ignore[no-any-return]
 
     monkeypatch.setattr(ops, "run_rebrew", run)

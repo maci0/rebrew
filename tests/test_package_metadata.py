@@ -646,11 +646,17 @@ class TestDeclaredScripts:
         assert entry_points, "rebrew is not installed with entry points"
         assert {ep.group for ep in entry_points} == {"console_scripts"}
 
-    @pytest.mark.parametrize("name", sorted(_pyproject()["project"]["scripts"]))
-    def test_script_name_is_prefixed_rebrew(self, name: str) -> None:
-        """Every executable lands in PATH, so the prefix is what keeps them
-        from colliding with another tool."""
-        assert name == "rebrew" or name.startswith("rebrew-"), name
+    def test_only_rebrew_script_is_allowed(self) -> None:
+        """ADR 027/014 plus AGENTS.md Never: only ``rebrew`` ships.
+
+        A ``rebrew-<command>`` script is a contract violation, not a
+        compliant name — the old ``startswith("rebrew-")`` check passed
+        exactly the scripts this rule forbids. ``test_only_unified_cli``
+        pins the exact table; this pins the forbidden shape directly so
+        relaxing that table cannot silently re-allow extra executables.
+        """
+        names = set(self._scripts())
+        assert names == {"rebrew"}, f"unexpected console scripts: {sorted(names)!r}"
 
     def test_package_modules_have_main_entry_files(self) -> None:
         """``python -m rebrew.<package>`` needs a ``__main__.py``; a package

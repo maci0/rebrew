@@ -4102,15 +4102,28 @@ class TestReconstructionOps:
         """Off Linux there is no ``os.pidfd_open``; the sweep helper is a no-op.
 
         ``_sweep_missing`` already refuses command ops there, so a direct
-        kill attempt must not crash with AttributeError either.
+        kill attempt must not crash with AttributeError either. Assert the
+        early return is actually taken: the stub must be consulted, and
+        nothing downstream (``_holds``, close) may run — a regression that
+        swallowed the AttributeError only after touching the pid would
+        otherwise pass this test silently.
         """
         from rebrew.ops import supervise
 
-        def _no_pidfd(_pid: int) -> int:
+        opened: list[int] = []
+
+        def _no_pidfd(pid: int) -> int:
+            opened.append(pid)
             raise AttributeError("module 'os' has no attribute 'pidfd_open'")
 
+        def _forbidden(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError("kill attempted after pidfd_open failed")
+
         monkeypatch.setattr(os, "pidfd_open", _no_pidfd, raising=False)
+        monkeypatch.setattr(supervise, "_holds", _forbidden)
+        monkeypatch.setattr(os, "close", _forbidden)
         supervise._kill_call_process(424242, b"TMPDIR=/nonexistent")
+        assert opened == [424242]
 
     def test_a_sweep_that_fails_is_logged_and_the_call_answered_by_its_child(
         self,
