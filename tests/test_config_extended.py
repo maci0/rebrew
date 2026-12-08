@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from rebrew.config import (
+    ConfigError,
     ConfigWarning,
     as_str,
     as_table,
@@ -26,20 +27,20 @@ class TestParseHelpers:
         with pytest.warns(UserWarning, match="Expected string for x"):
             assert as_str(99, "def", "x") == "def"
 
-    def test_parse_int_list_invalid_string_warns(self) -> None:
-        with pytest.warns(UserWarning, match="Invalid integer"):
-            assert parse_int_list(["0x10", "zzz"], "test") == [16]
+    def test_parse_int_list_invalid_string_raises(self) -> None:
+        with pytest.raises(ConfigError, match="invalid integer"):
+            parse_int_list(["0x10", "zzz"], "test")
 
-    def test_parse_int_list_unexpected_type_warns(self) -> None:
-        with pytest.warns(UserWarning, match="Unexpected type"):
-            assert parse_int_list([1.5], "test") == []
+    def test_parse_int_list_unexpected_type_raises(self) -> None:
+        with pytest.raises(ConfigError, match="unexpected float"):
+            parse_int_list([1.5], "test")
 
     def test_parse_int_list_integral_float_accepted(self) -> None:
         assert parse_int_list([2.0], "test") == [2]
 
     def test_parse_int_list_bool_rejected(self) -> None:
-        with pytest.warns(UserWarning, match="Unexpected type"):
-            assert parse_int_list([True], "test") == []
+        with pytest.raises(ConfigError, match="unexpected boolean"):
+            parse_int_list([True], "test")
 
     def test_parse_source_ext_defaults(self) -> None:
         assert parse_source_ext(None) == ".c"

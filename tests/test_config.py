@@ -623,7 +623,7 @@ arch = "riscv32"
         with pytest.raises(ValueError, match=r"unknown arch 'riscv32'"):
             load_config(root)
 
-    def test_wrong_list_types_fall_back(self, tmp_path: Path) -> None:
+    def test_wrong_list_type_raises(self, tmp_path: Path) -> None:
         toml = """\
 [project]
 default_target = "main"
@@ -634,12 +634,10 @@ iat_thunks = "0x1000"
 ignored_symbols = "_bad"
 """
         root = _make_project(tmp_path, toml)
-        with pytest.warns(UserWarning):
-            cfg = load_config(root)
-        assert cfg.iat_thunks == []
-        assert cfg.ignored_symbols == []
+        with pytest.raises(ConfigError, match=r"iat_thunks must be a list"):
+            load_config(root)
 
-    def test_wrong_mapping_type_falls_back(self, tmp_path: Path) -> None:
+    def test_wrong_mapping_type_raises(self, tmp_path: Path) -> None:
         toml = """\
 [project]
 default_target = "main"
@@ -649,12 +647,11 @@ binary = "test.exe"
 dll_exports = "not-a-dict"
 """
         root = _make_project(tmp_path, toml)
-        with pytest.warns(UserWarning, match="Expected mapping"):
-            cfg = load_config(root)
-        assert cfg.dll_exports == {}
+        with pytest.raises(ConfigError, match="dll_exports must be a table"):
+            load_config(root)
 
-    def test_non_string_export_name_is_dropped(self, tmp_path: Path) -> None:
-        """`dll_exports` values are names; a number must not become one."""
+    def test_non_string_export_name_raises(self, tmp_path: Path) -> None:
+        """`dll_exports` values are names; a number must fail the load, not drop."""
         toml = """\
 [project]
 default_target = "main"
@@ -667,9 +664,8 @@ binary = "test.exe"
 0x2000 = "GoodName"
 """
         root = _make_project(tmp_path, toml)
-        with pytest.warns(UserWarning, match="Expected string value for key 0x1000"):
-            cfg = load_config(root)
-        assert cfg.dll_exports == {0x2000: "GoodName"}
+        with pytest.raises(ConfigError, match=r"dll_exports\[0x1000\].*expected string value"):
+            load_config(root)
 
     def test_wrong_crt_sources_type_falls_back(self, tmp_path: Path) -> None:
         toml = """\
@@ -1556,6 +1552,21 @@ size_limit_mib = -1
         with pytest.raises(ValueError, match=r"\[cache\]\.size_limit_mib must be >= 0"):
             load_config(root)
 
+    def test_non_integer_cache_size_limit_raises(self, tmp_path: Path) -> None:
+        toml = """\
+[project]
+default_target = "main"
+
+[targets.main]
+binary = "test.exe"
+
+[cache]
+size_limit_mib = "5oo"
+"""
+        root = _make_project(tmp_path, toml)
+        with pytest.raises(ConfigError, match=r"\[cache\]\.size_limit_mib.*is not an integer"):
+            load_config(root)
+
     def test_empty_cache_backend_raises(self, tmp_path: Path) -> None:
         toml = """\
 [project]
@@ -1926,24 +1937,24 @@ class TestParseIntList:
 
         assert parse_int_list([1, "0x10", "20"], "x") == [1, 16, 20]
 
-    def test_invalid_entries_skipped_with_warning(self) -> None:
+    def test_invalid_entries_raise(self) -> None:
         from rebrew.config import parse_int_list
 
-        with pytest.warns(UserWarning, match="Invalid integer"):
-            assert parse_int_list(["oops", 5], "x") == [5]
+        with pytest.raises(ConfigError, match="invalid integer"):
+            parse_int_list(["oops", 5], "x")
 
-    def test_non_list_ignored(self) -> None:
+    def test_non_list_raises(self) -> None:
         from rebrew.config import parse_int_list
 
-        with pytest.warns(UserWarning):
-            assert parse_int_list(42, "x") == []
+        with pytest.raises(ConfigError, match="must be a list"):
+            parse_int_list(42, "x")  # type: ignore[arg-type]
         assert parse_int_list(None, "x") == []
 
 
 class TestParseVaRanges:
     """``targets.<name>.external_ranges`` bands validate at load: a malformed
-    band warns and is dropped before any tool reads ``cfg.external_ranges``
-    (config checklist: invalid values fail at load, not later)."""
+    band fails the load before any tool reads ``cfg.external_ranges``
+    (a dropped band would silently re-include library bytes as project work)."""
 
     def test_hex_and_decimal_bands_parse(self) -> None:
         from rebrew.config import parse_va_ranges
@@ -1953,42 +1964,39 @@ class TestParseVaRanges:
             (1000, 2000),
         ]
 
-    def test_missing_dash_warns_and_drops(self) -> None:
+    def test_missing_dash_raises(self) -> None:
         from rebrew.config import parse_va_ranges
 
-        with pytest.warns(UserWarning, match="expected '0xLO-0xHI'"):
-            assert parse_va_ranges(["0x5e0000"], "targets.g.external_ranges") == []
+        with pytest.raises(ConfigError, match="expected '0xLO-0xHI'"):
+            parse_va_ranges(["0x5e0000"], "targets.g.external_ranges")
 
-    def test_non_numeric_warns_and_drops(self) -> None:
+    def test_non_numeric_raises(self) -> None:
         from rebrew.config import parse_va_ranges
 
-        with pytest.warns(UserWarning, match="Invalid range"):
-            assert parse_va_ranges(["nope-0x20"], "targets.g.external_ranges") == []
+        with pytest.raises(ConfigError, match="invalid range"):
+            parse_va_ranges(["nope-0x20"], "targets.g.external_ranges")
 
-    def test_end_before_start_warns_and_drops(self) -> None:
+    def test_end_before_start_raises(self) -> None:
         from rebrew.config import parse_va_ranges
 
-        with pytest.warns(UserWarning, match="end before start"):
-            assert parse_va_ranges(["0x200-0x100"], "targets.g.external_ranges") == []
+        with pytest.raises(ConfigError, match="end before start"):
+            parse_va_ranges(["0x200-0x100"], "targets.g.external_ranges")
 
-    def test_non_list_warns_and_returns_empty(self) -> None:
+    def test_non_list_raises(self) -> None:
         from rebrew.config import parse_va_ranges
 
-        with pytest.warns(UserWarning, match="Expected list"):
-            assert parse_va_ranges("0x1-0x2", "targets.g.external_ranges") == []  # type: ignore[arg-type]
+        with pytest.raises(ConfigError, match="must be a list"):
+            parse_va_ranges("0x1-0x2", "targets.g.external_ranges")  # type: ignore[arg-type]
         assert parse_va_ranges(None, "targets.g.external_ranges") == []
 
-    def test_mixed_list_keeps_valid_bands(self) -> None:
+    def test_mixed_list_raises(self) -> None:
         from rebrew.config import parse_va_ranges
 
-        with pytest.warns(UserWarning, match="Invalid range"):
-            assert parse_va_ranges(
-                ["0x10-0x20", "garbage", "0x30-0x40"], "targets.g.external_ranges"
-            ) == [(0x10, 0x20), (0x30, 0x40)]
+        with pytest.raises(ConfigError, match="invalid range"):
+            parse_va_ranges(["0x10-0x20", "garbage", "0x30-0x40"], "targets.g.external_ranges")
 
-    def test_load_config_binds_bands_and_warns_on_bad_ones(self, tmp_path: Path) -> None:
-        """End-to-end: the band list lands on the config at load_config and a
-        malformed entry is warned about there — never half-parsed later."""
+    def test_load_config_raises_on_bad_band(self, tmp_path: Path) -> None:
+        """End-to-end: a malformed entry fails load_config naming the field."""
         toml = """\
 [project]
 default_target = "game"
@@ -2001,9 +2009,8 @@ reversed_dir = "src"
 external_ranges = ["0x5e0000-0x64ffff", "not-a-band"]
 """
         root = _make_project(tmp_path, toml)
-        with pytest.warns(UserWarning, match="Invalid range"):
-            cfg = load_config(root)
-        assert cfg.external_ranges == [(0x5E0000, 0x64FFFF)]
+        with pytest.raises(ConfigError, match="invalid range"):
+            load_config(root)
 
 
 class TestParseHexDict:
@@ -2013,17 +2020,17 @@ class TestParseHexDict:
         assert parse_hex_dict({"0x1000": "a"}) == {0x1000: "a"}
         assert parse_hex_dict({"4096": "b"}) == {4096: "b"}
 
-    def test_invalid_key_skipped(self) -> None:
+    def test_invalid_key_raises(self) -> None:
         from rebrew.config import parse_hex_dict
 
-        with pytest.warns(UserWarning, match="Invalid hex key"):
-            assert parse_hex_dict({"zzz": "x", "0x2000": "y"}) == {0x2000: "y"}
+        with pytest.raises(ConfigError, match="invalid hex key"):
+            parse_hex_dict({"zzz": "x", "0x2000": "y"})
 
-    def test_non_dict_ignored(self) -> None:
+    def test_non_dict_raises(self) -> None:
         from rebrew.config import parse_hex_dict
 
-        with pytest.warns(UserWarning):
-            assert parse_hex_dict("nope") == {}
+        with pytest.raises(ConfigError, match="must be a table"):
+            parse_hex_dict("nope")  # type: ignore[arg-type]
         assert parse_hex_dict(None) == {}
 
 

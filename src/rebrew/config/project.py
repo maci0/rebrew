@@ -83,7 +83,6 @@ from rebrew.config.schema import (
     read_project_toml,
     required_path,
     resolve_path,
-    safe_int,
     split_compiler_runner,
     target_module_value,
     validate_target_name,
@@ -873,7 +872,14 @@ def apply_compile_cache_config(cfg: ProjectConfig, raw: dict[str, Any]) -> None:
     cfg.cache_backend = backend
 
     if "size_limit_mib" in cache_raw:
-        size_mib = safe_int(cache_raw.get("size_limit_mib"), 0, "cache.size_limit_mib")
+        raw_size = cache_raw.get("size_limit_mib")
+        from rebrew.utils import try_parse_int
+
+        size_mib = try_parse_int(raw_size) if raw_size is not None else None
+        if size_mib is None:
+            raise ConfigError(
+                f"rebrew-project.toml [cache].size_limit_mib = {raw_size!r} is not an integer"
+            )
         if size_mib < 0:
             raise ConfigError("rebrew-project.toml [cache].size_limit_mib must be >= 0")
         if size_mib > MAX_CACHE_SIZE_LIMIT_MIB:

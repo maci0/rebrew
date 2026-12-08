@@ -146,37 +146,51 @@ def parse_va_ranges(values: list[Any] | None, field_name: str) -> list[tuple[int
     binary fills with code from a statically linked library rather than from
     the project's sources (the D3DX8/T&L band in a client build).  A band is a
     fact about the *link*, so it belongs in configuration next to
-    ``external_libs`` — not hardcoded per tool.
+    ``external_libs`` — not hardcoded per tool.  A malformed band raises
+    :class:`ConfigError`: dropping it would silently re-include library bytes
+    in the project's work accounting.
     """
     if not isinstance(values, list):
         if values is not None:
-            config_warn(f"Expected list for {field_name}, got {type(values).__name__}; ignoring")
+            raise ConfigError(
+                f"rebrew-project.toml {field_name} must be a list of '0xLO-0xHI' ranges, "
+                f"got {type(values).__name__}"
+            )
         return []
 
     parsed: list[tuple[int, int]] = []
     for v in values:
         if not isinstance(v, str) or "-" not in v:
-            config_warn(f"Invalid range {v!r} in {field_name}; expected '0xLO-0xHI'")
-            continue
+            raise ConfigError(
+                f"rebrew-project.toml {field_name}: invalid range {v!r}; expected '0xLO-0xHI'"
+            )
         lo_s, _, hi_s = v.partition("-")
         try:
             lo, hi = parse_int_literal(lo_s.strip()), parse_int_literal(hi_s.strip())
         except ValueError:
-            config_warn(f"Invalid range {v!r} in {field_name}; expected '0xLO-0xHI'")
-            continue
+            raise ConfigError(
+                f"rebrew-project.toml {field_name}: invalid range {v!r}; expected '0xLO-0xHI'"
+            ) from None
         if hi < lo:
-            config_warn(f"Invalid range {v!r} in {field_name}: end before start; ignoring")
-            continue
+            raise ConfigError(
+                f"rebrew-project.toml {field_name}: invalid range {v!r}: end before start"
+            )
         parsed.append((lo, hi))
     return parsed
 
 
 def parse_int_list(values: list[Any] | None, field_name: str) -> list[int]:
-    """Parse a list of integers from a toml array, allowing hex strings."""
+    """Parse a list of integers from a toml array, allowing hex strings.
+
+    A malformed entry raises :class:`ConfigError`: these lists carry VAs
+    (``iat_thunks``, ``r2_bogus_vas``), and dropping a typo'd VA silently
+    removes the thunk/bogus-size exclusion it named.
+    """
     if not isinstance(values, list):
         if values is not None:
-            config_warn(
-                f"Expected list for {field_name}, got {type(values).__name__}; ignoring",
+            raise ConfigError(
+                f"rebrew-project.toml {field_name} must be a list of integers, "
+                f"got {type(values).__name__}"
             )
         return []
 
@@ -184,21 +198,27 @@ def parse_int_list(values: list[Any] | None, field_name: str) -> list[int]:
     for v in values:
         if isinstance(v, bool):
             # bool is an int subclass; True must not become reloc offset 1.
-            config_warn(f"Unexpected type {type(v).__name__} in {field_name}; ignoring")
-        elif isinstance(v, int):
+            raise ConfigError(f"rebrew-project.toml {field_name}: unexpected boolean {v!r}")
+        if isinstance(v, int):
             parsed.append(v)
         elif isinstance(v, float):
             if math.isfinite(v) and v.is_integer():
                 parsed.append(int(v))
             else:
-                config_warn(f"Unexpected type {type(v).__name__} in {field_name}; ignoring")
+                raise ConfigError(
+                    f"rebrew-project.toml {field_name}: unexpected float {v!r} (write an integer)"
+                )
         elif isinstance(v, str):
             try:
                 parsed.append(parse_int_literal(v))
             except ValueError:
-                config_warn(f"Invalid integer '{v}' in {field_name}; ignoring")
+                raise ConfigError(
+                    f"rebrew-project.toml {field_name}: invalid integer {v!r}"
+                ) from None
         else:
-            config_warn(f"Unexpected type {type(v).__name__} in {field_name}; ignoring")
+            raise ConfigError(
+                f"rebrew-project.toml {field_name}: unexpected {type(v).__name__} {v!r}"
+            )
     return parsed
 
 
@@ -246,14 +266,15 @@ def parse_defines(values: Any, field_name: str) -> list[str]:
 def parse_hex_dict(mapping: dict[str, Any] | None) -> dict[int, str]:
     """Parse a dict where keys are hex strings and values are strings.
 
-    Warn and drop non-string values. An export name in ``dll_exports`` must
-    be a string. In ``0x1000 = 42``, coercing ``42`` with ``str()`` would
-    produce a name that silently matches nothing.
+    A malformed key or non-string value raises :class:`ConfigError`. An
+    export name in ``dll_exports`` must be a string: in ``0x1000 = 42``,
+    coercing ``42`` with ``str()`` would produce a name that silently matches
+    nothing, and dropping the row loses the export entirely.
     """
     if not isinstance(mapping, dict):
         if mapping is not None:
-            config_warn(
-                f"Expected mapping for hex dict, got {type(mapping).__name__}; ignoring",
+            raise ConfigError(
+                f"rebrew-project.toml dll_exports must be a table, got {type(mapping).__name__}"
             )
         return {}
 
@@ -262,14 +283,12 @@ def parse_hex_dict(mapping: dict[str, Any] | None) -> dict[int, str]:
         try:
             addr = parse_int_literal(str(k))
         except ValueError:
-            config_warn(f"Invalid hex key '{k}' in mapping; ignoring")
-            continue
+            raise ConfigError(f"rebrew-project.toml dll_exports: invalid hex key {k!r}") from None
         if not isinstance(v, str):
-            config_warn(
-                f"Expected string value for key {hex(addr)} in mapping, "
-                f"got {type(v).__name__}; ignoring"
+            raise ConfigError(
+                f"rebrew-project.toml dll_exports[{hex(addr)}]: expected string value, "
+                f"got {type(v).__name__}"
             )
-            continue
         result[addr] = v
     return result
 

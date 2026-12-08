@@ -12,7 +12,8 @@ becomes a wrong flag rather than an error.
 The harnesses draw whole TOML-decodable values, including the type
 confusions the dispatch exists to reject, and assert:
 
-* the integer, range, and hex-mapping parsers tolerate malformed entries;
+* the integer, range, and hex-mapping parsers refuse the load on a
+  malformed entry (``ConfigError``) rather than dropping it silently;
 * a range that survives has ``lo <= hi``, and an int list entry is always a
   real ``int`` -- never the ``1`` a ``True`` would collapse to, and never a
   non-integral or non-finite float;
@@ -71,8 +72,11 @@ _FIELD = "targets.g.external_ranges"
 
 @settings(max_examples=300, deadline=None)
 @given(st.one_of(st.none(), _TOML_LIST, _TOML_VALUE))
-def test_ranges_are_ordered_int_pairs_or_dropped(values: Any) -> None:
-    parsed = parse_va_ranges(values, _FIELD)
+def test_ranges_are_ordered_int_pairs_or_refuse_the_load(values: Any) -> None:
+    try:
+        parsed = parse_va_ranges(values, _FIELD)
+    except ConfigError:
+        return
     assert isinstance(parsed, list)
     for lo, hi in parsed:
         assert type(lo) is int and type(hi) is int
@@ -82,11 +86,14 @@ def test_ranges_are_ordered_int_pairs_or_dropped(values: Any) -> None:
 @settings(max_examples=300, deadline=None)
 @given(_TOML_LIST)
 def test_int_list_keeps_only_real_integers(values: list[Any]) -> None:
-    parsed = parse_int_list(values, _FIELD)
+    try:
+        parsed = parse_int_list(values, _FIELD)
+    except ConfigError:
+        return
     assert isinstance(parsed, list)
     assert all(type(v) is int for v in parsed), "a bool or float reached the int list"
-    # A dropped entry is a value no branch accepts, so it is one the field
-    # never produced: the int list is a subsequence of what the source held.
+    # A refused entry fails the load, so it is a value no branch accepts:
+    # the int list is a subsequence of what the source held.
     kept = [v for v in values if type(v) is int]
     assert len(parsed) <= len(kept) + len(values)
 
@@ -109,7 +116,10 @@ def test_defines_are_c_macro_names_or_refuse_the_load(values: Any) -> None:
 @settings(max_examples=300, deadline=None)
 @given(st.one_of(st.none(), _TOML_VALUE))
 def test_hex_dict_keeps_only_int_keys_with_string_values(mapping: Any) -> None:
-    result = parse_hex_dict(mapping)
+    try:
+        result = parse_hex_dict(mapping)
+    except ConfigError:
+        return
     assert isinstance(result, dict)
     for addr, name in result.items():
         assert type(addr) is int
@@ -123,12 +133,15 @@ def test_hex_dict_keeps_only_int_keys_with_string_values(mapping: Any) -> None:
 @settings(max_examples=200, deadline=None)
 @given(st.lists(st.text(max_size=10), max_size=4))
 def test_a_range_entry_is_all_or_nothing(entries: list[str]) -> None:
-    """A band either parses whole or is dropped whole, never half-read.
+    """A band either parses whole or refuses the load, never half-read.
 
     ``"0x10-0x20"`` splits on the first ``-``, so an entry carrying more
     separators must not yield a band built from the wrong piece of it.
     """
-    parsed = parse_va_ranges(entries, _FIELD)
+    try:
+        parsed = parse_va_ranges(entries, _FIELD)
+    except ConfigError:
+        return
     for lo, hi in parsed:
         assert lo <= hi
         assert lo >= -(1 << 64) and hi < (1 << 64), "a range left int-address space"
@@ -137,8 +150,9 @@ def test_a_range_entry_is_all_or_nothing(entries: list[str]) -> None:
 @settings(max_examples=200, deadline=None)
 @given(st.floats(allow_nan=True, allow_infinity=True))
 def test_a_non_integral_float_never_becomes_an_offset(value: float) -> None:
-    parsed = parse_int_list([value], _FIELD)
-    if not math.isfinite(value) or not value.is_integer():
-        assert parsed == []
-    else:
-        assert parsed == [int(value)]
+    try:
+        parsed = parse_int_list([value], _FIELD)
+    except ConfigError:
+        assert not math.isfinite(value) or not value.is_integer()
+        return
+    assert parsed == [int(value)]
