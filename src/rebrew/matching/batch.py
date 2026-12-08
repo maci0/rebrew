@@ -247,10 +247,8 @@ def find_near_miss(
     min_size: int = 0,
 ) -> list[StubInfo]:
     """Find NEAR_MATCHING functions with small byte deltas, sorted by delta ascending."""
-    return _find_by_status(
+    return find_all_matching(
         reversed_dir,
-        {"NEAR_MATCHING"},
-        attrgetter("delta", "size"),
         ignored=ignored,
         cfg=cfg,
         warn_duplicates=warn_duplicates,
@@ -265,6 +263,7 @@ def find_all_matching(
     cfg: ProjectConfig | None = None,
     warn_duplicates: bool = True,
     min_size: int = 0,
+    max_delta: int | None = None,
 ) -> list[StubInfo]:
     """Find all NEAR_MATCHING functions, sorted by byte delta then size."""
     return _find_by_status(
@@ -275,6 +274,7 @@ def find_all_matching(
         cfg=cfg,
         warn_duplicates=warn_duplicates,
         min_size=min_size,
+        max_delta=max_delta,
     )
 
 

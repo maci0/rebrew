@@ -76,6 +76,7 @@ lazy from rebrew.c_syntax.parser import (
     mask_msvc_syntax,
     node_text,
     parse_c_source,
+    pointer_cast_pointee,
     unwrap_parens,
 )
 lazy from rebrew.c_syntax.types import type_size
@@ -327,19 +328,7 @@ def _specifier_type_text(node: Any, data: bytes) -> str:
 
 def _pointer_cast_pointee(type_desc: Any, data: bytes) -> tuple[str, int] | None:
     """Return ``(pointee_type, star_count)`` for a pointer ``type_descriptor``."""
-    base = _specifier_type_text(type_desc, data)
-    if not base:
-        return None
-    decl = type_desc.child_by_field_name("declarator")
-    stars = 0
-    while decl is not None and decl.type == "abstract_pointer_declarator":
-        stars += 1
-        decl = decl.child_by_field_name("declarator")
-    if stars == 0 or decl is not None:
-        return None
-    if stars == 1:
-        return base, 1
-    return f"{base} {'*' * (stars - 1)}", stars
+    return pointer_cast_pointee(type_desc, data, _specifier_type_text)
 
 
 def _single_pointer_decl_vars(node: Any, data: bytes) -> list[tuple[str, str]]:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 lazy import io
+lazy from collections.abc import Iterator
 lazy from typing import Any
 
 lazy from rebrew.formats.pe_headers import pe_header, sections_at
@@ -46,6 +47,31 @@ class PeImport:
     dll: str
     name: str | None  # None = ordinal-only
     ordinal: int | None
+
+
+def walk_import_slots(binary: Any) -> Iterator[tuple[str, str | None, int | None, Any]]:
+    """Yield ``(dll, name, ordinal, entry)`` per import slot, in descriptor order.
+
+    *name* is ``None`` for ordinal-only imports; an entry with neither name
+    nor ordinal flag yields ``(dll, None, None, entry)`` and callers skip it.
+    Raises once the slot count passes :data:`_MAX_IMPORT_SLOTS`.
+    """
+    slots = 0
+    for imp in list(binary.imports):
+        raw_dll = imp.name
+        dll = raw_dll.decode("latin1") if isinstance(raw_dll, bytes) else (raw_dll or "?")
+        for entry in list(imp.entries):
+            slots += 1
+            if slots > _MAX_IMPORT_SLOTS:
+                raise ValueError("PE import slot limit exceeded")
+            if entry.is_ordinal:
+                yield dll, None, int(entry.ordinal) & 0xFFFF, entry
+            elif entry.name:
+                raw_name = entry.name
+                name = raw_name.decode("latin1") if isinstance(raw_name, bytes) else str(raw_name)
+                yield dll, name, None, entry
+            else:
+                yield dll, None, None, entry
 
 
 def parse_pe(
@@ -103,21 +129,11 @@ def parse_pe(
             )
 
     # ---- imports (IAT order, per DLL descriptor) ----
-    imports: list[PeImport] = []
-    import_slots = 0
-    for imp in list(binary.imports):
-        raw_dll = imp.name
-        dll = raw_dll.decode("latin1") if isinstance(raw_dll, bytes) else (raw_dll or "?")
-        for imp_entry in list(imp.entries):
-            import_slots += 1
-            if import_slots > _MAX_IMPORT_SLOTS:
-                raise ValueError("PE import slot limit exceeded")
-            if imp_entry.is_ordinal:
-                imports.append(PeImport(dll, None, int(imp_entry.ordinal) & 0xFFFF))
-            elif imp_entry.name:
-                raw_name = imp_entry.name
-                name = raw_name.decode("latin1") if isinstance(raw_name, bytes) else str(raw_name)
-                imports.append(PeImport(dll, name, None))
+    imports = [
+        PeImport(dll, name, ordinal)
+        for dll, name, ordinal, _entry in walk_import_slots(binary)
+        if name is not None or ordinal is not None
+    ]
 
     # ---- PE normalization params ----
     reloc_dir = binary.data_directory(lief.PE.DataDirectory.TYPES.BASE_RELOCATION_TABLE)

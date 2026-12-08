@@ -573,6 +573,29 @@ def resolve_metadata_key(
     return canonical
 
 
+def delete_metadata_entries(
+    doc: dict[str, Any],
+    targets: list[tuple[str, int]],
+) -> int:
+    """Drop whole ``(module, va)`` rows from *doc* in place; return the count removed.
+
+    Callers validate every target's module before opening the store, so a
+    bad target cannot land a partial delete. Missing rows are no-ops.
+    """
+    key_index = build_metadata_key_index(doc)
+    removed = 0
+    for module, va in targets:
+        va_int = int(va)
+        norm_mod = unicodedata.normalize("NFC", str(module))
+        toml_key = resolve_metadata_key(doc, norm_mod, va_int, index=key_index)
+        if toml_key not in doc:
+            continue
+        del doc[toml_key]
+        key_index.pop((norm_mod, va_int), None)
+        removed += 1
+    return removed
+
+
 def parse_metadata_doc(
     doc: dict[str, Any],
     *,

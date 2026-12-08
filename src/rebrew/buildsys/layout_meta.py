@@ -60,10 +60,6 @@ lazy from pathlib import Path
 lazy from rebrew.formats.pe_headers import pe_header
 lazy from rebrew.utils import atomic_write_text, last_change_ns, load_tomllib
 
-#: Cap on import name-table / descriptor slots read from one PE.  A missing
-#: null terminator would otherwise walk past EOF into ``struct.error``.
-_MAX_IMPORT_SLOTS = 65536
-
 #: Cap on export AddressOfFunctions / AddressOfNames entries.  A forged
 #: NumberOfNames/NumberOfFunctions of ``0xFFFFFFFF`` would otherwise hang in
 #: ``range()`` or raise ``struct.error`` past EOF.
@@ -312,6 +308,8 @@ def extract_layout(data: bytes, target: str = "") -> LayoutMetadata:
     if binary is None:
         raise ValueError("not a PE32 binary")
 
+    from rebrew.formats.pe_image import walk_import_slots
+
     sections: list[SectionMeta] = [
         SectionMeta(
             s.name.decode("latin1") if isinstance(s.name, bytes) else str(s.name),
@@ -416,24 +414,11 @@ def extract_layout(data: bytes, target: str = "") -> LayoutMetadata:
     exp = binary.get_export()
     export_stamp = (int(exp.export_flags), int(exp.timestamp)) if exp is not None else (0, 0)
 
-    imports: list[ImportMeta] = []
-    import_slots = 0
-    for imp in list(binary.imports):
-        raw_dll = imp.name
-        dll = raw_dll.decode("latin1") if isinstance(raw_dll, bytes) else (raw_dll or "?")
-        for imp_entry in list(imp.entries):
-            import_slots += 1
-            if import_slots > _MAX_IMPORT_SLOTS:
-                raise ValueError("PE import slot limit exceeded")
-            iat_rva_entry = int(imp_entry.iat_address)
-            if imp_entry.is_ordinal:
-                imports.append(
-                    ImportMeta(dll, None, int(imp_entry.ordinal) & 0xFFFF, iat_rva_entry)
-                )
-            elif imp_entry.name:
-                raw_name = imp_entry.name
-                name = raw_name.decode("latin1") if isinstance(raw_name, bytes) else str(raw_name)
-                imports.append(ImportMeta(dll, name, None, iat_rva_entry))
+    imports = [
+        ImportMeta(dll, name, ordinal, int(entry.iat_address))
+        for dll, name, ordinal, entry in walk_import_slots(binary)
+        if name is not None or ordinal is not None
+    ]
 
     exports: list[dict[str, Any]] = []
     if exp is not None:

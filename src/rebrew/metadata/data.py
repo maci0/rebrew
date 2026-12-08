@@ -41,6 +41,7 @@ lazy from rebrew.metadata.document import (
     build_metadata_key_index,
     clear_metadata_doc_cache,
     copy_file_index,
+    delete_metadata_entries,
     load_metadata_doc,
     load_metadata_for_write,
     parse_stamp,
@@ -918,7 +919,6 @@ def delete_data_entries_batch(directory: Path | str | Any, targets: list[tuple[s
     path = (dir_path / DATA_METADATA_FILENAME).resolve()
     if not metadata_store(path).exists():
         return 0
-    removed = 0
     # Same rule as the function store, and checked before the store is
     # opened so a bad target cannot land a partial delete.
     for module, va in targets:
@@ -926,16 +926,7 @@ def delete_data_entries_batch(directory: Path | str | Any, targets: list[tuple[s
             raise ValueError(f"data entry delete missing module: {(module, va)!r}")
     with metadata_write_lock(dir_path, DATA_METADATA_FILENAME):
         doc = load_metadata_for_write(path, "data metadata", known_fields=DATA_METADATA_FIELDS)
-        key_index = build_metadata_key_index(doc)
-        for module, va in targets:
-            va_int = int(va)
-            norm_mod = unicodedata.normalize("NFC", str(module))
-            toml_key = resolve_metadata_key(doc, norm_mod, va_int, index=key_index)
-            if toml_key not in doc:
-                continue
-            del doc[toml_key]
-            key_index.pop((norm_mod, va_int), None)
-            removed += 1
+        removed = delete_metadata_entries(doc, targets)
         if removed:
             stamp_format(doc)
             metadata_store(path).write(doc, "metadata")

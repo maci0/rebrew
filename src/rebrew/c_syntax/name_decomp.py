@@ -209,17 +209,9 @@ def _specifier_type(node: Any, data: bytes) -> str:
 
 
 def _cast_pointee(type_desc: Any, data: bytes) -> tuple[str, int] | None:
-    base = _specifier_type(type_desc, data)
-    if not base:
-        return None
-    decl = type_desc.child_by_field_name("declarator")
-    stars = 0
-    while decl is not None and decl.type == "abstract_pointer_declarator":
-        stars += 1
-        decl = decl.child_by_field_name("declarator")
-    if stars == 0 or decl is not None:
-        return None
-    return (base, 1) if stars == 1 else (f"{base} {'*' * (stars - 1)}", stars)
+    from rebrew.c_syntax.parser import pointer_cast_pointee
+
+    return pointer_cast_pointee(type_desc, data, _specifier_type)
 
 
 def _parse_cast_index_subscript(sub_node: Any, data: bytes) -> tuple[str, str, int] | None:

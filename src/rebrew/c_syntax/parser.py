@@ -363,6 +363,31 @@ def unwrap_parens(node: Any) -> Any:
     return node
 
 
+def pointer_cast_pointee(
+    type_desc: Any,
+    data: bytes,
+    specifier_type: Callable[[Any, bytes], str],
+) -> tuple[str, int] | None:
+    """Return ``(pointee_type, star_count)`` for a pointer ``type_descriptor``.
+
+    *specifier_type* supplies the normalized base-type text, so callers keep
+    their own text-decoding choice.
+    """
+    base = specifier_type(type_desc, data)
+    if not base:
+        return None
+    decl = type_desc.child_by_field_name("declarator")
+    stars = 0
+    while decl is not None and decl.type == "abstract_pointer_declarator":
+        stars += 1
+        decl = decl.child_by_field_name("declarator")
+    if stars == 0 or decl is not None:
+        return None
+    if stars == 1:
+        return base, 1
+    return f"{base} {'*' * (stars - 1)}", stars
+
+
 def walk_tree[R](root: Any, step: Callable[[Any], Generator[Any, Any, R]]) -> R:
     """Run the depth-first walk *step* from *root* without one Python frame per tree level.
 

@@ -550,7 +550,6 @@ class TestImportSlotBudget:
             )
         raw[0x4C0:0x4C6] = b"A.DLL\0"
         monkeypatch.setattr(pe_image, "_MAX_IMPORT_SLOTS", 8)
-        monkeypatch.setattr(layout_meta, "_MAX_IMPORT_SLOTS", 8)
 
         def count_imports() -> int:
             if parser == "image":
