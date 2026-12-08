@@ -8,6 +8,20 @@ from rebrew.formats.binary_loader import decode_binary_name
 from rebrew.utils import fold_ident
 
 _LONG_NAME_END = re.compile(b"\0|/\n")
+_AR_SIZE_RE = re.compile(rb"[0-9]+\Z")
+
+
+def _ar_member_size(field: bytes) -> int:
+    """Parse an ar member size: decimal digits only, space-padded.
+
+    Bare ``int(field)`` also accepts ``1_0`` and ``+10`` — spellings no ar
+    writer emits and other readers refuse — so a crafted header would size
+    a member differently here than in the tool that later reads it.
+    """
+    digits = field.strip()
+    if not _AR_SIZE_RE.match(digits):
+        raise ValueError("invalid archive member size")
+    return int(digits)
 
 
 def _resolve_member_name(
@@ -74,13 +88,11 @@ def parse_archive(lib_path: str) -> Iterator[tuple[str, bytes]]:
                 raise ValueError(f"{lib_path}: invalid archive member header at offset {pos}")
             name_field = header[:16].rstrip(b" ")
             try:
-                size = int(header[48:58])
+                size = _ar_member_size(header[48:58])
             except ValueError:
                 raise ValueError(
                     f"{lib_path}: invalid archive member size at offset {pos}"
                 ) from None
-            if size < 0:
-                raise ValueError(f"{lib_path}: invalid archive member size at offset {pos}")
 
             pos += 60
             if pos + size > file_size:
@@ -127,11 +139,9 @@ def parse_archive_bytes(data: bytes, lib_path: str) -> Iterator[tuple[str, bytes
             raise ValueError(f"{lib_path}: invalid archive member header at offset {pos}")
         name_field = data[pos : pos + 16].rstrip(b" ")
         try:
-            size = int(data[pos + 48 : pos + 58])
+            size = _ar_member_size(data[pos + 48 : pos + 58])
         except ValueError:
             raise ValueError(f"{lib_path}: invalid archive member size at offset {pos}") from None
-        if size < 0:
-            raise ValueError(f"{lib_path}: invalid archive member size at offset {pos}")
 
         member_start = pos + 60
         member_end = member_start + size
@@ -186,10 +196,8 @@ def stock_lib_valid(path: Path) -> bool:
                 if len(header) != 60 or header[58:60] != b"`\n":
                     return False
                 try:
-                    member_size = int(header[48:58].strip())
+                    member_size = _ar_member_size(header[48:58])
                 except ValueError:
-                    return False
-                if member_size < 0:
                     return False
                 position += 60
                 if position + member_size > file_size:

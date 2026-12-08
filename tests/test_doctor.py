@@ -1402,6 +1402,7 @@ class TestCheckBinsyncState:
             ("253402300800", WARN, "unchecked"),
             ("999999999999999999999999", WARN, "unchecked"),
             ("invalid", WARN, "unchecked"),
+            ("1_767_225_600", WARN, "unchecked"),
             ("", WARN, "unchecked"),
             ("0", WARN, "not been committed"),
             ("946684800", WARN, "not been committed"),

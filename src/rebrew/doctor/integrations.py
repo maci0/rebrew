@@ -423,7 +423,11 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
 
         proc = run_git(state_path, "log", "-1", "--format=%ct", timeout=10)
         if proc.returncode == 0 and proc.stdout.strip():
-            last = datetime.fromtimestamp(int(proc.stdout.strip()), tz=UTC)
+            # try_parse_int, not int(): int() reads "1_0" and non-ASCII
+            # digits, spellings %ct never emits.
+            parsed_ts = try_parse_int(proc.stdout.strip())
+            if parsed_ts is not None:
+                last = datetime.fromtimestamp(parsed_ts, tz=UTC)
     # OSError, not ValueError: a %ct outside the platform's range raises
     # [Errno 75] on Windows and musl.  A commit stamped years ahead (a
     # clock-skewed CI commit, GIT_COMMITTER_DATE set forward) reaches that.

@@ -1132,7 +1132,13 @@ def _filter_recently_run(
         end = datetime.fromtimestamp(int(epoch), UTC) if epoch is not None else datetime.now(UTC)
     if end.tzinfo is None:
         end = end.replace(tzinfo=UTC)
-    cutoff = end - timedelta(hours=hours)
+    # ``timedelta(hours=...)`` raises OverflowError past C int range (and
+    # past datetime's own year range): a huge --skip-recent value means
+    # "everything ever run", which is the minimum representable instant.
+    try:
+        cutoff = end - timedelta(hours=hours)
+    except OverflowError:
+        cutoff = datetime.min.replace(tzinfo=UTC)
     recent_vas: set[str] = set()
     # The whole log, not a newest-N window: the window's oldest record is the
     # one that decides the answer, and a bounded read drops it first, so a

@@ -2363,6 +2363,38 @@ class TestSkipRecent:
         )
         assert _filter_recently_run(stubs, cfg, hours=2, json_output=True) == stubs
 
+    def test_huge_window_skips_every_recorded_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A window past timedelta's range must not raise OverflowError."""
+        from datetime import UTC, datetime
+
+        from rebrew.matching.batch import StubInfo
+        from rebrew.matching.run import _filter_recently_run
+
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+        cfg = SimpleNamespace(root=tmp_path, target_name="SERVER")
+        stubs = [
+            StubInfo(
+                filepath=tmp_path / "s.c",
+                va="0x10001000",
+                size=64,
+                symbol="_s",
+                cflags="/O2",
+                status="STUB",
+                module="SERVER",
+            )
+        ]
+        runs = tmp_path / ".rebrew"
+        runs.mkdir(parents=True)
+        (runs / "ga_runs.jsonl").write_text(
+            '{"ts": "2001-01-01T00:00:00+00:00", "target": "SERVER", '
+            '"va": "0x10001000", "symbol": "_s", "matched": false}\n',
+            encoding="utf-8",
+        )
+        now = datetime(2026, 1, 1, tzinfo=UTC)
+        assert _filter_recently_run(stubs, cfg, hours=10**18, json_output=True, now=now) == []
+
 
 class TestOutDirRejection:
     """--out-dir is single-function only; batch mode must reject it, not
