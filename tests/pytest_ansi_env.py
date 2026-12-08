@@ -72,7 +72,7 @@ os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 # ``python -O`` / ``PYTHONOPTIMIZE=1`` strips every ``assert`` from the
 # suite (and ``__debug__``-guarded production checks): a green run checks
 # nothing. Refuse it here, where every gate loads this plugin, instead of
-# letting `make test`, `make coverage` or a bare `uv run pytest` pass
+# letting `make test`, `make coverage` or a bare `uv run --frozen pytest` pass
 # vacuously. ``--collect-only`` stays allowed: listing names no result.
 _SERIAL_FLAGS = frozenset({"--collect-only", "--pdb", "--trace"})
 

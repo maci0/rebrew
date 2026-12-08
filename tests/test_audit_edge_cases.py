@@ -181,7 +181,9 @@ class TestSmartRelocCompareEdgeCases:
             for off in (0, 4, n - n % 4 - 4 if n >= 8 else 0):
                 if 0 <= off + 4 <= n:
                     obj[off : off + 4] = b"\x00" * 4
-                    tgt[off : off + 4] = struct.pack("<I", (0x11111111 * (off // 4 + 1)) & 0xFFFFFFFF)
+                    tgt[off : off + 4] = struct.pack(
+                        "<I", (0x11111111 * (off // 4 + 1)) & 0xFFFFFFFF
+                    )
             if n >= 12:
                 obj[4:8] = b"\x00" * 4
                 tgt[4:8] = b"\x00" * 4  # both zero: no mask

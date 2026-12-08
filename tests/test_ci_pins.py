@@ -3157,7 +3157,7 @@ class TestCiPins:
         assert extracted == pin, (extracted, pin)
 
     def test_pytest_loads_ansi_env_plugin(self) -> None:
-        """Bare ``uv run pytest`` must disable typer/Rich ANSI like ``make test``.
+        """Bare ``uv run --frozen pytest`` must disable typer/Rich ANSI like ``make test``.
 
         ``FORCE_COLOR`` / ``GITHUB_ACTIONS`` otherwise split version digits and
         option names across escape sequences and fail CliRunner assertions.

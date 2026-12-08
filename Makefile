@@ -972,7 +972,7 @@ doctor:
 # Run tests.  Match CI: a TTY / FORCE_COLOR / GITHUB_ACTIONS makes Rich/typer
 # emit ANSI, which splits numbers and option names and breaks assertions on
 # help/status text.  The pytest plugin ``pytest_ansi_env`` sets the same
-# trio for bare ``uv run pytest``; export here too so the recipe stays
+# trio for bare ``uv run --frozen pytest``; export here too so the recipe stays
 # self-documenting and covers any non-pytest child processes.  Pin
 # SOURCE_DATE_EPOCH to the Makefile-resolved committer timestamp (or 0):
 # tests that compile C embed `__DATE__`/`__TIME__` expansions whose bytes
@@ -1985,7 +1985,7 @@ mypy: ensure-resembl ensure-extras ensure-uv
 # Targets that never resolve the similarity group run sibling-free by
 # construction: their recipes pass `--no-default-groups`, so uv never
 # resolves the `../resembl` path dep (verified on a clean archive without
-# the sibling: bare `uv run pytest`, bare `uv sync --frozen`, and
+# the sibling: bare `uv run --frozen pytest`, bare `uv sync --frozen`, and
 # `make test-one` all pass there; only full-lock resolution such as
 # `uv audit` or `make setup` needs the sibling). Use `make setup` for
 # the full gate (extras + similarity + m2c).
