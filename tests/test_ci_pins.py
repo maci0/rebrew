@@ -468,7 +468,12 @@ class TestCiPins:
         assert install is not None, "uv-env never installs the pinned interpreter"
         assert install > setup_uv
         assert steps[install]["env"]["PYTHON_VERSION"] == "${{ inputs.python-version }}"
-        assert 'uv python install "$PYTHON_VERSION"' in steps[install]["run"]
+        # The install names the managed flavor explicitly: a bare
+        # `uv python install <patch>` could satisfy the version from a
+        # system interpreter carrying a different zlib (see the
+        # Makefile's UV_RUN_MANAGED rationale) while buildinfo records
+        # only the version line.
+        assert 'uv python install --managed-python "$PYTHON_VERSION"' in steps[install]["run"]
 
     def test_uv_env_names_uv_cache_results(self) -> None:
         """setup-uv hit/miss must read in the step log, not only in outputs.
@@ -4778,6 +4783,11 @@ unshare() {
         for line in sync.splitlines():
             if "uv run" in line and "rebrew" in line:
                 assert "env -u PYTHONOPTIMIZE" in line, line
+        # The verdict run also pins the reproducible clock/locale/hash
+        # seed the Makefile recipes and ci.yml export, so its bytes do
+        # not depend on the runner's clock or locale.
+        assert 'export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"' in sync
+        assert "export TZ=UTC LC_ALL=C PYTHONHASHSEED=0" in sync
 
     def test_shipped_c_compiles_unoptimized_in_a_gate(self) -> None:
         """The shipped C helper must build at -O0 in a gate, not only -O2.

@@ -58,12 +58,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # Standard mode, as every Makefile recipe pins: an inherited
-          # PYTHONOPTIMIZE=1 would strip asserts from the shipped code
-          # this verdict reads, silently mixing build modes.
+          # Standard mode + reproducible verdict env, as every Makefile
+          # recipe and the ci.yml runs pin: an inherited PYTHONOPTIMIZE=1
+          # would strip asserts from the shipped code this verdict reads,
+          # and an ambient clock/locale/hash seed would make the verdict
+          # bytes depend on the runner instead of the tree.
           # `|| true`: check-updates now exits 1 on drift/check-failure/
           # unpinned (the verdict this gate re-checks below); without it
           # set -e would kill the step before the jq gate names offenders.
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
+          export TZ=UTC LC_ALL=C PYTHONHASHSEED=0
           result=$(env -u PYTHONOPTIMIZE uv run --frozen --managed-python \
             --python 3.15.2 rebrew toolchain check-updates --json || true)
           # `jq .` alone exits 0 on empty input (no output objects),
