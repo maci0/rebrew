@@ -51,6 +51,7 @@ REGISTRY_LICENSES: dict[str, str] = {
     "ast-serialize==0.13.1": "MIT",
     "bitarray==3.12.4": "PSF-2.0",
     "bitstring==4.4.0": "MIT",
+    "brotli==1.2.1": "MIT",
     "cachetools==7.3.5": "MIT",
     "capstone==5.0.9": "OSI Approved :: BSD License",
     "cart==1.2.3": "MIT",

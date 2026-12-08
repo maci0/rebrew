@@ -2687,8 +2687,11 @@ class TestEncodingNegotiation:
         ("accept", "encoding"),
         [
             ("", None),
-            ("br", None),
+            ("br", "br"),
             ("br, zstd", "zstd"),
+            ("br;q=0.8, gzip;q=0.9", "gzip"),
+            ("zstd;q=0, br;q=0.8", "br"),
+            ("br;q=0", None),
             ("gzip", "gzip"),
             ("identity;q=0, gzip", "gzip"),
             ("GZIP; Q=0.5", "gzip"),
@@ -2749,6 +2752,10 @@ class TestEncodingNegotiation:
             assert gzip.decompress(body) == expected
         elif encoding == "zstd":
             assert zstd_decompress(body) == expected
+        elif encoding == "br":
+            import brotli
+
+            assert brotli.decompress(body) == expected
         else:
             assert body == expected
 
@@ -2847,7 +2854,7 @@ class TestEncodingNegotiation:
 
         assert script_for_wire(BOOT_GUARD_JS).encode() in body
 
-    @pytest.mark.parametrize("accept", ["gzip", "zstd"])
+    @pytest.mark.parametrize("accept", ["gzip", "br", "zstd"])
     def test_entry_assets_fit_initial_congestion_window(
         self, dashboard: Dashboard, accept: str
     ) -> None:
@@ -2885,7 +2892,7 @@ class TestEncodingNegotiation:
             f"entry assets {wire} B over {_ENTRY_WIRE_BUDGET_BYTES} B budget"
         )
 
-    @pytest.mark.parametrize("accept", ["gzip", "zstd"])
+    @pytest.mark.parametrize("accept", ["gzip", "br", "zstd"])
     def test_cold_flight_fits_the_window_against_measured_headers(
         self, dashboard: Dashboard, accept: str
     ) -> None:
@@ -2946,14 +2953,14 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11161), ("gzip", None)],
+        [("zstd", 11161), ("br", 9963), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
     ) -> None:
         """Check the current entry sizes in ``docs/PERFORMANCE.md``.
 
-        The packaged zstd checkpoint is exact. Gzip uses the host's zlib,
+        The packaged zstd/br checkpoints are exact. Gzip uses the host's zlib,
         whose compressed size can change without any asset edits; its portable
         contract is the advertised wire budget, not one host's byte count.
         """
@@ -2970,11 +2977,12 @@ class TestEncodingNegotiation:
             zstd_blob = (
                 dashboard_module._index_html_zstd if is_index else dashboard_module._app_js_zstd
             )
+            br_blob = dashboard_module._index_html_br if is_index else dashboard_module._app_js_br
             gzip_blob = (
                 dashboard_module._index_html_gzip if is_index else dashboard_module._app_js_gzip
             )
             body, encoding = _precompressed_static(
-                accept, zstd_blob=zstd_blob, gzip_blob=gzip_blob, raw=raw
+                accept, zstd_blob=zstd_blob, br_blob=br_blob, gzip_blob=gzip_blob, raw=raw
             )
             assert encoding == accept
             wire += len(body)
@@ -3453,7 +3461,7 @@ class TestHostValidation:
         handler = _Handler.__new__(_Handler)
         handler.headers = {
             "Host": "127.0.0.1:8000",
-            "Accept-Encoding": "gzip, deflate, br",
+            "Accept-Encoding": "gzip, deflate",
         }
         handler.path = "/"
         handler.allowed_hosts = allowed_hosts_for("127.0.0.1", 8000)
@@ -3889,6 +3897,7 @@ class TestHostValidation:
         [
             ("/", "gzip", "gzip", "_index_html", "_INDEX_HTML_BYTES"),
             ("/", "gzip,zstd", "zstd", "_index_html", "_INDEX_HTML_BYTES"),
+            ("/", "br", "br", "_index_html", "_INDEX_HTML_BYTES"),
             ("/app.js", "zstd;q=0.1,gzip;q=0.9", "gzip", "_app_js", "_APP_JS_BYTES"),
             ("/app.js", "zstd", "zstd", "_app_js", "_APP_JS_BYTES"),
             ("/app.js", "identity", None, "_app_js", "_APP_JS_BYTES"),
@@ -3915,7 +3924,7 @@ class TestHostValidation:
         raw_bytes = getattr(dash, raw_attr)
         blob = getattr(dash, f"{prefix}_{encoding}")() if encoding else raw_bytes
         factories = {}
-        for coding in ("gzip", "zstd"):
+        for coding in ("gzip", "br", "zstd"):
             attr = f"{prefix}_{coding}"
             factory = Mock(wraps=getattr(dash, attr))
             monkeypatch.setattr(dash, attr, factory)

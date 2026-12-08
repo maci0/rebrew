@@ -8,6 +8,7 @@ from compression.zstd import decompress as zstd_decompress
 import pytest
 
 from rebrew.compression import (
+    BROTLI_PRECOMPRESS_LEVEL,
     GZIP_PRECOMPRESS_LEVEL,
     ZSTD_PRECOMPRESS_LEVEL,
     WireEncoding,
@@ -18,17 +19,21 @@ _COMPRESSIBLE = b"<html><body>" + b"function_table_entry" * 400 + b"</body></htm
 
 
 class TestPrecompress:
-    @pytest.mark.parametrize("encoding", ["gzip", "zstd"])
+    @pytest.mark.parametrize("encoding", ["gzip", "br", "zstd"])
     def test_round_trips_and_shrinks(self, encoding: WireEncoding) -> None:
         compressed = precompress(_COMPRESSIBLE, encoding)
         assert compressed is not None
         assert len(compressed) < len(_COMPRESSIBLE)
         if encoding == "zstd":
             assert zstd_decompress(compressed) == _COMPRESSIBLE
+        elif encoding == "br":
+            import brotli
+
+            assert brotli.decompress(compressed) == _COMPRESSIBLE
         else:
             assert gzip.decompress(compressed) == _COMPRESSIBLE
 
-    @pytest.mark.parametrize("encoding", ["gzip", "zstd"])
+    @pytest.mark.parametrize("encoding", ["gzip", "br", "zstd"])
     def test_incompressible_input_yields_none(self, encoding: WireEncoding) -> None:
         # Nothing to gain, so no caller writes or serves a sidecar.
         assert precompress(b"\x00", encoding) is None
@@ -88,4 +93,5 @@ class TestPrecompress:
         constant itself so a downgrade cannot pass unnoticed.
         """
         assert GZIP_PRECOMPRESS_LEVEL == 9
+        assert BROTLI_PRECOMPRESS_LEVEL == 11
         assert ZSTD_PRECOMPRESS_LEVEL == 19

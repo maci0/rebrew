@@ -25,7 +25,7 @@ Each output declares its data kinds (:data:`SiteDataKind`) for consumers
 that enforce publication policies. The summary maps every output, including
 sidecars, to its kinds. A missing declaration fails the build.
 
-Every HTML/text page also writes max-effort ``.gz`` and ``.zst`` sidecars
+Every HTML/text page also writes max-effort ``.gz``, ``.br`` and ``.zst`` sidecars
 (when smaller) so static servers with precompressed-asset support can skip
 per-request compression.  Gzip sidecars use ``mtime=0``.  A rebuild deletes
 pages and sidecars this run did not write, so a server cannot keep serving
@@ -133,7 +133,7 @@ _REFS_CELL_COUNT = 5
 # Mermaid past this stays out of graph.html.  A few thousand functions is
 # hundreds of KB of source; the page keeps the opening lines and links the file.
 _MERMAID_INLINE_MAX = 32 * 1024
-# Files this command owns inside the output directory (plus .gz / .zst sidecars).
+# Files this command owns inside the output directory (plus .gz / .br / .zst sidecars).
 # Anything else in --output is left alone.
 _OWNED_REPORT_FILE = re.compile(
     r"^(?:index|strings|imports|import-stubs)(?:-p[1-9][0-9]*)?\.html$"
@@ -641,7 +641,7 @@ def _write_static(
     kinds: tuple[SiteDataKind, ...],
     declared: dict[str, tuple[SiteDataKind, ...]],
 ) -> None:
-    """Write *content* and max-effort ``.gz`` / ``.zst`` sidecars when smaller.
+    """Write *content* and max-effort ``.gz`` / ``.br`` / ``.zst`` sidecars when smaller.
 
     *kinds* is what the file carries; it is recorded in *declared* under the
     file's name and under each sidecar written.
@@ -661,7 +661,11 @@ def _write_static(
     if not kinds or ("none" in kinds and len(kinds) > 1):
         raise ValueError(f"{path.name}: kinds must be 'none' alone or withheld kinds")
     declared[path.name] = kinds
-    for suffix, blob in ((".gz", precompress(raw, "gzip")), (".zst", precompress(raw, "zstd"))):
+    for suffix, blob in (
+        (".gz", precompress(raw, "gzip")),
+        (".br", precompress(raw, "br")),
+        (".zst", precompress(raw, "zstd")),
+    ):
         _write_sidecar(Path(str(path) + suffix), blob)
         if blob is not None:
             declared[path.name + suffix] = kinds
@@ -669,7 +673,7 @@ def _write_static(
 
 def _owned_report_name(name: str) -> str | None:
     """Return the page name for an owned file or its sidecar, else ``None``."""
-    base = name.removesuffix(".gz").removesuffix(".zst")
+    base = name.removesuffix(".gz").removesuffix(".br").removesuffix(".zst")
     if _OWNED_REPORT_FILE.fullmatch(base):
         return base
     return None
@@ -1766,7 +1770,7 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
     such pages degrade to an explanatory note instead.  Oversized index,
     strings, and import tables spill into companion pages; a Mermaid source
     over ``_MERMAID_INLINE_MAX`` spills into ``callgraph.mmd``.  Each text
-    asset also gets ``.gz`` / ``.zst`` sidecars when compression shrinks it.
+    asset also gets ``.gz`` / ``.br`` / ``.zst`` sidecars when compression shrinks it.
     Owned files this run did not write are removed.
     """
     out.mkdir(parents=True, exist_ok=True)

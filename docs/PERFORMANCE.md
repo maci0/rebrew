@@ -80,7 +80,7 @@ listed below. Severity reflects the delay on the measured workflow.
   arrived at 207 / 220 and 225 / 234 ms (41 samples per viewport, three
   warm-ups). This separates field feedback from the intentional wait for
   a stable query.
-- In-process handler replay selected identity, gzip and zstd with explicit
+- In-process handler replay selected identity, gzip, br and zstd with explicit
   request headers (121 samples per response and encoding after ten
   warm-ups). Shell, app and bootstrap bodies total 56,354 B raw, 13,459 B
   gzip, 12,772 B zstd. Gzip/zstd bodies fit 14 KiB before HTTP/TLS overhead
@@ -2958,20 +2958,23 @@ globals JSON 8053 → 4597 bytes (0.57×); gzip-5 872 → 821. Gate:
 `(target, name)` primary key instead of a second query plus a lookup dict.
 Gates: `test_sections`, `test_api_sections_includes_count_total`.
 
-Wire encoding: responses negotiate `zstd` then `gzip` from `Accept-Encoding`
-(q-values; zstd wins ties). HTML shell and `/app.js` are compressed lazily on
-first use and cached at both codecs. Measured 500-row functions JSON:
-gzip-5 4728 → zstd-5 2912 bytes. Gates: `TestEncodingNegotiation`,
-`test_handler_serves_precompressed_static`.
+Wire encoding: responses negotiate `zstd`, then `br`, then `gzip` from
+`Accept-Encoding` (q-values; zstd wins ties). Browsers that lack zstd (Safari)
+list `br` universally, so they no longer fall back to gzip: the entry flight
+measures 9963 bytes br-11 against 11556 gzip-9. HTML shell and `/app.js` are
+compressed lazily on first use and cached at all three codecs. Measured
+500-row functions JSON: gzip-5 4728 → zstd-5 2912 bytes. Gates:
+`TestEncodingNegotiation`, `test_handler_serves_precompressed_static`.
 
-Shell HTML (zstd-19): 3771 bytes on the wire (was ~8.2 KB with inlined JS).
+Shell HTML (zstd-19): 3750 bytes on the wire (was ~8.2 KB with inlined JS;
+br-11: 3122).
 `/app.js` is served without its comments or leading indentation, and the
 shell's inline stylesheet is squeezed to one line (dead space around
 `;,{}>` removed, quoted strings and descendant combinators kept; they stay
 readable in source; the bun harness runs the commented copy). The served
 body markup likewise drops the template's inter-tag line breaks (only
 whitespace between `>` and the next `<`, never inside text). At this
-checkpoint, both entry assets totaled 11161 bytes zstd / 11556 gzip (the Sections/Globals/History loaders, their panel shells, table skeletons, Globals/History search handlers, their hint/empty/show-more CSS rules, and the status meanings ride a lazy `/views.js` chunk, 3911 bytes zstd, fetched on first intent only: a lazy-tab hover/focus, opening the Status reference, or switching views, which imports with a visible Retry on failure; a Functions-only visit downloads nothing beyond the entry flight and the preloaded bootstrap; excluded from the entry total), inside
+checkpoint, both entry assets totaled 11161 bytes zstd / 9963 br / 11556 gzip (the Sections/Globals/History loaders, their panel shells, table skeletons, Globals/History search handlers, their hint/empty/show-more CSS rules, and the status meanings ride a lazy `/views.js` chunk, 3911 bytes zstd / 3426 br, fetched on first intent only: a lazy-tab hover/focus, opening the Status reference, or switching views, which imports with a visible Retry on failure; a Functions-only visit downloads nothing beyond the entry flight and the preloaded bootstrap; excluded from the entry total), inside
 the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before
@@ -2983,7 +2986,7 @@ measurement checkpoint; tests enforce the 13600-byte budget on every host.
 
 At the current checkpoint, gzip uses 11556 of 13600 budgeted body
 bytes, leaving 2044
-(zstd has 2439). With the measured response headers (617 shell, 649 `/app.js`)
+(zstd has 2439, br has 3637). With the measured response headers (617 shell, 649 `/app.js`)
 the two entry responses total 12822 bytes, 1778 under the 14600-byte window,
 the preloaded bootstrap rides past it, as below. Any shell or client growth
 has to come out of that remaining space, so trim copy before adding an asset.

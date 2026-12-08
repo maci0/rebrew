@@ -43,7 +43,7 @@ Every request runs under one W3C trace-context span, continuing a caller's
 span's trace id, and ``REBREW_OTLP_ENDPOINT`` exports the spans over OTLP/HTTP
 (see ``rebrew.telemetry``, mirroring ``rebrew ops serve``).
 
-Successful responses negotiate zstd then gzip with quality weights. ETags key
+Successful responses negotiate zstd, then br, then gzip with quality weights. ETags key
 on the live input version or portable file state plus the exact route/query;
 health is no-store. Static assets are content-hashed and precompressed. The
 served client drops its full-line comments (they stay in the source).
@@ -109,10 +109,13 @@ from rebrew.coverage.dashboard_assets import (
     VIEWS_JS_ETAG,
     VIEWS_JS_VERSION,
     VIEWS_JS_WIRE,
+    app_js_br,
     app_js_gzip,
     app_js_zstd,
+    index_html_br,
     index_html_gzip,
     index_html_zstd,
+    views_js_br,
     views_js_gzip,
     views_js_zstd,
 )
@@ -170,10 +173,13 @@ _VIEWS_JS_BYTES = VIEWS_JS_BYTES
 _VIEWS_JS_ETAG = VIEWS_JS_ETAG
 _VIEWS_JS_VERSION = VIEWS_JS_VERSION
 _VIEWS_JS_WIRE = VIEWS_JS_WIRE
+_app_js_br = app_js_br
 _app_js_gzip = app_js_gzip
 _app_js_zstd = app_js_zstd
+_index_html_br = index_html_br
 _index_html_gzip = index_html_gzip
 _index_html_zstd = index_html_zstd
+_views_js_br = views_js_br
 _views_js_gzip = views_js_gzip
 _views_js_zstd = views_js_zstd
 _REQUEST_ID_VALUE = 0
@@ -189,6 +195,9 @@ _BUSY_RETRY_AFTER_S = 1
 _MIN_COMPRESS_BYTES = 256
 #: Gzip compression effort for dynamic JSON responses.
 _GZIP_LEVEL = 5
+#: Brotli compression effort for dynamic JSON responses, between gzip-5 and
+#: zstd-5 in cost; quality 5 keeps the per-request CPU near the other two.
+_BROTLI_LEVEL = 5
 #: Zstandard compression effort for dynamic JSON responses.
 _ZSTD_LEVEL = 5
 _BOOTSTRAP_WIRE_BUDGET_BYTES = 1024
@@ -388,8 +397,10 @@ _INITCWND_BYTES = 10 * 1460
 #: window using actual response headers.
 _ENTRY_HEADER_RESERVE_BYTES = 2 * 500
 _ENTRY_WIRE_BUDGET_BYTES = _INITCWND_BYTES - _ENTRY_HEADER_RESERVE_BYTES
-# Preference when several encodings share the same positive q-value.
-_ENCODING_PREFERENCE: tuple[_WireEncoding, ...] = ("zstd", "gzip")
+# Preference when several encodings share the same positive q-value: zstd
+# (fastest decompress), then br (universal in browsers that lack zstd, e.g.
+# Safari, where it beats gzip by ~14% on the entry flight), then gzip.
+_ENCODING_PREFERENCE: tuple[_WireEncoding, ...] = ("zstd", "br", "gzip")
 #: Filename shape :mod:`rebrew.coverage.toml` writes and reads: one document per
 #: target.  Repeated here because the ETag and the freshness probe stat the
 #: documents themselves, and a second spelling of the glob would name a
@@ -1447,7 +1458,7 @@ def _host_allowed(host_header: str, allowed: frozenset[str]) -> bool:
 
 
 def _parse_accept_encoding(
-    accept_encoding: str, codings: tuple[str, ...] = ("gzip", "zstd", "*")
+    accept_encoding: str, codings: tuple[str, ...] = ("gzip", "br", "zstd", "*")
 ) -> dict[str, float]:
     """Map coding → q-value for *codings* (missing codings are absent; invalid q → 0)."""
     accepted: dict[str, float] = {}
@@ -1481,7 +1492,7 @@ def _identity_refused(accept_encoding: str) -> bool:
 
 
 def _negotiate_encoding(accept_encoding: str) -> _WireEncoding | None:
-    """Pick ``zstd`` or ``gzip`` by q-value; zstd wins ties."""
+    """Pick ``zstd``, ``br`` or ``gzip`` by q-value; zstd wins ties."""
     accepted = _parse_accept_encoding(accept_encoding)
     best: _WireEncoding | None = None
     best_q = 0.0
@@ -1505,9 +1516,14 @@ def _compress(body: bytes, encoding: _WireEncoding) -> bytes:
     """
     if encoding == "zstd":
         return zstd.compress(body, level=_ZSTD_LEVEL)
+    if encoding == "br":
+        import brotli
+
+        compressed: bytes = brotli.compress(body, quality=_BROTLI_LEVEL)
+        return compressed
     if encoding == "gzip":
         return gzip.compress(body, compresslevel=_GZIP_LEVEL, mtime=0)
-    raise ValueError(f"unknown wire encoding {encoding!r}; expected 'zstd' or 'gzip'")
+    raise ValueError(f"unknown wire encoding {encoding!r}; expected 'zstd', 'br' or 'gzip'")
 
 
 def _maybe_compress(
@@ -1536,6 +1552,7 @@ def _precompressed_static(
     accept_encoding: str,
     *,
     zstd_blob: Callable[[], bytes],
+    br_blob: Callable[[], bytes],
     gzip_blob: Callable[[], bytes],
     raw: bytes,
 ) -> tuple[bytes, _WireEncoding | None]:
@@ -1548,7 +1565,7 @@ def _precompressed_static(
     encoding = _negotiate_encoding(accept_encoding)
     if encoding is None:
         return raw, None
-    blob = zstd_blob() if encoding == "zstd" else gzip_blob()
+    blob = zstd_blob() if encoding == "zstd" else br_blob() if encoding == "br" else gzip_blob()
     return (raw, None) if blob == raw else (blob, encoding)
 
 
@@ -1952,7 +1969,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         # A client that refused every coding this server can send
-        # (identity refused, neither gzip nor zstd accepted) has no
+        # (identity refused, neither zstd, br nor gzip accepted) has no
         # representation here: 406 in the error envelope, like any other
         # routed refusal, rather than bytes it said it cannot read.  The
         # check runs after routing decides the path/method, so an unknown
@@ -1966,7 +1983,7 @@ class _Handler(BaseHTTPRequestHandler):
             status, content_type, body = self.dashboard._error(
                 406,
                 "not_acceptable",
-                "no acceptable encoding (identity refused; gzip and zstd not accepted)",
+                "no acceptable encoding (identity refused; zstd, br and gzip not accepted)",
             )
             body_bytes = body.encode("utf-8")
             self._response_size = len(body_bytes)
@@ -2053,7 +2070,7 @@ class _Handler(BaseHTTPRequestHandler):
         entry_asset = False
         if status == 200:
             # Shell HTML and the static clients are immutable for a given
-            # process: serve the lazily cached zstd/gzip blobs instead of
+            # process: serve the lazily cached zstd/br/gzip blobs instead of
             # recompressing every request.
             accept = self.headers.get("Accept-Encoding", "")
             if body is _INDEX_HTML:
@@ -2061,6 +2078,7 @@ class _Handler(BaseHTTPRequestHandler):
                 body_bytes, encoding = _precompressed_static(
                     accept,
                     zstd_blob=_index_html_zstd,
+                    br_blob=_index_html_br,
                     gzip_blob=_index_html_gzip,
                     raw=_INDEX_HTML_BYTES,
                 )
@@ -2069,6 +2087,7 @@ class _Handler(BaseHTTPRequestHandler):
                 body_bytes, encoding = _precompressed_static(
                     accept,
                     zstd_blob=_app_js_zstd,
+                    br_blob=_app_js_br,
                     gzip_blob=_app_js_gzip,
                     raw=_APP_JS_BYTES,
                 )
@@ -2076,6 +2095,7 @@ class _Handler(BaseHTTPRequestHandler):
                 body_bytes, encoding = _precompressed_static(
                     accept,
                     zstd_blob=_views_js_zstd,
+                    br_blob=_views_js_br,
                     gzip_blob=_views_js_gzip,
                     raw=_VIEWS_JS_BYTES,
                 )

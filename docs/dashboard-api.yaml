@@ -1516,7 +1516,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example:
-            error: "no acceptable encoding (identity refused; gzip and zstd not accepted)"
+            error: "no acceptable encoding (identity refused; zstd, br and gzip not accepted)"
             code: not_acceptable
 
     DatabaseError:

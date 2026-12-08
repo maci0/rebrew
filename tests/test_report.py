@@ -599,9 +599,11 @@ class TestReportPayloadShape:
     def test_writes_precompressed_gzip_sidecars(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Static pages ship .gz/.zst sidecars so servers can skip per-request compression."""
+        """Static pages ship .gz/.br/.zst sidecars so servers can skip per-request compression."""
         import gzip
         from compression.zstd import decompress as zstd_decompress
+
+        import brotli
 
         _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
         monkeypatch.chdir(tmp_path)
@@ -611,15 +613,20 @@ class TestReportPayloadShape:
         for name in ("index.html", "strings.html", "imports.html", "graph.html", "favicon.svg"):
             plain = site / name
             gz_path = Path(str(plain) + ".gz")
+            br_path = Path(str(plain) + ".br")
             zst_path = Path(str(plain) + ".zst")
             assert gz_path.is_file(), name
+            assert br_path.is_file(), name
             assert zst_path.is_file(), name
             raw = plain.read_bytes()
             gzipped = gz_path.read_bytes()
+            brotli_blob = br_path.read_bytes()
             zstd = zst_path.read_bytes()
             assert len(gzipped) < len(raw)
+            assert len(brotli_blob) < len(raw)
             assert len(zstd) < len(raw)
             assert gzip.decompress(gzipped) == raw
+            assert brotli.decompress(brotli_blob) == raw
             assert zstd_decompress(zstd) == raw
 
     def test_large_function_table_paginates(
@@ -733,10 +740,14 @@ class TestReportPayloadShape:
         path = tmp_path / "page.html"
         declared: dict[str, Any] = {}
         _write_static(path, "function index row " * 40, ("none",), declared)
-        assert declared == dict.fromkeys(("page.html", "page.html.gz", "page.html.zst"), ("none",))
+        assert declared == dict.fromkeys(
+            ("page.html", "page.html.gz", "page.html.br", "page.html.zst"), ("none",)
+        )
         gz_path = Path(str(path) + ".gz")
+        br_path = Path(str(path) + ".br")
         zst_path = Path(str(path) + ".zst")
         assert gz_path.is_file()
+        assert br_path.is_file()
         assert zst_path.is_file()
         assert int.from_bytes(gz_path.read_bytes()[4:8], "little") == 0
         declared.clear()
@@ -744,6 +755,7 @@ class TestReportPayloadShape:
         assert declared == {"page.html": ("none",)}
         assert path.read_text(encoding="utf-8") == "x"
         assert not gz_path.exists()
+        assert not br_path.exists()
         assert not zst_path.exists()
 
     def test_regenerate_removes_pages_it_no_longer_writes(
@@ -762,11 +774,14 @@ class TestReportPayloadShape:
         stale = [
             site / "index-p2.html",
             site / "index-p2.html.gz",
+            site / "index-p2.html.br",
             site / "index-p2.html.zst",
             site / "import-stubs.html",
             site / "import-stubs.html.gz",
+            site / "import-stubs.html.br",
             site / "callgraph.mmd",
             site / "callgraph.mmd.zst",
+            site / "callgraph.mmd.br",
         ]
         for path in stale:
             path.write_bytes(b"stale previous report")

@@ -70,6 +70,7 @@ dependencies = [
     "tree-sitter>=0.27.0,<1",  # C AST parsing (c_syntax/parser.py, c_syntax/struct_parser.py, matcher/ast_engine.py)
     "tree-sitter-c>=0.24.2,<1",  # C grammar for tree-sitter
     "typer>=0.29.3,<1",  # CLI framework (every main_entry); floor tracks lock
+    "brotli>=1.2.1,<2",
 ]
 
 [project.optional-dependencies]
@@ -829,6 +830,8 @@ mypy_path = ["tests"]
 # justification bar as the entries below).
 [[tool.mypy.overrides]]
 module = [
+    "brotli",
+    "brotli.*",  # ships no type information / py.typed
     "capstone",
     "capstone.*",  # no stubs / py.typed shipped upstream
     "binsync",

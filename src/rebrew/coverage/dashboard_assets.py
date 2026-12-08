@@ -1823,8 +1823,8 @@ FAVICON_ETAG = f'"{FAVICON_VERSION}"'
 #: the one cold connection: an unprioritized icon queues with the resources
 #: that paint and spends its 324 raw bytes and ~600 B of header reserve on
 #: the initial window ahead of them. Served raw: at 324 B the precompressed
-#: zstd/gzip blobs (226/232 B) saved under 100 B for a whole extra
-#: negotiated-encoding cache entry each, and the icon is fetched once.
+#: zstd/br/gzip blobs saved under 100 B for whole extra
+#: negotiated-encoding cache entries each, and the icon is fetched once.
 FAVICON_URL = f"{FAVICON_PATH}?v={FAVICON_VERSION}"
 #: The share card rides the same content-hashed serving as the mark: a
 #: crawler fetches it once, and a token retune is a new URL. Served raw for
@@ -1898,6 +1898,12 @@ def index_html_zstd() -> bytes:
 
 
 @lru_cache(maxsize=1)
+def index_html_br() -> bytes:
+    """Brotli-compressed dashboard index, built lazily on first request."""
+    return precompress(INDEX_HTML_BYTES, "br") or INDEX_HTML_BYTES
+
+
+@lru_cache(maxsize=1)
 def index_html_gzip() -> bytes:
     """Gzip-compressed dashboard index, built lazily on first request."""
     return precompress(INDEX_HTML_BYTES, "gzip") or INDEX_HTML_BYTES
@@ -1910,6 +1916,12 @@ def app_js_zstd() -> bytes:
 
 
 @lru_cache(maxsize=1)
+def app_js_br() -> bytes:
+    """Brotli-compressed dashboard client, built lazily on first request."""
+    return precompress(APP_JS_BYTES, "br") or APP_JS_BYTES
+
+
+@lru_cache(maxsize=1)
 def app_js_gzip() -> bytes:
     """Gzip-compressed dashboard client, built lazily on first request."""
     return precompress(APP_JS_BYTES, "gzip") or APP_JS_BYTES
@@ -1919,6 +1931,12 @@ def app_js_gzip() -> bytes:
 def views_js_zstd() -> bytes:
     """Zstd-compressed dashboard views script, built lazily on first request."""
     return precompress(VIEWS_JS_BYTES, "zstd") or VIEWS_JS_BYTES
+
+
+@lru_cache(maxsize=1)
+def views_js_br() -> bytes:
+    """Brotli-compressed dashboard views script, built lazily on first request."""
+    return precompress(VIEWS_JS_BYTES, "br") or VIEWS_JS_BYTES
 
 
 @lru_cache(maxsize=1)
@@ -1963,11 +1981,14 @@ __all__ = [
     "VIEWS_JS_VERSION",
     "VIEWS_JS_WIRE",
     "ZONELESS_INSTANT_RE",
+    "app_js_br",
     "app_js_gzip",
     "app_js_zstd",
+    "index_html_br",
     "index_html_gzip",
     "index_html_zstd",
     "script_for_wire",
+    "views_js_br",
     "views_js_gzip",
     "views_js_zstd",
 ]
