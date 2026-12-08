@@ -2811,6 +2811,62 @@ class TestFileSimilarity:
         matched, span = linker_produced_match(body, b"AAAAzzzzBBBB", (4, 8))
         assert (matched, span) == (6, 8)
 
+    def test_splice_at_vector_lane_sizes_matches_scalar_count(self) -> None:
+        """The splice cut plus the >=64 KiB NumPy lanes equal a scalar count.
+
+        ``linker_produced_match`` cuts ``[start, end)`` from both buffers
+        and delegates to ``compare_file_bytes``, whose chunked lanes the
+        splice tests above never reach (all under 16 bytes): a cut that
+        lands on a chunk seam, runs past the shorter buffer, or is
+        empty must still count exactly the bytes outside the splice.
+        The reference recomputes the cut and counts matches byte by
+        byte; flips sit on the splice boundaries and the 4 MiB chunk
+        seam so an off-by-one there changes the count.
+        """
+        import random
+
+        rng = random.Random(5)
+        chunk = 4 * 1024 * 1024
+
+        def _scalar(ref: bytes, built: bytes, splice: tuple[int, int]) -> tuple[int, int]:
+            start, end = splice
+
+            def _cut(buf: bytes) -> bytes:
+                if start >= len(buf):
+                    return buf
+                return buf[:start] + buf[min(end, len(buf)) :]
+
+            r, b = _cut(ref), _cut(built)
+            matched = sum(x == y for x, y in zip(r, b, strict=False))
+            return matched, max(len(r), len(b))
+
+        for size, splice in (
+            (70_000, (10, 20)),
+            (70_000, (65_530, 65_540)),
+            (70_000, (69_990, 80_000)),
+            (70_000, (70_000, 70_010)),
+            (70_000, (30, 30)),
+            (chunk + 100, (chunk - 50, chunk + 50)),
+        ):
+            reference = bytearray(rng.randrange(256) for _ in range(size))
+            built = bytearray(reference)
+            start, end = splice
+            for i in (0, start - 1, start, end - 1, end, size - 1):
+                if 0 <= i < size:
+                    built[i] ^= 0xFF
+            ref_b, built_b = bytes(reference), bytes(built)
+            assert linker_produced_match(ref_b, built_b, splice) == _scalar(
+                ref_b, built_b, splice
+            ), (size, splice)
+            # Shorter built side: the cut clamps to its length and the
+            # tail past the shared prefix stays unmatched.
+            short = built_b[: size - 3]
+            assert linker_produced_match(ref_b, short, splice) == _scalar(ref_b, short, splice), (
+                size,
+                splice,
+                "short",
+            )
+
     def test_raw_link_is_the_scored_file(self, tmp_path: Path) -> None:
         build = tmp_path / "build"
         build.mkdir()
