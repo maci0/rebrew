@@ -561,13 +561,33 @@ def caller_counts(
     return counts
 
 
+def caller_count(name: str, caller_counts_map: dict[str, int] | None) -> int:
+    """Declaration count for *name* and its ``_`` alias, or 0 with no map."""
+    if not caller_counts_map:
+        return 0
+    return caller_counts_map.get(name, 0) + caller_counts_map.get("_" + name, 0)
+
+
 def caller_boost(name: str, caller_counts_map: dict[str, int] | None) -> float:
     """Effort tie-break bonus for unfinished-source declaration hints."""
-    if not caller_counts_map:
-        return 0.0
-    callers = caller_counts_map.get(name, 0) + caller_counts_map.get("_" + name, 0)
     # Integer compare before scaling: 5 callers already hit the 15.0 cap.
     # ``5.0 * callers`` raises OverflowError on a huge-int count.
+    return caller_boost_for_count(caller_count(name, caller_counts_map))
+
+
+def caller_suffix(
+    desc: str, name: str, caller_counts_map: dict[str, int] | None, *, callers: int | None = None
+) -> str:
+    """Report declaration hints without claiming proven blocked callers."""
+    if callers is None:
+        callers = caller_count(name, caller_counts_map)
+    if callers <= 0:
+        return desc
+    return f"{desc} — declared by {callers} unfinished source file(s)"
+
+
+def caller_boost_for_count(callers: int) -> float:
+    """Effort tie-break bonus for an already-resolved declaration count."""
     if isinstance(callers, bool) or not isinstance(callers, int):
         try:
             callers_f = float(callers)
@@ -577,16 +597,6 @@ def caller_boost(name: str, caller_counts_map: dict[str, int] | None) -> float:
     if callers <= 0:
         return 0.0
     return 15.0 if callers >= 3 else 5.0 * callers
-
-
-def caller_suffix(desc: str, name: str, caller_counts_map: dict[str, int] | None) -> str:
-    """Report declaration hints without claiming proven blocked callers."""
-    if not caller_counts_map:
-        return desc
-    callers = caller_counts_map.get(name, 0) + caller_counts_map.get("_" + name, 0)
-    if callers <= 0:
-        return desc
-    return f"{desc} — declared by {callers} unfinished source file(s)"
 
 
 # ---------------------------------------------------------------------------
@@ -673,6 +683,8 @@ __all__ = [
     "begin_extern_cache",
     "calculate_roi",
     "caller_boost",
+    "caller_boost_for_count",
+    "caller_count",
     "caller_counts",
     "caller_suffix",
     "display_path",

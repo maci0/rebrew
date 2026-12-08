@@ -38,6 +38,8 @@ lazy from rebrew.metadata.bindings import DATA_KINDS
 lazy from rebrew.utils import atomic_write_text, read_toml_text, sha256_file
 lazy from rebrew.utils import escape_log_text as escape_log_text
 
+_ERR_CODE_RE = re.compile(r"[a-z][a-z_]{0,63}")
+
 
 def ops_binding(name: str, default: Any) -> Any:
     """Resolve *name* from ``rebrew.ops`` when loaded so monkeypatches take effect."""
@@ -953,7 +955,7 @@ def not_run_detail(error: Any) -> str:
     named = [
         _NOT_RUN_KINDS.get(str(fields.get("kind")), "an error"),
         *([f"HTTP {status}"] if isinstance(status, int) and not isinstance(status, bool) else []),
-        *([code] if isinstance(code, str) and re.fullmatch(r"[a-z][a-z_]{0,63}", code) else []),
+        *([code] if isinstance(code, str) and _ERR_CODE_RE.fullmatch(code) else []),
     ]
     return (
         f"the recompile service did not run the compile ({', '.join(named)}): nothing was applied"

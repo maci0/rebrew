@@ -74,6 +74,7 @@ def validate_http_url(value: str, field_name: str) -> str:
 
 
 _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+_ALLOWED_HOST_RE = re.compile(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?")
 _UNPINNED_MODELS = frozenset({"latest", "auto", "default"})
 
 
@@ -710,7 +711,7 @@ def check_env_ops_allowed_hosts(raw: str) -> None:
 
     for item in raw.split(","):
         item = item.strip()
-        if item and not re.fullmatch(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?", fold_host(item)):
+        if item and not _ALLOWED_HOST_RE.fullmatch(fold_host(item)):
             raise ConfigError(
                 "REBREW_OPS_ALLOWED_HOSTS must contain exact DNS names and optional ports"
             )

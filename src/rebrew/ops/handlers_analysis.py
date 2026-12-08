@@ -110,6 +110,8 @@ lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.bindings import BindingConflictError
 lazy from rebrew.utils import read_json_text, sha256_file
 
+_GENERATED_REPORT_RE = re.compile(r"reports/generated/[0-9a-f]{32}")
+
 if TYPE_CHECKING:
     from rebrew.ops.requests import (
         AddressRequest,
@@ -831,7 +833,7 @@ def report(config: WorkerConfig, req: ReportRequest) -> dict[str, Any]:
     if req.files:
         if req.coverage_input.version != 1 or not req.coverage_input_digest:
             verified_coverage_inputs_required()
-        if not re.fullmatch(r"reports/generated/[0-9a-f]{32}", req.output_dir):
+        if not _GENERATED_REPORT_RE.fullmatch(req.output_dir):
             raise invalid_request("retained report output must have a unique generated path")
         if out != config.require_workspace() / req.output_dir:
             raise invalid_request("retained report output must not traverse symlinks")

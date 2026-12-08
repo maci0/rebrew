@@ -974,6 +974,8 @@ lazy from rebrew.ops.http import (
 
 logger = logging.getLogger(__name__)
 
+_ALLOWED_HOST_RE = re.compile(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?")
+
 # Read by name through ``ops_binding`` (``invalid_request`` is public on
 # this module; ``named_snapshot`` imports it from here under that name).
 _DNS_SLOTS = DNS_SLOTS
@@ -1634,7 +1636,7 @@ def serve_command(
     except OpsError as exc:
         error_exit(str(exc))
     hosts = frozenset(fold_host(item.strip()) for item in allowed_hosts.split(",") if item.strip())
-    if any(not re.fullmatch(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?", item) for item in hosts):
+    if any(not _ALLOWED_HOST_RE.fullmatch(item) for item in hosts):
         error_exit("--allowed-hosts must contain exact DNS names and optional ports")
     try:
         stop_telemetry = telemetry.configure_from_env("relumea-rebrew", __version__)

@@ -119,6 +119,7 @@ def _never_sent_http() -> tuple[type[BaseException], ...]:
 #: Unicode rules and accepts ``café`` or ``名前``, which MSVC6-era compilers
 #: reject.  Names from linker output, BinSync, or the CLI are external text.
 _C_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+_RUNTIME_NAME_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*")
 
 #: A PE import/export name as a single linker token.  Import-descriptor and
 #: name-table strings are raw bytes from the target binary, decoded latin-1 and
@@ -1535,7 +1536,7 @@ def container_oci_runtime(runtime: str | None = None) -> str:
     if runtime is None:
         runtime = os.environ.get("REBREW_OCI_RUNTIME", "")
     runtime = runtime.strip()
-    if runtime and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", runtime):
+    if runtime and not _RUNTIME_NAME_RE.fullmatch(runtime):
         raise ConfigError("REBREW_OCI_RUNTIME must be a runtime name registered with the frontend")
     return runtime
 

@@ -56,7 +56,8 @@ from .models import (
     PROVE_MAX_FUNC_BYTES,
     TodoItem,
     calculate_roi,
-    caller_boost,
+    caller_boost_for_count,
+    caller_count,
     caller_counts,
     caller_suffix,
     item_domain,
@@ -406,15 +407,16 @@ def collect_active_functions(
             # resolve_source_arg from the project root.
             cmd = f"rebrew diff 0x{va:08x}"
 
+        callers = caller_count(name, caller_counts_map)
         items.append(
             TodoItem(
                 category=category,
-                roi_score=score + caller_boost(name, caller_counts_map),
+                roi_score=score + caller_boost_for_count(callers),
                 va=va,
                 name=name,
                 size=size,
                 filename=filename,
-                description=caller_suffix(desc, name, caller_counts_map),
+                description=caller_suffix(desc, name, caller_counts_map, callers=callers),
                 command=cmd,
                 byte_delta=calc_delta,
                 status=status,

@@ -15,6 +15,7 @@ lazy from typing import Any
 lazy from rebrew.c_syntax.parser import walk_tree
 
 _PACK_RE = re.compile(r"\s*#\s*pragma\s+pack\s*\(([^)]*)\)")
+_LABEL_RE = re.compile(r"[A-Za-z_]\w*")
 
 _PRIMITIVE_SIZES: dict[str, int] = {
     "char": 1,
@@ -355,7 +356,7 @@ def _packing_after(text: str, current: int, stack: list[tuple[str, int]]) -> int
     for arg in args:
         if arg in {"1", "2", "4", "8", "16"} and number is None:
             number = int(arg)
-        elif operation and not label and re.fullmatch(r"[A-Za-z_]\w*", arg):
+        elif operation and not label and _LABEL_RE.fullmatch(arg):
             label = arg
         else:
             return current

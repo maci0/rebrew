@@ -49,6 +49,8 @@ lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import atomic_write_text, preset_module_key
 lazy from rebrew.workspace.config import config_path
 
+_CMAKE_TARGET_RE = re.compile(r"[A-Za-z0-9_.+-]+")
+
 #: Keep RST design notes out of help: Rich displays their double backticks and emphasis markers
 #: literally.
 app = typer.Typer(
@@ -225,7 +227,7 @@ def main(
 ) -> None:
     """Write the per-file CFLAGS table as a CMake include."""
     cfg = require_config(target=target, json_mode=json_output)
-    if cmake_target is not None and re.fullmatch(r"[A-Za-z0-9_.+-]+", cmake_target) is None:
+    if cmake_target is not None and _CMAKE_TARGET_RE.fullmatch(cmake_target) is None:
         error_exit("--cmake-target must be a CMake build target name", json_mode=json_output)
     requested: dict[str, Path] = {}
     if sources_file is not None:
