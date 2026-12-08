@@ -1146,3 +1146,22 @@ class TestRecordWiseDigest:
             thread.join(timeout=30)
         assert errors == []
         assert seen and set(seen) == {expected}
+
+    def test_untracked_routed_reads_skip_semantic_digest(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.metadata.replication as replication
+
+        _project(tmp_path)
+        _raw(tmp_path, "toml").write({"format": 3, "GAME.0x00001000": {"name": "fn"}}, "test")
+
+        def refuse(*_args: object, **_kwargs: object) -> str:
+            raise AssertionError("semantic digest computed on untracked routed read")
+
+        monkeypatch.setattr(replication, "_digest", refuse)
+        store = metadata_store(tmp_path / "rebrew-functions.toml", root=tmp_path)
+        assert store.exists() is True
+        fp = store.fingerprint()
+        assert fp
+        assert store.digest() is not None
+        assert store.read("test")["GAME.0x00001000"]["name"] == "fn"

@@ -165,14 +165,31 @@ def _parse_rendered(text: str) -> dict[str, Any] | None:
 
 @dataclass(frozen=True)
 class _Record:
-    clock: dict[str, int]
+    _clock: dict[str, int] | None
     updated_at_ns: int
     content: str
     deleted: bool
-    # Guards the lazy hash writes below: ``_LOADED``/``_VIEWS`` hand the same
+    _untracked_store: str | None = None
+    # Guards the lazy hash/clock writes below: ``_LOADED``/``_VIEWS`` hand the same
     # instance to concurrent handler threads, and a bare ``cached_property``
     # is an unsynchronized check-then-set on a free-threaded interpreter.
     _hash_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+
+    @property
+    def clock(self) -> dict[str, int]:
+        if self._clock is not None:
+            return self._clock
+        cached: dict[str, int] | None = self.__dict__.get("clock")
+        if cached is not None:
+            return cached
+        assert self._untracked_store is not None
+        digest = self.digest
+        with self._hash_lock:
+            cached = self.__dict__.get("clock")
+            if cached is None:
+                cached = {f"untracked:{self._untracked_store}:{digest}": 1}
+                self.__dict__["clock"] = cached
+            return cached
 
     @property
     def content_sha256(self) -> str:
@@ -358,20 +375,21 @@ def _observed(store: MetadataStore, recorded: _Record | None) -> _Record | None:
     if not exists and recorded is None:
         return None
     content = text or ""
-    if recorded is not None and recorded.deleted == (not exists) and recorded.content == content:
+    if recorded is None:
+        return _Record(None, 0, content, False, _untracked_store=store.name)
+    if recorded.deleted == (not exists) and recorded.content == content:
         # Same text, same digest: skip parsing the document to hash it.
         return recorded
     digest = _digest(content, not exists)
-    if recorded is not None and digest == recorded.digest:
+    if digest == recorded.digest:
         return recorded
-    clock = dict(recorded.clock) if recorded else {f"untracked:{store.name}:{digest}": 1}
-    if recorded is not None:
-        # An edit outside the router is independent of other replicas' pending writes.
-        node = f"external:{store.name}:{digest}"
-        clock[node] = clock.get(node, 0) + 1
+    # An edit outside the router is independent of other replicas' pending writes.
+    clock = dict(recorded.clock)
+    node = f"external:{store.name}:{digest}"
+    clock[node] = clock.get(node, 0) + 1
     return _Record(
         clock,
-        max(_now_ns(), recorded.updated_at_ns + 1) if recorded else 0,
+        max(_now_ns(), recorded.updated_at_ns + 1),
         content,
         not exists,
     )
@@ -380,6 +398,8 @@ def _observed(store: MetadataStore, recorded: _Record | None) -> _Record | None:
 def _winner(key: str, records: list[_Record]) -> _Record | None:
     if not records:
         return None
+    if len(records) == 1:
+        return records[0]
     maxima = [
         r
         for r in records
@@ -411,7 +431,7 @@ def _winner(key: str, records: list[_Record]) -> _Record | None:
     # once merged, propagate through every later ``prior + 1`` fence.
     # The merged stamp is the least stamp among the maxima: the earliest
     # host claim both twins' contents already satisfy.
-    chosen = max(maxima, key=lambda record: record.digest)
+    chosen = maxima[0] if len(maxima) == 1 else max(maxima, key=lambda record: record.digest)
     clock: dict[str, int] = {}
     for record in maxima:
         for node, revision in record.clock.items():
@@ -840,6 +860,23 @@ class RoutedStore:
         return doc
 
     def exists(self) -> bool:
+        session: _Session | None = getattr(_ACTIVE, "sessions", {}).get(self.root)
+        if session is not None and self.key in session.changed:
+            return not session.records[self.key].deleted
+        local, _ = _load(TomlStore(self.root / JOURNAL_PATH, self.root))
+        if self.key not in local:
+
+            def probe(store: MetadataStore, records: dict[str, _Record]) -> bool | None:
+                if self.key in records:
+                    return None
+                receipts = self._other_receipts(store.name, local)
+                if any(self.key in replica for replica in receipts.values()):
+                    return None
+                return store.exists()
+
+            fast = self._read_from(probe, local)
+            if fast is not None:
+                return fast
         record = self._view()
         return record is not None and not record.deleted
 
@@ -848,14 +885,14 @@ class RoutedStore:
         return record.content.encode("utf-8") if record is not None and not record.deleted else None
 
     def digest(self) -> str | None:
-        content = self.snapshot()
-        return hashlib.sha256(content).hexdigest() if content is not None else None
+        record = self._view()
+        return record.content_sha256 if record is not None and not record.deleted else None
 
     def fingerprint(self) -> Fingerprint:
         record = self._view()
         if record is None or record.deleted:
             return ()
-        return ((self.key, record.updated_at_ns, int(record.digest, 16), 0, 1),)
+        return ((self.key, record.updated_at_ns, int(record.content_sha256, 16), 0, 1),)
 
     def inputs(self) -> tuple[Path, ...]:
         return tuple(

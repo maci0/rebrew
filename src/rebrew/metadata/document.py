@@ -12,11 +12,11 @@ import threading
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
-lazy import json
 lazy import unicodedata
 lazy from collections.abc import Sequence
 lazy from datetime import UTC, datetime
 
+lazy import msgspec
 lazy import tomlkit
 lazy from tomlkit import TOMLDocument
 
@@ -24,7 +24,7 @@ lazy from rebrew.metadata.replication import RoutedStore
 lazy from rebrew.metadata.source_schema import validate_source_metadata
 lazy from rebrew.metadata.sqlite import SqliteStore
 lazy from rebrew.metadata.storage import Fingerprint, metadata_store
-lazy from rebrew.utils import atomic_write_text, clone_plain, read_json_text
+lazy from rebrew.utils import atomic_write_bytes, clone_plain
 
 FORMAT_KEY = "format"
 FORMAT_VERSION = 2
@@ -255,7 +255,10 @@ def _read_doc_cache(
     if written is not None and written[1] != token and _sidecar_identity(cache_path) == written[0]:
         return None
     try:
-        payload = json.loads(read_json_text(cache_path))
+        raw = cache_path.read_bytes()
+        if raw.startswith(b"\xef\xbb\xbf"):
+            raw = raw[3:]
+        payload = msgspec.json.decode(raw)
     except FileNotFoundError:
         return None
     except (OSError, ValueError, TypeError) as exc:
@@ -313,10 +316,9 @@ def _write_doc_cache(
         "rows": [[module, va, fields] for (module, va), fields in result.items()],
     }
     try:
-        atomic_write_text(
+        atomic_write_bytes(
             cache_path,
-            json.dumps(payload, separators=(",", ":")),
-            encoding="utf-8",
+            msgspec.json.encode(payload),
             durable=False,
         )
     except OSError as exc:
