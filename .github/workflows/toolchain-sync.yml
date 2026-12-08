@@ -68,8 +68,13 @@ jobs:
           # set -e would kill the step before the jq gate names offenders.
           export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
           export TZ=UTC LC_ALL=C PYTHONHASHSEED=0
+          # Read the pin from .python-version (the single pin site, as
+          # tools/ci_uv_sync.sh does) instead of spelling the patch here: a
+          # literal copy drifts silently on a patch bump, so the nightly
+          # verdict would run a different interpreter than CI built with.
+          python_pin="$(cat .python-version)"
           result=$(env -u PYTHONOPTIMIZE uv run --frozen --managed-python \
-            --python 3.15.2 rebrew toolchain check-updates --json || true)
+            --python "$python_pin" rebrew toolchain check-updates --json || true)
           # `jq .` alone exits 0 on empty input (no output objects),
           # turning a crashed check-updates (exit 1 swallowed above,
           # stderr only) into a green nightly: require exactly one

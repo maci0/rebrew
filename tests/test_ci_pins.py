@@ -207,6 +207,13 @@ class TestCiPins:
         assert set(pins) == {pin}, (
             f".pre-commit-config.yaml pins {sorted(set(pins))}, .python-version is {pin}"
         )
+        # toolchain-sync.yml reads the pin from .python-version at run time
+        # (as tools/ci_uv_sync.sh does); a spelled literal there would drift
+        # on a bump with nothing noticing, so forbid the copy and require
+        # the read-back.
+        sync = SYNC_YML.read_text(encoding="utf-8")
+        assert 'python_pin="$(cat .python-version)"' in sync
+        assert "3.15" not in sync, "toolchain-sync.yml spells a Python literal"
 
     def test_resembl_ref_aligned(self) -> None:
         make_ref = _makefile_resembl_ref()
@@ -295,13 +302,16 @@ class TestCiPins:
         assert overrides == [f'["{python_version}"]', "${{ matrix.python-version }}"], overrides
         assert f"matrix.python-version == '{python_version}'" in ci
         assert "python-version:" not in SYNC_YML.read_text(encoding="utf-8")
-        # The drift verdict's own `--python` spelling must carry the same
+        # The drift verdict's own `--python` argument must carry the same
         # pin: the assertion above guards the setup-uv input key, not the
-        # `uv run --python <pin>` line, so a `.python-version` bump that
-        # missed that one literal left the nightly reading drift under the
-        # old interpreter while every gate stayed green.
-        spelled = re.findall(r"--python (\S+)", SYNC_YML.read_text(encoding="utf-8"))
-        assert spelled == [python_version], spelled
+        # `uv run --python <pin>` line. The workflow reads the pin from
+        # .python-version at run time (as tools/ci_uv_sync.sh does), so a
+        # bump moves it with the pin site instead of leaving a stale
+        # literal; forbid any spelled copy.
+        sync_text = SYNC_YML.read_text(encoding="utf-8")
+        spelled = re.findall(r"--python (\S+)", sync_text)
+        assert spelled == ['"$python_pin"'], spelled
+        assert 'python_pin="$(cat .python-version)"' in sync_text
 
     def test_every_job_uses_the_shared_setup_action(self) -> None:
         """All Core CI jobs share uv setup."""
@@ -2951,6 +2961,24 @@ class TestCiPins:
         stale_sbom = verify()
         assert stale_sbom.returncode != 0, stale_sbom.stdout + stale_sbom.stderr
         assert "sbom-sha256" in stale_sbom.stderr
+
+        # A manifest with no sbom-sha256 line must fail, not skip the check:
+        # `make build` always writes the line and the BOM, so its absence
+        # means the shipped set is incomplete (or hand-assembled).
+        sbom_path = tmp_path / "dist" / "rebrew.cdx.json"
+        sbom_path.write_bytes(b"sbom")
+        buildinfo = tmp_path / "dist" / "rebrew.buildinfo"
+        lines = [
+            line
+            for line in buildinfo.read_text(encoding="utf-8").splitlines()
+            if not line.startswith("sbom-sha256=")
+        ]
+        buildinfo.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        missing_sbom_line = verify()
+        assert missing_sbom_line.returncode != 0, (
+            missing_sbom_line.stdout + missing_sbom_line.stderr
+        )
+        assert "sbom-sha256" in missing_sbom_line.stderr
 
     def test_build_warns_on_an_uncommitted_tree(self) -> None:
         """Artifacts from a dirty tree match no commit, and build-repro says so.
@@ -5846,8 +5874,13 @@ class TestToolchainSync:
             )
             stub_path.chmod(0o755)
             path_env = scratch + os.pathsep + os.environ.get("PATH", "")
+            # The drift script reads .python-version for its pin; give the
+            # scratch dir that file so `cat` resolves the same 3.15.2 the
+            # stub expects, independent of the caller's cwd.
+            Path(scratch, ".python-version").write_text("3.15.2\n", encoding="utf-8")
             result = subprocess.run(
                 ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                cwd=scratch,
                 env={
                     **os.environ,
                     "PATH": path_env,

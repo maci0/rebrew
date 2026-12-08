@@ -1689,11 +1689,9 @@ verify-dist: require-dist ensure-uv
 	}; \
 	rec wheel-sha256; check wheel-sha256 "$$RECORDED" "$$(sha "$$wheel")"; \
 	rec sdist-sha256; check sdist-sha256 "$$RECORDED" "$$(sha "$$sdist")"; \
-	RECORDED=$$(sed -n "s/^sbom-sha256=//p" dist/rebrew.buildinfo | head -n 1); \
-	if [ -n "$$RECORDED" ]; then \
-	  [ -f dist/rebrew.cdx.json ] || { echo "ERROR: sbom-sha256 recorded but dist/rebrew.cdx.json missing" >&2; exit 1; }; \
-	  check sbom-sha256 "$$RECORDED" "$$(sha dist/rebrew.cdx.json)"; \
-	fi; \
+	rec sbom-sha256; \
+	[ -f dist/rebrew.cdx.json ] || { echo "ERROR: sbom-sha256 recorded but dist/rebrew.cdx.json missing" >&2; exit 1; }; \
+	check sbom-sha256 "$$RECORDED" "$$(sha dist/rebrew.cdx.json)"; \
 	rec build-constraints-sha256; check build-constraints-sha256 "$$RECORDED" "$$(sha build-constraints.txt)"; \
 	rec uv-lock-sha256; check uv-lock-sha256 "$$RECORDED" "$$(sha uv.lock)"; \
 	rec SOURCE_DATE_EPOCH; check SOURCE_DATE_EPOCH "$$RECORDED" "$(SOURCE_DATE_EPOCH)"; \
@@ -1706,7 +1704,7 @@ verify-dist: require-dist ensure-uv
 	installed_uv=$$(uv --version | awk '{print $$2}'); \
 	recorded_uv_ver=$$(printf '%s' "$$RECORDED" | awk '{print $$2}'); \
 	[ "$$recorded_uv_ver" = "$$installed_uv" ] || { echo "ERROR: uv: buildinfo records $$recorded_uv_ver, installed uv reports $$installed_uv" >&2; exit 1; }; \
-	echo "dist provenance OK: $${wheel##*/}, $${sdist##*/} and the SBOM (when recorded) match dist/rebrew.buildinfo"
+	echo "dist provenance OK: $${wheel##*/}, $${sdist##*/} and the SBOM match dist/rebrew.buildinfo"
 
 # CycloneDX 1.5 SBOM from the committed lock (no network).  Writes
 # dist/rebrew.cdx.json so package CI / release consumers share one inventory.
@@ -1913,7 +1911,7 @@ gen-skills-check: warn-resembl ensure-uv
 # date, so the run is reproducible without the caller remembering to export
 # it (sync_decomp_flags.py refuses an unset epoch rather than falling back
 # to the wall clock).
-FLAGS_REF ?= $(shell sed -n 's/^Commit: \([0-9a-f]\{7,40\}\)$$/\1/p' src/rebrew/flag_data.py | head -n 1)
+FLAGS_REF ?= $(shell sed -n 's/^Commit: \([0-9a-f]\{40\}\)$$/\1/p' src/rebrew/flag_data.py | head -n 1)
 gen-flags: warn-resembl ensure-uv
 	@if [ -z "$(FLAGS_REF)" ]; then \
 	  echo "ERROR: no FLAGS_REF and no Commit: stamp in src/rebrew/flag_data.py;" >&2; \
