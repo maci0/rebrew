@@ -3946,6 +3946,13 @@ class TestCiPins:
         for target in ("test", "coverage"):
             assert "warn-cmake" in _makefile_prereqs(target), target
             assert "warn-objdump" in _makefile_prereqs(target), target
+        # The single-file loop names the same absences up front (like
+        # warn-clang/warn-objconv there): a cmake/objdump test run via
+        # test-one must not read green having skipped without the
+        # SKIPPED- line the full gates print.
+        for target in ("test-one", "test-failed"):
+            assert "warn-cmake" in _makefile_prereqs(target), target
+            assert "warn-objdump" in _makefile_prereqs(target), target
         makefile = MAKEFILE.read_text(encoding="utf-8")
         assert "SKIPPED-cmake:" in makefile
         assert "SKIPPED-objdump:" in makefile

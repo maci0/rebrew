@@ -1085,7 +1085,7 @@ test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch wa
 # a log line); $(FLAGS) follows every default, so a FLAGS `--junitxml=` /
 # `--durations=` / `--tb=` / `-q` still wins (pytest keeps the last value).
 TEST_ONE_JUNITXML ?= build/coverage/junit-test-one.xml
-test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-objconv warn-git warn-jq ensure-uv warn-test-extras
+test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-cmake warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
 	@if [ -z "$(T)" ]; then \
 	  echo "ERROR: make test-one needs a target (empty T would run the full suite)."; \
 	  echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
@@ -1152,7 +1152,7 @@ test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-cla
 # lastfailed names them; with no failures recorded this refuses instead of
 # silently collecting the whole suite. FLAGS follows every default, as in
 # test-one, so a caller's --junitxml=/--durations=/--tb=/-q still wins.
-test-failed: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-objconv warn-git warn-jq ensure-uv warn-test-extras
+test-failed: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-cmake warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
 	@if [ ! -f .pytest_cache/v/cache/lastfailed ]; then \
 	  echo "ERROR: make test-failed needs a recorded failure (.pytest_cache/v/cache/lastfailed missing)."; \
 	  echo "Run 'make test' or 'make test-one T=<node>' first; test-failed reruns only its failures."; \
