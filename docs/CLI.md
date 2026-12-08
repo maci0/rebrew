@@ -3127,8 +3127,8 @@ Detection matches the decompressor stub (both the canonical and the patched
 this command when it recognizes a packed binary.
 
 The default destination appends `.unpacked.exe` to the input path.
-An existing destination is overwritten. Use a separate path to keep the
-packed input.
+An existing destination is overwritten, except the packed input and, run
+inside a project, any target's configured reference binary: both are refused.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -3816,7 +3816,8 @@ Byte-compare the .rsrc sections of two PEs; exit 1 when they differ.
 
 `rebrew binary resource extract [OPTIONS] PE`
 
-Extract the .rsrc section raw bytes to output.
+Extract the .rsrc section raw bytes to output. An output naming the input PE
+or, run inside a project, any target's configured reference binary is refused.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

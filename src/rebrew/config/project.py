@@ -799,6 +799,27 @@ def find_root(start: Path | str | None = None) -> Path:
     return found
 
 
+def reference_binaries() -> frozenset[Path]:
+    """The resolved reference binary of every target in the project around the working
+    directory; empty outside a project.
+
+    Reads only each target's ``binary``, so a writer can refuse to replace one
+    without loading (and validating) every target's config.
+    """
+    found = walk_up_to_root(Path.cwd())
+    if found is None:
+        return frozenset()
+    targets = normalized_targets(
+        as_table(read_project_toml(found / "rebrew-project.toml").get("targets", {}), "targets")
+    )
+    paths = (
+        resolve_path(found, data.get("binary"))
+        for data in targets.values()
+        if isinstance(data, dict)
+    )
+    return frozenset(path.resolve() for path in paths if path is not None)
+
+
 def lint_enum(value: Any, allowed: frozenset[str], field_name: str) -> str:
     """Return a known lint enum value, raising on a typo.
 

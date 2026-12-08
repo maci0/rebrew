@@ -18,7 +18,7 @@ lazy from typing import Any
 
 import typer
 
-lazy from rebrew.cli import console, error_exit, json_print
+lazy from rebrew.cli import console, error_exit, json_print, refuse_reference_binary_output
 lazy from rebrew.formats.lzexe import NotLzexeError, unpack_lzexe
 lazy from rebrew.utils import atomic_write_bytes
 
@@ -51,6 +51,7 @@ def main(
     out = output if output is not None else Path(str(binary) + ".unpacked.exe")
     if out.resolve() == binary.resolve():
         error_exit("--output must differ from the packed input", json_mode=json_output)
+    refuse_reference_binary_output(out, json_mode=json_output)
 
     try:
         # unpack_lzexe runs detection internally — derive the version from

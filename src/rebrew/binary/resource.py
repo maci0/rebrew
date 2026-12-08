@@ -12,7 +12,14 @@ lazy from typing import Any
 
 import typer
 
-lazy from rebrew.cli import EXIT_ERROR, EXIT_MISMATCH, console, error_exit, json_print
+lazy from rebrew.cli import (
+    EXIT_ERROR,
+    EXIT_MISMATCH,
+    console,
+    error_exit,
+    json_print,
+    refuse_reference_binary_output,
+)
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.utils import atomic_write_bytes
 
@@ -135,6 +142,7 @@ def extract(
     """Extract the .rsrc section raw bytes to output."""
     if output.resolve() == pe.resolve():
         error_exit("--output must differ from the input PE", json_mode=json_output)
+    refuse_reference_binary_output(output, json_mode=json_output)
     try:
         raw, info = _rsrc_bytes(pe)
     except (OSError, ValueError) as exc:

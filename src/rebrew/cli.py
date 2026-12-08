@@ -65,6 +65,7 @@ lazy from rebrew.config import (
     find_root,
     load_config,
     parse_env_log_level,
+    reference_binaries,
     target_module,
 )
 lazy from rebrew.metadata.bindings import (
@@ -437,6 +438,16 @@ def require_root(root: Path | None = None, *, json_mode: bool = False) -> Path:
         return find_root()
     except ConfigNotFoundError as exc:
         error_exit(str(exc), json_mode=json_mode, code=EXIT_ERROR, hint=_MISSING_PROJECT_HINT)
+
+
+def refuse_reference_binary_output(output: Path, *, json_mode: bool = False) -> None:
+    """Exit when *output* resolves to any configured target's reference binary."""
+    try:
+        protected = reference_binaries()
+    except (OSError, ValueError) as exc:
+        error_exit(f"Config error: {exc}", json_mode=json_mode, code=EXIT_ERROR)
+    if output.resolve() in protected:
+        error_exit("--output must not replace a configured reference binary", json_mode=json_mode)
 
 
 # ---------------------------------------------------------------------------
@@ -2383,6 +2394,7 @@ __all__ = [
     "parse_va",
     "print_report",
     "refusal_kind",
+    "refuse_reference_binary_output",
     "require_config",
     "require_non_negative",
     "require_positive_size",
