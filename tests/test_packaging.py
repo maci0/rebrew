@@ -910,8 +910,10 @@ class TestPackagingMetadata:
             int(fragment, 16)
             assert "python_flirt-" in url, dep
         lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
-        block = lock[lock.index('name = "python-flirt"') :]
-        block = block[: block.index("[[package]]")]
+        # uv forks one lock entry per direct URL, so the hashes span every block.
+        block = "".join(
+            entry for entry in lock.split("[[package]]") if 'name = "python-flirt"\n' in entry
+        )
         for dep in direct:
             fragment = dep.partition("#sha256=")[2].split(" ", 1)[0].split(";", 1)[0].strip()
             assert f"sha256:{fragment}" in block, dep

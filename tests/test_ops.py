@@ -16,6 +16,7 @@ import dataclasses
 import hashlib
 import http.client
 import http.server
+import io
 import json
 import logging
 import os
@@ -36,14 +37,15 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, override
-lazy from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any, NoReturn, TypedDict, override
+lazy from collections.abc import Callable, Generator, Mapping
 
 import pytest
 from bin_util import append_pe_section, le32, make_import_call_pe, make_pe, make_pe_stub
 from recompile_stub import serve_recompile
 from session_cache import build_once
 
+from rebrew import telemetry
 from rebrew.binary.discover import DISCOVERY_RULE
 from rebrew.coverage.report import SITE_DATA_KINDS
 from rebrew.ops import COMPILING_OPS, OPS, WorkerConfig, dispatch, target_name
@@ -251,12 +253,16 @@ def _refusal_sites(*modules: str) -> dict[str, _Definition]:
                 elif isinstance(code_node, ast.Name):
                     code = constants.get(code_node.id)
                 elif isinstance(code_node, ast.Constant):
-                    code = code_node.value
+                    code = code_node.value if isinstance(code_node.value, str) else None
                 else:
                     code = None
                 if code is None and code_node is None and name == "OpsError":
                     code = ops.ENGINE_ERROR
-                status = status_node.value if isinstance(status_node, ast.Constant) else None
+                status = (
+                    status_node.value
+                    if isinstance(status_node, ast.Constant) and isinstance(status_node.value, int)
+                    else None
+                )
                 if status is None and status_node is None and name == "OpsError":
                     status = 500
                 definition.refusals.append((f"{path.name}:{node.lineno}", code, status))
@@ -283,7 +289,7 @@ RENAME_BODY = b'{"source": "int f(void) { return 0; }\\n", "renames": [{"old": "
 
 def _refusal(config: WorkerConfig, op: str, body: bytes) -> dict[str, Any]:
     status, reply = dispatch(config, op, body)
-    refusal = json.loads(reply)
+    refusal: dict[str, Any] = json.loads(reply)
     _validate(_CONTRACT["error_response"], refusal)
     if op in COMPILING_OPS:
         assert "remote_compile" in refusal
@@ -346,7 +352,9 @@ def _analyse_fresh(root: Path) -> dict[str, Any]:
     """One ``analyse`` into the empty workspace of a worker root at *root*, and its reply."""
     root = root.resolve()
     filestore, workspace = _worker_dirs(root)
-    reply = _call(WorkerConfig(filestore, workspace), "rebrew.analyse", _analyse_request())
+    reply: dict[str, Any] = _call(
+        WorkerConfig(filestore, workspace), "rebrew.analyse", _analyse_request()
+    )
     _check_analysed(reply, workspace)
     return reply
 
@@ -466,12 +474,11 @@ def _import_killed_once_staged(config: WorkerConfig, request: Any) -> Mapping[st
     """A real ``import_archive`` killed (as by the kernel's SIGKILL) once its download and
     unpacked archive are staged and it has made a temporary file."""
     import tempfile
-    from typing import NoReturn
 
     import rebrew.workspace
     from rebrew.ops.handlers_analysis import import_archive
 
-    def killed(_root: Path | str) -> NoReturn:
+    def killed(root: Path | str) -> NoReturn:
         tempfile.mkstemp(prefix=_LEAK_PROBE)
         os.kill(os.getpid(), signal.SIGKILL)
         raise AssertionError("SIGKILL ends the process")
@@ -998,7 +1005,7 @@ class TestCallReferences:
         from rebrew.ops import CallScans
 
         scans = CallScans(max_entries=8, max_bytes=1 << 20)
-        answer = {"references": [], "import_slots": []}
+        answer: dict[str, list[object]] = {"references": [], "import_slots": []}
         started, release = threading.Event(), threading.Event()
         scanned = 0
 
@@ -1347,7 +1354,7 @@ class TestJumpTableListings:
 
         _in_process(monkeypatch, "rebrew.disassemble_bytes")
         runs: list[list[str]] = []
-        run = asm.run_process_group
+        from rebrew.utils import run_process_group as run
 
         def counted(cmd: Any, **kwargs: Any) -> Any:
             runs.append(list(cmd))
@@ -1448,9 +1455,9 @@ class TestListingRenderer:
 
         asm._listing_renderer_cached.cache_clear()
         asm._nasm_present.cache_clear()
-        monkeypatch.setattr(asm.shutil, "which", lambda _name: None)
+        monkeypatch.setattr(shutil, "which", lambda _name: None)
         assert asm.listing_renderer().endswith("+nasm-none")
-        monkeypatch.setattr(asm.shutil, "which", lambda _name: "/usr/bin/nasm")
+        monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/nasm")
         assert not asm.listing_renderer().endswith("+nasm-none")
 
 
@@ -1473,7 +1480,7 @@ class TestFunctionOps:
         world: tuple[WorkerConfig, Path],
         op: str,
         field: str,
-        value: Any,
+        value: object,
         required: dict[str, int],
     ) -> None:
         config, project = world
@@ -1828,6 +1835,7 @@ class TestFunctionOps:
         from rebrew.library.gen_flirt_pat import bytes_to_pat_line
 
         answers = []
+        key = ""
         for present in (True, False):
             config, project = _project_copy(world, f"flirt-index-{form}-{present}")
             assert config.workspace is not None
@@ -1972,7 +1980,7 @@ class TestScanOps:
         ],
     )
     def test_scan(
-        self, world: tuple[WorkerConfig, Path], op: str, field: str, expected: Any
+        self, world: tuple[WorkerConfig, Path], op: str, field: str, expected: object
     ) -> None:
         config, _project = world
         assert _call(config, op, _binary_file())[field] == expected
@@ -2120,7 +2128,7 @@ class TestProjectOps:
         exports = config.workspace / "exports" / tmp_path.name
         exports.mkdir(parents=True)
         write_coverage(project, exports, target=None, json_output=True)
-        request = {"project_dir": str(project), "snapshots": str(exports)}
+        request: dict[str, object] = {"project_dir": str(project), "snapshots": str(exports)}
         reply = _call(config, "rebrew.import-project", request)
         assert reply["coverage_dir"] == str(exports)
         assert reply["targets"][0]["document"] == str(exports / "coverage-mini.toml")
@@ -2301,7 +2309,7 @@ class TestUrlBinaries:
         self,
         tmp_path: Path,
         https_origin: str,
-        change: dict[str, Any],
+        change: dict[str, str],
         limit: int | None,
         detail: str,
     ) -> None:
@@ -3169,7 +3177,12 @@ class TestReconstructionOps:
         # The report is answered, never written: a durable write of a discarded copy is waste.
         syncs: list[int] = []
         real_fsync = os.fsync
-        monkeypatch.setattr(os, "fsync", lambda fd: (syncs.append(fd), real_fsync(fd))[1])
+
+        def counted_fsync(fd: int) -> None:
+            syncs.append(fd)
+            real_fsync(fd)
+
+        monkeypatch.setattr(os, "fsync", counted_fsync)
         status, body = dispatch(config, "rebrew.coverage_report", json.dumps(request).encode())
         monkeypatch.setattr(os, "fsync", real_fsync)
         assert status == 200, body
@@ -3340,7 +3353,7 @@ class TestReconstructionOps:
     @pytest.mark.parametrize("bound", ["MAX_REPORT_FILES", "MAX_REPORT_BYTES"])
     def test_a_retained_report_over_the_bounds_is_the_engines_failure(
         self,
-        fresh_analysis: tuple[Path, dict[str, Any]],
+        fresh_analysis: tuple[Path, dict[str, object]],
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         bound: str,
@@ -3391,10 +3404,11 @@ class TestReconstructionOps:
         assert _call(config, "rebrew.report", site)["manifest"]
         commands: list[list[str]] = []
 
+        workspace = config.workspace
+        assert workspace is not None
+
         def run_rebrew(arguments: list[str], project: Path, *_a: Any, **_k: Any) -> Any:
-            assert project.is_relative_to(config.workspace) and project.name.startswith(
-                "retained-target-"
-            )
+            assert project.is_relative_to(workspace) and project.name.startswith("retained-target-")
             commands.append(arguments)
             return _EMPTY_DATA_LIST if arguments[0] == "data" else {"dry_run": False}
 
@@ -3505,7 +3519,7 @@ class TestReconstructionOps:
         filestore, workspace = _worker_dirs(tmp_path)
         original = b"int add(int a, int b) { return a - b; }\n"
         project = b'[project]\ndefault_target="mini"\n[targets.mini]\nbinary="original/mini"\nformat="pe"\narch="x86_32"\nreversed_dir="src"\n'
-        entries = []
+        entries: list[dict[str, Any]] = []
         for name, data in (("rebrew-project.toml", project), ("src/add.c", original)):
             digest, key = _store(filestore, data)
             entries.append({"path": name, "digest": digest, "size": len(data), "key": key})
@@ -3713,8 +3727,8 @@ class TestReconstructionOps:
 
         monkeypatch.setattr(ops, "run_rebrew", record)
         for extra in ({}, {"instructions": True}):
-            body = json.dumps({**request, "no_promote": True, **extra}).encode()
-            status, reply = dispatch(config, "rebrew.verify_target", body)
+            payload = json.dumps({**request, "no_promote": True, **extra}).encode()
+            status, reply = dispatch(config, "rebrew.verify_target", payload)
             assert status == 200, reply
         assert "--instructions" not in argv[0] and "--instructions" in argv[1]
         monkeypatch.setattr(ops, "run_rebrew", run)
@@ -3819,6 +3833,7 @@ class TestReconstructionOps:
                 self.end_headers()
                 self.wfile.write(data)
 
+            @override
             def log_message(self, *_args: Any) -> None:
                 return
 
@@ -3855,6 +3870,7 @@ class TestReconstructionOps:
             "f@65544": unread,
             "f@4000000000": unread,
         }
+        entries: list[dict[str, object]] = []
         for name, signature in signatures.items():
             entries = [
                 {"va": 0x401000, "size": 8, "name": "fwd"},
@@ -4020,7 +4036,7 @@ class TestReconstructionOps:
             def poll(self, _timeout: float) -> bool:
                 return False
 
-            def recv(self):  # pragma: no cover - poll gates this
+            def recv(self) -> NoReturn:  # pragma: no cover - poll gates this
                 raise AssertionError("recv called past deadline")
 
         deadline = time.monotonic() - 1
@@ -4093,7 +4109,7 @@ class TestReconstructionOps:
         def _no_pidfd(_pid: int) -> int:
             raise AttributeError("module 'os' has no attribute 'pidfd_open'")
 
-        monkeypatch.setattr(supervise.os, "pidfd_open", _no_pidfd, raising=False)
+        monkeypatch.setattr(os, "pidfd_open", _no_pidfd, raising=False)
         supervise._kill_call_process(424242, b"TMPDIR=/nonexistent")
 
     def test_a_sweep_that_fails_is_logged_and_the_call_answered_by_its_child(
@@ -4172,7 +4188,7 @@ class TestReconstructionOps:
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
-        run: Callable[[WorkerConfig, Any], Mapping[str, Any]],
+        run: Callable[[WorkerConfig, object], Mapping[str, object]],
         detail: str,
     ) -> None:
         config, request, _inventory = _tail_call_project(tmp_path)
@@ -4255,8 +4271,10 @@ class TestReconstructionOps:
                 + comp.flush()
             )
 
+        store = config.filestore
+
         def scan(data: bytes) -> tuple[int, dict[str, Any]]:
-            digest, key = _store(config.filestore, data)
+            digest, key = _store(store, data)
             request = {
                 "project_dir": str(project),
                 "sha256": SHA256,
@@ -4506,7 +4524,7 @@ class TestReconstructionOps:
         world: tuple[WorkerConfig, Path],
         monkeypatch: pytest.MonkeyPatch,
         op: str,
-        extra: dict[str, Any],
+        extra: dict[str, str],
     ) -> None:
         """A recompile older than include bundles is refused before anything compiles."""
         config, project = _project_copy(world, op.removeprefix("rebrew."))
@@ -4542,7 +4560,7 @@ class TestReconstructionOps:
         world: tuple[WorkerConfig, Path],
         monkeypatch: pytest.MonkeyPatch,
         op: str,
-        extra: dict[str, Any],
+        extra: dict[str, str],
     ) -> None:
         config, project = _project_copy(world, "unshippable_" + op.removeprefix("rebrew."))
         (project / "src" / "mini" / "computed.c").write_text(
@@ -4732,11 +4750,11 @@ class TestReconstructionOps:
 
         known: set[str] = set()
         for arg in get_args(NotRunReason):
-            known.update(get_args(arg) if get_origin(arg) is Literal else (arg,))  # type: ignore[arg-type]
+            known.update(get_args(arg) if get_origin(arg) is Literal else (arg,))
         assert set(get_args(RecompileErrorKind)) <= known
         assert SiteDataKind is ReportSiteDataKind
         for kind in get_args(RecompileErrorKind):
-            verdict: dict = {
+            verdict: dict[str, object] = {
                 "status": "NOT_RUN",
                 "error": {"type": "RecompileError", "kind": kind},
             }
@@ -5259,7 +5277,7 @@ class TestHttpCancellation:
     @contextlib.contextmanager
     def _serving(
         self, world: tuple[WorkerConfig, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> Any:
+    ) -> Generator[tuple[int, Path, bytes]]:
         """A one-slot worker whose child commands sleep; yields (port, pid file, request)."""
         from rebrew.ops import OpsServer
 
@@ -5379,7 +5397,8 @@ class TestProgress:
 
     def test_accepts_progress_honours_refusals(self) -> None:
         """An explicit q=0 refusal wins over a wildcard accept."""
-        from rebrew.ops.http import PROGRESS_MEDIA_TYPE, accepts_progress
+        from rebrew.ops.core import PROGRESS_MEDIA_TYPE
+        from rebrew.ops.http import accepts_progress
 
         assert accepts_progress(PROGRESS_MEDIA_TYPE)
         assert accepts_progress(f"application/json, {PROGRESS_MEDIA_TYPE};q=0.5")
@@ -5621,7 +5640,7 @@ class TestFailureDetails:
     def test_reply_failure_reports_remote_compiles(
         self,
         monkeypatch: pytest.MonkeyPatch,
-        fields: dict[str, Any],
+        fields: dict[str, object],
         reply_limit: int | None,
         strict: bool,
         detail: str,
@@ -5870,7 +5889,6 @@ class TestOpDeadlines:
     ) -> None:
         """The child's remote compiles retry within the op's deadline, so they must know it."""
         import rebrew.ops as ops
-        import rebrew.ops.handlers_analysis as handlers
 
         config, project = world
         seen = tmp_path / "deadline"
@@ -5887,7 +5905,7 @@ class TestOpDeadlines:
         # window (before+bound-5 .. now+bound) flaked when the child spawn
         # raced the 5s slack and hid off-by-reserve regressions.
         fixed_now = 1_700_000_000.0
-        monkeypatch.setattr(handlers.time, "time", lambda: fixed_now, raising=False)
+        monkeypatch.setattr(time, "time", lambda: fixed_now, raising=False)
         status, reply = dispatch(config, "rebrew.data_list", body)
         assert status == 200, reply
         deadline = float(seen.read_text())
@@ -6003,7 +6021,7 @@ class TestVariantSearchBounds:
     )
     def test_a_bound_over_its_cap_is_refused_naming_the_cap(
         self,
-        fresh_analysis: tuple[Path, dict[str, Any]],
+        fresh_analysis: tuple[Path, dict[str, object]],
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         field: str,
@@ -6065,7 +6083,7 @@ class TestRetainedSnapshotApi:
     )
     def test_split_distinguishes_zero_from_no_address(
         self,
-        fresh_analysis: tuple[Path, dict[str, Any]],
+        fresh_analysis: tuple[Path, dict[str, object]],
         tmp_path: Path,
         address: dict[str, int | None],
         expected: set[int],
@@ -6105,12 +6123,14 @@ class TestRetainedSnapshotApi:
                     "key": key,
                 }
             )
+        capture = fresh_analysis[1]["analysis_capture"]
+        assert isinstance(capture, dict)
         reply = _call(
             config,
             "rebrew.retained_source_operation",
             {
                 "files": files,
-                "rebrew_target": fresh_analysis[1]["analysis_capture"]["target"],
+                "rebrew_target": capture["target"],
                 "sha256": SHA256,
                 "binary_key": KEY,
                 "operation": "split",
@@ -6124,7 +6144,7 @@ class TestRetainedSnapshotApi:
 
     @pytest.mark.parametrize("dry_run", [True, False])
     def test_split_apply_refuses_what_its_preview_refuses(
-        self, fresh_analysis: tuple[Path, dict[str, Any]], tmp_path: Path, dry_run: bool
+        self, fresh_analysis: tuple[Path, dict[str, object]], tmp_path: Path, dry_run: bool
     ) -> None:
         """An output name that is an existing project source is refused by the preview, so
         the apply (which confirms with ``--force``) must not overwrite it (D-engines10-1802)."""
@@ -6160,9 +6180,11 @@ class TestRetainedSnapshotApi:
             digest, key = _store(config.filestore, data)
             relative = path.relative_to(project).as_posix()
             files.append({"path": relative, "size": len(data), "digest": digest, "key": key})
+        capture = fresh_analysis[1]["analysis_capture"]
+        assert isinstance(capture, dict)
         request = {
             "files": files,
-            "rebrew_target": fresh_analysis[1]["analysis_capture"]["target"],
+            "rebrew_target": capture["target"],
             "sha256": SHA256,
             "binary_key": KEY,
             "operation": "split",
@@ -6305,7 +6327,7 @@ class TestHttpTransport:
         def invalid_telemetry(*_args: Any) -> Any:
             raise ValueError("bad collector")
 
-        monkeypatch.setattr(ops.telemetry, "configure_from_env", invalid_telemetry)
+        monkeypatch.setattr(telemetry, "configure_from_env", invalid_telemetry)
 
         def unexpected_server(*_args: Any, **_kwargs: Any) -> Any:
             pytest.fail("listener setup ran before telemetry configuration")
@@ -6345,7 +6367,7 @@ class TestHttpTransport:
             raise OSError("the server was set up")
 
         monkeypatch.setattr(ops, "OpsServer", started)
-        arguments = {
+        arguments: dict[str, Any] = {
             "port": 0,
             "host": "127.0.0.1",
             "filestore": None,
@@ -6370,7 +6392,7 @@ class TestHttpTransport:
         monkeypatch.setenv(ops.TOKEN_ENV, TOKEN)
         stopped: list[bool] = []
         monkeypatch.setattr(
-            ops.telemetry, "configure_from_env", lambda *_args: lambda: stopped.append(True)
+            telemetry, "configure_from_env", lambda *_args: lambda: stopped.append(True)
         )
 
         def failed_bind(*_args: Any, **_kwargs: Any) -> Any:
@@ -6619,7 +6641,7 @@ class TestHttpTransport:
 
     @staticmethod
     @contextlib.contextmanager
-    def _serve(root: Path) -> Any:
+    def _serve(root: Path) -> Generator[tuple[int, Path]]:
         """Run ``rebrew ops serve`` with one slot over a worker root; yields (port, workspace)."""
         filestore, workspace = _worker_dirs(root)
         port = _free_port()
@@ -7328,7 +7350,7 @@ def test_handler_timeout_is_counted_and_named(
     server._latency_ms_buckets = [0] * 12
     server._busy_refusals = 0
     server._started_at = 0.0
-    server._per_op: dict[str, Any] = {}
+    server._per_op = {}
 
     stamp_request("r9")
     try:
@@ -7361,10 +7383,6 @@ def test_send_error_parse_error_runs_under_a_span(
     from rebrew import telemetry
     from rebrew.ops.http import OpsHandler
 
-    class _WFile:
-        def write(self, data: bytes) -> int:
-            return len(data)
-
     def make_handler(code_server: Any) -> Any:
         handler = OpsHandler.__new__(OpsHandler)
         handler.command = "BADREQUEST"
@@ -7373,12 +7391,11 @@ def test_send_error_parse_error_runs_under_a_span(
         handler.path = ""
         handler.server = code_server
         handler._request_started = time.monotonic()
-        handler._response_size = "-"
-        handler.wfile = _WFile()
+        handler.wfile = io.BytesIO()
         handler.send_header = lambda *a, **k: None  # type: ignore[method-assign]
         handler.end_headers = lambda *a, **k: None  # type: ignore[method-assign]
         handler.send_response_only = lambda *a, **k: None  # type: ignore[method-assign]
-        handler.date_time_string = lambda: "now"  # type: ignore[method-assign]
+        handler.date_time_string = lambda timestamp=None: "now"  # type: ignore[method-assign]
         span_kinds: list[tuple[str, Any]] = []
 
         def fake_send_response(code: int, message: str | None = None) -> None:
@@ -7640,6 +7657,7 @@ class TestImportArchive:
         toml_path = project / "rebrew-project.toml"
         text = toml_path.read_text(encoding="utf-8")
         ((name, entry),) = tomllib.loads(text)["targets"].items()
+        assert config.workspace is not None
         installed = config.workspace / _binary_project(config, "imported", SHA256)
         outside = tmp_path / "outside"
         evil = (
@@ -7840,6 +7858,7 @@ class TestImportArchive:
         _validate(_op_schema("rebrew.import_archive", "response"), reply)
         installed = Path(reply["project"])
         scope = hashlib.sha256(b"imported").hexdigest()
+        assert config.workspace is not None
         assert installed == config.workspace / "projects" / "scopes" / scope / SHA256
         [target] = reply["targets"]
         assert target["sha256"] == SHA256
@@ -7855,7 +7874,7 @@ class TestImportArchive:
         self, analysed_project: tuple[WorkerConfig, Path, Path]
     ) -> None:
         config, filestore, project = analysed_project
-        forged = [
+        forged: list[tuple[str, bytes | None, str]] = [
             ("export/.rebrew/verify_cache.toml", b'[0x401000]\nstatus = "EXACT"\n', "file"),
             ("export/.rebrew/decompme-uploads.json", b'{"forged": "slug"}\n', "file"),
         ]
@@ -7928,6 +7947,7 @@ class TestImportArchive:
         assert (status, reply["error"]) == (422, "project-import-refused"), reply
         assert why in reply["detail"]
         assert not (tmp_path / "escape.txt").exists()
+        assert config.workspace is not None
         assert not (
             config.workspace / "projects" / "scopes" / hashlib.sha256(b"imported").hexdigest()
         ).exists()
@@ -8150,7 +8170,8 @@ class TestImportArchive:
 
         config, filestore, project = analysed_project
         reads: list[str] = []
-        load = files.load_toml_for_write_strict
+        from rebrew.utils import load_toml_for_write_strict as load
+
         load_single = files._load_roundtrip
 
         def counted(path: Path, description: str) -> Any:
@@ -8242,8 +8263,8 @@ class TestImportArchive:
         name = "src/unreadable_member.c"
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
-            for member, data, _kind in _project_members(project):
-                archive.writestr(member, data or b"")
+            for member, content, _kind in _project_members(project):
+                archive.writestr(member, content or b"")
             archive.writestr(name, b"int x;\n")
         data = bytearray(buffer.getvalue())
         local = data.index(name.encode()) - 30
@@ -8276,8 +8297,8 @@ class TestImportArchive:
         config, filestore, project = analysed_project
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", method) as archive:
-            for member, data, _kind in _project_members(project):
-                archive.writestr(member, data or b"")
+            for member, content, _kind in _project_members(project):
+                archive.writestr(member, content or b"")
         data = bytearray(buffer.getvalue())
         name_len, extra_len = struct.unpack_from("<HH", data, 26)  # the first local header
         start = 30 + name_len + extra_len + 8
@@ -8720,7 +8741,6 @@ class TestCallerOpTable:
         produced for, so the retry runs the op once.
         """
         from rebrew.ops import OpsServer, WorkerConfig
-        from rebrew.ops import http as ops_http
 
         calls = 0
 
@@ -8732,10 +8752,11 @@ class TestCallerOpTable:
         real_thread = threading.Thread
         watcher_failures = 1
 
-        class FlakyThread(real_thread):  # type: ignore[type-arg]
+        class FlakyThread(threading.Thread):
+            @override
             def start(self) -> None:
                 nonlocal watcher_failures
-                target_name = getattr(self._target, "__name__", "")
+                target_name = getattr(getattr(self, "_target", None), "__name__", "")
                 if watcher_failures and target_name == "_watch_caller":
                     watcher_failures -= 1
                     raise RuntimeError("can't start new thread")
@@ -8761,7 +8782,7 @@ class TestCallerOpTable:
             finally:
                 connection.close()
 
-        monkeypatch.setattr(ops_http.threading, "Thread", FlakyThread)
+        monkeypatch.setattr(threading, "Thread", FlakyThread)
         with OpsServer(
             ("127.0.0.1", 0), WorkerConfig(), TOKEN, 2, ops={"engine.echo"}, answer=answer
         ) as server:
@@ -8783,6 +8804,16 @@ class TestCallerOpTable:
                 server.shutdown()
                 serving.join(WAIT_SECONDS)
         assert calls == 1
+
+
+class _Engine(TypedDict, total=False):
+    """Keyword arguments of :meth:`TestDecompilersOffered._engine`."""
+
+    rizin: bool
+    plugins: tuple[str, ...]
+    kuna: bool
+    ghidra: str
+    answers: bool
 
 
 class TestDecompilersOffered:
@@ -8809,7 +8840,7 @@ class TestDecompilersOffered:
         monkeypatch.setattr(decompiler, "_plugin_loaded", lambda _tool, command: command in plugins)
         real_which = shutil.which
         monkeypatch.setattr(
-            decompiler.shutil,
+            shutil,
             "which",
             lambda name, *a, **k: (
                 ("/usr/bin/kuna" if kuna else None) if name == "kuna" else real_which(name, *a, **k)
@@ -8926,7 +8957,7 @@ class TestDecompilersOffered:
         monkeypatch: pytest.MonkeyPatch,
         op: str,
         backend: str,
-        engine: dict[str, Any],
+        engine: _Engine,
         detail: str,
     ) -> None:
         self._engine(monkeypatch, **engine)
@@ -9086,7 +9117,7 @@ class TestDecompilersOffered:
         ids=["bare", "rizin-with-ghidra-plugin", "production", "ghidra"],
     )
     def test_vocabulary_lists_each_decompiler_and_whether_it_runs_here(
-        self, monkeypatch: pytest.MonkeyPatch, engine: dict[str, Any], expected: list[Any]
+        self, monkeypatch: pytest.MonkeyPatch, engine: _Engine, expected: list[dict[str, str]]
     ) -> None:
         self._engine(monkeypatch, **engine)
         assert _call(WorkerConfig(), "rebrew.vocabulary", {})["decompilers"] == expected
@@ -9130,6 +9161,7 @@ class TestMalformedInput:
         self, world: tuple[WorkerConfig, Path]
     ) -> None:
         config, project = world
+        assert config.filestore is not None
         digest, key = _store(config.filestore, (MALFORMED / "flirt-panic.sig").read_bytes())
         request = {
             "project_dir": str(project),
@@ -9281,7 +9313,7 @@ def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> 
         assert per_op["/ping"]["latency_ms_max"] == 10.0
         assert per_op["/ping"]["latency_ms"] == 10.0
         assert metrics["request_count"] == 4
-        assert math.isfinite(metrics["latency_ms_avg"])  # type: ignore[arg-type]
+        assert math.isfinite(metrics["latency_ms_avg"])
         assert metrics["latency_ms_avg"] == 2.5
         assert metrics["latency_ms_max"] == 10.0
         assert buckets[0] == 4
