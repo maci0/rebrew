@@ -1029,10 +1029,12 @@ class SqliteStore:
         # case no longer over-matches.  Only the four managed names (see
         # ``_TAIL_LENGTHS``) have an index; any other name keeps the old scan
         # form with bound parameters and no formatted SQL.
+        # Digest-less rows (migrated/corrupt) hash their content. One
+        # batched IN lookup replaces the former per-row query (N+1); the
+        # common all-digested case adds no second query.
         if len(name) + 1 in _TAIL_LENGTHS:
             rows = connection.execute(
-                _NAMED_DIGESTS_SQL[len(name) + 1],
-                (name, "/" + name),
+                _NAMED_DIGESTS_SQL[len(name) + 1], (name, "/" + name)
             ).fetchall()
         else:
             rows = connection.execute(
@@ -1041,19 +1043,46 @@ class SqliteStore:
                 (name, name, "/" + name),
             ).fetchall()
         result: list[tuple[str, str]] = []
+        missing: list[str] = []
+        missing_at: list[int] = []
         for path, sha in rows:
             path_str = str(path)
             if isinstance(sha, str) and len(sha) == 64:
                 result.append((path_str, sha))
             else:
-                content_row = connection.execute(
-                    "SELECT content FROM metadata_documents WHERE path = ?",
-                    (path_str,),
-                ).fetchone()
-                if content_row is not None:
-                    result.append(
-                        (path_str, hashlib.sha256(str(content_row[0]).encode("utf-8")).hexdigest())
-                    )
+                missing_at.append(len(result))
+                missing.append(path_str)
+                result.append((path_str, ""))
+        if missing:
+            # Chunk under SQLite's bound-parameter limit (999 on older builds).
+            by_path: dict[str, object] = {}
+            for start in range(0, len(missing), 900):
+                chunk = missing[start : start + 900]
+                placeholders = ",".join("?" for _ in chunk)
+                by_path.update(
+                    {
+                        str(p): c
+                        for p, c in connection.execute(
+                            "SELECT path, content FROM metadata_documents "  # noqa: S608
+                            f"WHERE path IN ({placeholders})",
+                            chunk,
+                        )
+                    }
+                )
+            kept: list[tuple[str, str]] = []
+            miss_iter = iter(zip(missing_at, missing, strict=True))
+            next_miss = next(miss_iter, None)
+            for index, (path_str, digest) in enumerate(result):
+                if next_miss is not None and index == next_miss[0]:
+                    content = by_path.get(path_str)
+                    if content is not None:
+                        kept.append(
+                            (path_str, hashlib.sha256(str(content).encode("utf-8")).hexdigest())
+                        )
+                    next_miss = next(miss_iter, None)
+                else:
+                    kept.append((path_str, digest))
+            result = kept
         return tuple(result)
 
     def text(self) -> str | None:

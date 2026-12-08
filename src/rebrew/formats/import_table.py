@@ -320,8 +320,15 @@ def parse_import_table(binary_path: Path) -> dict[int, str]:
 
 def find_import_stubs(binary_path: Path) -> dict[int, str]:
     """``{stub_va: api_name}`` for the import stubs :func:`find_import_stub_slots` finds."""
+    # One table parse shared with the slot scan: ``find_import_stub_slots``
+    # re-reads the same cached records, but each ``parse_imports`` copies
+    # every record; on a multi-MB image with hundreds of imports that was
+    # paid twice per call (plus once more in ``parse_import_table``).
     table = parse_import_table(binary_path)
-    return {va: table[slot] for va, slot in find_import_stub_slots(binary_path).items()}
+    return {
+        va: table[slot]
+        for va, slot in _find_import_stub_slots_with_table(binary_path, table).items()
+    }
 
 
 def find_import_stub_slots(binary_path: Path) -> dict[int, int]:
@@ -347,7 +354,11 @@ def find_import_stub_slots(binary_path: Path) -> dict[int, int]:
     The slot, not the name, identifies the import: every import by ordinal
     is named ``ordinal_<N>``, so ordinal N of two DLLs shares one name.
     """
-    table = parse_import_table(binary_path)
+    return _find_import_stub_slots_with_table(binary_path, parse_import_table(binary_path))
+
+
+def _find_import_stub_slots_with_table(binary_path: Path, table: dict[int, str]) -> dict[int, int]:
+    """``find_import_stub_slots`` over a caller-parsed import *table*."""
     if not table:
         return {}
     from rebrew.formats.binary_loader import load_binary
