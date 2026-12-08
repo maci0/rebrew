@@ -40,12 +40,12 @@ globalThis.fetch = async (path) => {
 
 document.getElementById("target").value = "a.exe";
 
-const { start, setView, scheduleGlobalsSearch, scheduleHistorySearch } =
+const { start, setView, loadGlobalsWhenReady, loadHistoryWhenReady } =
 	await loadApp([
 		"start",
 		"setView",
-		"scheduleGlobalsSearch",
-		"scheduleHistorySearch",
+		"loadGlobalsWhenReady",
+		"loadHistoryWhenReady",
 	]);
 await start();
 
@@ -90,11 +90,24 @@ assert.equal(
 	"Retry globals is offered",
 );
 
-// Typing in Globals search reaches the lazy loader directly: with the
-// chunk still broken it must re-surface the same retryable error instead
-// of silently swallowing the keystrokes.
+// The Globals/History search inputs ride the chunk too: the shell carries
+// them disabled until ensureLazyPanels binds them (the stub DOM does not
+// model the shell's disabled attribute, so core-only the observable facts
+// are that no handler is bound and the load wrapper a search schedules
+// through -- loadGlobalsWhenReady, reached from Clear filters / Retry --
+// still re-surfaces the retryable error instead of silently swallowing it.
+assert.equal(
+	document.getElementById("gq").oninput,
+	undefined,
+	"no globals search handler ships on the cold flight",
+);
+assert.equal(
+	document.getElementById("hq").oninput,
+	undefined,
+	"no history search handler ships on the cold flight",
+);
 document.getElementById("gq").value = "g_flag";
-scheduleGlobalsSearch();
+await loadGlobalsWhenReady();
 await new Promise((resolve) => setTimeout(resolve, 400));
 assert.equal(error.hidden, false, "globals search failure is announced");
 assert.match(error.textContent, /Globals could not be loaded/);
@@ -106,7 +119,7 @@ assert.equal(
 
 // Same for History search.
 document.getElementById("hq").value = "func";
-scheduleHistorySearch();
+await loadHistoryWhenReady();
 await new Promise((resolve) => setTimeout(resolve, 400));
 assert.match(error.textContent, /History could not be loaded/);
 

@@ -574,26 +574,12 @@ function scheduleSearch() {
     loadFunctions();
   }, 200);
 }
-function scheduleHistorySearch() {
-  viewLoaded.history = false;
-  if (viewController) viewController.abort();
-  clearTimeout(historySearchTimer);
-  updateFilterActions();
-  historySearchTimer = setTimeout(() => {
-    resetHistoryPaging();
-    loadHistoryWhenReady();
-  }, 200);
-}
-function scheduleGlobalsSearch() {
-  viewLoaded.globals = false;
-  if (viewController) viewController.abort();
-  clearTimeout(globalsSearchTimer);
-  updateFilterActions();
-  globalsSearchTimer = setTimeout(() => {
-    resetGlobalsPaging();
-    loadGlobalsWhenReady();
-  }, 200);
-}
+// The Globals/History debounced searches ride the lazy chunk with their
+// loaders (scheduleGlobalsSearch / scheduleHistorySearch and the gq/hq
+// input bindings live in /views.js, bound by ensureLazyPanels): the shell
+// carries those inputs disabled until the chunk binds them, and the
+// loadGlobalsWhenReady/loadHistoryWhenReady wrappers below still surface a
+// chunk-download failure to Clear filters and Retry.
 function onStatusChange() {
   resetPaging();
   syncCardActive();
@@ -723,38 +709,9 @@ function bindControls() {
       updateFilterActions();
     }
   };
-  $("gq").oninput = scheduleGlobalsSearch;
-  $("gq").onkeydown = (ev) => {
-    if (ev.key === "Enter") {
-      clearTimeout(globalsSearchTimer);
-      resetGlobalsPaging();
-      loadGlobalsWhenReady();
-    } else if (ev.key === "Escape" && $("gq").value) {
-      if (ev.preventDefault) ev.preventDefault();
-      $("gq").value = "";
-      clearTimeout(globalsSearchTimer);
-      resetGlobalsPaging();
-      loadGlobalsWhenReady();
-      $("gq").focus();
-      updateFilterActions();
-    }
-  };
-  $("hq").oninput = scheduleHistorySearch;
-  $("hq").onkeydown = (ev) => {
-    if (ev.key === "Enter") {
-      clearTimeout(historySearchTimer);
-      resetHistoryPaging();
-      loadHistoryWhenReady();
-    } else if (ev.key === "Escape" && $("hq").value) {
-      if (ev.preventDefault) ev.preventDefault();
-      $("hq").value = "";
-      clearTimeout(historySearchTimer);
-      resetHistoryPaging();
-      loadHistoryWhenReady();
-      $("hq").focus();
-      updateFilterActions();
-    }
-  };
+  // The gq/hq search bindings ride the lazy chunk (ensureLazyPanels binds
+  // and enables them with the loaders they call); bindControls binds only
+  // what the shell carries enabled.
   $("clear-filters").onclick = () => {
     if (currentView === "globals") {
       $("gq").value = "";
@@ -1301,11 +1258,11 @@ __STATUS_FORCED__
 </div>
 <div id="filter-gq" hidden>
 <label for="gq">Search name or address</label>
-<input id="gq" type="search" size="24" placeholder="e.g. g_flag or 0x401000" autocomplete="off">
+<input id="gq" type="search" size="24" disabled placeholder="e.g. g_flag or 0x401000" autocomplete="off">
 </div>
 <div id="filter-hq" hidden>
 <label for="hq">Search name, address, or status</label>
-<input id="hq" type="search" size="24" placeholder="e.g. WinMain or 0x401000" autocomplete="off">
+<input id="hq" type="search" size="24" disabled placeholder="e.g. WinMain or 0x401000" autocomplete="off">
 </div>
 </div>
 <div id="filter-actions" hidden>
@@ -1400,6 +1357,70 @@ const LAZY_TABLES = {
   "globals-results": "<table id='globals-rows'><caption class='visually-hidden'>Global data symbols</caption><thead><tr><th scope='col'>VA</th><th scope='col'>Name</th><th scope='col'>Decl</th><th scope='col'>Size</th><th scope='col'>Module</th></tr></thead><tbody></tbody></table>",
   "history-results": "<table id='history-rows'><caption class='visually-hidden'>Recent status changes</caption><thead><tr><th scope='col'>VA</th><th scope='col'>Name</th><th scope='col'>Old status</th><th scope='col'>New status</th><th scope='col'>When</th></tr></thead><tbody></tbody></table>",
 };
+// The Globals/History debounced searches ride this chunk with their
+// loaders: ensureLazyPanels binds (and enables) their inputs, so the core
+// shell spends no cold-flight bytes on handlers for controls that stay
+// hidden until a lazy view opens. The load*WhenReady wrappers in the core
+// still surface a chunk-download failure when Clear filters or Retry
+// reaches them before the chunk lands.
+function scheduleHistorySearch() {
+  viewLoaded.history = false;
+  if (viewController) viewController.abort();
+  clearTimeout(historySearchTimer);
+  updateFilterActions();
+  historySearchTimer = setTimeout(() => {
+    resetHistoryPaging();
+    loadHistoryWhenReady();
+  }, 200);
+}
+function scheduleGlobalsSearch() {
+  viewLoaded.globals = false;
+  if (viewController) viewController.abort();
+  clearTimeout(globalsSearchTimer);
+  updateFilterActions();
+  globalsSearchTimer = setTimeout(() => {
+    resetGlobalsPaging();
+    loadGlobalsWhenReady();
+  }, 200);
+}
+function bindLazySearches() {
+  const gqInput = $("gq");
+  gqInput.oninput = scheduleGlobalsSearch;
+  gqInput.onkeydown = (ev) => {
+    if (ev.key === "Enter") {
+      clearTimeout(globalsSearchTimer);
+      resetGlobalsPaging();
+      loadGlobalsWhenReady();
+    } else if (ev.key === "Escape" && gqInput.value) {
+      if (ev.preventDefault) ev.preventDefault();
+      gqInput.value = "";
+      clearTimeout(globalsSearchTimer);
+      resetGlobalsPaging();
+      loadGlobalsWhenReady();
+      gqInput.focus();
+      updateFilterActions();
+    }
+  };
+  gqInput.disabled = false;
+  const hqInput = $("hq");
+  hqInput.oninput = scheduleHistorySearch;
+  hqInput.onkeydown = (ev) => {
+    if (ev.key === "Enter") {
+      clearTimeout(historySearchTimer);
+      resetHistoryPaging();
+      loadHistoryWhenReady();
+    } else if (ev.key === "Escape" && hqInput.value) {
+      if (ev.preventDefault) ev.preventDefault();
+      hqInput.value = "";
+      clearTimeout(historySearchTimer);
+      resetHistoryPaging();
+      loadHistoryWhenReady();
+      hqInput.focus();
+      updateFilterActions();
+    }
+  };
+  hqInput.disabled = false;
+}
 // Called at loader/render entry, not at module top level: $ is the core
 // script's const, initialized before any loader runs (and after this chunk
 // in the concatenated test harness). Idempotent: a host that already holds
@@ -1413,7 +1434,8 @@ function ensureLazyTable(hostId) {
 // the empty hidden view-* stubs syncViewChrome toggles, so a
 // Functions-only cold visit downloads none of this markup (194 B zstd).
 // ensureLazyPanels runs at loader entry, with the table injection, and
-// binds the Show more buttons the core no longer binds. Idempotent: a
+// binds the Show more buttons and the Globals/History search inputs the
+// core no longer binds. Idempotent: a
 // panel already injected (a second import, or the harness stub) is left
 // alone, but its Show more binding is (re)made, since onclick assignment
 // is idempotent too.
@@ -1427,6 +1449,7 @@ function ensureLazyPanels() {
     const host = $(id);
     if (host && !host.querySelector("#" + id.slice(5) + "-results")) host.innerHTML = LAZY_PANELS[id];
   }
+  bindLazySearches();
   const globalsBtn = $("show-more-globals");
   if (globalsBtn) globalsBtn.onclick = async () => {
     retryGlobalsAppend = true;
@@ -1736,7 +1759,7 @@ async function loadHistory(options) {
       : "History could not be loaded" + reason(error) + ". Use Retry history to try again.");
   }
 }
-Object.assign(globalThis, { loadSections, loadGlobals, loadHistory });
+Object.assign(globalThis, { loadSections, loadGlobals, loadHistory, scheduleGlobalsSearch, scheduleHistorySearch });
 """
 
 

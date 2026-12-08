@@ -2971,7 +2971,7 @@ shell's inline stylesheet is squeezed to one line (dead space around
 readable in source; the bun harness runs the commented copy). The served
 body markup likewise drops the template's inter-tag line breaks (only
 whitespace between `>` and the next `<`, never inside text). At this
-checkpoint, both entry assets totaled 11292 bytes zstd / 11718 gzip (the Sections/Globals/History loaders, their panel shells and table skeletons, and the status meanings ride a lazy `/views.js` chunk, 3467 bytes zstd, fetched on first intent only: a lazy-tab hover/focus, opening the Status reference, or switching views, which imports with a visible Retry on failure; a Functions-only visit downloads nothing beyond the entry flight and the preloaded bootstrap; excluded from the entry total), inside
+checkpoint, both entry assets totaled 11200 bytes zstd / 11602 gzip (the Sections/Globals/History loaders, their panel shells, table skeletons, Globals/History search handlers, and the status meanings ride a lazy `/views.js` chunk, 3717 bytes zstd, fetched on first intent only: a lazy-tab hover/focus, opening the Status reference, or switching views, which imports with a visible Retry on failure; a Functions-only visit downloads nothing beyond the entry flight and the preloaded bootstrap; excluded from the entry total), inside
 the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before
@@ -2981,10 +2981,10 @@ the RFC 6928
 Gzip size also depends on the host's zlib version. These byte counts are a
 measurement checkpoint; tests enforce the 13600-byte budget on every host.
 
-At the current checkpoint, gzip uses 11718 of 13600 budgeted body
-bytes, leaving 1882
-(zstd has 2308). With the measured response headers (617 shell, 649 `/app.js`)
-the two entry responses total 12984 bytes, 1616 under the 14600-byte window,
+At the current checkpoint, gzip uses 11602 of 13600 budgeted body
+bytes, leaving 1998
+(zstd has 2400). With the measured response headers (617 shell, 649 `/app.js`)
+the two entry responses total 12868 bytes, 1732 under the 14600-byte window,
 the preloaded bootstrap rides past it, as below. Any shell or client growth
 has to come out of that remaining space, so trim copy before adding an asset.
 `test_cold_flight_fits_the_window_against_measured_headers` is the check that
@@ -3080,8 +3080,8 @@ stylesheet already requires Safari 15.4 for `content-visibility`; the report
 page carries the same dead declaration and it is gone there too. Gate:
 `test_entry_assets_fit_initial_congestion_window` is what forces the trade.
 
-Dashboard shell gzip is 4031 bytes (the inline guard included) and
-`/app.js` gzip is 7971 bytes at this measurement checkpoint (full-line comments stripped from the served copy; the source the harness runs still has them). Fixed
+Dashboard shell gzip is 3837 bytes (the inline guard included) and
+`/app.js` gzip is 7765 bytes at this measurement checkpoint (full-line comments stripped from the served copy; the source the harness runs still has them). Fixed
 `mtime=0` makes those bytes a function of the content, so a restart does
 not serve a different body under the same ETag. Gate:
 `test_handler_serves_precompressed_static`.
