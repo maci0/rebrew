@@ -5570,7 +5570,9 @@ unshare() {
             # about holding time stays exempt. Wrappers (``uv run``,
             # ``env``, ``taskset``) between ``time`` and the timed
             # command count too, as does a versioned interpreter.
-            r"|(?:^|[`;(]|[*+\-|]\s*|\$\()\s*(?:time\s+(?:-p\s+)?)"
+            r"|(?:^|[`;(]|[*+\-|]\s*|\$\()\s*(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
+            r"(?:time\s+(?:-p\s+)?|(?:\S*/)?time\s+(?:-\S+\s+)*?)"
+            r"(?:(?:\S*/)?time\s+(?:-\S+\s+)*?)?"
             r"(?:(?:\S*/)?(?:python3?(?:\.\d+)*|pytest|rebrew)\b"
             r"|(?:uv\s+run\b|env\b|taskset\b|nice\b|command\b)[^|;&]*?"
             r"\b(?:python3?(?:\.\d+)*|pytest|rebrew)\b)"
@@ -8161,6 +8163,26 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 6, offenders
+
+    def test_offenders_catch_gnu_time_wrapped_optimized_figures(self, tmp_path: Path) -> None:
+        # GNU time (``/usr/bin/time -v``) and a nested timer
+        # (``time /usr/bin/time``) wrap the same optimized figure as
+        # shell ``time``: explicit ``-O`` after either timer token
+        # must fail closed here, and the profiling-recipes gate pins
+        # the bare (ambient) forms to standard mode. Standard-mode
+        # spellings stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "/usr/bin/time -v python -O tools/bench_hotpaths.py --json\n"
+            "time /usr/bin/time python -O tools/bench_hotpaths.py --json\n"
+            "time -o out python -O tools/bench_hotpaths.py --json\n"
+            "time -v python tools/bench_hotpaths.py --json\n"
+            "time python tools/bench_hotpaths.py --json\n"
+            "PYTHONOPTIMIZE=0 /usr/bin/time -v python tools/bench_hotpaths.py --json\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 3, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
