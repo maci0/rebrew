@@ -1392,7 +1392,8 @@ to it. The whole rename is planned first; nothing is written when any part is
 refused.
 
 Rerunning a function rename that already landed succeeds without writing when
-a metadata row ties the old name to the definition now carrying the new name.
+a metadata row ties the old name to the definition now carrying the new name;
+its JSON adds `already_named: true`.
 A function with no row has no such record: once the old name is gone, a rerun
 is refused like a mistyped name.
 
@@ -3866,7 +3867,10 @@ tail row is removed, with its own extent history preserved on the head.
 preview's `--expected-digest` before it can apply. A row retired inside a retained
 extent leaves an `extent_history` event on that extent's row naming the retired
 `va`, `size` and `name`; replaying the retirement converges only when such an event
-names the address, so an address that never held a row is refused (exit 2). A merge
+names the address, so an address that never held a row is refused (exit 2). A
+replayed merge or retirement is not applied again: its `merges` or `retirements`
+entry carries `already_applied: true` (with `old_size: null` or `row: null`), and
+a run whose every change is such an entry exits 0 without writing. A merge
 head cannot also be
 resized, and a retired row cannot also be resized or merged. Neither option
 touches source bindings or earned verdicts; retire those through their own
