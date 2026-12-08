@@ -153,6 +153,13 @@ class TestSurfaceGate:
             "CONTRIBUTING.md requires at least a minor release for a Python API break. "
             "Name the affected symbol and describe the migration in a **Breaking:** entry."
         )
+        # The bullet naming a broken symbol must itself carry the flag: a
+        # removal documented as a plain Changed/Fixed bullet beside an
+        # unrelated ``**Breaking:**`` entry elsewhere passed the name check
+        # while ``release_check``'s patch gate counted zero breaks for it,
+        # so the removal could ship in a patch. A bullet runs until the
+        # next ``- `` item or heading, so wrapped entries stay together.
+        breaking_notes = _breaking_bullets(notes)
         leaves: dict[str, set[str]] = {}
         for module, names in added.items():
             for name in names:
@@ -167,7 +174,7 @@ class TestSurfaceGate:
             symbol
             for symbol, module in sorted(broken.items())
             if not _named(
-                notes,
+                breaking_notes,
                 symbol,
                 module,
                 _destination(leaves, symbol),
@@ -176,6 +183,22 @@ class TestSurfaceGate:
             )
         ]
         assert unnamed == [], f"**Breaking:** entries do not name {unnamed}"
+
+
+def _breaking_bullets(notes: str) -> str:
+    """The ``**Breaking:**`` bullets in *notes*, continuations included."""
+    kept: list[str] = []
+    breaking = False
+    for line in notes.splitlines():
+        if line.startswith("- "):
+            breaking = BREAKING_PREFIX in line
+            kept.append(line if breaking else "")
+        elif line.startswith("#"):
+            breaking = False
+            kept.append("")
+        elif breaking:
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def _leaf(symbol: str) -> str:
@@ -270,6 +293,18 @@ class TestNoteNaming:
 
     def test_name_written_as_a_call_names_the_symbol(self) -> None:
         assert _named("call `to_dict()` instead", "config.ProjectConfig.to_dict", "config")
+
+    def test_breaking_bullets_keep_wrapped_continuations_only(self) -> None:
+        notes = (
+            "- **Breaking:** `gone_thing` is removed;\n"
+            "\n"
+            "  import it from `newmod` (wrapped after a blank).\n"
+            "- `other_thing` is removed.\n"
+            "  wrapped plain bullet names `late_thing`.\n"
+        )
+        kept = _breaking_bullets(notes)
+        assert "`gone_thing`" in kept and "newmod" in kept
+        assert "other_thing" not in kept and "late_thing" not in kept
 
     def test_qualified_path_names_the_symbol(self) -> None:
         assert _named("`ProjectConfig.to_dict` is gone", "config.ProjectConfig.to_dict", "config")
