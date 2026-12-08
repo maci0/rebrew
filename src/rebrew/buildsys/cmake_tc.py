@@ -677,6 +677,20 @@ def driver_main(
     sys.exit(rc)
 
 
+def _default_warm_workers() -> int:
+    """Warm sandbox count for an unset ``--workers``: the CPUs this process
+    may run on, not the host's.
+
+    ``os.cpu_count()`` ignores affinity (taskset/cgroup cpuset), so a pinned
+    process would mint sandboxes it can never run concurrently.  Prefer
+    ``os.process_cpu_count()`` (affinity and cgroup quota, Python 3.13+) and
+    fall back to ``cpu_count``.
+    """
+    process_cpu_count = getattr(os, "process_cpu_count", None)
+    count = process_cpu_count() if process_cpu_count is not None else None
+    return count or os.cpu_count() or 1
+
+
 def warm_sessions_main(
     command: list[str] = typer.Argument(
         ..., metavar="COMMAND...", help="Build command to run (place it after --)"
@@ -717,7 +731,7 @@ def warm_sessions_main(
             workers = os.cpu_count() or 1
 
     try:
-        rc = serve_sessions(command, workers=workers)
+        rc = serve_sessions(command, workers=workers or _default_warm_workers())
     except (UnshareError, OSError) as exc:
         error_exit(f"rebrew build warm-sessions: {exc}")
     # A command killed by a signal exits the way a shell reports it.

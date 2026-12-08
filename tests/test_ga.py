@@ -1263,6 +1263,48 @@ class TestRunAllParallel:
             "580ef0a1df7e88d49d2a29d12759831f0c7dc2531fd41ae89bfebd487879aca2"
         )
 
+    @pytest.mark.parametrize("jobs", [0, -3])
+    def test_non_positive_num_jobs_clamps_to_serial(self, tmp_path: Path, jobs: int) -> None:
+        """``num_jobs <= 0`` reads as one worker, not a pool crash.
+
+        ThreadPoolExecutor(max_workers=0) raises ValueError, so a ``--jobs 0``
+        reaching the GA must produce the same result as ``num_jobs=1`` (the
+        flag_sweep clamp), never an abort before any compilation runs.
+        """
+        from rebrew.matcher import BuildResult
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        def _run(n_jobs: int) -> tuple[str | None, float, list[str]]:
+            ga = BinaryMatchingGA(
+                seed_source="int f(void){return 0;}",
+                target_bytes=b"\x90\x90",
+                cl_cmd="cl",
+                inc_dir=str(tmp_path),
+                cflags="/O2",
+                symbol="_f",
+                out_dir=tmp_path / f"out{jobs}-{n_jobs}",
+                pop_size=3,
+                num_generations=1,
+                num_jobs=n_jobs,
+                rng_seed=1,
+                verbose=0,
+            )
+            seen: list[str] = []
+
+            def _compile(src: str) -> BuildResult:
+                seen.append(src)
+                return BuildResult(ok=False, error_msg="stub")
+
+            ga.compile_source = _compile  # type: ignore[method-assign]
+            ga._compute_fitness = lambda res, src_hash, src: 1.0  # type: ignore[method-assign]
+            return (*ga.run(), seen)
+
+        clamped = _run(jobs)
+        serial = _run(1)
+        assert clamped == serial
+        # Every population member compiled exactly once (3 here).
+        assert len(clamped[2]) == 3 and len(set(clamped[2])) == 3
+
     def test_collect_pairs_is_forwarded_to_each_stub_ga(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

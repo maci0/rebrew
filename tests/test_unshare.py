@@ -1650,6 +1650,27 @@ class TestWarmSessions:
         scratch = Path(os.environ["XDG_CACHE_HOME"]) / "rebrew" / "tmp"
         assert list(scratch.glob("rebrew_sessions_*")) == []
 
+    def test_default_workers_reads_process_cpu_count_not_host_cpu_count(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Unset ``--workers`` sizes from CPUs the process may run on.
+
+        ``os.cpu_count()`` ignores affinity (taskset/cgroup cpuset): a process
+        pinned to fewer CPUs would mint warm sandboxes it can never run
+        concurrently.  ``_default_warm_workers`` reads
+        ``os.process_cpu_count()`` first, falling back to ``cpu_count`` only
+        when it reports nothing.
+        """
+        from rebrew.buildsys import cmake_tc
+
+        monkeypatch.setattr(os, "cpu_count", lambda: 16)
+        monkeypatch.setattr(os, "process_cpu_count", lambda: 2)
+        assert cmake_tc._default_warm_workers() == 2
+        monkeypatch.setattr(os, "process_cpu_count", lambda: None)
+        assert cmake_tc._default_warm_workers() == 16
+        monkeypatch.setattr(os, "cpu_count", lambda: None)
+        assert cmake_tc._default_warm_workers() == 1
+
     @pytest.mark.parametrize("compiler", ["", 'execution_backend = "docker"\n'])
     def test_refused_outside_an_unshare_project(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, compiler: str

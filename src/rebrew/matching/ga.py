@@ -474,7 +474,10 @@ class BinaryMatchingGA:
         self.mutation_prob = mutation_prob
         self.crossover_prob = crossover_prob
         self.elitism = elitism
-        self.num_jobs = num_jobs
+        # ThreadPoolExecutor(max_workers=0) raises ValueError, so a --jobs 0
+        # reaching the GA (the CLI bypasses config validation) clamps to the
+        # serial result instead of aborting the run; see flag_sweep.
+        self.num_jobs = max(1, num_jobs)
         self.stagnation_limit = stagnation_limit
         self.verbose = verbose
         # Draw unseeded runs' ``self.rng`` seed for replay with ``--seed``.
