@@ -21,6 +21,7 @@ lazy from rebrew.metadata import lazydoc, rendered_toml
 lazy from rebrew.metadata.files import METADATA_FILENAMES, TomlStore
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import project_transaction
+lazy from rebrew.utils import resolved_path
 
 if TYPE_CHECKING:
     from rebrew.metadata.storage import BackendFactory, Fingerprint, MetadataStore, Validator
@@ -319,7 +320,7 @@ def _parse_state(
         if (
             Path(key).is_absolute()
             or ".." in Path(key).parts
-            or not path.resolve().is_relative_to(store.root)
+            or not resolved_path(path).is_relative_to(store.root)
             or path.name not in METADATA_FILENAMES
         ):
             raise MetadataStorageError("invalid metadata replication document path")

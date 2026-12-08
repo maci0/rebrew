@@ -20,6 +20,7 @@ from rebrew.errors import RebrewError
 lazy from rebrew.metadata import lazydoc, rendered_toml
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import file_transaction, project_transaction
+lazy from rebrew.utils import resolved_path
 
 __all__ = [
     "BACKUP_RECEIPT_CLOCK_SKEW_TOLERANCE_S",
@@ -1383,7 +1384,7 @@ class SqliteStore:
                     or not key
                     or any(part in ("", ".", "..") for part in key.split("/"))
                     or Path(key).is_absolute()
-                    or not path.resolve().is_relative_to(resolved_root)
+                    or not resolved_path(path).is_relative_to(resolved_root)
                 ):
                     raise MetadataStorageError(f"{self.location}: invalid metadata path {key!r}")
                 result.append(path)

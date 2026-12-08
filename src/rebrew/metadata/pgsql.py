@@ -18,7 +18,7 @@ lazy from rebrew import __version__
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import project_transaction
 lazy from rebrew.metadata.sqlite import MetadataStorageError, MetadataUnavailableError
-lazy from rebrew.utils import load_tomllib
+lazy from rebrew.utils import load_tomllib, resolved_path
 
 _CONNECTIONS = threading.local()
 _TABLE = "public.rebrew_metadata_documents"
@@ -725,7 +725,7 @@ class PgsqlStore:
                 not key
                 or any(part in ("", ".", "..") for part in key.split("/"))
                 or Path(key).is_absolute()
-                or not path.resolve().is_relative_to(resolved_root)
+                or not resolved_path(path).is_relative_to(resolved_root)
             ):
                 raise MetadataStorageError("invalid PostgreSQL metadata path")
             result.append(path)

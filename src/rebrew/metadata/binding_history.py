@@ -187,7 +187,7 @@ def _retired_claims(
         current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
         current = (
             (
-                (current_root / current_file).resolve(),
+                resolved_path(current_root / current_file),
                 entry.get("name"),
             )
             if current_file
@@ -200,7 +200,7 @@ def _retired_claims(
             if not previous_file:
                 continue
             root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
-            previous_claims.append(((root / previous_file).resolve(), previous.get("name")))
+            previous_claims.append((resolved_path(root / previous_file), previous.get("name")))
         claims.append((*current, tuple(previous_claims)))
     with _RETIRED_CLAIMS_LOCK:
         if _RETIRED_CLAIMS_OWNER.get(key) is entries:
@@ -296,7 +296,7 @@ def historical_source_anchor(
     current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
     if (
         entry.get("file")
-        and (_resolved_root(resolved_roots, current_root) / entry["file"]).resolve() == path
+        and resolved_path(_resolved_root(resolved_roots, current_root) / entry["file"]) == path
         and entry.get("name") == name
     ):
         return False
@@ -306,7 +306,7 @@ def historical_source_anchor(
         if (
             previous.get("file")
             and (not previous.get("name") or previous.get("name") == name)
-            and (_resolved_root(resolved_roots, root) / previous["file"]).resolve() == path
+            and resolved_path(_resolved_root(resolved_roots, root) / previous["file"]) == path
         ):
             return True
     return False
@@ -341,7 +341,7 @@ def retired_source_elsewhere(
     current_file = str(entry.get("file") or "")
     current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
     current_path = (
-        (_resolved_root(resolved_roots, current_root) / current_file).resolve()
+        resolved_path(_resolved_root(resolved_roots, current_root) / current_file)
         if current_file
         else None
     )
@@ -358,7 +358,7 @@ def retired_source_elsewhere(
         if not previous_file:
             continue
         root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
-        previous_path = (_resolved_root(resolved_roots, root) / previous_file).resolve()
+        previous_path = resolved_path(_resolved_root(resolved_roots, root) / previous_file)
         if previous_path == resolved_filepath:
             continue
         return True
@@ -453,7 +453,7 @@ def _apply_change(
             raise ValueError("counterpart must have a current source binding in this target")
     if identity is not None:
         replacement_root = project_root if identity["kind"] == "LIBRARY" else directory
-        replacement_path = (replacement_root / identity["file"]).resolve()
+        replacement_path = resolved_path(replacement_root / identity["file"])
         module_key = preset_module_key(module)
         for (other_module, other_va), other_key in build_metadata_key_index(doc).items():
             if other_va == va or preset_module_key(other_module) != module_key:
@@ -470,7 +470,7 @@ def _apply_change(
             if retired[other_key]:
                 continue
             other_root = project_root if other.get("kind") == "LIBRARY" else directory
-            other_path = (other_root / validate_identity_file(str(other["file"]))).resolve()
+            other_path = resolved_path(other_root / validate_identity_file(str(other["file"])))
             if other_path == replacement_path:
                 raise ValueError(
                     f"replacement definition/symbol already belongs to {other_module}.0x{other_va:x}"
