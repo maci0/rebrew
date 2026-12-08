@@ -175,6 +175,12 @@ def review_organization(
     edges = []
     targets = []
     all_ids = set(definitions)
+    from rebrew.source.c_rename import all_definitions_by_name
+
+    # Shared headers are pinned in ``inputs[header]`` once; reuse their syntax
+    # error status and static definitions across targets instead of re-parsing
+    # every header 3x per target.
+    header_parse_cache: dict[Path, tuple[bool, list[tuple[str, str, int]]]] = {}
     for cfg in cfgs:
         metadata_dir = cfg.metadata_dir
         target = target_module(cfg)
@@ -200,44 +206,52 @@ def review_organization(
         for header, users in contexts.items():
             if header in paths:
                 continue
-            raw = inputs[header]
-            text = raw.decode(detect_source_encoding(raw))
-            parsed_header = ParsedSource.parse(text)
-            if parsed_header.tree.root_node.has_error:
+            cached_header = header_parse_cache.get(header)
+            if cached_header is None:
+                raw = inputs[header]
+                text = raw.decode(detect_source_encoding(raw))
+                parsed_header = ParsedSource.parse(text)
+                has_error = parsed_header.tree.root_node.has_error
+                local_names = {
+                    variable.name
+                    for variable in find_extern_variables(text, include_definitions=True)
+                    if variable.is_definition
+                } | set(function_signatures(text))
+                header_defs_by_name = all_definitions_by_name(parsed_header)
+                static_defs = [
+                    (name, owner.kind, owner.line)
+                    for name in sorted(local_names)
+                    for owner in header_defs_by_name.get(name, ())
+                    if owner.static
+                ]
+                cached_header = (has_error, static_defs)
+                header_parse_cache[header] = cached_header
+            has_error, static_defs = cached_header
+            if has_error:
                 unknown.append(
                     {
                         "file": str(header),
                         "reason": "C syntax contains parse errors or missing tokens",
                     }
                 )
-            local_names = {
-                variable.name
-                for variable in find_extern_variables(text, include_definitions=True)
-                if variable.is_definition
-            } | set(function_signatures(text))
-            from rebrew.source.c_rename import all_definitions_by_name
-
-            header_defs_by_name = all_definitions_by_name(parsed_header)
-            for name in sorted(local_names):
-                for owner in header_defs_by_name.get(name, ()):
-                    if owner.static:
-                        item = {
-                            "name": name,
-                            "header": str(header),
-                            "kind": owner.kind,
-                            "line": owner.line,
-                            "contexts": sorted(str(user) for user in users),
+            for name, owner_kind, owner_line in static_defs:
+                item = {
+                    "name": name,
+                    "header": str(header),
+                    "kind": owner_kind,
+                    "line": owner_line,
+                    "contexts": sorted(str(user) for user in users),
+                }
+                header_locals.append(item)
+                if destination is not None and len(users) > 1:
+                    problems.append(
+                        {
+                            **item,
+                            "declaration_kind": item["kind"],
+                            "kind": "header_local_instances_would_change",
+                            "target": cfg.target_name,
                         }
-                        header_locals.append(item)
-                        if destination is not None and len(users) > 1:
-                            problems.append(
-                                {
-                                    **item,
-                                    "declaration_kind": item["kind"],
-                                    "kind": "header_local_instances_would_change",
-                                    "target": cfg.target_name,
-                                }
-                            )
+                    )
         native_order = []
         flags: list[dict[str, Any]] = []
         metadata_dir = cfg.metadata_dir
@@ -245,7 +259,7 @@ def review_organization(
 
         # Read the store once per tree. Otherwise read_source_bindings repeats
         # resolution and fingerprinting per source.
-        function_entries = load_metadata(metadata_dir, deepcopy=False)
+        function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
         # Invert header->users once: per-source scans below were O(sources x headers).
         includes_by_source: dict[Path, list[Path]] = {}
         for header_path, users in contexts.items():
@@ -261,6 +275,7 @@ def review_organization(
                 project_root=cfg.root,
                 inventory_only=True,
                 function_entries=function_entries,
+                include_evidence=False,
             )
         )
         from rebrew.compiler.overrides import batch_override_scope

@@ -33,7 +33,6 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-lazy import copy
 lazy import hashlib
 lazy import json
 lazy from collections.abc import Generator, Sequence
@@ -1832,7 +1831,9 @@ def plan_type_rename(
             for v in local_vars.values()
         ):
             continue
-        updated = copy.deepcopy(dict(local_vars))
+        from rebrew.utils import clone_plain
+
+        updated = clone_plain(local_vars)
         changed = False
         for value in updated.values():
             if isinstance(value, dict) and isinstance(value.get("type"), str):

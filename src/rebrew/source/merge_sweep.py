@@ -652,6 +652,7 @@ def _load_annotations(cfg: ProjectConfig) -> dict[int, Any]:
         metadata_dir=cfg.metadata_dir,
         project_root=getattr(cfg, "root", None),
         inventory_only=True,
+        include_evidence=False,
     ):
         for ann in anns:
             if ann.va not in out:
@@ -680,7 +681,7 @@ def _parse_annotations_fallback(cfg: ProjectConfig) -> dict[int, Any]:
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     for src in iter_sources(cfg.reversed_dir, cfg):
         try:

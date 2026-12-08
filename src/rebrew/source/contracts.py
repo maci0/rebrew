@@ -184,7 +184,7 @@ def contract_contexts(
 
     # Read the store once per closure. Otherwise read_source_bindings repeats
     # resolution and fingerprinting per source.
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     bindings_by_source = dict(
         iter_source_bindings(
             sources,
@@ -193,6 +193,7 @@ def contract_contexts(
             project_root=cfg.root,
             inventory_only=True,
             function_entries=function_entries,
+            include_evidence=False,
         )
     )
     from rebrew.compiler.overrides import batch_override_scope
@@ -209,7 +210,7 @@ def contract_contexts(
             # publishes the source-text memo.
             if observed_contents is not None:
                 source_bytes, text, _encoding = read_source_bytes_text(source)
-                previous = observed_contents.setdefault(source.resolve(), source_bytes)
+                previous = observed_contents.setdefault(resolved_path(source), source_bytes)
                 if previous != source_bytes:
                     raise ValueError(f"{source}: source changed while scanning includes")
             else:
