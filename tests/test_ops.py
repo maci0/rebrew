@@ -6682,7 +6682,28 @@ class TestHttpTransport:
             # leaving every later probe a 404: the helper sends it again until it holds the slot.
             connection = self._hold_the_only_slot(port)
             process.terminate()
-            time.sleep(0.2)
+            # Poll the observable drain signal instead of a fixed sleep: the
+            # SIGTERM handler ends ``serve_forever``, which closes the
+            # listening socket while the in-flight call still holds the
+            # server in ``drain``. A fresh probe therefore gets refused/
+            # reset only once shutdown has begun; a fixed 0.2s could pass
+            # before the handler runs on a loaded host (false failure) or
+            # mask a server that never stops listening (deadline fails).
+            drain_deadline = time.monotonic() + WAIT_SECONDS
+            while True:
+                assert process.poll() is None, "server exited instead of draining"
+                probe = socket.socket()
+                probe.settimeout(1)
+                try:
+                    probe.connect(("127.0.0.1", port))
+                except OSError:
+                    break
+                else:
+                    probe.close()
+                assert time.monotonic() < drain_deadline, (
+                    "server never began shutdown after SIGTERM"
+                )
+                time.sleep(0.05)
             assert process.poll() is None
             connection.sendall(b'{"xx": 12}')
             reply = b"".join(iter(lambda: connection.recv(4096), b""))

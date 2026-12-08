@@ -887,19 +887,28 @@ def _omf16_record_stream(draw: st.DrawFn) -> bytes:
 
 
 def _assert_omf16_module_shape(mod: Any) -> None:
-    """Invariants on a successfully decoded Omf16Module."""
+    """Invariants on a successfully decoded Omf16Module.
+
+    Beyond types: the parser only keeps printable-ASCII names (a name
+    carrying a control byte would garble the symbol table downstream),
+    public offsets are 16-bit, and the 0xC2 records form the tail of
+    ``code`` (``parse_omf16`` appends them after any 0xA0 code), so a
+    decoder that dropped or reordered a record fails here instead of
+    passing on ``isinstance`` alone.
+    """
     assert isinstance(mod.code, (bytes, bytearray))
     assert isinstance(mod.publics, dict)
     assert isinstance(mod.names, list)
     assert isinstance(mod.code_records, list)
     for name, off in mod.publics.items():
-        assert isinstance(name, str)
-        assert isinstance(off, int)
-        assert off >= 0
+        assert isinstance(name, str) and name.isascii() and name.isprintable(), name
+        assert isinstance(off, int) and not isinstance(off, bool)
+        assert 0 <= off <= 0xFFFF, off
     for name in mod.names:
-        assert isinstance(name, str)
+        assert isinstance(name, str) and name.isascii() and name.isprintable(), name
     for rec in mod.code_records:
         assert isinstance(rec, (bytes, bytearray))
+    assert bytes(mod.code).endswith(b"".join(bytes(r) for r in mod.code_records))
 
 
 @settings(max_examples=200, deadline=None)
@@ -1115,15 +1124,27 @@ def test_build_cells_preserve_segment_state(
 
 
 def _assert_symbol_row_shape(row: Any) -> None:
+    """Invariants on a row ``parse_symbol_addrs`` accepted from arbitrary text.
+
+    Beyond types: the parser strips the name/kind/detail it keeps, so a
+    row still carrying surrounding whitespace means a branch stopped
+    stripping (the name would not round-trip through ``format_symbol``);
+    ``va``/``size`` must be real ints, not bools, and non-negative (a
+    negative VA parses as ``None`` and the line is dropped upstream).
+    """
     from rebrew.symbol_addrs import SymbolRow
 
     assert isinstance(row, SymbolRow)
-    assert row.va is None or (isinstance(row.va, int) and row.va >= 0)
-    assert isinstance(row.name, str) and row.name
-    assert isinstance(row.kind, str) and row.kind
+    assert row.va is None or (
+        isinstance(row.va, int) and not isinstance(row.va, bool) and row.va >= 0
+    )
+    assert isinstance(row.name, str) and row.name and row.name == row.name.strip(), row.name
+    assert isinstance(row.kind, str) and row.kind and not any(c.isspace() for c in row.kind), (
+        row.kind
+    )
     if row.size is not None:
-        assert isinstance(row.size, int) and row.size >= 0
-    assert isinstance(row.detail, str)
+        assert isinstance(row.size, int) and not isinstance(row.size, bool) and row.size >= 0
+    assert isinstance(row.detail, str) and row.detail == row.detail.strip(), row.detail
 
 
 @settings(max_examples=200, deadline=None)
