@@ -160,8 +160,23 @@ class TestCloneRef:
             return None
 
         monkeypatch.setattr("tools.sync_decomp_flags.subprocess.run", fake_run)
-        sdf.clone_decomp_me(str(tmp_path), "v1.2.3")
-        assert commands[0][commands[0].index("--branch") + 1] == "v1.2.3"
+        sha = "a" * 40
+        sdf.clone_decomp_me(str(tmp_path), sha)
+        assert commands[0][commands[0].index("--branch") + 1] == sha
+
+    def test_tag_or_branch_ref_is_refused_before_clone(
+        self, monkeypatch: Any, tmp_path: Any
+    ) -> None:
+        # A tag/branch name can be retargeted upstream, so the same ref
+        # would regenerate different flag_data.py bytes on different
+        # days; only a full commit SHA names one tree.
+        def fake_run(command: list[str], **kwargs: Any) -> Any:
+            raise AssertionError("clone must not run for a mutable ref")
+
+        monkeypatch.setattr("tools.sync_decomp_flags.subprocess.run", fake_run)
+        for ref in ("v1.2.3", "main", "a" * 39, "A" * 40, "g" * 40):
+            with pytest.raises(ValueError, match="40-hex"):
+                sdf.clone_decomp_me(str(tmp_path), ref)
 
     def test_ref_is_required(self, monkeypatch: Any, tmp_path: Any) -> None:
         # A bare clone followed the remote's mutable default branch, so the

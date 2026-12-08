@@ -1664,7 +1664,7 @@ FLAGS_REF ?= $(shell sed -n 's/^Commit: \([0-9a-f]\{7,40\}\)$$/\1/p' src/rebrew/
 gen-flags: warn-resembl ensure-uv
 	@if [ -z "$(FLAGS_REF)" ]; then \
 	  echo "ERROR: no FLAGS_REF and no Commit: stamp in src/rebrew/flag_data.py;" >&2; \
-	  echo "       pass FLAGS_REF=<decomp.me commit-or-tag> explicitly." >&2; \
+	  echo "       pass FLAGS_REF=<40-hex decomp.me commit> explicitly." >&2; \
 	  exit 1; \
 	fi
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
@@ -1678,7 +1678,7 @@ gen-flags: warn-resembl ensure-uv
 gen-flags-check: warn-resembl ensure-uv
 	@if [ -z "$(FLAGS_REF)" ]; then \
 	  echo "ERROR: no FLAGS_REF and no Commit: stamp in src/rebrew/flag_data.py;" >&2; \
-	  echo "       pass FLAGS_REF=<decomp.me commit-or-tag> explicitly." >&2; \
+	  echo "       pass FLAGS_REF=<40-hex decomp.me commit> explicitly." >&2; \
 	  exit 1; \
 	fi
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
