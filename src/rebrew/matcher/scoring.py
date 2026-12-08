@@ -7,13 +7,12 @@ Uses capstone for x86 disassembly and numpy for vectorized byte comparison.
 
 import threading
 from collections import OrderedDict
-lazy import difflib
 lazy from collections.abc import Callable
 lazy from io import StringIO
 lazy from typing import TYPE_CHECKING, Any
 
 import capstone
-lazy from rapidfuzz.distance import LCSseq
+lazy from rapidfuzz.distance import Indel, LCSseq
 lazy from rich.console import Console
 lazy from rich.text import Text
 
@@ -747,8 +746,8 @@ def score_candidate(
     import numpy as np  # Defer to save ~60 ms on non-GA startup.
 
     if min_len > 0:
-        t_arr = np.frombuffer(target_bytes[:min_len], dtype=np.uint8)
-        c_arr = np.frombuffer(candidate_bytes[:min_len], dtype=np.uint8)
+        t_arr = np.frombuffer(target_bytes, dtype=np.uint8, count=min_len)
+        c_arr = np.frombuffer(candidate_bytes, dtype=np.uint8, count=min_len)
         diff_mask = t_arr != c_arr
     else:
         diff_mask = np.array([], dtype=bool)
@@ -840,8 +839,8 @@ def score_candidate(
             norm_target, target_mnems = _normalize_and_mnems_x86_32(target_bytes, cs_arch, cs_mode)
             norm_cand, cand_mnems = _normalize_and_mnems_x86_32(candidate_bytes, cs_arch, cs_mode)
         if min_len > 0:
-            nt_arr = np.frombuffer(norm_target[:min_len], dtype=np.uint8)
-            nc_arr = np.frombuffer(norm_cand[:min_len], dtype=np.uint8)
+            nt_arr = np.frombuffer(norm_target, dtype=np.uint8, count=min_len)
+            nc_arr = np.frombuffer(norm_cand, dtype=np.uint8, count=min_len)
             reloc_score = float(np.count_nonzero(nt_arr != nc_arr))
 
     md = get_cs(cs_arch, cs_mode)
@@ -1270,9 +1269,7 @@ def structural_similarity(
     if target_mnems == cand_mnems:
         mnemonic_ratio = 1.0
     else:
-        mnemonic_ratio = difflib.SequenceMatcher(
-            None, target_mnems, cand_mnems, autojunk=False
-        ).ratio()
+        mnemonic_ratio = Indel.normalized_similarity(target_mnems, cand_mnems)
     structural_ratio = structural / total if total > 0 else 0.0
 
     mnemonic_stored = round(mnemonic_ratio, 4)

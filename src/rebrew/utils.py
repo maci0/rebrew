@@ -747,6 +747,11 @@ def clip_span(starts: list[int], va: int, size: int) -> int:
     return min(size, starts[i] - va) if i < len(starts) else size
 
 
+_MERGED_SPAN_NP_THRESHOLD = 4096
+_MERGED_SPAN_NP_CHECKED = False
+_MERGED_SPAN_NP: Any = None
+
+
 def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | None = None) -> int:
     """Total bytes of the union of the ``(start, end)`` *ranges*.
 
@@ -755,21 +760,73 @@ def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | 
     clipped to it, which keeps a size that runs past the section from reporting
     coverage above 100%.
     """
+    global _MERGED_SPAN_NP_CHECKED, _MERGED_SPAN_NP
+    n = len(ranges)
+    if n == 0:
+        return 0
+    if n >= _MERGED_SPAN_NP_THRESHOLD:
+        if not _MERGED_SPAN_NP_CHECKED:
+            _MERGED_SPAN_NP_CHECKED = True
+            try:
+                import numpy as np
+
+                _MERGED_SPAN_NP = np
+            except ImportError:
+                _MERGED_SPAN_NP = None
+        if _MERGED_SPAN_NP is not None:
+            import itertools
+
+            np = _MERGED_SPAN_NP
+            try:
+                arr = np.fromiter(
+                    itertools.chain.from_iterable(ranges),
+                    dtype=np.int64,
+                    count=2 * n,
+                ).reshape(-1, 2)
+                starts = arr[:, 0]
+                ends = arr[:, 1]
+                if section is not None:
+                    section_va, section_size = section
+                    limit = section_va + section_size
+                    # Ensure section bounds fit int64 before vectorized clip.
+                    if -(1 << 63) <= section_va < (1 << 63) and -(1 << 63) <= limit < (1 << 63):
+                        starts = np.maximum(starts, np.int64(section_va))
+                        ends = np.minimum(ends, np.int64(limit))
+                    else:
+                        raise OverflowError
+                valid = ends > starts
+                if not np.any(valid):
+                    return 0
+                starts = starts[valid]
+                ends = ends[valid]
+                order = np.argsort(starts, kind="quicksort")
+                starts = starts[order]
+                max_ends = np.maximum.accumulate(ends[order])
+                gap_idx = np.flatnonzero(starts[1:] > max_ends[:-1])
+                span_total = int(max_ends[-1]) - int(starts[0])
+                if gap_idx.size:
+                    gaps = int((starts[gap_idx + 1] - max_ends[gap_idx]).sum(dtype=np.int64))
+                    span_total -= gaps
+                return span_total
+            except OverflowError, ValueError:
+                pass
     if section is not None:
         section_va, section_size = section
         limit = section_va + section_size
-        spans = sorted(
+        spans = [
             (clipped_start, clipped_end)
             for start, end in ranges
             if (clipped_end := min(end, limit)) > (clipped_start := max(start, section_va))
-        )
+        ]
     else:
-        spans = sorted((start, end) for start, end in ranges if end > start)
+        spans = [r for r in ranges if r[1] > r[0]]
     if not spans:
         return 0
+    spans.sort()
+    it = iter(spans)
+    current_start, current_end = next(it)
     total = 0
-    current_start, current_end = spans[0]
-    for start, end in spans[1:]:
+    for start, end in it:
         if start <= current_end:
             current_end = max(current_end, end)
         else:
@@ -3677,6 +3734,9 @@ def _parse_ascii_int(text: str, base: int) -> int:
         raise ValueError(f"not a base-{base} integer: {text!r}") from None
 
 
+_HEX_LITERAL_RE = re.compile(r"0[xX][0-9a-fA-F]+\Z")
+
+
 def parse_int_literal(text: str, *, base: int = 10) -> int:
     """Parse an integer literal for config, addresses, and disassembly text.
 
@@ -3695,6 +3755,8 @@ def parse_int_literal(text: str, *, base: int = 10) -> int:
             return int(text)
         except ValueError:
             raise ValueError(f"not a base-10 integer: {text!r}") from None
+    if _HEX_LITERAL_RE.match(text) is not None:
+        return int(text, 16)
     stripped = text.strip()
     sign = -1 if stripped.startswith("-") else 1
     s = stripped[1:] if stripped.startswith(("+", "-")) else stripped

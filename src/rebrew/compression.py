@@ -37,7 +37,19 @@ def precompress(raw: bytes, encoding: WireEncoding) -> bytes | None:
     if encoding == "zstd":
         from compression import zstd
 
-        compressed = zstd.compress(raw, level=ZSTD_PRECOMPRESS_LEVEL)
+        if len(raw) >= 1_048_576:
+            import os
+
+            workers = min(os.process_cpu_count() or 1, 8)
+            compressed = zstd.compress(
+                raw,
+                options={
+                    zstd.CompressionParameter.compression_level: ZSTD_PRECOMPRESS_LEVEL,
+                    zstd.CompressionParameter.nb_workers: workers,
+                },
+            )
+        else:
+            compressed = zstd.compress(raw, level=ZSTD_PRECOMPRESS_LEVEL)
     elif encoding == "gzip":
         compressed = gzip.compress(raw, compresslevel=GZIP_PRECOMPRESS_LEVEL, mtime=0)
     else:
