@@ -63,6 +63,7 @@ from typing import Any, Protocol
 lazy import atexit
 lazy import contextlib
 lazy import json
+lazy import math
 lazy import os
 lazy import stat
 lazy import unicodedata
@@ -141,8 +142,12 @@ def mib_or_zero(byte_count: int) -> float:
 
     ``round(huge_int / BYTES_PER_MIB, 2)`` raises ``OverflowError`` when a
     hand-built store carries a size past float max; a stats report must not
-    crash on the value it exists to display.
+    crash on the value it exists to display. A non-finite float count reads
+    as 0.0 too: ``round(inf / BYTES_PER_MIB)`` is inf, which then breaks the
+    stats JSON (``allow_nan=False``) the readout exists to feed.
     """
+    if isinstance(byte_count, float) and not math.isfinite(byte_count):
+        return 0.0
     if byte_count <= 0:
         return 0.0
     try:

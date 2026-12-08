@@ -1218,6 +1218,26 @@ class TestSectionSummary:
         assert unknown_row["section_size"] == 0
         assert unknown_row["coverage_pct"] == 0.0
 
+    def test_corrupt_float_section_size_reads_unknown(self) -> None:
+        """Bare int() truncated 100.9 to 100 and raised on inf/nan sections."""
+        from rebrew.data.scan import GlobalEntry, ScanResult
+
+        scan = ScanResult(
+            globals={
+                "g_x": GlobalEntry(
+                    name="g_x", va=0x1000, type_str="int", section=".data", annotated=True
+                )
+            }
+        )
+        for bad in (100.9, float("inf"), float("nan")):
+            rows = section_summary(scan, {".data": {"va": 0x1000, "size": bad}})
+            data_row = next(r for r in rows if r["name"] == ".data")
+            assert data_row["section_size"] == 0
+            assert data_row["coverage_pct"] == 0.0
+        rows = section_summary(scan, {".data": {"va": float("nan"), "size": 0x100}})
+        data_row = next(r for r in rows if r["name"] == ".data")
+        assert data_row["annotated_bytes"] == 0
+
 
 class TestRenderDispatchAndBss:
     def testrender_dispatch_empty(self) -> None:
