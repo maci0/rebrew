@@ -102,15 +102,14 @@ def utc_from_epoch_ns(ns: int) -> datetime:
     return datetime.fromtimestamp(seconds, UTC) + timedelta(microseconds=remainder_ns // 1_000)
 
 
-@lru_cache(maxsize=4096)
-def _parse_iso_stamp(raw: str) -> datetime | None:
-    """Parse stripped ISO 8601 *raw*; return None on syntax error (caller formats message)."""
-    if raw.endswith(("Z", "z")):
-        raw = raw[:-1] + "+00:00"
+@lru_cache(maxsize=16384)
+def _parse_iso_stamp(raw: str) -> tuple[datetime | None, bool]:
+    """Parse stripped ISO 8601 *raw*; return ``(datetime | None, has_tz)``."""
     try:
-        return datetime.fromisoformat(raw)
+        stamp = datetime.fromisoformat(raw)
     except ValueError:
-        return None
+        return None, False
+    return stamp, (stamp.tzinfo is not None and stamp.utcoffset() is not None)
 
 
 def parse_stamp(value: str, *, field: str) -> datetime:
@@ -122,13 +121,13 @@ def parse_stamp(value: str, *, field: str) -> datetime:
     string`` for a stamp that simply lacks its zone.
     """
     raw = value.strip()
-    stamp = _parse_iso_stamp(raw)
+    stamp, has_tz = _parse_iso_stamp(raw)
     if stamp is None:
         # An unparseable stamp is not a zone-less one: naming the timezone
         # here sent hand-edited metadata repair after an offset the row
         # already had (or never could parse), hiding the real defect.
         raise ValueError(f"{field} is not an ISO 8601 timestamp: {raw!r}")
-    if stamp.tzinfo is None or stamp.utcoffset() is None:
+    if not has_tz:
         raise ValueError(f"{field} requires a timezone")
     return stamp
 
@@ -671,14 +670,14 @@ def parse_metadata_key(key: str) -> tuple[str, int] | None:
 
     """
     module, sep, address = key.rpartition(".")
-    if not sep or address[:2].lower() != "0x":
+    if not sep or address[:2] not in ("0x", "0X"):
         return None
     digits = address[2:]
     # int() also accepts underscores, Unicode digits, and trailing whitespace;
     # those spellings must not resolve to a VA other readers skip.
     if not digits or digits.strip("0123456789abcdefABCDEF"):
         return None
-    return unicodedata.normalize("NFC", module), int(digits, 16)
+    return (module if module.isascii() else unicodedata.normalize("NFC", module)), int(digits, 16)
 
 
 def build_metadata_key_index(doc: dict[str, Any]) -> dict[tuple[str, int], str]:

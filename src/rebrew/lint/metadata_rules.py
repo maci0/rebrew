@@ -516,9 +516,12 @@ def check_W031_metadata_store(
     format stamp, binding rows, and the function store's ``source`` table. An
     unsupported format can prevent consumers from loading the store.
     """
+    from rebrew.metadata.bindings import DATA_KINDS
     from rebrew.metadata.data import (
         DATA_METADATA_FIELDS,
         DATA_METADATA_FILENAME,
+        DATA_STATUSES,
+        DATA_STORAGE_KINDS,
         validate_data_field,
     )
     from rebrew.metadata.document import (
@@ -530,6 +533,43 @@ def check_W031_metadata_store(
     from rebrew.metadata.functions import PROVENANCE_TAGS, validate_metadata_field
     from rebrew.metadata.source_schema import validate_source_metadata
     from rebrew.workspace.status import KNOWN_STATUSES
+
+    _utc_safe_stamp_match = re.compile(
+        r"\A\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])"
+        r"T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|\+00:00)\Z"
+    ).match
+    _plain_str_func_fields = frozenset(
+        {
+            "cflags",
+            "toolchain",
+            "blocker",
+            "ghidra",
+            "analysis",
+            "note",
+            "section",
+            "source",
+            "struct",
+            "callers",
+            "updated_by",
+            "file",
+            "symbol",
+            "name",
+            "kind",
+        }
+    )
+    _plain_str_data_fields = frozenset(
+        {
+            "name",
+            "section",
+            "type",
+            "note",
+            "link_symbol",
+            "backing",
+            "source",
+            "updated_by",
+            "symbol",
+        }
+    )
 
     results: list[LintResult] = []
 
@@ -566,6 +606,7 @@ def check_W031_metadata_store(
         known_fields_upper = {f.upper() for f in fields}
         known_fields_lower = frozenset(f.lower() for f in fields)
         meta_fields_lower = frozenset(f.lower() for f in METADATA_FIELDS)
+        plain_str_fields = _plain_str_data_fields if data_store else _plain_str_func_fields
         identities: dict[tuple[str, int], str] = {}
         for key, entry in doc.items():
             if key == FORMAT_KEY:
@@ -599,7 +640,9 @@ def check_W031_metadata_store(
                 name_str = name if type(name) is str else str(name)
                 if name_str in known_fields_lower:
                     name_lower = name_str
+                    canonical_key = True
                 else:
+                    canonical_key = False
                     name_lower = name_str.lower()
                     if name_str.upper() not in known_fields_upper:
                         problems.append(f"{key}: unknown field {name!r} (every reader ignores it)")
@@ -613,6 +656,36 @@ def check_W031_metadata_store(
                     updated_by_val = value
                 elif name_lower == "updated_at":
                     has_updated_at = True
+                if canonical_key:
+                    vtype = type(value)
+                    if vtype is str:
+                        if name_lower in plain_str_fields:
+                            continue
+                        if name_lower == "updated_at" and (
+                            not value or _utc_safe_stamp_match(value) is not None
+                        ):
+                            continue
+                        if data_store:
+                            if (
+                                (name_lower == "storage_kind" and value in DATA_STORAGE_KINDS)
+                                or (name_lower == "status" and value in DATA_STATUSES)
+                                or (name_lower == "kind" and value in DATA_KINDS)
+                            ):
+                                continue
+                        elif name_lower == "status" and value in KNOWN_STATUSES:
+                            continue
+                    elif vtype is int:
+                        if name_lower == "size" and value >= 0:
+                            continue
+                        if not data_store and name_lower == "similarity" and 0 <= value <= 100:
+                            continue
+                    elif (
+                        vtype is float
+                        and not data_store
+                        and name_lower == "similarity"
+                        and 0 <= value <= 100
+                    ):
+                        continue
                 try:
                     if data_store:
                         validate_data_field(name_str, value)
