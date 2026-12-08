@@ -1989,6 +1989,32 @@ class TestSizeMismatchMatchPercentNone:
         out = capsys.readouterr().err
         assert "all common bytes match; the SIZE annotation is off" in out
 
+    def test_size_mismatch_one_mismatch_in_large_prefix_no_hint(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A percent within float tolerance of 100.0 (as 99.99999% of a
+        # 10M-byte prefix is) must not claim every common byte matched
+        # when the integer count says one differs.
+        from rebrew.compiler.compile import CompareResult
+        from rebrew.verify.test import _print_compare_result
+
+        n = 2_000_000
+        obj = bytearray(b"\x90" * (n - 1))
+        obj[5000] = 0
+        cmp = CompareResult(
+            matched=False,
+            status="SIZE_MISMATCH",
+            match_percent=99.999999,
+            delta=2,
+            obj_bytes=bytes(obj),
+            reloc_offsets=None,
+            full_obj_size=len(obj),
+            match_count=n - 2,
+        )
+        _print_compare_result(cmp, b"\x90" * n)
+        out = capsys.readouterr().err
+        assert "all common bytes match; the SIZE annotation is off" not in out
+
 
 class TestMissingSourceArgument:
     """An unresolvable positional names the missing file, not a downstream symptom."""

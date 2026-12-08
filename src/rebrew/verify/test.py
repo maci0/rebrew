@@ -25,7 +25,6 @@ lazy import copy
 lazy import hashlib
 lazy import json
 lazy import logging
-lazy import math
 lazy from collections.abc import Callable
 lazy from dataclasses import replace
 lazy from pathlib import Path
@@ -967,14 +966,11 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
         else ""
     )
     size_hint = ""
-    if (
-        cmp.status == "SIZE_MISMATCH"
-        and (
-            cmp.match_percent is not None
-            and math.isclose(cmp.match_percent, 100.0, rel_tol=1e-7, abs_tol=1e-7)
-        )
-        and obj_len
-    ):
+    # Integer gate, not ``isclose(match_percent, 100)``: at 10M bytes one
+    # mismatched byte is 99.99999%, inside a 1e-7 relative tolerance, so the
+    # float gate claimed every common byte matched when one did not.
+    common_len = min(len(obj_bytes), len(target_bytes))
+    if cmp.status == "SIZE_MISMATCH" and common_len and match_count == common_len:
         # A matching prefix is a reason to check whether SIZE can be repaired.
         size_hint = (
             f" — all common bytes match; the SIZE annotation is off "
@@ -1665,13 +1661,14 @@ def _run_test_impl(
 
     # A matching prefix makes a SIZE_MISMATCH eligible for repair. Require a
     # metadata VA and confirmation from the tail or extent before writing SIZE.
+    # Integer gate: a 1e-7-relative float tolerance on match_percent admits
+    # a mismatched byte in a multi-megabyte function (99.99999% of 10M).
+    _common_len = min(len(cmp.obj_bytes or b""), len(target_bytes))
     if (
         fix_sizes
         and cmp.status == "SIZE_MISMATCH"
-        and (
-            cmp.match_percent is not None
-            and math.isclose(cmp.match_percent, 100.0, rel_tol=1e-7, abs_tol=1e-7)
-        )
+        and _common_len
+        and match_count == _common_len
         and cmp.full_obj_size is not None
         and cmp.full_obj_bytes is not None
         and section_va is not None
