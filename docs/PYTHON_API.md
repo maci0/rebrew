@@ -269,7 +269,8 @@ An engine exports its server's spans with `rebrew.telemetry.configure(endpoint,
 service, version)`: it starts posting finished spans to the OTLP/HTTP collector at
 *endpoint* (`<endpoint>/v1/traces`) under the service name and version, raises
 `ValueError` for an endpoint that is not an `http(s)` URL with a host and without
-credentials, and returns the shutdown to call when the server stops. Without it
+credentials, or that is plain `http://` to a non-loopback host, and returns the
+shutdown to call when the server stops. Without it
 the server's spans still continue the caller's `traceparent`, and nothing is
 exported. These are the only telemetry names an engine uses.
 
