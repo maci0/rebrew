@@ -32,16 +32,17 @@ _TABLE = "public.rebrew_metadata_documents"
 #: ``Path.relative_to(root).as_posix()`` (nonempty, relative, no empty/``.``/
 #: ``..`` segment); mirror the SQLite CHECK and the isolated-database
 #: reader so a hand-inserted key cannot surface through ``documents()``.
-#: ``_V4_PATH_CHECK`` is the previous form; the trailing-segment tests
-#: (``substr(path, -2)``/``(-3)``) close the ``a/.``/``a/..`` hole the
-#: ``%/``-anchored conjuncts missed.
+#: ``_V4_PATH_CHECK`` is the previous form; the trailing-segment tests close
+#: the ``a/.``/``a/..`` hole its ``%/``-anchored conjuncts missed.  They use
+#: ``right``: PostgreSQL's ``substr`` with a negative start is not a tail
+#: (``substr('a/..', -3)`` is the whole string), unlike SQLite's.
 _V4_PATH_CHECK = (
     "path <> '' AND path NOT LIKE '/%' AND path NOT LIKE '%/' "
     "AND position('//' IN path) = 0 AND path NOT LIKE '%/./%' "
     "AND path NOT LIKE '%/../%' AND path <> '.' AND path <> '..' "
     "AND substr(path, 1, 2) <> './' AND substr(path, 1, 3) <> '../'"
 )
-_PATH_CHECK = _V4_PATH_CHECK + " AND substr(path, -2) <> '/.' AND substr(path, -3) <> '/..'"
+_PATH_CHECK = _V4_PATH_CHECK + " AND right(path, 2) <> '/.' AND right(path, 3) <> '/..'"
 #: CHECK names and source text.  The names are the ones PostgreSQL gave the
 #: unnamed column CHECKs of tables created before they were spelled out, so
 #: an upgrade finds old and new tables' constraints under the same names.

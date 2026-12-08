@@ -630,7 +630,7 @@ class TestPgsqlStore:
         _project(tmp_path)
         store = _store(tmp_path)
         store.write({"format": 3}, "test")
-        for key in ("../escape.toml", "/abs.toml", "a//b.toml", ""):
+        for key in ("../escape.toml", "/abs.toml", "a//b.toml", "a/.", "a/..", ""):
             with (
                 psycopg.connect(_DSN or "") as connection,
                 pytest.raises(psycopg.errors.CheckViolation),
@@ -747,7 +747,7 @@ class TestPgsqlSchemaOnServer:
                 _sql(
                     dsn,
                     "INSERT INTO public.rebrew_metadata_documents (project, path, content) "
-                    "VALUES ('game', 'a//b', '')",
+                    "VALUES ('game', 'a/..', '')",
                 )
 
             # Two more transactions: neither rebuilds an index nor takes the
