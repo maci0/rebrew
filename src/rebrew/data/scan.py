@@ -1773,8 +1773,6 @@ def verify_bss_layout(
     if not bss_entries:
         return report
 
-    # Detect gaps between consecutive entries
-    # First gap: from bss_va to first entry
     if bss_entries[0].va > bss_va:
         gap_size = bss_entries[0].va - bss_va
         if gap_size >= _BSS_GAP_BYTES_MIN:

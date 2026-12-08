@@ -219,7 +219,6 @@ def _generate_bss_fix(
         if size > 0:
             lines.append(address_comment(origin, offset, syntax=syntax))
             lines.append(f"char gap_{offset:08x}[{size}];")
-    # Then the newly detected gaps.
     for gap in sorted(new_gaps, key=lambda g: g.offset):
         if gap.size <= 0:
             continue

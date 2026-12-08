@@ -563,7 +563,6 @@ def _normalize_cflags(cflags: str) -> str:
     solutions normalizes every entry on every call.
     """
     parts = cflags.split()
-    # Remove build-noise flags that don't affect codegen (case-insensitive)
     skip = {"/nologo", "/c"}
     meaningful = sorted(
         (p for p in parts if p.lower() not in skip and not p.lower().startswith(("/fo", "/fe"))),

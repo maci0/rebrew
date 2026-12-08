@@ -1706,7 +1706,6 @@ def main(
     arg_constraints = inputs.arg_constraints
     prototype = inputs.prototype
 
-    # Run the prover
     if not json_output:
         console.print(
             f"[bold]Proving equivalence:[/bold] {untrusted_ident(source_path.name)} "
