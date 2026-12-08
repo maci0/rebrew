@@ -351,8 +351,7 @@ class TestAllRequestClasses:
         import dataclasses
 
         assert all(
-            f.default is not dataclasses.MISSING
-            or f.default_factory is not dataclasses.MISSING
+            f.default is not dataclasses.MISSING or f.default_factory is not dataclasses.MISSING
             for f in fields(cls)
         ), cls.__name__
 

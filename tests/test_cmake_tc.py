@@ -489,7 +489,7 @@ def test_generated_toolchain_defaults_to_release(tmp_path: Path) -> None:
     # Script mode has no cache; set the variable before include, as a
     # project configure with -DCMAKE_BUILD_TYPE=Debug does.
     script.write_text(
-        'set(CMAKE_BUILD_TYPE Debug)\n'
+        "set(CMAKE_BUILD_TYPE Debug)\n"
         f'include("{toolchain}")\nfile(WRITE "{result}" "${{CMAKE_BUILD_TYPE}}")\n',
         encoding="utf-8",
     )

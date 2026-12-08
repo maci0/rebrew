@@ -3962,9 +3962,7 @@ unshare() {
         assert "libjson-c-dev" in lint_job[:tidy].rsplit("- name:", 1)[1]
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
         check = pre_commit_job.index("\n          make check")
-        install = (
-            "bash tools/ci_apt_install.sh clang-tidy pkg-config libjson-c-dev build-essential"
-        )
+        install = "bash tools/ci_apt_install.sh clang-tidy pkg-config libjson-c-dev build-essential"
         assert install in pre_commit_job[:check]
         # build-essential pins cc/gcc for `make check`'s C compile gates;
         # without it they rode the floating runner image (or skipped green).

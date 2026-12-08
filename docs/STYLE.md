@@ -41,8 +41,8 @@ Validate references:
 
 ```bash
 make gen-skills-check
-uv run --frozen python tools/validate_skill_commands.py --docs
-uv run --frozen pytest -q tests/test_docs_hygiene.py tests/test_docs_links.py tests/test_env_docs.py tests/test_render_skills.py tests/test_init.py
+uv run --frozen --no-default-groups python tools/validate_skill_commands.py --docs
+uv run --frozen --no-default-groups --group dev pytest -q tests/test_docs_hygiene.py tests/test_docs_links.py tests/test_env_docs.py tests/test_render_skills.py tests/test_init.py
 ```
 
 The validator checks command paths and documented long options with `--help`.

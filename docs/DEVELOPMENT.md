@@ -92,7 +92,7 @@ Follow the lazy-import and layering rules in [AGENTS.md](../AGENTS.md).
   at runtime through `__getattr__`.
 - `tools/public_surface.py` reads the public import surface out of the AST
   (no import of the package, so no optional extra is needed) and diffs it
-  against a ref: `uv run --frozen python tools/public_surface.py --diff <last-release-tag>` prints
+  against a ref: `uv run --frozen --no-default-groups python tools/public_surface.py --diff <last-release-tag>` prints
   what a consumer's `from rebrew.x import y` loses.  A removed or reshaped name
   there needs a `**Breaking:**` entry naming it; see "Versioning and releases"
   in [`CONTRIBUTING.md`](../CONTRIBUTING.md) and
