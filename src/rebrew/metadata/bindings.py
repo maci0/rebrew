@@ -1377,7 +1377,10 @@ def iter_source_bindings(
                 metadata_dir = resolve_metadata_dir(metadata_dir)
                 project_root = project_root or _binding_project_root(metadata_dir)
                 if function_entries is None:
-                    function_entries = load_metadata(metadata_dir, deepcopy=False)
+                    if inventory_only and not include_evidence:
+                        function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
+                    else:
+                        function_entries = load_metadata(metadata_dir, deepcopy=False)
                 data_index = data_file_index(metadata_dir, copy=False)
                 metadata_root = metadata_dir.resolve()
                 metadata_root_str = str(metadata_root)

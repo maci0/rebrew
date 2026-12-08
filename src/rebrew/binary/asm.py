@@ -227,7 +227,7 @@ def build_function_lookup(cfg: ProjectConfig) -> dict[int, tuple[str, str]]:
         from rebrew.metadata.data import load_data_metadata
         from rebrew.metadata.functions import load_metadata
 
-        function_entries = load_metadata(metadata_dir, deepcopy=False)
+        function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
         data_entries = load_data_metadata(metadata_dir, deepcopy=False)
         for cfile in iter_sources(src_dir, cfg):
             try:
@@ -1945,7 +1945,7 @@ def batch_extract_nasm(
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
-    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
+    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     batch_target = target_module(cfg)
     entries = []

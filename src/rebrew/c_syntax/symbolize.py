@@ -322,7 +322,9 @@ def symbolize_code(
     else:
         names = {
             va: row["name"]
-            for (row_module, va), row in load_metadata(cfg.metadata_dir, deepcopy=False).items()
+            for (row_module, va), row in load_metadata(
+                cfg.metadata_dir, deepcopy=False, slim=True
+            ).items()
             if row_module == module and row.get("kind") == "FUNCTION" and row.get("name")
         }
     tree, raw = parse_c_source(

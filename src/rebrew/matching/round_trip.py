@@ -179,7 +179,7 @@ def _collect_splice_set(
     splice: list[_SpliceFn] = []
     proven: list[_SpliceFn] = []
     other_count = 0
-    entries = load_metadata(cfg.metadata_dir, deepcopy=False)
+    entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     for path, anns in iter_source_bindings(
         iter_sources(cfg.reversed_dir, cfg),
         target=target_module(cfg),

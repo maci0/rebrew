@@ -472,7 +472,9 @@ def execute_search(
             # the first hit and can weight mutations from a sibling target
             # that shares the address (SERVER vs CLIENT at the same VA).
             want_module = preset_module_key(params.module or "")
-            for (_module, va), entry in load_metadata(cfg.metadata_dir, deepcopy=False).items():
+            for (_module, va), entry in load_metadata(
+                cfg.metadata_dir, deepcopy=False, slim=True
+            ).items():
                 if va != params.va_int or not entry.get("blocker"):
                     continue
                 if want_module and preset_module_key(_module) != want_module:

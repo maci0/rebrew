@@ -106,7 +106,7 @@ def _collect_annotations(cfg: ProjectConfig) -> list[SourceBinding]:
     from rebrew.metadata.functions import load_metadata
 
     function_entries = (
-        load_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
+        load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir is not None else None
     )
     data_entries = (
         load_data_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
@@ -157,7 +157,9 @@ def _build_lookup(
                 ranges.append((ann.va, ann.va + ann.size, name))
     if cfg is not None:
         target_module_name = target_module(cfg)
-        for (module, va), entry in load_metadata(cfg.metadata_dir, deepcopy=False).items():
+        for (module, va), entry in load_metadata(
+            cfg.metadata_dir, deepcopy=False, slim=True
+        ).items():
             if module != target_module_name or va in annotations:
                 continue
             name = entry.get("name") or c_name_from_symbol(entry.get("symbol", ""))

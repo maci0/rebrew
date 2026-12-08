@@ -1638,7 +1638,9 @@ def main(
     if effective_status == "STUB" and not (blocker or blocker_delta):
         from rebrew.metadata.functions import load_metadata
 
-        stored = load_metadata(cfg.metadata_dir, deepcopy=False).get((ann.module, ann.va), {})
+        stored = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True).get(
+            (ann.module, ann.va), {}
+        )
         blocker = stored.get("blocker", "") or ""
         blocker_delta = stored.get("blocker_delta", 0) or 0
     blocker_documented = effective_status == "STUB" and bool(blocker or blocker_delta)
@@ -2293,7 +2295,9 @@ def _clear_prove_counterexample(cfg: Any, ann: Any) -> None:
     try:
         from rebrew.metadata.functions import load_metadata, remove_field
 
-        existing = load_metadata(cfg.metadata_dir, deepcopy=False).get((ann.module, ann.va), {})
+        existing = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True).get(
+            (ann.module, ann.va), {}
+        )
         if str(existing.get("note", "")).startswith("prove: "):
             remove_field(cfg.metadata_dir, ann.va, "note", module=ann.module)
     except Exception:  # best-effort; never fail the prove flow
@@ -2320,7 +2324,9 @@ def _record_prove_counterexample(cfg: Any, ann: Any, message: str) -> None:
     try:
         from rebrew.metadata.functions import load_metadata, update_field
 
-        existing = load_metadata(cfg.metadata_dir, deepcopy=False).get((ann.module, ann.va), {})
+        existing = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True).get(
+            (ann.module, ann.va), {}
+        )
         if existing.get("note"):
             return
         update_field(
@@ -2376,7 +2382,7 @@ def _run_all_batch(
 
     # Read the store once per walk. Otherwise read_source_bindings repeats
     # resolution and fingerprinting per source.
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     for src in sources:
         try:
             annos = read_source_bindings(

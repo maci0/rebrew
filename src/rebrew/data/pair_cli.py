@@ -77,7 +77,9 @@ def pair(
     mod_a, mod_b = target_module(cfg_a), target_module(cfg_b)
     if size is None:
         size = int(
-            load_metadata(cfg_a.metadata_dir, deepcopy=False).get((mod_a, a_va), {}).get("size")
+            load_metadata(cfg_a.metadata_dir, deepcopy=False, slim=True)
+            .get((mod_a, a_va), {})
+            .get("size")
             or 0
         )
     if size <= 0:
@@ -145,8 +147,8 @@ def pair(
     created = sum(len(rows) for rows in writes.values())
     calls = []
     if call_pairs:
-        functions_a = load_metadata(cfg_a.metadata_dir, deepcopy=False)
-        functions_b = load_metadata(cfg_b.metadata_dir, deepcopy=False)
+        functions_a = load_metadata(cfg_a.metadata_dir, deepcopy=False, slim=True)
+        functions_b = load_metadata(cfg_b.metadata_dir, deepcopy=False, slim=True)
         calls = [
             {
                 "offset": p.offset,

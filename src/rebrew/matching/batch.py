@@ -218,7 +218,7 @@ def _find_by_status(
         from rebrew.metadata.data import load_data_metadata
         from rebrew.metadata.functions import load_metadata
 
-        function_entries = load_metadata(md, deepcopy=False)
+        function_entries = load_metadata(md, deepcopy=False, slim=True)
         data_entries = load_data_metadata(md, deepcopy=False)
 
     def parse(cfile: Path) -> list[StubInfo]:

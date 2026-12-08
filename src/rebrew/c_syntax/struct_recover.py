@@ -963,7 +963,7 @@ def _collect_functions(
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     # Fold the filter once, not per annotation: the loop below runs over
     # every source binding in the project.

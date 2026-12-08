@@ -301,7 +301,7 @@ def _collect_near_match(cfg: Any) -> list[dict[str, Any]] | None:
     from rebrew.metadata.functions import canonical_status, load_metadata
 
     items: list[dict[str, Any]] = []
-    for (_module, va), entry in load_metadata(metadata_dir, deepcopy=False).items():
+    for (_module, va), entry in load_metadata(metadata_dir, deepcopy=False, slim=True).items():
         # Canonicalize so legacy NEAR_MATCH (and mixed case) still lands
         # in the NEAR_MATCHING dossier section.
         if canonical_status(str(entry.get("status") or "")) == "NEAR_MATCHING":

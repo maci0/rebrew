@@ -1107,7 +1107,9 @@ def scan_globals(
     # Read-only whole-tree snapshot: rows join per file below without
     # mutation, and the copy=True default would clone every data row.
     data_index = data_file_index(metadata_dir, copy=False, data_entries=data_entries)
-    function_entries = load_metadata(metadata_dir, deepcopy=False) if metadata_dir else {}
+    function_entries = (
+        load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir else {}
+    )
     from rebrew.metadata.binding_history import historical_source_files
     from rebrew.workspace.config import walk_up_to_root
 
@@ -1317,7 +1319,7 @@ def scan_data_annotations(
     data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     # Same for the function store: read_source_bindings re-reads and
     # re-fingerprints it once per file unless the batch hands it over.
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     for cfile in iter_sources_and_headers(src_dir, cfg, scanned=scanned):
         rel_name = rel_display_path(cfile, src_dir)
         for ann in read_source_bindings(
@@ -1380,7 +1382,7 @@ def build_source_known_functions(cfg: ProjectConfig, src_dir: Path) -> dict[int,
     project_root = getattr(cfg, "root", None)
     # One read-only load for the walk, as in the other whole-tree scans here.
     function_entries = (
-        load_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
+        load_metadata(metadata_dir, deepcopy=False, slim=True) if metadata_dir is not None else None
     )
     data_entries = (
         load_data_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None
