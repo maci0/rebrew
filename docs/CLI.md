@@ -6391,7 +6391,8 @@ would leave a second identical scratch on the service.  The created slug
 goes to `.rebrew/decompme-uploads.json` keyed by a digest of the payload
 (form data plus the uploaded object bytes, per `--api`), and a repeat
 prints the same claim URL and reports `"reused": true` under `--json`.
-Entries older than 90 days are dropped on write, and the file is capped at
+Entries older than 90 days (wall-clock time; `SOURCE_DATE_EPOCH` does not
+apply) are not reused and are dropped on write, and the file is capped at
 500 entries.  `--reupload` uploads anyway.
 
 Retained `rebrew ops` exports create a public scratch. Send `context_mode`

@@ -70,7 +70,6 @@ from rebrew.cli import (
 from rebrew.errors import RebrewError
 lazy from rebrew.config import (
     DECOMPME_API_ENV,
-    source_date_epoch,
     validate_http_url,
 )
 lazy from rebrew.metadata.locking import file_transaction
@@ -692,15 +691,12 @@ def read_uploads(root: Path) -> dict[str, dict[str, str]]:
 
 
 def _uploads_now(now: float | None) -> float:
-    """The ledger instant: *now*, else ``SOURCE_DATE_EPOCH``, else wall clock.
+    """The ledger instant: *now*, else the wall clock.
 
-    One rule for both freshness reads and writes, so a replay under a
-    pinned epoch prunes and reuses exactly what the first run did.
+    Never ``SOURCE_DATE_EPOCH``: it pins build outputs, and the ledger's expiry
+    tracks when decomp.me reclaims a scratch, which is wall-clock time.
     """
-    if now is not None:
-        return now
-    epoch = source_date_epoch()
-    return float(epoch) if epoch is not None else time.time()
+    return time.time() if now is None else now
 
 
 def recorded_upload(
@@ -749,9 +745,7 @@ def record_upload(
 
     *now* overrides the recording instant, so the retention prune and the
     stored timestamp are reproducible instead of a function of when the
-    upload happened to run.  With no *now*, ``SOURCE_DATE_EPOCH`` pins the
-    stamp the same way the other writers do, so one seed plus that epoch
-    replays the ledger byte-for-byte.
+    upload happened to run (tests).  With no *now* it is the wall clock.
     """
     path = _uploads_path(root)
     now = _uploads_now(now)
