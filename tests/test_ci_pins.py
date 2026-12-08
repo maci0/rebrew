@@ -2015,7 +2015,7 @@ class TestCiPins:
     def test_c_sanitizer_check_is_wired_into_ci_lint(self) -> None:
         """The shipped C helper had no sanitizer build anywhere.
 
-        `c-unoptimized-check` syntax-checks `-fsyntax-only` and
+        `c-unoptimized-check` compiles to an unlinked temp object and
         `clang-tidy` never links, so a memory error in
         `unshare_runner.c` (the one shipped C binary, run with
         privileges) reached only a runtime crash. The sanitizer target
@@ -4649,7 +4649,14 @@ unshare() {
         assert "c-unoptimized-check" not in _makefile_prereqs("check")
         recipe = text.split("\nc-unoptimized-check:\n", 1)[1].split("\n\n", 1)[0]
         assert "-O0" in recipe
-        assert "-fsyntax-only" in recipe
+        # Full code generation, not -fsyntax-only: syntax-only stops
+        # before the backend, so an -O0-only codegen error or compiler
+        # crash would pass the gate unchecked. The object lands in a
+        # temp dir, so the gate still installs nothing.
+        assert "-fsyntax-only" not in recipe
+        assert " -c " in recipe
+        assert "mktemp -d" in recipe
+        assert '-o "$$tmp/' in recipe
         assert "env -u CPATH" in recipe
         assert "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)" in recipe
         assert "BUILD_PATH_PREFIX_MAP=$(CURDIR)=." in recipe
