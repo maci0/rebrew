@@ -1606,7 +1606,7 @@ build-repro: dist/rebrew.buildinfo
 	rm -rf "$$repro"; \
 	rm -f "$$archive"; \
 	mkdir -p "$$repro"; \
-	git archive --format=tar --output="$$archive" HEAD; \
+	git archive --worktree-attributes --format=tar --output="$$archive" HEAD; \
 	tar --no-same-owner --no-same-permissions -x -C "$$repro" -f "$$archive"; \
 	rm -f "$$archive"; \
 	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=Asia/Tokyo LC_ALL=C.UTF-8 PYTHONHASHSEED=0 \

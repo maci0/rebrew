@@ -355,7 +355,9 @@ def test_fixed_clock_rejects_wibo_and_allows_zine(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(ConfigError, match="SOURCE_DATE_EPOCH clock requires the wine runner"):
         cmake_tc._tool_command(spec, "cl", wine=False, fixed_clock=True)
     monkeypatch.setenv("REBREW_RUNNER", "zine")
-    assert toolchain.image_compile_env(spec)["SOURCE_DATE_EPOCH"] == "1071482016"
+    _env = toolchain.image_compile_env(spec)
+    assert _env["SOURCE_DATE_EPOCH"] == "1071482016"
+    assert _env["LC_ALL"] == "C"
     entrypoint, _ = cmake_tc._tool_command(spec, "cl", wine=False, fixed_clock=True)
     assert entrypoint == "/bin/sh"
 

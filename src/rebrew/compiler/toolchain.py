@@ -1782,8 +1782,15 @@ def select_host_pe_runner(runner: str) -> str:
 
 
 def image_compile_env(spec: ToolchainSpec) -> dict[str, str]:
-    """Environment shared by image-backed compiler and linker wrappers."""
+    """Environment shared by image-backed compiler and linker wrappers.
+
+    ``LC_ALL=C`` is pinned unconditionally, as in :func:`native_compiler_env`:
+    the image's own locale reaches object bytes via diagnostic /
+    message-catalog language without reaching the compile-cache key, so the
+    container build must not let the image's ambient locale leak in.
+    """
     env = image_msvc_env(spec)
+    env["LC_ALL"] = "C"
     runner = image_runner_override(spec)
     if runner:
         env["REBREW_RUNNER"] = runner

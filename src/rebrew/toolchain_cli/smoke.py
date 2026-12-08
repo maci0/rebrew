@@ -2529,6 +2529,12 @@ def docker_build(
     by the caller, and a missing local base must fail here rather than be
     silently fetched from a registry under the same tag. Pulling stays
     the explicit ``rebrew toolchain pull`` operation, as on the run path.
+
+    ``--provenance=false --sbom=false``: BuildKit's default provenance/SBOM
+    attestations embed builder id, timestamps and input digests that vary
+    per build host, defeating the epoch/locale pins above. These toolchain
+    images are local build inputs, not shipped artifacts, so no attestation
+    is recorded here; reproducibility is the layer bytes themselves.
     """
     run_proc = run_fn if run_fn is not None else run_process_group
     get_runtime = runtime_fn if runtime_fn is not None else container_runtime
@@ -2536,6 +2542,8 @@ def docker_build(
     argv = [
         get_runtime(),
         "build",
+        "--provenance=false",
+        "--sbom=false",
         "--pull=never",
         "--build-arg",
         f"SOURCE_DATE_EPOCH={epoch}",

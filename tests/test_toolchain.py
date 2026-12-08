@@ -3338,6 +3338,8 @@ class TestDockerBuildProcessGroup:
         assert calls[0]["argv"] == [
             "docker",
             "build",
+            "--provenance=false",
+            "--sbom=false",
             "--pull=never",
             "--build-arg",
             "SOURCE_DATE_EPOCH=1767225600",
@@ -3373,6 +3375,8 @@ class TestDockerBuildProcessGroup:
         # Locale/timezone pinned as build args, like the epoch above.
         assert "TZ=UTC" in calls[0]["argv"]
         assert "LC_ALL=C" in calls[0]["argv"]
+        assert "--provenance=false" in calls[0]["argv"]
+        assert "--sbom=false" in calls[0]["argv"]
 
 
 class TestGeneratedBaseDependency:

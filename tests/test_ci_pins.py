@@ -2447,7 +2447,7 @@ class TestCiPins:
         assert re.search(
             r"umask 077; \\\n\trm -rf \"\$\$repro\"; \\\n\trm -f \"\$\$archive\"; \\\n"
             r"\tmkdir -p \"\$\$repro\"; \\\n"
-            r"\tgit archive --format=tar --output=\"\$\$archive\" HEAD; \\\n"
+            r"\tgit archive --worktree-attributes --format=tar --output=\"\$\$archive\" HEAD; \\\n"
             r"\ttar --no-same-owner --no-same-permissions -x -C \"\$\$repro\" -f \"\$\$archive\"",
             body,
         )
@@ -2490,7 +2490,7 @@ class TestCiPins:
         body = recipe.group("body")
         guard = 'if git rev-parse --git-dir >/dev/null 2>&1 && [ -n "$$(git status --porcelain)" ]'
         assert guard in body
-        assert body.index(guard) < body.index("git archive --format=tar")
+        assert body.index(guard) < body.index("git archive --worktree-attributes")
         # The offending paths are named, or the contributor cannot tell what
         # to commit.
         assert "git status --porcelain >&2" in body
