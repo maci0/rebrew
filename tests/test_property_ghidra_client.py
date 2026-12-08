@@ -115,15 +115,41 @@ class TestSseParsing:
     @given(lines=st.lists(_LINE, max_size=12), body=_JSON_VALUE.map(json.dumps))
     @settings(max_examples=200)
     def test_a_parsed_response_is_well_typed(self, lines: list[str], body: str) -> None:
-        response = _parse_sse_response("\n".join([*lines, f"data: {body}"]))
-        if response is None:
+        # Type alone is vacuous: a parser returning JsonRpcResponse("x")
+        # for every body passes isinstance checks while dropping a real
+        # result.  Pin each field to the coercion JsonRpcResponse.from_dict
+        # documents, for the first ``data:`` line decoding to an object:
+        # jsonrpc stringifies or defaults "2.0", id passes only int/str,
+        # result passes only dict, error presence is preserved.
+        all_lines = [*lines, f"data: {body}"]
+        response = _parse_sse_response("\n".join(all_lines))
+        payload: Any = None
+        for line in all_lines:
+            stripped = line.lstrip()
+            if not stripped.startswith("data:"):
+                continue
+            try:
+                decoded = json.loads(stripped[5:].lstrip())
+            except ValueError:
+                continue
+            if isinstance(decoded, dict):
+                payload = decoded
+                break
+        if payload is None:
+            assert response is None, all_lines
             return
-        assert isinstance(response.jsonrpc, str)
-        assert response.id is None or isinstance(response.id, (int, str))
-        assert response.result is None or isinstance(response.result, dict)
-        if response.error is not None:
+        assert response is not None, (all_lines, payload)
+        assert response.jsonrpc == str(payload.get("jsonrpc") or "2.0"), payload
+        raw_id = payload.get("id")
+        assert response.id == (raw_id if isinstance(raw_id, (int, str)) else None), payload
+        raw_result = payload.get("result")
+        assert response.result == (raw_result if isinstance(raw_result, dict) else None), payload
+        if payload.get("error") is not None:
+            assert response.error is not None, payload
             assert isinstance(response.error.code, int)
             assert isinstance(response.error.message, str)
+        else:
+            assert response.error is None, payload
 
     @given(body=st.text(max_size=200))
     @settings(max_examples=100)
@@ -277,9 +303,16 @@ class TestModelConstructors:
             # Non-objects never reach the constructor; the caller filters them.
             return
         response = JsonRpcResponse.from_dict(payload)
-        assert isinstance(response.jsonrpc, str)
+        assert response.jsonrpc == str(payload.get("jsonrpc") or "2.0"), payload
         assert response.jsonrpc != "None"
-        assert response.id is None or isinstance(response.id, (int, str))
+        raw_id = payload.get("id")
+        assert response.id == (raw_id if isinstance(raw_id, (int, str)) else None), payload
+        raw_result = payload.get("result")
+        assert response.result == (raw_result if isinstance(raw_result, dict) else None), payload
+        if payload.get("error") is not None:
+            assert response.error is not None, payload
+        else:
+            assert response.error is None, payload
 
     @given(content=st.lists(_JSON_VALUE, max_size=4))
     @settings(max_examples=200)
@@ -287,12 +320,15 @@ class TestModelConstructors:
         result = McpToolResult.from_dict({"content": content, "isError": True})
         assert result.isError is True
         # A content entry that is not an object is dropped, not a crash: the
-        # result is still a list the caller can index.
-        assert all(isinstance(item, McpToolContent) for item in result.content)
-        assert len(result.content) <= len(content)
-        for item in result.content:
-            assert isinstance(item.type, str)
-            assert isinstance(item.text, str)
+        # result is still a list the caller can index.  Pin the kept items
+        # exactly: a from_dict keeping one empty stub per dict entry would
+        # pass isinstance/length checks while losing the tool text.
+        expected = [
+            McpToolContent(type=str(d.get("type") or ""), text=str(d.get("text") or ""))
+            for d in content
+            if isinstance(d, dict)
+        ]
+        assert result.content == expected
 
     @given(
         payload=st.fixed_dictionaries(
@@ -302,9 +338,11 @@ class TestModelConstructors:
     )
     @settings(max_examples=150)
     def test_content_from_dict_coerces_its_fields(self, payload: dict[str, Any]) -> None:
+        # Exact coercion, not type-only: McpToolContent("", "") for every
+        # payload passes isinstance/!= "None" while dropping real text.
         content = McpToolContent.from_dict(payload)
-        assert isinstance(content.type, str)
-        assert isinstance(content.text, str)
+        assert content.type == str(payload.get("type") or "")
+        assert content.text == str(payload.get("text") or "")
         # A present JSON null is an absent field, not the literal text
         # "None": a tool result whose text is null must not be decoded as
         # the four-character payload ``null``-as-string.

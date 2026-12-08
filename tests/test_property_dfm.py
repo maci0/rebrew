@@ -140,6 +140,28 @@ def _form_stream(draw: st.DrawFn) -> bytes:
     return stream
 
 
+def test_known_form_roundtrips_exactly() -> None:
+    """Anchor: a known-good TPF0 stream decodes and re-encodes exactly.
+
+    The fuzz harnesses below return silently on ``DfmError`` (and
+    ``test_roundtrip_never_crashes`` only claims ``count >= 0``), so a
+    decoder rejecting every stream, or a roundtrip scanning nothing,
+    would pass them.  This pins the accepted path in-file.
+    """
+    from rebrew.formats.dfm import Component
+
+    data = b"TPF0" + encode(
+        Component("TForm", "Main", props=[("Width", Int16(100)), ("Caption", Str("Hi"))])
+    )
+    root, end = parse_form(data)
+    assert end == len(data)
+    assert root.cls == "TForm"
+    assert root.name == "Main"
+    assert [name for name, _ in root.props] == ["Width", "Caption"]
+    assert encode(root) == data[4:end]
+    assert roundtrip(data) == (1, [])
+
+
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
 @given(st.binary(max_size=512))
 def test_raw_bytes_decode_or_raise_dfmerror(data: bytes) -> None:

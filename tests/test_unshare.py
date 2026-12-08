@@ -694,13 +694,31 @@ class TestUnshareNative:
             invoke(first, ["sleep"], timeout=1)
         # A child that called setsid must also stop: PID-namespace teardown,
         # rather than the caller's process-group kill alone, owns its lifetime.
+        # A single 0.1s sleep is flaky both ways: too short to prove the
+        # writer (20ms appends) is dead, and the heartbeat file may not
+        # have been flushed/created yet when first statted.  Poll for
+        # stability over several intervals, requiring growth was possible
+        # before the timeout (the sleep invoke above already ran 1s).
         heartbeat = first / "heartbeat"
         assert heartbeat.exists()
         import time
 
-        previous = heartbeat.stat().st_size
-        time.sleep(0.1)
-        assert heartbeat.stat().st_size == previous
+        size = heartbeat.stat().st_size
+        stable_checks = 0
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            time.sleep(0.2)
+            current = heartbeat.stat().st_size
+            if current == size:
+                stable_checks += 1
+                if stable_checks >= 3:
+                    break
+            else:
+                stable_checks = 0
+                size = current
+        assert stable_checks >= 3, (
+            f"heartbeat still growing after timeout kill: {heartbeat.stat().st_size}"
+        )
         assert list((cache / "rebrew/tmp").iterdir()) == []
 
 
@@ -968,11 +986,28 @@ class TestUnshareParentDeath:
                     signal.SIGINT if victim == "interrupt" else signal.SIGKILL,
                 )
                 caller.wait(timeout=_NATIVE_RUN_TIMEOUT)
-                # Detached descendants would continue appending after either parent died.
-                time.sleep(0.2)
+                # Detached descendants would continue appending after either
+                # parent died.  Two fixed 0.2s sleeps flakes on a loaded
+                # runner (a live writer just hasn't been scheduled) and
+                # proves little if it has.  Poll until the size is stable
+                # across three 0.2s intervals (writer appends every 20ms
+                # while alive), with a bounded deadline.
                 size = heartbeat.stat().st_size
-                time.sleep(0.2)
-                assert heartbeat.stat().st_size == size
+                stable_checks = 0
+                deadline = time.monotonic() + _NATIVE_RUN_TIMEOUT
+                while time.monotonic() < deadline:
+                    time.sleep(0.2)
+                    current = heartbeat.stat().st_size
+                    if current == size:
+                        stable_checks += 1
+                        if stable_checks >= 3:
+                            break
+                    else:
+                        stable_checks = 0
+                        size = current
+                assert stable_checks >= 3, (
+                    f"detached descendant still appending after parent death: {heartbeat.stat().st_size}"
+                )
             finally:
                 if caller.poll() is None:
                     caller.kill()

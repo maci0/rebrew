@@ -968,6 +968,27 @@ def test_parse_omf16_fixture_mutation_no_crash(fixture_idx: int, noise: bytes) -
 # ---------------------------------------------------------------------------
 
 
+def _assert_yaml_tree(val: Any) -> None:
+    """Root is dict/list; keys are str; scalars are YAML scalars only.
+
+    Mirrors ``test_splat_config._assert_yaml_subset_value``: a bare
+    ``isinstance(out, (dict, list))`` passes for ``{}``/``[]`` from a
+    parser that dropped every key/value, so the tree shape is pinned.
+    """
+    assert type(val) in (dict, list), f"root must be dict/list, got {type(val).__name__}: {val!r}"
+    stack = [val]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            for k, v in cur.items():
+                assert isinstance(k, str), f"non-str key {k!r}"
+                stack.append(v)
+        elif isinstance(cur, list):
+            stack.extend(cur)
+        else:
+            assert cur is None or type(cur) in (str, int, float, bool), f"bad scalar {cur!r}"
+
+
 @settings(max_examples=200, deadline=None)
 @given(st.text(max_size=300))
 def test_parse_yaml_subset_random_text_no_crash(text: str) -> None:
@@ -979,7 +1000,20 @@ def test_parse_yaml_subset_random_text_no_crash(text: str) -> None:
 
     with suppress(ValueError):
         out = parse_yaml_subset(text)
-        assert isinstance(out, (dict, list))
+        _assert_yaml_tree(out)
+
+
+def test_parse_yaml_subset_known_text_parses_exactly() -> None:
+    """Anchor: a known mapping parses to its exact values.
+
+    The fuzz above returns silently on ``ValueError`` and only checks
+    the container type, so a parser returning ``{}`` for every input
+    would pass it.  This pins the accepted path to exact values.
+    """
+    from rebrew.buildsys.splat_config import parse_yaml_subset
+
+    assert parse_yaml_subset("a: 1\nb: [x, y]\n") == {"a": 1, "b": ["x", "y"]}
+    assert parse_yaml_subset("") == {}
 
 
 @settings(max_examples=150, deadline=None)
@@ -1009,7 +1043,7 @@ def test_parse_yaml_subset_line_shaped_no_crash(raw_lines: list[str]) -> None:
     text = "\n".join(lines)
     with suppress(ValueError):
         out = parse_yaml_subset(text)
-        assert isinstance(out, (dict, list))
+        _assert_yaml_tree(out)
 
 
 # ---------------------------------------------------------------------------
