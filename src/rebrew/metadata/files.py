@@ -261,7 +261,7 @@ def _parsed_member(path: Path, fingerprint: tuple[int, int, int, int]) -> dict[s
         raw = path.read_bytes()
     except OSError:
         raw = None
-    content = hashlib.sha256(raw).hexdigest() if raw is not None else "unreadable"
+    content = hashlib.blake2b(raw, digest_size=16).hexdigest() if raw is not None else "unreadable"
     key = (path, fingerprint, content)
     cached = _PARSED_MEMBERS.get(key)
     if cached is not None:
