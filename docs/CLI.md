@@ -803,6 +803,14 @@ Packaged profiles use compiler images. Pull or build the selected image
 before compiling. `--link-tools-from` can link a vendored host tree into
 `toolchain/` for access to its files. See [compile backends](TOOLCHAIN.md#compile-backends).
 
+A rerun in a directory that already holds a `rebrew-project.toml` writes
+nothing. It exits 0 only when the project already defines `--target` with the
+same `--binary` and `--toolchain` (the target's own `[compiler] profile`, else
+the global one; not compared under `--guess-compiler`), printing
+`{"already_initialized": true, "path", "target", "binary", "toolchain"}` with
+the project's values under `--json`. A different request, or a file that does
+not parse, exits 2 naming what differs.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--binary` / `-b` | str | `program.exe` | Name of the executable binary file (an 'original/' prefix is accepted and stripped) |

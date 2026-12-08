@@ -777,6 +777,72 @@ class TestInit:
         main(**kwargs)  # rerun must not raise
         assert (tmp_path / "rebrew-project.toml").read_bytes() == toml_before
 
+
+class TestInitRerun:
+    """A rerun converges only when the project already has what was asked."""
+
+    _FIRST = ("--no-wizard", "--target", "server", "--binary", "server.exe")
+
+    @staticmethod
+    def _init(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str) -> Any:
+        from typer.testing import CliRunner
+
+        from rebrew.init import app
+
+        monkeypatch.chdir(tmp_path)
+        return CliRunner().invoke(app, [*args, "--json"])
+
+    def test_same_request_reports_the_project(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from cli_json import cli_payload
+
+        first = self._init(tmp_path, monkeypatch, *self._FIRST, "--toolchain", "msvc-7.1")
+        assert first.exit_code == 0, first.output
+        toml_before = (tmp_path / "rebrew-project.toml").read_bytes()
+        rerun = self._init(tmp_path, monkeypatch, *self._FIRST, "--toolchain", "msvc-7.1")
+        assert rerun.exit_code == 0, rerun.output
+        assert cli_payload(rerun) == {
+            "already_initialized": True,
+            "path": str(tmp_path / "rebrew-project.toml"),
+            "target": "server",
+            "binary": "original/server.exe",
+            "toolchain": "msvc-7.1",
+        }
+        assert (tmp_path / "rebrew-project.toml").read_bytes() == toml_before
+
+    @pytest.mark.parametrize(
+        ("change", "named"),
+        [
+            (("--target", "client", "--binary", "client.exe"), "target 'client'"),
+            (("--target", "server", "--binary", "client.exe"), "binary 'original/client.exe'"),
+            (("--target", "server", "--toolchain", "msvc-6.0"), "toolchain 'msvc-6.0'"),
+        ],
+    )
+    def test_different_request_is_refused(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        change: tuple[str, ...],
+        named: str,
+    ) -> None:
+        from cli_json import cli_payload
+
+        first = self._init(tmp_path, monkeypatch, *self._FIRST, "--toolchain", "msvc-7.1")
+        assert first.exit_code == 0, first.output
+        toml_before = (tmp_path / "rebrew-project.toml").read_bytes()
+        args = dict(zip(self._FIRST[1::2], self._FIRST[2::2], strict=True))
+        args.update(zip(change[::2], change[1::2], strict=True))
+        args.setdefault("--toolchain", "msvc-7.1")
+        rerun = self._init(
+            tmp_path, monkeypatch, "--no-wizard", *[w for pair in args.items() for w in pair]
+        )
+        assert rerun.exit_code == 2, rerun.output
+        message = cli_payload(rerun)["error"]
+        assert "already exists" in message
+        assert named in message
+        assert (tmp_path / "rebrew-project.toml").read_bytes() == toml_before
+
     def test_unknown_compiler_profile(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

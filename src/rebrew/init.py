@@ -1315,6 +1315,8 @@ def main(
     """Initialize a new rebrew project in the current directory.
 
     Creates a rebrew-project.toml configuration, an AGENTS.md for project workflows, and the necessary directory structure for decompilation.
+
+    A rerun in an initialized directory succeeds without writing only when the project already has the requested target with the same binary and toolchain; otherwise it exits 2.
     """
     cwd = Path.cwd()
     toml_path = cwd / "rebrew-project.toml"
@@ -1363,8 +1365,40 @@ def main(
             existing_toml = None
         if existing_toml is None:
             error_exit(f"A rebrew-project.toml already exists in {cwd}", json_mode=json_output)
+        # Converge only when the project already has what was asked; anything
+        # else is a different project, refused as before reruns converged.
+        targets = existing_toml.get("targets")
+        existing = targets.get(target_name) if isinstance(targets, dict) else None
+        binary = f"original/{binary_name}"
+        mismatch = None
+        toolchain = None
+        if not isinstance(existing, dict):
+            mismatch = f"target {target_name!r} is not defined"
+        else:
+            target_compiler = existing.get("compiler")
+            compiler = existing_toml.get("compiler")
+            toolchain = (
+                target_compiler.get("profile") if isinstance(target_compiler, dict) else None
+            ) or (compiler.get("profile") if isinstance(compiler, dict) else None)
+            if existing.get("binary") != binary:
+                mismatch = f"binary {binary!r} differs from {existing.get('binary')!r}"
+            elif not guess_compiler and toolchain != compiler_profile:
+                mismatch = f"toolchain {compiler_profile!r} differs from {toolchain!r}"
+        if mismatch is not None:
+            error_exit(
+                f"A rebrew-project.toml already exists in {cwd} and does not match: {mismatch}",
+                json_mode=json_output,
+            )
         if json_output:
-            json_print({"already_initialized": True, "path": str(toml_path), "target": target_name})
+            json_print(
+                {
+                    "already_initialized": True,
+                    "path": str(toml_path),
+                    "target": target_name,
+                    "binary": binary,
+                    "toolchain": toolchain,
+                }
+            )
         else:
             console.print(f"[green]Already initialized:[/green] {toml_path} exists; nothing to do.")
             console.print(
