@@ -186,7 +186,8 @@ jobs:
           # Same posture for the other optional host tools the suite
           # skipif-gates on: none is installed above (no apt package is
           # pinned for llvm-pdbutil/kuna, MinGW gcc is not in the install
-          # list, openssl arrives only with the runner image), so name
+          # list, openssl arrives only with the runner image; diec has no
+          # apt package in the install above), so name
           # each absence here, not only in the -rs lines.
           if ! command -v llvm-pdbutil >/dev/null 2>&1; then
             echo "SKIPPED-pdbutil: llvm-pdbutil not on PATH and not installed;"
@@ -204,6 +205,11 @@ jobs:
           if ! command -v openssl >/dev/null 2>&1; then
             echo "SKIPPED-openssl: openssl not on PATH; the openssl test"
             echo "(tests/test_ops.py) skips in this job"
+          fi
+          if ! command -v diec >/dev/null 2>&1; then
+            echo "SKIPPED-diec: diec not on PATH and not installed;"
+            echo "Detect It Easy tests (tests/test_toolchain_detect.py)"
+            echo "skip in this job"
           fi
       - name: Enable native namespace tests
         # Ubuntu's AppArmor userns restriction blocks the real helper. Change

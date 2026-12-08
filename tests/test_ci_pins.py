@@ -3402,7 +3402,13 @@ class TestCiPins:
         assert "tools/objconv/objconv" in install["run"]
         # None of the other optional tools is installed either: the step
         # names each absence instead of leaving it to the -rs lines.
-        for skipped in ("SKIPPED-pdbutil:", "SKIPPED-kuna:", "SKIPPED-mingw:", "SKIPPED-openssl:"):
+        for skipped in (
+            "SKIPPED-pdbutil:",
+            "SKIPPED-kuna:",
+            "SKIPPED-mingw:",
+            "SKIPPED-openssl:",
+            "SKIPPED-diec:",
+        ):
             assert skipped in install["run"], skipped
         helper = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
         assert "[cmake]=" in helper
@@ -3540,9 +3546,9 @@ unshare() {
         assert "warn-objconv" in _makefile_prereqs("coverage")
         assert "warn-objconv" in _makefile_prereqs("test-one")
         # The other optional host tools the suite skipif-gates on
-        # (llvm-pdbutil, kuna, MinGW gcc, openssl) get the same
+        # (llvm-pdbutil, kuna, MinGW gcc, openssl, diec) get the same
         # full-suite naming, and stay out of the soft single-file loop.
-        for warn in ("warn-pdbutil", "warn-kuna", "warn-mingw", "warn-openssl"):
+        for warn in ("warn-pdbutil", "warn-kuna", "warn-mingw", "warn-openssl", "warn-diec"):
             assert warn in _makefile_prereqs("test"), warn
             assert warn in _makefile_prereqs("coverage"), warn
             assert warn not in _makefile_prereqs("test-one"), warn
@@ -4150,6 +4156,25 @@ unshare() {
             CI_YML.relative_to(ROOT),
             SYNC_YML.relative_to(ROOT),
         }
+        # The hook selector glob covers every workflow and composite
+        # action on disk; DEFAULT_GATE_FILES and the hook entry are
+        # hand-kept lists. A new workflow would trigger the hook yet
+        # never be parse-checked, so pin both lists against disk.
+        workflows = ROOT / ".github" / "workflows"
+        actions = ROOT / ".github" / "actions"
+        suffix = "." + "yml"
+        on_disk = {
+            Path("Makefile"),
+            *(path.relative_to(ROOT) for path in workflows.glob("*" + suffix)),
+            *(path.relative_to(ROOT) for path in actions.glob("*/action" + suffix)),
+        }
+        assert set(DEFAULT_GATE_FILES) == on_disk, (
+            "DEFAULT_GATE_FILES drifted from the workflows/actions on disk; "
+            "add the new gate file to tools/check_shell_syntax.py, the "
+            "shell-syntax hook entry, and Makefile BUILD_INPUTS"
+        )
+        for gate_file in on_disk:
+            assert str(gate_file) in hook, f"shell-syntax entry does not name {gate_file}"
         assert check_files(list(DEFAULT_GATE_FILES), ROOT) == []
         # A broken workflow run block must fail the parse, not be skipped
         # by a selector that only ever looked at the composite action.
