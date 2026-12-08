@@ -523,8 +523,13 @@ def export_state(
         *catalog_func_entries,
     ]
     local_records = local_sync_records(cfg, [*all_func_entries, *global_entries])
+    from rebrew.binsync.state import load_binsync_comments
+
+    existing_comments = load_binsync_comments(outdir) if outdir.exists() else {}
     remote_records = (
-        remote_sync_records(cfg, outdir, local=local_records) if outdir.exists() else {}
+        remote_sync_records(cfg, outdir, local=local_records, comments=existing_comments)
+        if outdir.exists()
+        else {}
     )
     health = sync_health(cfg, outdir, local_records, remote_records)
     if health["blocked"]:
@@ -627,9 +632,6 @@ def export_state(
         (addr, owner, text) for addr, (owner, text) in sorted(metadata_comments.items())
     )
 
-    from rebrew.binsync.state import load_binsync_comments
-
-    existing_comments = load_binsync_comments(outdir) if outdir.exists() else {}
     emitted = {addr for addr, _owner, _text in comment_artifacts}
     merged_func_va_suffixes = {
         key.rsplit(".", 1)[-1] for key in merged_records if key.startswith("function.")

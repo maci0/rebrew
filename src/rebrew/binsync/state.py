@@ -15,7 +15,7 @@ import logging
 import re
 lazy import unicodedata
 lazy import warnings
-lazy from collections.abc import Callable, Sequence
+lazy from collections.abc import Callable, Mapping, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -477,6 +477,8 @@ def global_name_and_type(
 def resolve_global_types(
     cfg: ProjectConfig,
     global_entries: Sequence[object],
+    *,
+    cache: dict[Path, Any] | None = None,
 ) -> dict[int, str]:
     """Map VA → C type string for each global entry.
 
@@ -490,24 +492,10 @@ def resolve_global_types(
     if not global_entries:
         return va_to_type
 
-    # Build a name→type index from scan_globals as a supplementary source
-    name_to_type: dict[str, str] = {}
-    try:
-        from rebrew.data.scan import scan_globals as _scan_globals
-
-        scan = _scan_globals(cfg.reversed_dir, cfg=cfg)
-        for ge in scan.globals.values():
-            if ge.type_str and not ge.conflict and ge.name and ge.name != "unknown":
-                name_to_type[ge.name] = ge.type_str
-    except Exception:
-        log.warning(
-            "scan_globals unavailable for type resolution in %s; "
-            "data types fall back to declaration parsing only",
-            cfg.reversed_dir,
-            exc_info=True,
-        )
-
-    _cache: dict[Path, Any] = {}
+    # Build a name→type index from scan_globals lazily only if a global misses
+    # direct declaration parsing.
+    name_to_type: dict[str, str] | None = None
+    _cache: dict[Path, Any] = cache if cache is not None else {}
     for e in global_entries:
         va = getattr(e, "va", 0)
         if va in va_to_type:
@@ -519,8 +507,25 @@ def resolve_global_types(
             continue
         # Supplementary: if the declaration lookup failed, try name-indexed map
         gname = getattr(e, "symbol", "") or getattr(e, "name", "")
-        if gname and gname in name_to_type:
-            va_to_type[va] = name_to_type[gname]
+        if gname:
+            if name_to_type is None:
+                name_to_type = {}
+                try:
+                    from rebrew.data.scan import scan_globals as _scan_globals
+
+                    scan = _scan_globals(cfg.reversed_dir, cfg=cfg)
+                    for ge in scan.globals.values():
+                        if ge.type_str and not ge.conflict and ge.name and ge.name != "unknown":
+                            name_to_type[ge.name] = ge.type_str
+                except Exception:
+                    log.warning(
+                        "scan_globals unavailable for type resolution in %s; "
+                        "data types fall back to declaration parsing only",
+                        cfg.reversed_dir,
+                        exc_info=True,
+                    )
+            if gname in name_to_type:
+                va_to_type[va] = name_to_type[gname]
 
     return va_to_type
 
@@ -528,6 +533,8 @@ def resolve_global_types(
 def resolve_global_names(
     cfg: ProjectConfig,
     global_entries: Sequence[object],
+    *,
+    cache: dict[Path, Any] | None = None,
 ) -> dict[int, str]:
     """Map VA → variable name for each DATA/GLOBAL entry.
 
@@ -537,7 +544,7 @@ def resolve_global_names(
     Falls back to ``g_<hex>`` when the declaration cannot be resolved.
     """
     va_to_name: dict[int, str] = {}
-    _cache: dict[Path, Any] = {}
+    _cache: dict[Path, Any] = cache if cache is not None else {}
     for e in global_entries:
         va = getattr(e, "va", 0)
         existing = getattr(e, "symbol", "") or getattr(e, "name", "")
@@ -682,18 +689,22 @@ def local_sync_records(
     from rebrew.config import target_module
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import SYNC_FIELD_RULES, load_metadata
+    from rebrew.source.rename_ops import c_name_from_symbol
+    from rebrew.utils import clone_plain
 
     if entries is None:
         indexed, _ = index_local_and_catalog(cfg)
         entries = list(indexed.values())
     globals_ = [e for e in entries if getattr(e, "is_data", False)]
-    names = resolve_global_names(cfg, globals_)
-    types = resolve_global_types(cfg, globals_)
+    decl_cache: dict[Path, Any] = {}
+    names = resolve_global_names(cfg, globals_, cache=decl_cache)
+    types = resolve_global_types(cfg, globals_, cache=decl_cache)
     # One locked-table read each: a per-entry get_entry/get_data_entry call
     # stats every store file again, so a project-sized sync paid one fingerprint
     # per function and global.  Entries stay isolated through the per-entry copy.
     data_rows = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     function_rows = load_metadata(cfg.metadata_dir, deepcopy=False)
+    default_module = target_module(cfg)
     records: dict[str, dict[str, Any]] = {}
     for entry in entries:
         address = getattr(entry, "va", None)
@@ -701,7 +712,7 @@ def local_sync_records(
             continue
         va = int(address)
         kind = "global" if getattr(entry, "is_data", False) else "function"
-        module = getattr(entry, "module", "") or target_module(cfg)
+        module = getattr(entry, "module", "") or default_module
         key = (unicodedata.normalize("NFC", module), va)
         fields = {
             field: getattr(entry, attr, "")
@@ -710,8 +721,6 @@ def local_sync_records(
         if kind == "global":
             row = data_rows.get(key)
             if row:
-                from rebrew.utils import clone_plain
-
                 for k in fields:
                     if k in row:
                         v = row[k]
@@ -721,8 +730,6 @@ def local_sync_records(
             fields["name"] = fields.get("name") or names.get(va) or f"g_{va:08x}"
             fields["type"] = fields.get("type") or types.get(va) or "char"
         else:
-            from rebrew.source.rename_ops import c_name_from_symbol
-
             # The linker symbol's C name: undecorated for Ghidra (``_x@4`` is
             # ``x``), the decorated spelling stays local.
             fields["name"] = (
@@ -742,8 +749,6 @@ def local_sync_records(
                 fields["ghidra"] = ""
             row = function_rows.get(key)
             if row:
-                from rebrew.utils import clone_plain
-
                 raw_locals = row.get("locals")
                 raw_comments = row.get("comments")
                 fields["stack_vars"] = (
@@ -766,6 +771,11 @@ def remote_sync_records(
     funcs: dict[int, dict[str, Any]] | None = None,
     globals_: dict[int, dict[str, Any]] | None = None,
     local: dict[str, dict[str, Any]] | None = None,
+    *,
+    comments: dict[int, dict[str, Any]] | None = None,
+    structs: dict[str, dict[str, object]] | None = None,
+    enums: dict[str, dict[str, object]] | None = None,
+    typedefs: dict[str, dict[str, object]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Read native records under their local module identity; ignore private fields."""
     from rebrew.config import target_module
@@ -779,16 +789,18 @@ def remote_sync_records(
         kind, _, _ = key.partition(".")
         if kind in ("function", "global") and "." in key:
             local_keys.setdefault((kind, key.rsplit(".", 1)[1]), key)
+    default_module = target_module(cfg)
     records: dict[str, dict[str, Any]] = {}
     for kind, source in (("function", funcs), ("global", globals_)):
         for va, entry in source.items():
-            key = local_keys.get((kind, f"0x{va:x}"), sync_key(kind, target_module(cfg), va))
+            key = local_keys.get((kind, f"0x{va:x}"), sync_key(kind, default_module, va))
             records[key] = {k: v for k, v in entry.items() if k in SYNC_FIELD_RULES[kind]}
     function_records: dict[str, list[dict[str, Any]]] = {}
     for key, fields in records.items():
         if key.startswith("function."):
             function_records.setdefault(key.rsplit(".", 1)[1], []).append(fields)
-    for addr, comment in load_binsync_comments(state_dir).items():
+    loaded_comments = comments if comments is not None else load_binsync_comments(state_dir)
+    for addr, comment in loaded_comments.items():
         text = str(comment.get("comment") or "")
         if text.startswith((_NOTE_PREFIX, _GHIDRA_PREFIX)):
             continue
@@ -800,7 +812,12 @@ def remote_sync_records(
                 "comment": text,
                 "func_addr": owner,
             }
-    records.update(incoming_type_records(state_dir))
+    if structs is None and enums is None and typedefs is None:
+        records.update(incoming_type_records(state_dir))
+    else:
+        records.update(
+            incoming_type_records(state_dir, structs=structs, enums=enums, typedefs=typedefs)
+        )
     return records
 
 
@@ -1022,6 +1039,7 @@ def sync_health(
     remote: dict[str, dict[str, Any]],
     *,
     peer: bool = False,
+    indexed: dict[int, Any] | None = None,
 ) -> dict[str, Any]:
     """Actionable freshness and field decisions shared by previews and sync commands.
 
@@ -1044,7 +1062,8 @@ def sync_health(
         issues.append("schema_mismatch")
     if manifest.get("content_hash") and manifest["content_hash"] != artifact_hash(state_dir):
         issues.append("remote_changed_since_export")
-    if manifest.get("input_hash") and manifest["input_hash"] != records_hash(local):
+    local_hash = records_hash(local)
+    if manifest.get("input_hash") and manifest["input_hash"] != local_hash:
         issues.append("local_changed_since_export")
     baseline = load_sync_baseline(cfg, state_dir)
     items: list[dict[str, Any]] = []
@@ -1092,7 +1111,7 @@ def sync_health(
         "function": None,
         "data": None,
     }
-    indexed: dict[int, object] | None = None
+    indexed_local: dict[int, object] | None = indexed
     compiler_hash_val: str | None = None
     defines_json_val: str | None = None
     roots_val: tuple[Path, ...] | None = None
@@ -1119,14 +1138,15 @@ def sync_health(
                     module, va, entry, arch=getattr(cfg, "arch", "x86_32")
                 )
             elif evidence.get("source_hash"):
-                if indexed is None:
-                    indexed, _ = index_local_and_catalog(cfg)
+                if indexed_local is None:
+                    indexed_local, _ = index_local_and_catalog(cfg)
+                if compiler_hash_val is None:
                     compiler_hash_val = compiler_config_hash(cfg)
                     defines_json_val = msgspec.json.encode(
                         sorted(getattr(cfg, "defines", None) or [])
                     ).decode("utf-8")
                     roots_val = source_roots(cfg)
-                annotation = indexed.get(va)
+                annotation = indexed_local.get(va)
                 fingerprint = entry_fingerprint(cfg, annotation) if annotation is not None else None
                 if fingerprint is None:
                     stale = True
@@ -1163,7 +1183,7 @@ def sync_health(
         "pending": counts,
         "items": items,
         "baseline": str(sync_baseline_path(cfg, state_dir)),
-        "input_hash": records_hash(local),
+        "input_hash": local_hash,
         "metadata_schema": FORMAT_VERSION,
         "binary_hash": binary,
         "blocked": bool({"binary_mismatch", "schema_mismatch"} & set(issues)),
@@ -1210,13 +1230,15 @@ def prepare_sync_import(
     accept_binsync: bool,
     accept_local: bool,
     peer: bool = False,
+    health: dict[str, Any] | None = None,
 ) -> tuple[
     dict[int, dict[str, Any]], dict[int, dict[str, Any]], set[tuple[int, str]], list[dict[str, str]]
 ]:
     """Filter incoming native fields with the same three-way decisions used by diff."""
     if accept_binsync and accept_local:
         raise ValueError("accept-binsync and accept-local are mutually exclusive")
-    health = sync_health(cfg, state_dir, local, remote, peer=peer)
+    if health is None:
+        health = sync_health(cfg, state_dir, local, remote, peer=peer)
     if health["blocked"]:
         raise ValueError(f"sync refused: {', '.join(health['issues'])}")
     from rebrew.metadata.functions import SYNC_FIELD_RULES
@@ -1523,6 +1545,33 @@ def _struct_name(typedef_text: str) -> str:
     return _tag_or_typedef_name(typedef_text, "struct_specifier")
 
 
+def _node_type_name(node: Any, raw: bytes, node_text: Callable[[Any, bytes], str]) -> str:
+    """Extract the declared type/tag name directly from an already-parsed AST node."""
+    if node.type == "type_definition":
+        if not node.has_error and b"{" not in raw[node.start_byte : node.end_byte]:
+            declarators = node.children_by_field_name("declarator")
+            if len(declarators) == 1:
+                declarator = declarators[0]
+                while declarator is not None and declarator.type == "pointer_declarator":
+                    declarator = declarator.child_by_field_name("declarator")
+                if declarator is not None and declarator.type in {
+                    "type_identifier",
+                    "primitive_type",
+                }:
+                    return node_text(declarator, raw)
+        spec = node.child_by_field_name("type")
+        if spec is not None and spec.type in {"struct_specifier", "enum_specifier"}:
+            for decl in node.children_by_field_name("declarator"):
+                if decl.type == "type_identifier":
+                    return node_text(decl, raw)
+            tag = spec.child_by_field_name("name")
+            if tag is not None:
+                return node_text(tag, raw)
+        return ""
+    tag = node.child_by_field_name("name")
+    return node_text(tag, raw) if tag is not None else ""
+
+
 def _unsafe_type_names(source: str) -> set[str]:
     """Names whose scope, conditional selection or repeated definition is unknown."""
     from rebrew.c_syntax.parser import node_text, parse_c_source
@@ -1552,17 +1601,12 @@ def _unsafe_type_names(source: str) -> set[str]:
     while pending:
         node = pending.pop()
         pending.extend(node.named_children)
-        if node.type == "type_definition":
-            text = node_text(node, raw)
-            alias = _typedef_name_and_type(text) if "{" not in text else None
-            name = alias[0] if alias else (_struct_name(text) or _enum_name(text))
-        elif (
+        if node.type == "type_definition" or (
             node.type in {"struct_specifier", "enum_specifier"}
             and node.child_by_field_name("body") is not None
             and node.parent.type != "type_definition"
         ):
-            text = node_text(node, raw)
-            name = _struct_name(text) or _enum_name(text)
+            name = _node_type_name(node, raw, node_text)
         else:
             continue
         if not name:
@@ -1577,7 +1621,11 @@ def _unsafe_type_names(source: str) -> set[str]:
 
 
 def collect_struct_definitions(
-    cfg: ProjectConfig, *, files: Sequence[Path] | None = None
+    cfg: ProjectConfig,
+    *,
+    files: Sequence[Path] | None = None,
+    type_blocks: Mapping[Path, tuple[list[str], list[str], list[str]]] | None = None,
+    unsafe_cache: dict[Path, set[str]] | None = None,
 ) -> dict[str, tuple[str, list[dict[str, Any]], int | None]]:
     """Collect struct definitions from ``reversed_dir`` headers and sources.
 
@@ -1587,6 +1635,8 @@ def collect_struct_definitions(
 
     *files* is an already-built :func:`_iter_definition_files` list, so a
     caller collecting several kinds of definition walks the tree once.
+    *type_blocks*, when provided, maps each file to its pre-extracted
+    ``(structs, typedefs, enums)`` tuple from :func:`extract_type_blocks`.
     """
     from rebrew.c_syntax.struct_parser import extract_type_blocks
     from rebrew.c_syntax.types import parse_structs
@@ -1597,11 +1647,22 @@ def collect_struct_definitions(
     unresolved: set[str] = set()
     for path in files if files is not None else _iter_definition_files(cfg):
         try:
-            definitions, typedefs, _ = extract_type_blocks(path)
+            if type_blocks is not None:
+                blocks = type_blocks.get(path)
+                if blocks is None:
+                    continue
+                definitions, typedefs, _ = blocks
+            else:
+                definitions, typedefs, _ = extract_type_blocks(path)
             if not definitions:
                 continue
             source, _ = read_source_text(path)
-            unsafe = _unsafe_type_names(source)
+            if unsafe_cache is not None and path in unsafe_cache:
+                unsafe = unsafe_cache[path]
+            else:
+                unsafe = _unsafe_type_names(source)
+                if unsafe_cache is not None:
+                    unsafe_cache[path] = unsafe
             file_aliases = dict(_BUILTIN_TYPE_ALIASES)
             for text in typedefs:
                 if (
@@ -1766,11 +1827,17 @@ def _enum_members(definition: str) -> dict[str, int]:
 
 
 def collect_enum_definitions(
-    cfg: ProjectConfig, *, files: Sequence[Path] | None = None
+    cfg: ProjectConfig,
+    *,
+    files: Sequence[Path] | None = None,
+    type_blocks: Mapping[Path, tuple[list[str], list[str], list[str]]] | None = None,
+    unsafe_cache: dict[Path, set[str]] | None = None,
 ) -> dict[str, tuple[str, dict[str, int]]]:
     """Collect ``{enum_name: (raw_definition, {member: value})}``.
 
     *files* is an already-built :func:`_iter_definition_files` list.
+    *type_blocks*, when provided, maps each file to its pre-extracted
+    ``(structs, typedefs, enums)`` tuple from :func:`extract_type_blocks`.
     """
     from rebrew.c_syntax.struct_parser import extract_enums_from_file
     from rebrew.utils import read_source_text
@@ -1779,14 +1846,27 @@ def collect_enum_definitions(
     ambiguous: set[str] = set()
     for path in files if files is not None else _iter_definition_files(cfg):
         try:
-            source, _ = read_source_text(path)
-            unsafe: set[str] | None = None
-            for text in extract_enums_from_file(path):
+            if type_blocks is not None:
+                blocks = type_blocks.get(path)
+                if blocks is None:
+                    continue
+                enum_blocks: Sequence[str] = blocks[2]
+                if not enum_blocks:
+                    continue
+            else:
+                enum_blocks = list(extract_enums_from_file(path))
+                if not enum_blocks:
+                    continue
+            unsafe: set[str] | None = unsafe_cache.get(path) if unsafe_cache is not None else None
+            for text in enum_blocks:
                 name = _enum_name(text)
                 if not name:
                     continue
                 if unsafe is None:
+                    source, _ = read_source_text(path)
                     unsafe = _unsafe_type_names(source)
+                    if unsafe_cache is not None:
+                        unsafe_cache[path] = unsafe
                 members = _enum_members(text)
                 if name in unsafe or not members or (name in result and result[name][1] != members):
                     ambiguous.add(name)
@@ -1832,12 +1912,18 @@ def _typedef_name_and_type(definition: str) -> tuple[str, str] | None:
 
 
 def collect_typedef_definitions(
-    cfg: ProjectConfig, *, files: Sequence[Path] | None = None
+    cfg: ProjectConfig,
+    *,
+    files: Sequence[Path] | None = None,
+    type_blocks: Mapping[Path, tuple[list[str], list[str], list[str]]] | None = None,
+    unsafe_cache: dict[Path, set[str]] | None = None,
 ) -> dict[str, tuple[str, str]]:
     """Collect ``{name: (raw_definition, underlying_type)}`` for plain typedefs.
 
     Struct and enum typedefs are excluded (the struct/enum collectors own them).
     *files* is an already-built :func:`_iter_definition_files` list.
+    *type_blocks*, when provided, maps each file to its pre-extracted
+    ``(structs, typedefs, enums)`` tuple from :func:`extract_type_blocks`.
     """
     from rebrew.c_syntax.struct_parser import extract_type_definitions
     from rebrew.utils import read_source_text
@@ -1846,9 +1932,19 @@ def collect_typedef_definitions(
     ambiguous: set[str] = set()
     for path in files if files is not None else _iter_definition_files(cfg):
         try:
-            source, _ = read_source_text(path)
-            unsafe: set[str] | None = None
-            for text in extract_type_definitions(path):
+            if type_blocks is not None:
+                blocks = type_blocks.get(path)
+                if blocks is None:
+                    continue
+                typedef_blocks: Sequence[str] = blocks[1]
+                if not typedef_blocks:
+                    continue
+            else:
+                typedef_blocks = list(extract_type_definitions(path))
+                if not typedef_blocks:
+                    continue
+            unsafe: set[str] | None = unsafe_cache.get(path) if unsafe_cache is not None else None
+            for text in typedef_blocks:
                 if _STRUCT_OR_ENUM_RE.search(text) or "{" in text:
                     continue
                 parsed = _typedef_name_and_type(text)
@@ -1856,7 +1952,10 @@ def collect_typedef_definitions(
                     continue
                 name, underlying = parsed
                 if unsafe is None:
+                    source, _ = read_source_text(path)
                     unsafe = _unsafe_type_names(source)
+                    if unsafe_cache is not None:
+                        unsafe_cache[path] = unsafe
                 if name in unsafe:
                     ambiguous.add(name)
                 if name in result and result[name][1] != underlying:
@@ -1872,11 +1971,21 @@ def collect_typedef_definitions(
 
 def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
     """Native type projections shared by hashing, reconciliation and export."""
+    from rebrew.c_syntax.struct_parser import extract_type_blocks
     from rebrew.c_syntax.types import type_size
 
     records: dict[str, dict[str, Any]] = {}
     files = _iter_definition_files(cfg)
-    definitions = collect_struct_definitions(cfg, files=files)
+    type_blocks: dict[Path, tuple[list[str], list[str], list[str]]] = {}
+    for path in files:
+        try:
+            type_blocks[path] = extract_type_blocks(path)
+        except Exception:
+            log.warning("type block extraction failed for %s; skipped", path, exc_info=True)
+    unsafe_cache: dict[Path, set[str]] = {}
+    definitions = collect_struct_definitions(
+        cfg, files=files, type_blocks=type_blocks, unsafe_cache=unsafe_cache
+    )
     known = {
         name: StructDef(name, size=size)
         for name, (_text, _fields, size) in definitions.items()
@@ -1923,23 +2032,36 @@ def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
                 "members": members,
             }
         }
-    for name, (_text, members_) in collect_enum_definitions(cfg, files=files).items():
+    for name, (_text, members_) in collect_enum_definitions(
+        cfg, files=files, type_blocks=type_blocks, unsafe_cache=unsafe_cache
+    ).items():
         records[f"enum.{name}"] = {"definition": members_}
-    for name, (_text, underlying) in collect_typedef_definitions(cfg, files=files).items():
+    for name, (_text, underlying) in collect_typedef_definitions(
+        cfg, files=files, type_blocks=type_blocks, unsafe_cache=unsafe_cache
+    ).items():
         records[f"typedef.{name}"] = {"definition": underlying}
     return records
 
 
-def incoming_type_records(state_dir: Path) -> dict[str, dict[str, Any]]:
+def incoming_type_records(
+    state_dir: Path,
+    *,
+    structs: dict[str, dict[str, object]] | None = None,
+    enums: dict[str, dict[str, object]] | None = None,
+    typedefs: dict[str, dict[str, object]] | None = None,
+) -> dict[str, dict[str, Any]]:
     """Read external type projections through the shared artifact readers."""
     records: dict[str, dict[str, Any]] = {}
-    for name, entry in load_binsync_structs(state_dir).items():
+    loaded_structs = structs if structs is not None else load_binsync_structs(state_dir)
+    loaded_enums = enums if enums is not None else load_binsync_enums(state_dir)
+    loaded_typedefs = typedefs if typedefs is not None else load_binsync_typedefs(state_dir)
+    for name, entry in loaded_structs.items():
         records[f"struct.{name}"] = {
             "definition": {"size": entry["size"], "members": entry["fields"]}
         }
-    for name, entry in load_binsync_enums(state_dir).items():
+    for name, entry in loaded_enums.items():
         records[f"enum.{name}"] = {"definition": entry["members"]}
-    for name, entry in load_binsync_typedefs(state_dir).items():
+    for name, entry in loaded_typedefs.items():
         records[f"typedef.{name}"] = {"definition": entry["type"]}
     return records
 

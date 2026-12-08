@@ -654,8 +654,18 @@ def import_state(
 
     local_by_va, catalog_sizes = index_local_and_catalog(cfg)
     before_sync = local_sync_records(cfg, list(local_by_va.values()))
-    incoming_sync = remote_sync_records(cfg, state_dir, funcs_by_va, globals_by_va, before_sync)
-    health = sync_health(cfg, state_dir, before_sync, incoming_sync, peer=peer)
+    incoming_sync = remote_sync_records(
+        cfg,
+        state_dir,
+        funcs_by_va,
+        globals_by_va,
+        before_sync,
+        comments=comments_by_addr,
+        structs=structs_by_name,
+        enums=enums_by_name,
+        typedefs=typedefs_by_name,
+    )
+    health = sync_health(cfg, state_dir, before_sync, incoming_sync, peer=peer, indexed=local_by_va)
     funcs_by_va, globals_by_va, remote_changes, sync_conflicts = prepare_sync_import(
         cfg,
         state_dir,
@@ -666,6 +676,7 @@ def import_state(
         accept_binsync=accept_binsync,
         accept_local=accept_local,
         peer=peer,
+        health=health,
     )
     function_fields: dict[tuple[str, int], dict[str, Any]] = {}
     global_updates: list[dict[str, Any]] = []
@@ -1476,23 +1487,33 @@ def _route_comments(
     module: str | None,
 ) -> dict[int, dict[str, dict[str, Any]]]:
     """Route per-instruction comments into their owning function's metadata."""
+    from bisect import bisect_right
+
     from rebrew.binsync.state import containing_va
 
     ranges = [(va, int(getattr(ann, "size", 0) or 0)) for va, ann in local_by_va.items()]
+    non_empty = sorted((va, va + size) for va, size in ranges if size > 0)
+    disjoint = all(non_empty[i][1] <= non_empty[i + 1][0] for i in range(len(non_empty) - 1))
+    starts = [va for va, _end in non_empty] if disjoint else []
+    wanted_module = preset_module_key(module) if module is not None else None
     by_func: dict[int, dict[str, dict[str, Any]]] = {}
     for addr, comment in comments_by_addr.items():
         text = str(comment.get("comment") or "")
         if text.startswith(("[rebrew:note]", "[rebrew:ghidra]")):
             continue
-        owner = containing_va(ranges, addr)
+        if disjoint:
+            idx = bisect_right(starts, addr) - 1
+            owner = non_empty[idx][0] if idx >= 0 and addr < non_empty[idx][1] else None
+        else:
+            owner = containing_va(ranges, addr)
         if owner is None:
             candidate = comment.get("func_addr")
             if not isinstance(candidate, int) or candidate not in local_by_va:
                 continue
             owner = candidate
         ann = local_by_va.get(owner)
-        if module is not None and preset_module_key(getattr(ann, "module", "")) != (
-            preset_module_key(module)
+        if wanted_module is not None and preset_module_key(getattr(ann, "module", "")) != (
+            wanted_module
         ):
             continue
         by_func.setdefault(owner, {})[f"0x{addr:08x}"] = {"comment": text, "func_addr": owner}

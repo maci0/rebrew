@@ -84,19 +84,19 @@ def main(
 
     local_by_va, catalog_sizes = index_local_and_catalog(cfg)
 
+    wanted_module = preset_module_key(module) if module else None
     local_records = local_sync_records(cfg, list(local_by_va.values()))
-    if module:
+    if wanted_module is not None:
         local_records = {
             k: v
             for k, v in local_records.items()
             if k.split(".", 1)[0] not in {"function", "global"}
-            or k.split(".", 1)[1].rsplit(".", 1)[0] == preset_module_key(module)
+            or k.split(".", 1)[1].rsplit(".", 1)[0] == wanted_module
         }
     remote_records = remote_sync_records(cfg, state_dir, funcs_by_va, globals_by_va, local_records)
-    if module:
+    if wanted_module is not None:
         remote_records = {k: v for k, v in remote_records.items() if k in local_records}
-    health = sync_health(cfg, state_dir, local_records, remote_records)
-    wanted_module = preset_module_key(module) if module else None
+    health = sync_health(cfg, state_dir, local_records, remote_records, indexed=local_by_va)
     module_selected = module_predicate(wanted_module)
 
     divergences: list[dict[str, str]] = []

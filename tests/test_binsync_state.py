@@ -382,7 +382,9 @@ class TestDefinitionFileScan:
         assert aliases["WORD"] == "unsigned short"
         assert walks == [(cfg.reversed_dir,)]
         assert checked and plain not in checked
-        assert scans.count(cfg.reversed_dir / "point.h") <= 3
+        assert scans.count(cfg.reversed_dir / "point.h") == 1
+        assert scans.count(cfg.reversed_dir / "increment.c") == 1
+        assert len(checked) == 1
         assert "struct.Point" in records
         assert "enum.Color" in records
         assert "typedef.uint_alias" in records
@@ -397,6 +399,41 @@ class TestDefinitionFileScan:
         paths = sync_watch_paths(cfg, tmp_path / "state")  # ty: ignore[invalid-argument-type]
         assert walks == [(cfg.reversed_dir,)]
         assert cfg.reversed_dir / "point.h" in paths
+
+
+class TestRouteComments:
+    """_route_comments matches disjoint bisect and overlapping fallback."""
+
+    def test_disjoint_and_overlapping_ranges(self) -> None:
+        from rebrew.binsync.importer import _route_comments
+
+        disjoint: dict[int, object] = {
+            0x1000: SimpleNamespace(size=0x40, module="GAME"),
+            0x1100: SimpleNamespace(size=0x20, module="GAME"),
+            0x1200: SimpleNamespace(size=0, module="GAME"),
+        }
+        comments = {
+            0x1010: {"comment": "inside first", "func_addr": None},
+            0x1100: {"comment": "start of second", "func_addr": None},
+            0x1120: {"comment": "past end, fallback", "func_addr": 0x1200},
+            0x1001: {"comment": "[rebrew:note] skip", "func_addr": 0x1000},
+        }
+        routed = _route_comments(comments, disjoint, "GAME")
+        assert set(routed) == {0x1000, 0x1100, 0x1200}
+        assert routed[0x1000]["0x00001010"]["comment"] == "inside first"
+        assert routed[0x1100]["0x00001100"]["comment"] == "start of second"
+        assert routed[0x1200]["0x00001120"]["comment"] == "past end, fallback"
+
+        overlapping: dict[int, object] = {
+            0x2000: SimpleNamespace(size=0x80, module="GAME"),
+            0x2020: SimpleNamespace(size=0x20, module="GAME"),
+        }
+        ov_routed = _route_comments(
+            {0x2024: {"comment": "first match wins", "func_addr": None}},
+            overlapping,
+            None,
+        )
+        assert list(ov_routed) == [0x2000]
 
 
 class TestPeerDir:

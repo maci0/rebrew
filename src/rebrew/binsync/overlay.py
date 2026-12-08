@@ -302,16 +302,25 @@ def _dest_signatures(cfg: ProjectConfig) -> dict[int, dict[str, Any]]:
     return out
 
 
-def _dest_annotation(cfg: ProjectConfig, va: int, filepath: str) -> Any:
+def _dest_annotation(
+    cfg: ProjectConfig,
+    va: int,
+    filepath: str,
+    *,
+    roots: tuple[Path, ...] | None = None,
+    cache: dict[Path, dict[int, Any]] | None = None,
+) -> Any:
     """The local :class:`~rebrew.metadata.bindings.SourceBinding` for *(va, filepath)*."""
     if not filepath:
         return None
     from rebrew.metadata.bindings import read_source_bindings
 
-    source = contained_path(source_roots(cfg), filepath)
+    source = contained_path(roots if roots is not None else source_roots(cfg), filepath)
     if source is None:
         log.warning("ignoring annotation file outside the source roots: %r", filepath)
         return None
+    if cache is not None and source in cache:
+        return cache[source].get(va)
     try:
         annotations = read_source_bindings(
             source,
@@ -323,6 +332,12 @@ def _dest_annotation(cfg: ProjectConfig, va: int, filepath: str) -> Any:
     except OSError:
         log.warning("cannot parse local annotation file %s", filepath, exc_info=True)
         return None
+    if cache is not None:
+        by_va: dict[int, Any] = {}
+        for ann in annotations:
+            by_va.setdefault(ann.va, ann)
+        cache[source] = by_va
+        return by_va.get(va)
     for ann in annotations:
         if ann.va == va:
             return ann
@@ -491,11 +506,13 @@ def overlay_state(
                 "func_addr": owner,
             }
 
+    roots = source_roots(cfg)
+    bindings_cache: dict[Path, dict[int, Any]] = {}
     for dst_va in sorted(matches):
         src_va, score = matches[dst_va]
         remote = funcs_by_va.get(src_va, {})
         _status, filepath = statuses.get(dst_va, ("", ""))
-        local = _dest_annotation(cfg, dst_va, filepath)
+        local = _dest_annotation(cfg, dst_va, filepath, roots=roots, cache=bindings_cache)
         if local is None:
             skipped += 1
             rows.append(
@@ -509,7 +526,7 @@ def overlay_state(
         # The metadata ``file`` field is a path; resolve it through the one
         # validator so a value from a BinSync state or a hand-edited TOML
         # cannot name a write target outside the project's source roots.
-        file_path = contained_path(source_roots(cfg), filepath)
+        file_path = contained_path(roots, filepath)
         if file_path is None:
             skipped += 1
             log.warning("refusing file outside the source roots: %r", filepath)
@@ -546,6 +563,7 @@ def overlay_state(
                     else:
                         try:
                             if apply_binsync_func_name(cfg, local, bs_stripped, filepath):
+                                bindings_cache.clear()
                                 applied_names += 1
                                 touched.add(dst_va)
                                 applied.append("name")
@@ -607,6 +625,7 @@ def overlay_state(
                             if not apply_binsync_prototype(cfg, local, bs_proto, str(file_path)):
                                 skipped += 1
                             else:
+                                bindings_cache.pop(file_path, None)
                                 applied_prototypes += 1
                                 touched.add(dst_va)
                                 applied.append("prototype")
