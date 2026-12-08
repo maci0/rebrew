@@ -18,7 +18,7 @@ from rebrew.formats.ne_loader import (
     NeHeader,
     NeParseError,
     NeSegment,
-    _u16,
+    u16,
     parse_entry_table,
     parse_imports,
     parse_segments,
@@ -117,7 +117,7 @@ def walk_fixup_chain(raw: bytes, location: int) -> Iterator[int]:
     while location != CHAIN_END and 0 <= location <= len(raw) - 2 and location not in seen:
         yield location
         seen.add(location)
-        location = _u16(raw, location)
+        location = u16(raw, location)
 
 
 def read_segment_fixups(data: bytes, segment: NeSegment, raw: bytes) -> dict[int, NeFixup]:
@@ -132,7 +132,7 @@ def read_segment_fixups(data: bytes, segment: NeSegment, raw: bytes) -> dict[int
     table = segment.file_offset + segment.length
     if table + 2 > len(data):
         raise NeParseError(f"segment {segment.index} has a truncated fixup count")
-    count = _u16(data, table)
+    count = u16(data, table)
     if table + 2 + count * RELOCATION_RECORD_SIZE > len(data):
         raise NeParseError(f"segment {segment.index} has a truncated fixup block")
     fixups: dict[int, NeFixup] = {}
@@ -223,7 +223,7 @@ class _Builder:
         if kind == TARGET_OS_FIXUP:
             self._skip("OS fixups left as in the file", location, width, clear=False)
             return
-        addend = self.raw[location] if fixup.source == SOURCE_LOW_BYTE else _u16(self.raw, location)
+        addend = self.raw[location] if fixup.source == SOURCE_LOW_BYTE else u16(self.raw, location)
         far_transfer = location > 0 and self.raw[location - 1] in (FAR_CALL_OPCODE, FAR_JUMP_OPCODE)
         if kind == TARGET_INTERNAL:
             target = self._internal(fixup, addend)
