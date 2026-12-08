@@ -904,3 +904,44 @@ class TestOccurrenceIndex:
         result = inline_strings.inline_named_strings(source, "s_", [other], True)
         assert result.inlined == {"s_0": 1, "s_1": 1, "s_2": 1}
         assert result.skipped == {"s_3": f"used from {other}"}
+
+
+class TestOtherSourceCacheConcurrent:
+    def test_shared_cache_survives_concurrent_readers(self, tmp_path: Path) -> None:
+        """One cache shared by handler threads: no KeyError, no char drift.
+
+        The unlocked LRU move-to-end/evict and the unsynchronized lazy
+        ``code_counts`` build raised ``KeyError`` and corrupted the
+        ``_chars`` accounting when threads interleaved (free-threaded
+        builds expose the ``+=`` races directly).
+        """
+        import threading
+
+        from thread_util import join_all
+
+        from rebrew.source import inline_strings
+
+        files = []
+        for i in range(8):
+            f = tmp_path / f"f{i}.c"
+            f.write_text("int g_foo_1;\nint x = g_foo_1 + g_foo_1;\n" * 50, encoding="utf-8")
+            files.append(f)
+        cache = inline_strings._OtherSourceCache("g_")
+        errors: list[BaseException] = []
+
+        def worker(index: int) -> None:
+            try:
+                for _ in range(30):
+                    for f in files:
+                        parsed = cache.parsed(f, cache.text(f))
+                        assert inline_strings._code_occurrences(parsed, "g_foo_1") == 150
+                    cache.invalidate(files[index % len(files)])
+            except BaseException as exc:  # surfaced via errors below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+        for t in threads:
+            t.start()
+        join_all(threads)
+        assert errors == []
+        assert cache._chars == sum(len(e.text) for e in cache._entries.values())

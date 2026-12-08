@@ -35,6 +35,7 @@ Usage:
 from __future__ import annotations
 
 import contextlib
+import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
@@ -561,6 +562,9 @@ class _ParsedSource:
     identifiers: dict[str, list[Any]] = field(default_factory=dict)
     occurrence_queries: int = 0
     code_counts: dict[bytes, int] | None = None
+    #: Guards the lazy ``code_counts`` build and its query counter, which
+    #: concurrent readers of one cached parse would otherwise race.
+    _counts_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
 
 @dataclass
@@ -606,17 +610,19 @@ def _code_occurrences(parsed: _ParsedSource, name: str) -> int:
     """Whole-word occurrences of *name* outside comments and literals."""
     encoded = name.encode("utf-8", errors="surrogateescape")
     if _BYTES_WORD_RE.fullmatch(encoded):
-        parsed.occurrence_queries += 1
-        if parsed.code_counts is None and parsed.occurrence_queries >= 3:
-            counts: dict[bytes, int] = {}
-            for match in _WORD_TOKEN_BYTES_RE.finditer(parsed.data):
-                i = bisect_right(parsed.non_code_starts, match.start()) - 1
-                if i < 0 or match.start() >= parsed.non_code[i][1]:
-                    token = match.group()
-                    counts[token] = counts.get(token, 0) + 1
-            parsed.code_counts = counts
-        if parsed.code_counts is not None:
-            return parsed.code_counts.get(encoded, 0)
+        with parsed._counts_lock:
+            parsed.occurrence_queries += 1
+            counts = parsed.code_counts
+            if counts is None and parsed.occurrence_queries >= 3:
+                counts = {}
+                for match in _WORD_TOKEN_BYTES_RE.finditer(parsed.data):
+                    i = bisect_right(parsed.non_code_starts, match.start()) - 1
+                    if i < 0 or match.start() >= parsed.non_code[i][1]:
+                        token = match.group()
+                        counts[token] = counts.get(token, 0) + 1
+                parsed.code_counts = counts
+        if counts is not None:
+            return counts.get(encoded, 0)
     count = 0
     word = _word_pattern(encoded)
     for m in word.finditer(parsed.data):
@@ -748,7 +754,12 @@ class _OtherSourceCache:
 
     def __init__(self, prefix: str) -> None:
         self._prefix = prefix
-        # Insertion order = LRU (oldest first).
+        # Insertion order = LRU (oldest first).  One lock guards the dict,
+        # the char accounting, and each entry's lazy parse slot: a cache
+        # shared across targets is also reachable from concurrent ops
+        # handler threads, where the unsynchronized move-to-end/evict
+        # interleavings raised KeyError and drifted ``_chars``.
+        self._lock = threading.RLock()
         self._entries: dict[Path, _OtherEntry] = {}
         self._chars = 0
 
@@ -763,41 +774,48 @@ class _OtherSourceCache:
     def text(self, path: Path) -> str:
         """Cached text for *path*, re-read when its stat key changed."""
         key = path
-        entry = self._entries.get(key)
-        if entry is not None and entry.stat_key == self._stat_key(path):
-            del self._entries[key]
-            self._entries[key] = entry
-            return entry.text
-        if entry is not None:
-            self._chars -= len(entry.text)
-            del self._entries[key]
-        text, _enc = read_source_text(path)
-        if len(text) <= self._MAX_CHARS:
-            self._entries[key] = _OtherEntry(text, stat_key=self._stat_key(path))
-            self._chars += len(text)
-            while len(self._entries) > self._MAX_ENTRIES or self._chars > self._MAX_CHARS:
-                old_key, old_entry = next(iter(self._entries.items()))
-                if old_key == key:
-                    break
-                del self._entries[old_key]
-                self._chars -= len(old_entry.text)
-        return text
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is not None and entry.stat_key == self._stat_key(path):
+                del self._entries[key]
+                self._entries[key] = entry
+                return entry.text
+            if entry is not None:
+                self._chars -= len(entry.text)
+                del self._entries[key]
+            text, _enc = read_source_text(path)
+            if len(text) <= self._MAX_CHARS:
+                self._entries[key] = _OtherEntry(text, stat_key=self._stat_key(path))
+                self._chars += len(text)
+                while len(self._entries) > self._MAX_ENTRIES or self._chars > self._MAX_CHARS:
+                    old_key, old_entry = next(iter(self._entries.items()))
+                    if old_key == key:
+                        break
+                    del self._entries[old_key]
+                    self._chars -= len(old_entry.text)
+            return text
 
     def invalidate(self, path: Path) -> None:
         """Drop *path*'s cached text/parse (its file was rewritten)."""
-        entry = self._entries.pop(path, None)
-        if entry is not None:
-            self._chars -= len(entry.text)
+        with self._lock:
+            entry = self._entries.pop(path, None)
+            if entry is not None:
+                self._chars -= len(entry.text)
 
     def parsed(self, path: Path, text: str) -> _ParsedSource:
         """Parse for *path*/*text*, reusing the cached parse for that text."""
         key = path
-        entry = self._entries.get(key)
-        if entry is not None and entry.text == text and entry.parsed is not None:
-            return entry.parsed
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is not None and entry.text == text and entry.parsed is not None:
+                return entry.parsed
         parsed = _parse_source(text, self._prefix)[1]
-        if entry is not None and entry.text == text:
-            entry.parsed = parsed
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is not None and entry.text == text:
+                if entry.parsed is None:
+                    entry.parsed = parsed
+                return entry.parsed
         return parsed
 
     def used_from(self, name: str, others: list[Path], exclude: Path) -> Path | None:
