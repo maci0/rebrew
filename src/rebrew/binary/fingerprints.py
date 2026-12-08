@@ -81,14 +81,16 @@ def _is_pe_file(path: Path) -> bool:
 
 
 def _parse_pe(path: Path) -> Any | None:
-    """Parse *path* as a PE via LIEF, or ``None`` when it is not a PE."""
+    """Parse *path* as a PE via LIEF, or ``None`` when it is not a PE.
+
+    One ``PE.parse`` suffices: LIEF returns ``None`` (not an exception) for a
+    non-PE, so a preceding ``is_pe`` probe only re-read the header bytes.
+    """
     if not path.exists():
         return None
     import lief
 
     try:
-        if not lief.is_pe(str(path)):
-            return None
         pe = lief.PE.parse(str(path))
     except Exception as exc:
         log.debug("LIEF rejected %s: %s", path, exc)

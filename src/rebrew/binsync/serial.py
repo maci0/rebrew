@@ -293,7 +293,7 @@ def load_many(path: Path, kind: str) -> list[Any]:
 # contains control characters whose repr() emits \xNN (0x00-0x08, 0x0b, 0x0c,
 # 0x0e-0x1f, 0x7f-0x9f), which in TOML can appear either literally or via
 # \x / \u / \U escapes.  Clean ASCII/UTF-8 files without those skip dumps().
-_RAW_CTRL_OR_ESC_PATTERN = r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\\(?:x|u|U)"
+_RAW_CTRL_OR_ESC_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\\(?:x|u|U)")
 
 
 def _encodable(
@@ -305,7 +305,7 @@ def _encodable(
     in a name raised IndexError): a load must not hand out an artifact the next
     export crashes on.
     """
-    if text is not None and re.search(_RAW_CTRL_OR_ESC_PATTERN, text) is None:
+    if text is not None and _RAW_CTRL_OR_ESC_PATTERN.search(text) is None:
         return artifacts
     for artifact in artifacts:
         try:

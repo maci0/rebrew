@@ -1531,6 +1531,9 @@ def _resolve_include_paths_with_stats(
                 return entry[0], entry[1], entry[2]
     misses: list[tuple[str, tuple[str, ...]]] = []
     shadows: list[_ShadowProbe] = []
+    # The plain and MSVC-parent scans resolve the same headers; share their
+    # bracketing reads so each header is read+hashed once, not twice.
+    read_cache: dict[str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], bytes]] = {}
     paths, fallback, observed, consistent = scan_include_closure(
         source_content,
         source_dir,
@@ -1538,6 +1541,7 @@ def _resolve_include_paths_with_stats(
         unresolved=misses,
         probes=misses,
         shadow=shadows,
+        read_cache=read_cache,
     )
     msvc_paths, msvc_fallback, msvc_observed, msvc_consistent = scan_include_closure(
         source_content,
@@ -1547,6 +1551,7 @@ def _resolve_include_paths_with_stats(
         probes=misses,
         shadow=shadows,
         msvc_include_parents=True,
+        read_cache=read_cache,
     )
     observations = dict(zip(paths, observed, strict=True))
     for path, observation in zip(msvc_paths, msvc_observed, strict=True):
@@ -1676,6 +1681,8 @@ def scan_include_closure(
     lexical: list[tuple[Path, Path]] | None = None,
     identities: dict[Path, dict[str, Any]] | None = None,
     msvc_include_parents: bool = False,
+    read_cache: dict[str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], bytes]]
+    | None = None,
 ) -> tuple[tuple[str, ...], bool, tuple[tuple[int, int, int, int, str], ...], bool]:
     """Uncached body of :func:`_resolve_include_paths`.
 
@@ -1838,8 +1845,44 @@ def scan_include_closure(
                 reached.add(found_str)
                 try:
                     before = found.stat()
-                    raw = found.read_bytes()
-                    after = found.stat()
+                    cached_read = read_cache.get(found_str) if read_cache is not None else None
+                    if cached_read is not None and cached_read[0] == (
+                        before.st_mtime_ns,
+                        before.st_size,
+                        before.st_ino,
+                        before.st_ctime_ns,
+                    ):
+                        after_stat = cached_read[1]
+                        raw = cached_read[2]
+                        # Re-stat so a race during this scan is still seen.
+                        after = found.stat()
+                        if (
+                            after.st_mtime_ns,
+                            after.st_size,
+                            after.st_ino,
+                            after.st_ctime_ns,
+                        ) != after_stat:
+                            raw = found.read_bytes()
+                            after = found.stat()
+                    else:
+                        raw = found.read_bytes()
+                        after = found.stat()
+                        if read_cache is not None:
+                            read_cache[found_str] = (
+                                (
+                                    before.st_mtime_ns,
+                                    before.st_size,
+                                    before.st_ino,
+                                    before.st_ctime_ns,
+                                ),
+                                (
+                                    after.st_mtime_ns,
+                                    after.st_size,
+                                    after.st_ino,
+                                    after.st_ctime_ns,
+                                ),
+                                raw,
+                            )
                 except OSError:
                     # The compiler may still read this header and its includes.
                     # Hashing only the stat (or skipping the file) serves an
