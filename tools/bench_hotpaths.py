@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from pathlib import Path
 lazy import argparse
+lazy import gc
 lazy import hashlib
 lazy import json
 lazy import math
@@ -38,7 +39,7 @@ lazy import sys
 lazy import tempfile
 lazy import time
 lazy from collections.abc import Callable
-lazy from typing import Any
+lazy from typing import Any, Self
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _FIXTURE = _REPO_ROOT / "tests" / "fixtures" / "mini_pe.exe"
@@ -62,6 +63,15 @@ def _runner_fingerprint() -> str:
 #: and ``__debug__`` branches, so its numbers must never stand in for the
 #: shipped (standard) interpreter without saying so.
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
+
+#: Hash randomization as this process measured it. Set iteration order
+#: differs between processes under randomization, and several workloads
+#: time code whose cost follows that order; a baseline timed under a
+#: randomized seed and a candidate timed under ``PYTHONHASHSEED=0`` do
+#: different work under the same runner hash, so their medians do not
+#: compare. ``sys.flags.hash_randomization`` records whether this
+#: process randomized; the canonical comparison is randomized-off.
+HASH_RANDOMIZATION = sys.flags.hash_randomization
 
 #: Minimum timed samples for a baseline that may verdict. A one-sample
 #: median recomputes trivially and carries no spread, so it cannot
@@ -302,6 +312,29 @@ def _cpu_wall_paired(cpu_samples: Any, wall_samples: Any) -> bool:
     )
 
 
+class _GcFrozen:
+    """Freeze cyclic gc for a measurement; restore prior state on exit.
+
+    A collection landing inside one sample charges harness garbage —
+    sink lists, fixture tuples, the previous sample's results, all
+    allocated by the harness, not the workload — to that sample, so a
+    median moves on collector luck, not on the code timed. Refcounting
+    still reclaims acyclic garbage inside the window, as in a real
+    run; only the periodic whole-heap scan is held out, identically on
+    both sides of a comparison.
+    """
+
+    def __enter__(self) -> Self:
+        gc.collect()
+        self._was_enabled = gc.isenabled()
+        gc.disable()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self._was_enabled:
+            gc.enable()
+
+
 def measure(
     fn: Callable[[], Any],
     repeat: int = 7,
@@ -312,18 +345,22 @@ def measure(
 
     *reset* runs untimed before each timed sample, for workloads whose claim
     is cold-cache work; without it a repeat timed run can be a memo hit.
+
+    Cyclic gc is frozen across the warm-up and timed samples (see
+    ``_GcFrozen``) and restored afterwards.
     """
-    fn()
-    cpu: list[float] = []
-    wall: list[float] = []
-    for _ in range(repeat):
-        if reset is not None:
-            reset()
-        w0 = time.perf_counter_ns()
-        c0 = _cpu_total_ns()
+    with _GcFrozen():
         fn()
-        cpu.append((_cpu_total_ns() - c0) / 1e9)
-        wall.append((time.perf_counter_ns() - w0) / 1e9)
+        cpu: list[float] = []
+        wall: list[float] = []
+        for _ in range(repeat):
+            if reset is not None:
+                reset()
+            w0 = time.perf_counter_ns()
+            c0 = _cpu_total_ns()
+            fn()
+            cpu.append((_cpu_total_ns() - c0) / 1e9)
+            wall.append((time.perf_counter_ns() - w0) / 1e9)
     cpu_median = statistics.median(cpu)
     wall_median = statistics.median(wall)
     if (
@@ -1655,6 +1692,18 @@ def validate_compare_baseline(
             f" ({before.get('native_threads')!r} != 1); re-measure the baseline"
             " with this runner"
         )
+    # Hash order is part of the work: under randomization, set/dict
+    # iteration order differs per process and so does the cost of code
+    # that follows it. A baseline timed randomized against this run
+    # (``PYTHONHASHSEED=0`` per the docs) compares two workloads under
+    # one runner hash. Reports predating the label are refused whole.
+    if before.get("hash_randomization") != HASH_RANDOMIZATION:
+        raise ValueError(
+            "comparison requires the same hash randomization"
+            f" (baseline hash_randomization={before.get('hash_randomization')!r} !="
+            f" {HASH_RANDOMIZATION!r}); re-measure the baseline with this runner"
+            " (canonical: PYTHONHASHSEED=0)"
+        )
     # A counted baseline (child CPU included) vs an uncounted current run
     # (or the reverse) compares two clocks: work handed to a subprocess
     # vanishes from one side only and reads as a speedup. Reports
@@ -1668,6 +1717,19 @@ def validate_compare_baseline(
             "comparison requires the same child-CPU accounting"
             f" (baseline child_cpu_counted={saved_child!r} != {_child_cpu_counted()!r});"
             " re-measure the baseline with this runner"
+        )
+    if not _child_cpu_counted():
+        # Matching labels are not enough: two self-only reports compare
+        # exactly, but neither counted child work, so work moved to a
+        # subprocess still reads as a speedup on both sides. A compare
+        # verdict is a claim about total work; refuse it where the
+        # counter cannot see off-process work. (Plain runs still
+        # report, labelled self-only.)
+        raise ValueError(
+            "comparison refused: child CPU is not counted on this host"
+            " (child_cpu_counted=False); a self-only clock cannot verdict"
+            " work handed to subprocesses — off-process work would read"
+            " as a speedup. Re-measure on a host with RUSAGE_CHILDREN."
         )
     for field, current in (("platform", platform.platform()), ("python", sys.version)):
         if before.get(field) != current:
@@ -1854,6 +1916,17 @@ def main() -> int:
                 f"({before_env.get('native_threads')!r} != 1); re-measure "
                 "the baseline with this runner"
             )
+        # Same hash randomization or no verdict (see
+        # ``validate_compare_baseline``): iteration order is part of
+        # the timed work. Reports predating the label carry no field
+        # and are refused whole.
+        if before_env.get("hash_randomization") != HASH_RANDOMIZATION:
+            parser.error(
+                "comparison requires the same hash randomization "
+                f"(baseline hash_randomization={before_env.get('hash_randomization')!r} "
+                f"!= {HASH_RANDOMIZATION!r}); re-measure the baseline with this "
+                "runner (canonical: PYTHONHASHSEED=0)"
+            )
         # Same child-CPU accounting or no verdict: a counted baseline
         # against an uncounted current run compares two clocks (see
         # ``validate_compare_baseline``). Reports predating the label
@@ -1864,6 +1937,16 @@ def main() -> int:
                 f"(baseline child_cpu_counted={before_env.get('child_cpu_counted')!r} "
                 f"!= {_child_cpu_counted()!r}); "
                 "re-measure the baseline with this runner"
+            )
+        if not _child_cpu_counted():
+            # Two self-only reports match above and still cannot
+            # verdict: neither counted child work, so off-process work
+            # reads as a speedup. Plain runs still report, labelled.
+            parser.error(
+                "comparison refused: child CPU is not counted on this host "
+                "(child_cpu_counted=False); a self-only clock cannot verdict "
+                "work handed to subprocesses — off-process work would read "
+                "as a speedup. Re-measure on a host with RUSAGE_CHILDREN."
             )
         # The stored samples must recompute the stored median: the
         # speedup divides by ``cpu_seconds`` alone, so a baseline whose
@@ -2101,6 +2184,7 @@ def main() -> int:
             "revision": revision,
             "diff_sha256": hashlib.sha256(diff).hexdigest(),
             "native_threads": 1,
+            "hash_randomization": HASH_RANDOMIZATION,
             "child_cpu_counted": _child_cpu_counted(),
         },
         "benchmarks": results,

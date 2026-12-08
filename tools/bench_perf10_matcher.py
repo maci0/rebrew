@@ -41,8 +41,9 @@ lazy from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tools.bench_hotpaths import CLOCK as CLOCK
+from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
-from tools.bench_hotpaths import _cpu_total_ns, _cpu_wall_paired
+from tools.bench_hotpaths import _cpu_total_ns, _cpu_wall_paired, _GcFrozen
 
 # One BLAS thread: process_time sums every thread's CPU, and spinning workers
 # on a loaded host inflate it.  Set before numpy is first imported.
@@ -322,15 +323,19 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
     cpu: list[int] = []
     wall: list[int] = []
     timed_results: list[Any] = []
-    for _ in range(SAMPLES):
-        c0, w0 = _cpu_total_ns(), time.perf_counter_ns()
-        # Sink raw only: canonicalizing inside the window charged harness
-        # json/sha256 over up to 1.5M pairs to the timed sample, so a
-        # kernel regression sank under digest speed. Digest check after.
-        timed_results.append(run())
-        c1, w1 = _cpu_total_ns(), time.perf_counter_ns()
-        cpu.append(c1 - c0)
-        wall.append(w1 - w0)
+    # Cyclic gc frozen across the timed samples (see
+    # ``tools.bench_hotpaths._GcFrozen``): a collection landing in one
+    # sample charges harness garbage to it, not the kernel timed.
+    with _GcFrozen():
+        for _ in range(SAMPLES):
+            c0, w0 = _cpu_total_ns(), time.perf_counter_ns()
+            # Sink raw only: canonicalizing inside the window charged harness
+            # json/sha256 over up to 1.5M pairs to the timed sample, so a
+            # kernel regression sank under digest speed. Digest check after.
+            timed_results.append(run())
+            c1, w1 = _cpu_total_ns(), time.perf_counter_ns()
+            cpu.append(c1 - c0)
+            wall.append(w1 - w0)
     assert len(timed_results) == SAMPLES, f"{wl['name']}: every timed run must produce output"
     for result in timed_results:
         # Work proof per timed run, not digest equality alone: a run that
@@ -475,6 +480,7 @@ def main(argv: list[str] | None = None) -> int:
         "platform": platform.platform(),
         "build_mode": BUILD_MODE,
         "native_threads": 1,
+        "hash_randomization": HASH_RANDOMIZATION,
         "clock": CLOCK,
         "child_cpu_counted": _child_cpu_counted(),
         "workloads": results,

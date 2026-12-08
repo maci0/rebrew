@@ -46,8 +46,9 @@ lazy from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tools.bench_hotpaths import CLOCK as CLOCK
+from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
-from tools.bench_hotpaths import _cpu_total_ns, _cpu_wall_paired
+from tools.bench_hotpaths import _cpu_total_ns, _cpu_wall_paired, _GcFrozen
 
 SEED = 20260610
 SAMPLES = 9
@@ -79,18 +80,22 @@ def measure(fn: Callable[[], Any], *, before: Callable[[], None]) -> dict[str, A
     """Run ``before`` then ``fn`` per sample; time only ``fn``.
 
     One untimed warm-up call runs first so lazy imports are not in a sample.
+
+    Cyclic gc is frozen across the warm-up and timed samples (see
+    ``tools.bench_hotpaths._GcFrozen``) and restored afterwards.
     """
-    before()
-    fn()
-    cpu: list[float] = []
-    wall: list[float] = []
-    for _ in range(SAMPLES):
+    with _GcFrozen():
         before()
-        w0 = time.perf_counter_ns()
-        c0 = _cpu_total_ns()
         fn()
-        cpu.append((_cpu_total_ns() - c0) / 1e9)
-        wall.append((time.perf_counter_ns() - w0) / 1e9)
+        cpu: list[float] = []
+        wall: list[float] = []
+        for _ in range(SAMPLES):
+            before()
+            w0 = time.perf_counter_ns()
+            c0 = _cpu_total_ns()
+            fn()
+            cpu.append((_cpu_total_ns() - c0) / 1e9)
+            wall.append((time.perf_counter_ns() - w0) / 1e9)
     # A zero/non-finite median means the workload did no work or the clock
     # failed; a ratio over it reads as infinite. Refuse, as bench_hotpaths does.
     cpu_median = statistics.median(cpu)
@@ -472,6 +477,7 @@ def main() -> int:
         "platform": platform.platform(),
         "build_mode": BUILD_MODE,
         "native_threads": 1,
+        "hash_randomization": HASH_RANDOMIZATION,
         "child_cpu_counted": _child_cpu_counted(),
         "workloads": {name: bench() for name, bench in _BENCHES.items()},
     }

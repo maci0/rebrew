@@ -26,6 +26,7 @@ lazy from typing import Any
 # invocation); pytest and ``python -m`` already put it there.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 lazy from tools.bench_hotpaths import CLOCK as CLOCK
+lazy from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 lazy from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 lazy from tools.bench_hotpaths import measure
 
@@ -425,6 +426,7 @@ def main() -> int:
                     "platform": platform.platform(),
                     "clock": CLOCK,
                     "native_threads": 1,
+                    "hash_randomization": HASH_RANDOMIZATION,
                     "child_cpu_counted": _child_cpu_counted(),
                     "output_sha256": hashlib.sha256(output).hexdigest(),
                     "runner_sha256": fingerprint,

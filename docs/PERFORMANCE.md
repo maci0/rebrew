@@ -2732,6 +2732,25 @@ uv run --frozen python tools/bench_hotpaths.py --output docs/benchmarks/before.j
 uv run --frozen python tools/bench_hotpaths.py --compare docs/benchmarks/before.json --output docs/benchmarks/after.json
 ```
 
+A ``--compare`` verdict is only as trustworthy as its baseline protocol.
+The two processes above run at different times, not interleaved rounds,
+so drift between them (thermals, a neighbour on the host, a filesystem
+cache flush) reads as a code change. Before crediting a verdict: take an
+A/A pair (the same build as both sides — the unchanged tree saved then
+compared against itself, or saved twice back to back) and confirm the
+shift claimed exceeds that spread; a shift inside either side's sample
+spread already reads ``inconclusive`` by construction, and an A/A run
+shows whether the spread rule itself is swamped by drift. For a claim
+that merges, interleave the two builds (baseline/candidate/candidate/
+baseline processes, medians over both) rather than trusting one saved
+report timed once. ``--compare`` itself refuses a baseline whose runner
+fingerprint, build mode, clock, native-thread count, child-CPU
+accounting, hash randomization, platform, interpreter, workload set, or
+pinned output differs — and refuses outright where child CPU cannot be
+counted, since a self-only clock cannot verdict off-process work.
+Comparisons are canonical under ``PYTHONHASHSEED=0``: iteration order is
+part of the timed work.
+
 Eighteen workloads cover metadata loading, address binding, source-purpose
 reads, source-tree scans, catalog/status aggregation, verify and compile-cache
 hits, registry construction, binary similarity, structural diffing, GA scoring,

@@ -79,6 +79,7 @@ class TestMeasurement:
                     "clock": bench.CLOCK,
                     "child_cpu_counted": not bench._child_cpu_counted(),
                     "native_threads": 1,
+                    "hash_randomization": bench.HASH_RANDOMIZATION,
                     "platform": _platform.platform(),
                     "python": sys.version,
                     "workloads": {"unit": {}},
@@ -118,6 +119,7 @@ class TestMeasurement:
                     "build_mode": bench.BUILD_MODE,
                     "clock": bench.CLOCK,
                     "native_threads": 1,
+                    "hash_randomization": bench.HASH_RANDOMIZATION,
                     "child_cpu_counted": bench._child_cpu_counted(),
                     "platform": _platform.platform(),
                     "python": sys.version,
@@ -153,6 +155,7 @@ class TestMeasurement:
                 "build_mode": bench.BUILD_MODE,
                 "clock": bad_clock,
                 "native_threads": 1,
+                "hash_randomization": bench.HASH_RANDOMIZATION,
                 "platform": _platform.platform(),
                 "python": sys.version,
                 "workloads": {"unit": dict(self_row)},
@@ -161,6 +164,86 @@ class TestMeasurement:
                 bench.validate_compare_baseline(
                     before, fingerprint="fp", workload_names=("unit",), rows=rows
                 )
+
+    def test_compare_refuses_mismatched_hash_randomization(self) -> None:
+        # Iteration order is part of the timed work: a baseline timed
+        # under randomization (or predating the label) against this
+        # run compares two workloads under one runner hash.
+        import platform as _platform
+
+        rows = {"unit": (1.0, [0.9, 1.0, 1.1], 1.0, [0.9, 1.0, 1.1])}
+        for bad in (not bench.HASH_RANDOMIZATION, None):
+            before = {
+                "benchmark_sha256": "fp",
+                "build_mode": bench.BUILD_MODE,
+                "clock": bench.CLOCK,
+                "native_threads": 1,
+                "hash_randomization": bad,
+                "child_cpu_counted": bench._child_cpu_counted(),
+                "platform": _platform.platform(),
+                "python": sys.version,
+                "workloads": {"unit": {}},
+            }
+            with pytest.raises(ValueError, match="hash randomization"):
+                bench.validate_compare_baseline(
+                    before, fingerprint="fp", workload_names=("unit",), rows=rows
+                )
+
+    def test_compare_refuses_when_child_cpu_uncounted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Two self-only reports used to compare exactly while neither
+        # counted child work, so moving work to a subprocess read as a
+        # speedup on both sides. A compare verdict claims total work;
+        # refuse it where the counter cannot see off-process work.
+        import platform as _platform
+
+        monkeypatch.setattr(bench, "_child_cpu_counted_cache", False)
+        rows = {"unit": (1.0, [0.9, 1.0, 1.1], 1.0, [0.9, 1.0, 1.1])}
+        before = {
+            "benchmark_sha256": "fp",
+            "build_mode": bench.BUILD_MODE,
+            "clock": bench.CLOCK,
+            "native_threads": 1,
+            "hash_randomization": bench.HASH_RANDOMIZATION,
+            "child_cpu_counted": False,
+            "platform": _platform.platform(),
+            "python": sys.version,
+            "workloads": {"unit": {}},
+        }
+        with pytest.raises(ValueError, match="child CPU is not counted"):
+            bench.validate_compare_baseline(
+                before, fingerprint="fp", workload_names=("unit",), rows=rows
+            )
+
+    def test_measure_freezes_gc_and_restores_it(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A collection inside one sample charges harness garbage to
+        # that sample, moving a median on collector luck. The freeze
+        # must hold across warm-up and timed runs and restore after,
+        # including on error.
+        import gc
+
+        seen: list[bool] = []
+        bench.measure(lambda: seen.append(gc.isenabled()), repeat=2)
+        assert seen == [False, False, False]  # warm-up + 2 timed
+        assert gc.isenabled()
+        gc.disable()
+        try:
+            seen.clear()
+            bench.measure(lambda: seen.append(gc.isenabled()), repeat=1)
+            assert seen == [False, False]
+            assert not gc.isenabled()
+        finally:
+            gc.enable()
+
+        def boom() -> None:
+            raise RuntimeError("boom")
+
+        with pytest.raises(RuntimeError, match="boom"):
+            bench.measure(boom, repeat=1)
+        assert gc.isenabled()
 
     def test_measure_refuses_negative_median(self, monkeypatch: pytest.MonkeyPatch) -> None:
         cpu = iter([100, 0])
@@ -780,6 +863,7 @@ class TestSharedCompareValidator:
             "build_mode": bench.BUILD_MODE,
             "clock": bench.CLOCK,
             "native_threads": 1,
+            "hash_randomization": bench.HASH_RANDOMIZATION,
             "child_cpu_counted": bench._child_cpu_counted(),
             "platform": _platform.platform(),
             "python": sys.version,
@@ -1214,6 +1298,7 @@ class TestCompareVerdict:
                 "revision": "test",
                 "diff_sha256": "0" * 64,
                 "native_threads": 1,
+                "hash_randomization": bench.HASH_RANDOMIZATION,
                 "child_cpu_counted": bench._child_cpu_counted(),
             },
             "benchmarks": workloads,
@@ -1231,6 +1316,7 @@ class TestCompareVerdict:
             "build_mode": bench.BUILD_MODE,
             "clock": bench.CLOCK,
             "native_threads": 1,
+            "hash_randomization": bench.HASH_RANDOMIZATION,
             "child_cpu_counted": bench._child_cpu_counted(),
             "platform": _platform.platform(),
             "python": sys.version,
@@ -1257,6 +1343,7 @@ class TestCompareVerdict:
             "build_mode": bench.BUILD_MODE,
             "clock": bench.CLOCK,
             "native_threads": 1,
+            "hash_randomization": bench.HASH_RANDOMIZATION,
             "child_cpu_counted": bench._child_cpu_counted(),
             "platform": _platform.platform(),
             "python": sys.version,
@@ -1575,6 +1662,7 @@ class TestCompareExitCode:
                 "revision": "test",
                 "diff_sha256": "0" * 64,
                 "native_threads": 1,
+                "hash_randomization": bench.HASH_RANDOMIZATION,
                 "child_cpu_counted": bench._child_cpu_counted(),
             },
             "benchmarks": workloads,

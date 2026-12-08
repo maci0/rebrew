@@ -107,6 +107,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
         "benchmark_sha256": fp.hexdigest(),
         "build_mode": bench.BUILD_MODE,
         "native_threads": 1,
+        "hash_randomization": bench.HASH_RANDOMIZATION,
         "child_cpu_counted": bench._child_cpu_counted(),
         "clock": bench.CLOCK,
         "platform": _platform.platform(),

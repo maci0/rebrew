@@ -42,8 +42,9 @@ lazy from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tools.bench_hotpaths import CLOCK as CLOCK
+from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
-from tools.bench_hotpaths import _cpu_total_ns, _cpu_wall_paired
+from tools.bench_hotpaths import _cpu_total_ns, _cpu_wall_paired, _GcFrozen
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _SEED = 20261029
@@ -224,23 +225,27 @@ def _measure(
 
     *reset* runs untimed before every run, for workloads whose claim is a
     fresh decode; without it repeats time the object memo, not parsing.
+
+    Cyclic gc is frozen across the prime and timed samples (see
+    ``tools.bench_hotpaths._GcFrozen``) and restored afterwards.
     """
-    fn()
-    cpu: list[float] = []
-    wall: list[float] = []
-    for _ in range(_SAMPLES):
-        sample_cpu = 0.0
-        sample_wall = 0.0
-        for _ in range(inner):
-            if reset is not None:
-                reset()
-            w0 = time.perf_counter_ns()
-            c0 = _cpu_total_ns()
-            fn()
-            sample_cpu += (_cpu_total_ns() - c0) / 1e9
-            sample_wall += (time.perf_counter_ns() - w0) / 1e9
-        cpu.append(sample_cpu)
-        wall.append(sample_wall)
+    with _GcFrozen():
+        fn()
+        cpu: list[float] = []
+        wall: list[float] = []
+        for _ in range(_SAMPLES):
+            sample_cpu = 0.0
+            sample_wall = 0.0
+            for _ in range(inner):
+                if reset is not None:
+                    reset()
+                w0 = time.perf_counter_ns()
+                c0 = _cpu_total_ns()
+                fn()
+                sample_cpu += (_cpu_total_ns() - c0) / 1e9
+                sample_wall += (time.perf_counter_ns() - w0) / 1e9
+            cpu.append(sample_cpu)
+            wall.append(sample_wall)
     # A zero/non-finite median means the workload did no work or the clock
     # failed; a ratio over it reads as infinite. Refuse, as bench_hotpaths does.
     cpu_median = statistics.median(cpu)
@@ -464,6 +469,7 @@ def main() -> int:
         "python": sys.version,
         "build_mode": BUILD_MODE,
         "native_threads": 1,
+        "hash_randomization": HASH_RANDOMIZATION,
         "child_cpu_counted": _child_cpu_counted(),
         "rebrew_source": str(Path(rebrew.__file__).parent),
         "platform": platform.platform(),
