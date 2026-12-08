@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from cli_json import cli_payload
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from typer.testing import CliRunner
 
@@ -219,15 +219,38 @@ class TestRichHeader:
             entries,
         )
 
-    @settings(max_examples=500, deadline=None)
-    @given(st.binary(max_size=0x400))
-    def test_malformed_stub_fuzz(self, blob: bytes) -> None:
-        parts = _rich_header_parts_from_dos_stub(blob)
-        if parts is not None:
-            key, entries = parts
-            assert 0 <= key <= 0xFFFFFFFF
-            assert entries
-            assert all(0 <= a <= 0xFFFFFFFF and 0 <= b <= 0xFFFFFFFF for a, b in entries)
+    # Pure random bytes almost never contain a valid DanS..Rich frame, so a
+    # random-blob fuzz here exercised the accepted path ~never (0/500 in
+    # sampling) and its uint32-range asserts were tautologies on the rare
+    # hit.  Draw a decoy Rich marker, a real frame, and trailing garbage
+    # instead, and pin the exact decode: a misaligned body walk returns
+    # shifted entries, which exact equality catches and range checks do not.
+    @settings(max_examples=300, deadline=None)
+    @given(
+        st.binary(max_size=32),
+        st.integers(min_value=0, max_value=0xFFFFFFFF),
+        st.lists(
+            st.tuples(
+                st.integers(min_value=0, max_value=0xFFFFFFFF),
+                st.integers(min_value=0, max_value=0xFFFFFFFF),
+            ),
+            min_size=1,
+            max_size=8,
+        ),
+        st.binary(max_size=16),
+    )
+    @example(b"", 0x12345678, [(1, 2)], b"trailing")
+    @example(b"\x00" * 64, 0, [(0, 0)], b"")
+    def test_malformed_stub_fuzz(
+        self,
+        prefix: bytes,
+        key: int,
+        entries: list[tuple[int, int]],
+        suffix: bytes,
+    ) -> None:
+        prefix = (prefix[: len(prefix) & ~3] + b"Rich\x00\x00\x00\x00").replace(b"DanS", b"dans")
+        blob = prefix + _on_disk_rich(key, entries) + suffix
+        assert _rich_header_parts_from_dos_stub(blob) == (key, entries)
 
     @settings(max_examples=300, deadline=None)
     @given(st.integers(min_value=0, max_value=len(CL_EXE_RICH) - 1), st.binary(min_size=1))
@@ -235,14 +258,21 @@ class TestRichHeader:
         blob = CL_EXE_RICH[:offset] + noise + CL_EXE_RICH[offset + len(noise) :]
         parts = _rich_header_parts_from_dos_stub(blob)
         if parts is not None:
-            # Same invariants as test_malformed_stub_fuzz: a non-None result
-            # must carry the real key space and a non-empty entry list whose
-            # dwords are all in uint32 range. `parts[1]` truthiness alone
-            # would let entries like [(2**40, -1)] through.
+            # A non-None result must carry the real key space and a non-empty
+            # entry list whose dwords are all in uint32 range. `parts[1]`
+            # truthiness alone would let entries like [(2**40, -1)] through.
             key, entries = parts
             assert 0 <= key <= 0xFFFFFFFF
             assert entries
             assert all(0 <= a <= 0xFFFFFFFF and 0 <= b <= 0xFFFFFFFF for a, b in entries)
+            # Mutations landing only in the padding, the trailing bytes after
+            # the key, or replacing bytes with themselves leave the decode
+            # unchanged; pin that the accepted path really ran by requiring
+            # the exact original decode for mutations past the entry region
+            # (offset >= 80 is the Rich marker onward, where only a noise
+            # hit on the marker/key itself may legitimately reject).
+            if offset >= 80 and blob[80:84] == b"Rich" and blob[:88] == CL_EXE_RICH[:88]:
+                assert parts == (CL_EXE_RICH_KEY, CL_EXE_RICH_ENTRIES)
 
     def test_missing_returns_none(self, tmp_path: Path) -> None:
         assert rich_header_hash(tmp_path / "absent.exe") is None

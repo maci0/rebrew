@@ -583,6 +583,29 @@ class TestCLIAddRemoveTarget:
         )
         assert result.exit_code == 0
         assert "already exists" in result.output
+        # Identical re-add is a no-op: the stored stanza is untouched.
+        doc, _ = load_toml(tmp_path)
+        assert doc["targets"]["server.dll"]["binary"] == "original/Server/server.dll"
+
+    def test_add_target_existing_with_different_binary_conflicts(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        _make_project(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        # Same name, different binary: must refuse, not silently no-op —
+        # otherwise the new binary looks registered while the stanza still
+        # points at the old one.
+        for args, field in (
+            (["--binary", "original/other.dll"], "binary"),
+            (["--binary", "original/Server/server.dll", "--arch", "x86_64"], "arch"),
+        ):
+            result = runner.invoke(cfg_app, ["target", "add", "server.dll", *args])
+            assert result.exit_code == 2, result.output
+            assert "already exists with different" in result.output
+            assert field in result.output
+            doc, _ = load_toml(tmp_path)
+            assert doc["targets"]["server.dll"]["binary"] == "original/Server/server.dll"
+            assert doc["targets"]["server.dll"]["arch"] == "x86_32"
 
     def test_add_target_dry_run(self, tmp_path: Path, monkeypatch) -> None:
         _make_project(tmp_path)

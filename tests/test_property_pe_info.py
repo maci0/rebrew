@@ -13,7 +13,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from hypothesis import event, given, settings
+from hypothesis import event, example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.binary.pe_info import pe_info
@@ -83,9 +83,16 @@ def test_pe_info_mutated_fixture_payload_or_value_error(blob: bytes) -> None:
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(max_size=512))
+# Pure random bytes essentially never parse (0/300 sampled), so without
+# pinned accepted examples the payload asserts below never ran.  The seeds
+# keep the accepted path exercised on every run.
+@example(_SEEDS["pe"])
+@example(_SEEDS["elf"])
 def test_pe_info_random_bytes_payload_or_value_error(blob: bytes) -> None:
     payload = _run(blob)
-    if payload is not None:
-        assert payload.keys() >= _IDENTITY_KEYS
-        assert payload["size"] == len(blob)
-        assert json.loads(json.dumps(payload, sort_keys=True)) == payload
+    event("parsed" if payload is not None else "rejected")
+    if payload is None:
+        return
+    assert payload.keys() >= _IDENTITY_KEYS
+    assert payload["size"] == len(blob)
+    assert json.loads(json.dumps(payload, sort_keys=True)) == payload
