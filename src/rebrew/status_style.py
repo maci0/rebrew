@@ -26,7 +26,7 @@ STATUS_COLORS: dict[str, str] = {
     "RELOC": f"bold {TERMINAL['reloc']}",
     "PROVEN": f"bold {TERMINAL['proven']}",
     "NEAR_MATCHING": f"bold {TERMINAL['near']}",
-    "SIZE_MISMATCH": f"bold {TERMINAL['fail']}",
+    "SIZE_MISMATCH": f"bold {TERMINAL['size']}",
     "STUB": f"bold {TERMINAL['stub']}",
     "COMPILE_ERROR": f"bold {TERMINAL['fail']}",
     "EXTRACT_ERROR": f"bold {TERMINAL['fail']}",
@@ -35,7 +35,7 @@ STATUS_COLORS: dict[str, str] = {
     "INVALID_VA": f"bold {TERMINAL['fail']}",
     "INTERNAL_ERROR": f"bold {TERMINAL['fail']}",
     "NOT_RUN": f"bold {TERMINAL['fail']}",
-    "SKIP": f"bold {TERMINAL['stub']}",
+    "SKIP": f"bold {TERMINAL['skip']}",
     # UNKNOWN is in COVERAGE_DB_STATUSES (catalog row, no source) and has a
     # STATUS_HEX ladder mark, but had no terminal mark: status tables fell
     # back to red, conflating "not started" with a machine error. One ladder
@@ -54,7 +54,7 @@ STATUS_HEX: dict[str, str] = {
     "RELOC": LIGHT["reloc"],
     "PROVEN": LIGHT["proven"],
     "NEAR_MATCHING": LIGHT["near"],
-    "SIZE_MISMATCH": LIGHT["fail"],
+    "SIZE_MISMATCH": LIGHT["size"],
     "STUB": LIGHT["stub"],
     "COMPILE_ERROR": LIGHT["fail"],
     "EXTRACT_ERROR": LIGHT["fail"],

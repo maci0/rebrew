@@ -263,7 +263,7 @@ apart.
 | `reloc` | Match after relocation normalization | `reloc` | RELOC `#00686e` |
 | `near_matching` / `near_match` | Byte-similar, not byte-identical; semantics unproven | `near_match` | NEAR_MATCHING `#445b99` |
 | `proven` | PROVEN status (semantic equivalence, bytes differ) | `proven` | PROVEN `#265937` |
-| `size_mismatch` | SIZE_MISMATCH status | `size_mismatch` | SIZE_MISMATCH `#a32318` |
+| `size_mismatch` | SIZE_MISMATCH status | `size_mismatch` | SIZE_MISMATCH `#5a0220` |
 | `stub` | Stub implementation (placeholder) | `stub` | STUB `#5f6673` |
 | `padding` | NOP/INT3 alignment padding | `padding` | none (count only) |
 | `data` | Non-code data in .text (residual switch tables, etc.) | `data` | none (count only) |

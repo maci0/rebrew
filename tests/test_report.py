@@ -1164,10 +1164,10 @@ class TestStatusLegend:
         error_group = next(
             statuses
             for statuses, color in status_mark_groups()
-            if color == STATUS_HEX["SIZE_MISMATCH"]
+            if color == STATUS_HEX["COMPILE_ERROR"]
         )
+        # SIZE_MISMATCH compiled: it keeps its own mark, apart from the machine errors.
         assert set(error_group) == {
-            "SIZE_MISMATCH",
             "COMPILE_ERROR",
             "EXTRACT_ERROR",
             "MISSING_FILE",
@@ -1189,9 +1189,8 @@ class TestStatusLegend:
         unknown = next(line for line in lines if ".s-UNKNOWN" in line)
         assert "font-weight" not in unknown
         assert all("font-weight: 600;" in line for line in lines if ".s-UNKNOWN" not in line)
-        error_line = next(line for line in lines if ".s-SIZE_MISMATCH" in line)
+        error_line = next(line for line in lines if ".s-COMPILE_ERROR" in line)
         for status in (
-            "COMPILE_ERROR",
             "EXTRACT_ERROR",
             "MISSING_FILE",
             "MISSING_SIZE",

@@ -4,15 +4,120 @@
 # ruff: noqa: S314, S405
 
 import io
+import itertools
 import json
+import shutil
 import sys
+from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import pytest
+from source_util import write_source
+from typer.testing import CliRunner
 
+from rebrew.app.main import app
 from rebrew.coverage.progress_svg import MAP_COLORS, main, render, render_map
 from rebrew.status_style import STATUS_HEX
 from rebrew.theme import LIGHT, TOKENS
+
+_SVG = "{http://www.w3.org/2000/svg}"
+
+_PROJECT_TOML = """\
+[project]
+name = "svgprobe"
+default_target = "GAME"
+jobs = 1
+
+[targets."GAME"]
+binary = "original/mini_pe.exe"
+format = "pe"
+arch = "x86_32"
+reversed_dir = "src/GAME"
+bin_dir = "bin/GAME"
+source_ext = ".c"
+module = "GAME"
+
+[compiler]
+profile = "mingw-16.2.0"
+runner = ""
+command = "i686-w64-mingw32-gcc"
+includes = ""
+libs = ""
+cflags = "-O2"
+base_cflags = ""
+timeout = 60
+"""
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A target with one SIZE_MISMATCH, one COMPILE_ERROR and one undocumented function."""
+    root = tmp_path / "project"
+    (root / "original").mkdir(parents=True)
+    (root / "src" / "GAME").mkdir(parents=True)
+    (root / "bin" / "GAME").mkdir(parents=True)
+    shutil.copy(Path(__file__).parent / "fixtures" / "mini_pe.exe", root / "original")
+    write_source(root / "rebrew-project.toml", _PROJECT_TOML, encoding="utf-8")
+    (root / "src" / "GAME" / "function_structure.json").write_text(
+        json.dumps(
+            [
+                {"va": 0x00401000, "size": 11, "name": "_func1"},
+                {"va": 0x00401010, "size": 10, "name": "_func2"},
+                {"va": 0x00401020, "size": 8, "name": "_func3"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    for va, name, status in (
+        (0x00401000, "func1", "SIZE_MISMATCH"),
+        (0x00401010, "func2", "COMPILE_ERROR"),
+    ):
+        write_source(
+            root / "src" / "GAME" / f"{name}.c",
+            f"/* ADDRESS: GAME 0x{va:08X} */\nint __cdecl _{name}(void) {{ return 0; }}\n",
+            encoding="utf-8",
+            metadata_fields={f"GAME.0x{va:08X}": {"kind": "FUNCTION", "status": status}},
+        )
+    monkeypatch.chdir(root)
+    status = CliRunner().invoke(app, ["status", "--json"])
+    assert status.exit_code == 0, status.output
+    (root / "status.json").write_text(status.stdout, encoding="utf-8")
+    return root
+
+
+def _figure(mode: str) -> ET.Element:
+    """Render *mode* through ``rebrew coverage progress-svg`` and parse the file it writes."""
+    result = CliRunner().invoke(
+        app,
+        [
+            "coverage",
+            "progress-svg",
+            "status.json",
+            "--mode",
+            mode,
+            "--date",
+            "2026-12-08 00:00:00 UTC",
+            "-o",
+            f"{mode}.svg",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    return ET.parse(f"{mode}.svg").getroot()
+
+
+class TestCliFigures:
+    def test_map_legend_gives_every_category_its_own_swatch(self, project: Path) -> None:
+        """Two legend entries on one swatch make the map unreadable for both."""
+        root = _figure("map")
+        legend = {
+            "".join(label.itertext()): rect.attrib["fill"]
+            for rect, label in itertools.pairwise(root.iter())
+            if rect.tag == f"{_SVG}rect" and rect.attrib.get("width") == "9"
+        }
+        assert set(legend) == {label for _color, label in MAP_COLORS.values()}
+        assert len(set(legend.values())) == len(legend), legend
+        cells = {path.attrib["fill"] for path in root.iter(f"{_SVG}path")}
+        assert {legend["Size differs"], legend["Compile error"]} <= cells
 
 
 def test_progress_svg_stdin_is_utf8_not_locale_encoding(

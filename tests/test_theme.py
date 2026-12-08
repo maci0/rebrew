@@ -355,7 +355,7 @@ class TestStatusMarks:
             "LIBRARY": "library",
             "NEAR_MATCHING": "near",
             "STUB": "stub",
-            "SIZE_MISMATCH": "fail",
+            "SIZE_MISMATCH": "size",
             "COMPILE_ERROR": "fail",
         }
         for status, role in roles.items():
@@ -424,6 +424,11 @@ class TestStatusMarks:
                 f"{darker} ({STATUS_HEX[darker]}) is not darker than "
                 f"{lighter} ({STATUS_HEX[lighter]})"
             )
+            assert _luminance(TERMINAL[darker.lower()]) < _luminance(TERMINAL[lighter.lower()])
+
+    def test_light_and_terminal_name_the_same_roles(self) -> None:
+        """A role painted on one surface has its mark on the other."""
+        assert LIGHT.keys() == TERMINAL.keys()
 
     def test_the_ladder_marks_are_neutral_not_hued(self) -> None:
         """Inactive rows follow the approved neutral gray family."""

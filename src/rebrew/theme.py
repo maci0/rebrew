@@ -110,6 +110,9 @@ LIGHT: dict[str, str] = {
     "unknown": "#636a73",
     "live": "#0b5c8a",
     "fail": "#a32318",
+    # SIZE_MISMATCH compiled, so it is not painted as the machine-error red:
+    # the function map's legend lists it apart from "Compile error".
+    "size": "#5a0220",
 }
 
 TERMINAL: dict[str, str] = {
@@ -120,9 +123,11 @@ TERMINAL: dict[str, str] = {
     "thunk": "#7c68be",
     "near": "#6173ac",
     "stub": "#717581",
+    "skip": "#71767f",
     "unknown": "#74767a",
     "live": "#397ba8",
     "fail": "#bf544c",
+    "size": "#e6036c",
     "warn": "#9a6d20",
 }
 
