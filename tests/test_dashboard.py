@@ -1391,6 +1391,11 @@ class TestHandle:
         ]
         assert f"script-src 'self' '{BOOT_GUARD_HASH}'" in csp
         assert "unsafe-inline" not in csp.split("style-src")[0]
+        # No surface paints a data: image, so img-src stays 'self' only:
+        # a re-added data: source costs uncompressed bytes on every
+        # response for a capability nothing uses.
+        assert "img-src 'self';" in csp
+        assert "data:" not in csp
 
     def test_api_bootstrap(self, dashboard: Dashboard) -> None:
         """Cold start packs targets + first target summary/functions in one response."""

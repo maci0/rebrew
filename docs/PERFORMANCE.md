@@ -3014,8 +3014,8 @@ measurement checkpoint; tests enforce the 13600-byte budget on every host.
 
 At the current checkpoint, gzip uses 11358 of 13600 budgeted body
 bytes, leaving 2242
-(zstd has 2544, br has 3719). With the measured response headers (647 shell, 679 `/app.js`, each including the `Server-Timing` line)
-the two entry responses total 12684 bytes, 1916 under the 14600-byte window,
+(zstd has 2544, br has 3719). With the measured response headers (641 shell, 673 `/app.js`, each including the `Server-Timing` line)
+the two entry responses total 12672 bytes, 1928 under the 14600-byte window,
 the preloaded bootstrap rides past it, as below. Any shell or client growth
 has to come out of that remaining space, so trim copy before adding an asset.
 `test_cold_flight_fits_the_window_against_measured_headers` is the check that

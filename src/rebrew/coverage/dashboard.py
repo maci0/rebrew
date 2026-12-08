@@ -1674,12 +1674,15 @@ def _success_cache_control(path: str, query: dict[str, list[str]]) -> str:
 #: are written before (or without) a handler.  Shared so a response built
 #: outside ``_Handler`` cannot carry a weaker set than one built inside it.
 #: The CSP keeps CSS inline in the shell and JS same-origin at /app.js, and
-#: confines JSON fetching to same-origin; ``img-src 'self' data:`` allows the
+#: confines JSON fetching to same-origin; ``img-src 'self'`` allows the
 #: same-origin /favicon.svg mark, which stops a /favicon.ico 404 per load.
+#: No surface paints a ``data:`` image, so the directive carries no
+#: ``data:`` source: 6 uncompressed bytes on every response, entry flight
+#: included, for a capability nothing uses.
 _CSP = (
     f"default-src 'none'; script-src 'self' '{BOOT_GUARD_HASH}'; "
     "style-src 'unsafe-inline'; "
-    "connect-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'"
+    "connect-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'"
 )
 
 
