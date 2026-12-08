@@ -187,7 +187,12 @@ def _require_objconv() -> None:
 
     vendored = Path(__file__).resolve().parents[2] / "tools" / "objconv" / "objconv"
     if shutil.which("objconv") is None and not vendored.exists():
-        pytest.skip("objconv not present (tools/objconv is gitignored)")
+        pytest.skip(
+            "objconv not present (tools/objconv is gitignored; "
+            "build from github.com/gitGNU/objconv with "
+            "'g++ -O2 src/objconv.cpp -o tools/objconv/objconv' "
+            "or put objconv on PATH; see CONTRIBUTING.md prerequisites)"
+        )
 
 
 def test_omf_format_detected() -> None:
@@ -370,7 +375,7 @@ def test_omf16_failure_falls_through_to_objconv(monkeypatch) -> None:
     # AttributeError from the fall-through restructure.
     try:
         code, relocs, records = parse_obj_symbol_and_relocs(omf, "_callg")
-    except (ValueError, OSError):
+    except ValueError, OSError:
         return  # stock objconv: conversion failed loudly — acceptable
     # Accept exactly the two documented outcomes; any other shape (code
     # without relocs, wrong bytes, records for a code-less result) fails.
