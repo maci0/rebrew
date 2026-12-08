@@ -416,7 +416,12 @@ def main() -> int:
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch, prefix="bench-perf10-formats-") as tmp:
         work = Path(tmp)
-        results = {w["workload"]: w for w in (_bench_archive(work), _bench_omf16(work))}
+        _rows = (_bench_archive(work), _bench_omf16(work))
+        # A repeated workload name collapses the dict: fewer results
+        # than cases would emit a short report a gate reads as a pass.
+        if len(_rows) != len({w["workload"] for w in _rows}):
+            parser.error("duplicate workload name; refusing a short report")
+        results = {w["workload"]: w for w in _rows}
     from tools.bench_hotpaths import validate_current_rows
 
     try:

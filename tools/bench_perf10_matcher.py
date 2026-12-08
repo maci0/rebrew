@@ -433,7 +433,16 @@ def main(argv: list[str] | None = None) -> int:
     results: dict[str, Any] = {}
     for build in WORKLOADS:
         wl = build()
+        # A repeated name overwrites the earlier row: fewer results than
+        # cases would emit a short report a gate reads as a pass.
+        if wl["name"] in results:
+            parser.error(f"{wl['name']}: duplicate workload name; refusing a short report")
         results[wl["name"]] = _measure(wl)
+    if len(results) != len(WORKLOADS):
+        parser.error(
+            f"measured {len(results)} of {len(WORKLOADS)} workloads;"
+            " refusing a short report (fewer results than cases)"
+        )
     from tools.bench_hotpaths import validate_current_rows
 
     try:
