@@ -285,8 +285,10 @@ def test_progress_svg_paints_from_the_shared_chrome_tokens() -> None:
     assert {el.attrib["rx"] for el in root.iter(f"{namespace}rect") if "rx" in el.attrib} == {"2"}
     assert {el.attrib["font-family"] for el in root.iter(f"{namespace}g")} == {TOKENS["mono"]}
     # A standalone SVG has no host <html lang> to inherit (WCAG 3.1.1).
+    # Only xml:lang is conforming on <svg> (vnu --svg rejects bare lang);
+    # the namespace form is the assertion, bare lang must stay absent.
     assert root.attrib.get("{http://www.w3.org/XML/1998/namespace}lang") == "en"
-    assert root.attrib.get("lang") == "en"
+    assert "lang" not in root.attrib
     assert "xml:lang" in render_map({"game": [(0x401000, "EXACT")]}, "2026-10-18")
     # Fluid width (WCAG 1.4.10): the fixed 715px intrinsic width must not
     # force horizontal scrolling at a 320px reflow, so the SVG caps itself

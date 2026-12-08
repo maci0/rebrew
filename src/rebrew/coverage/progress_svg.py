@@ -121,7 +121,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         "Block area is a function count, not byte coverage."
     )
     parts = [
-        '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" lang="en" width="715" '
+        '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="715" '
         f'height="{height}" viewBox="0 0 715 {height}" role="img" '
         'style="max-width:100%;height:auto" aria-labelledby="title description">',
         '<title id="title">Address-ordered function map</title>',
@@ -192,7 +192,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         "offsets. These are separate measures, not overall completion."
     )
     parts = [
-        '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" lang="en" width="715" '
+        '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="715" '
         f'height="{height}" viewBox="0 0 715 {height}" role="img" '
         'style="max-width:100%;height:auto" aria-labelledby="title description">',
         f'<title id="title">{title}</title>',

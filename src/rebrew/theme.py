@@ -157,7 +157,7 @@ RICH_STYLES: dict[str, str] = {
 #: pages, so neither document carries 443 bytes of percent-encoded payload the
 #: browser cannot cache or compress.
 FAVICON_SVG = (
-    '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" lang="en" width="16" height="16" viewBox="0 0 16 16">'
+    '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="16" height="16" viewBox="0 0 16 16">'
     "<title>Rebrew</title>"
     '<rect width="16" height="16" rx="' + TOKENS["radius"][:-2] + '" fill="' + TOKENS["ink"] + '"/>'
     '<text x="8.2" y="12.1" font-family="monospace" font-size="12" font-weight="bold"'
@@ -169,7 +169,7 @@ FAVICON_SVG = (
 #: back to a blank or auto-generated image. ``font-family="monospace"`` keeps
 #: the card legible on a crawler with no ``JetBrains Mono`` installed.
 SOCIAL_SVG = (
-    '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" lang="en" width="1200" height="630" viewBox="0 0 1200 630">'
+    '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="1200" height="630" viewBox="0 0 1200 630">'
     "<title>Rebrew coverage</title>"
     "<desc>0x Rebrew: byte-matched function verdicts per target.</desc>"
     f'<rect width="1200" height="630" fill="{TOKENS["ink"]}"/>'
