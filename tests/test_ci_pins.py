@@ -1986,6 +1986,12 @@ class TestCiPins:
             ".pre-commit-config.yaml",
             "rust-toolchain.toml",
             "tools/ci_install_rust.sh",
+            # ci_uv_sync.sh is every CI/local sync's retry wrapper and
+            # ci_apt_install.sh carries the noble apt pins; an edit to either
+            # changes what the verified build installed without moving a
+            # shipped byte, so dist/ must rebuild rather than stay current.
+            "tools/ci_uv_sync.sh",
+            "tools/ci_apt_install.sh",
         ):
             assert pin in build_inputs, f"{pin} pins the build but is not a build input"
 
@@ -3236,6 +3242,10 @@ unshare() {
             "PYTHONNOUSERSITE=1 \\\n\t  .venv-pkg/bin/python tools/smoke_wheel_install.py" in recipe
         )
         assert "PYTHONNOUSERSITE=1 \\\n\t  .venv-pkg/bin/rebrew --help" in recipe
+        # `uv venv` creates the smoke interpreter: like the sync/install
+        # lines it must run scrubbed, or ambient UV_PYTHON/UV_CACHE_DIR
+        # create a venv the pin does not describe.
+        assert "PYTHONNOUSERSITE=1 \\\n\t  uv venv --managed-python --offline" in recipe
 
     def test_wibo_download_is_pinned(self) -> None:
         """``download_wibo`` must not fetch a floating ``latest`` release.
@@ -3918,8 +3928,13 @@ unshare() {
         assert "libjson-c-dev" in lint_job[:tidy].rsplit("- name:", 1)[1]
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
         check = pre_commit_job.index("\n          make check")
-        install = "bash tools/ci_apt_install.sh clang-tidy pkg-config libjson-c-dev"
+        install = (
+            "bash tools/ci_apt_install.sh clang-tidy pkg-config libjson-c-dev build-essential"
+        )
         assert install in pre_commit_job[:check]
+        # build-essential pins cc/gcc for `make check`'s C compile gates;
+        # without it they rode the floating runner image (or skipped green).
+        assert "build-essential already provides cc" in ci or install in pre_commit_job[:check]
 
     def test_every_tracked_yaml_passes_the_configured_rules(self) -> None:
         """`.yamllint.yml` is the rule set; the tree must already pass it.

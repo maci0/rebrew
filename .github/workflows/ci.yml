@@ -560,7 +560,12 @@ jobs:
         # `make check` reports green having never run the C analysis gate.
         # clang-tidy needs the json-c headers unshare_runner.c includes, and
         # `make check`'s c-unoptimized-check skips without pkg-config/json-c.
-        run: bash tools/ci_apt_install.sh clang-tidy pkg-config libjson-c-dev
+        # build-essential pins cc/gcc the same way: `make check`'s C
+        # compile/optimized/sanitizer gates warn-and-skip without them, so
+        # an uninstalled runner-image compiler left their version floating
+        # and the gates skipped green on a slim image (same posture as the
+        # lint job's `build-essential` install).
+        run: bash tools/ci_apt_install.sh clang-tidy pkg-config libjson-c-dev build-essential
       - name: Install clang-format
         # `make check` runs clang-format-check, which warns and skips when
         # the binary is absent (same posture as the hooks above). The lint

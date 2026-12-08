@@ -126,7 +126,7 @@ BUILD_REPRO_DIR ?= .scratch/rebuild
 BUILD_INPUT_DIRS := $(shell find src -type d \
 	-not -path '*/__pycache__*' -not -path '*.egg-info*' | LC_ALL=C sort)
 BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.lock \
-	.python-version rust-toolchain.toml tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/ci_install_rust.sh .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .pre-commit-config.yaml \
+	.python-version rust-toolchain.toml tools/normalize_sdist.py tools/generate_sbom.py tools/licenses.py tools/check_sdist_wheel.py tools/ci_install_rust.sh tools/ci_uv_sync.sh tools/ci_apt_install.sh .github/workflows/ci.yml .github/workflows/toolchain-sync.yml .github/actions/uv-env/action.yml .pre-commit-config.yaml \
 	cmake/toolchain-msvc-6.0-docker.cmake cmake/toolchain-rebrew-msvc.cmake cmake/rules-rebrew-msvc.cmake \
 	.gitattributes \
 	README.md CHANGELOG.md SECURITY.md LICENSE LICENSE.containerd NOTICE \
@@ -1545,7 +1545,10 @@ sdist-check: ensure-uv dist/rebrew.buildinfo
 # dist/rebrew.buildinfo, and a host with 3.15 ahead of the pin read the gate as
 # coverage it does not give.  Same .python-version pin `build` and
 # $(UV_RUN_TOOLS) already require, so this adds no prerequisite the build did
-# not have.
+# not have. The venv creation runs under the same ambient-env scrub as the
+# sync/install lines below: bare `uv venv` still read UV_PYTHON / UV_CACHE_DIR
+# from the caller's shell, so an ambient uv config could create the smoke
+# venv with a different interpreter than the pin names.
 smoke-wheel: require-dist ensure-uv ensure-bash
 	@set -eu; \
 	for f in dist/*.whl; do set -- "$$@" "$$f"; done; \
@@ -1562,7 +1565,8 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 	[ -n "$$RECORDED" ] || { echo "ERROR: dist/rebrew.buildinfo has no wheel-sha256 line" >&2; exit 1; }; \
 	[ "$$RECORDED" = "$$(sha "$$wheel")" ] || { echo "ERROR: wheel-sha256: buildinfo records $$RECORDED, the wheel on disk hashes to $$(sha "$$wheel")" >&2; exit 1; }; \
 	rm -rf .venv-pkg; \
-	uv venv --managed-python --offline --python $(PYTHON_PIN) .venv-pkg; \
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+	  uv venv --managed-python --offline --python $(PYTHON_PIN) .venv-pkg; \
 	export UV_PROJECT_ENVIRONMENT=.venv-pkg; \
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 bash tools/ci_uv_sync.sh --frozen --no-dev --no-default-groups --no-install-project; \
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
