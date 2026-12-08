@@ -7,7 +7,6 @@ from source_util import write_source
 
 from rebrew.metadata.bindings import (
     SourceBinding,
-    make_function_binding,
     read_source_bindings,
     set_binding_field,
 )
@@ -151,7 +150,7 @@ class TestAnnotationDataclass:
         assert d["note"] == ""
 
     def test_make_func_entry_returns_annotation(self) -> None:
-        ann = make_function_binding(
+        ann = SourceBinding(
             va=0x10001000,
             size=42,
             name="foo",

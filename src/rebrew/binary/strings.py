@@ -35,9 +35,11 @@ from rebrew.cli import (
     error_exit,
     json_print,
     option_default,
+    page_truncated,
     require_non_negative,
     resolve_binary_arg,
     select_output_fields,
+    truncated_notice,
     untrusted_ident,
 )
 lazy from rebrew.binary.analysis import Xref, iter_strings, string_refs
@@ -211,7 +213,7 @@ def main(
     paged = all_strings[offset_val:]
     if limit_val is not None:
         paged = paged[:limit_val]
-    truncated = total - offset_val - len(paged) > 0
+    truncated = page_truncated(total, offset_val, len(paged))
 
     if json_output:
         json_print(
@@ -243,8 +245,13 @@ def main(
         table.add_column("Xrefs")
     if truncated:
         console.print(
-            f"[dim]showing {len(paged)} of {total} (offset {offset_val}, limit {limit_val}); "
-            "increase --limit or omit it for all[/dim]"
+            truncated_notice(
+                len(paged),
+                total,
+                offset_val,
+                limit_val,
+                hint="increase --limit or omit it for all",
+            )
         )
     for s in paged:
         row = [

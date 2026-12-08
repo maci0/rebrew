@@ -27,11 +27,13 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    page_truncated,
     parse_va,
     print_report,
     require_config,
     require_non_negative,
     select_output_fields,
+    truncated_notice,
 )
 lazy from rebrew.metadata.functions import (
     LIBRARY_METADATA_FILE,
@@ -512,7 +514,7 @@ def list_cmd(
             }
         )
     page = found[offset : offset + limit if limit is not None else None]
-    truncated = len(found) - offset - len(page) > 0
+    truncated = page_truncated(len(found), offset, len(page))
     if json_output:
         rendered = (
             page if selected is None else [{key: row[key] for key in selected} for row in page]
@@ -532,8 +534,9 @@ def list_cmd(
         return
     if truncated:
         console.print(
-            f"[dim]showing {len(page)} of {len(found)} (offset {offset}, limit {limit}); "
-            "increase --limit or omit it for all[/dim]"
+            truncated_notice(
+                len(page), len(found), offset, limit, hint="increase --limit or omit it for all"
+            )
         )
     for lib in page:
         tc = lib["toolchain"] or "(inherit)"

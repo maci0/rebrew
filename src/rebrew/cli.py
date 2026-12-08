@@ -2263,6 +2263,16 @@ def require_non_negative(value: int, flag: str, *, json_mode: bool = False) -> i
     return value
 
 
+def page_truncated(total: int, offset: int, page_len: int) -> bool:
+    """True when *page_len* rows at *offset* leave rows of *total* unshown."""
+    return total - offset - page_len > 0
+
+
+def truncated_notice(shown: int, total: int, offset: int, limit: int | None, *, hint: str) -> str:
+    """Dim list notice naming the unshown remainder; *hint* is the remedy."""
+    return f"[dim]showing {shown} of {total} (offset {offset}, limit {limit}); {hint}[/dim]"
+
+
 def select_annotation(
     cfg: ProjectConfig, source_arg: str, va: str | None, *, json_mode: bool = False
 ) -> tuple[Path, SourceBinding, int | None]:
@@ -2364,7 +2374,9 @@ __all__ = [
     "json_print",
     "no_input_requested",
     "option_default",
+    "page_truncated",
     "parse_va",
+    "print_report",
     "refusal_kind",
     "require_config",
     "require_non_negative",
@@ -2381,6 +2393,7 @@ __all__ = [
     "select_output_fields",
     "source_targets_run",
     "stdin_is_tty",
+    "truncated_notice",
     "untrusted_ident",
     "untrusted_literal",
     "untrusted_text",

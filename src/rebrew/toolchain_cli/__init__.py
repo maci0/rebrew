@@ -28,9 +28,11 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    page_truncated,
     require_config,
     require_non_negative,
     select_output_fields,
+    truncated_notice,
 )
 lazy from rebrew.compiler.toolchain import (
     ToolchainError,
@@ -209,7 +211,7 @@ def list_cmd(
         limit = require_non_negative(limit, "--limit", json_mode=json_output)
     rows = list_toolchains()
     page = rows[offset : offset + limit if limit is not None else None]
-    truncated = len(rows) - offset - len(page) > 0
+    truncated = page_truncated(len(rows), offset, len(page))
     if json_output:
         rendered = (
             page if selected is None else [{key: row[key] for key in selected} for row in page]
@@ -230,8 +232,9 @@ def list_cmd(
         return
     if truncated:
         console.print(
-            f"[dim]showing {len(page)} of {len(rows)} (offset {offset}, limit {limit}); "
-            "increase --limit or omit it for all[/dim]"
+            truncated_notice(
+                len(page), len(rows), offset, limit, hint="increase --limit or omit it for all"
+            )
         )
     rows = page
     table = TerminalTable(title="Toolchains", header_style="bold")

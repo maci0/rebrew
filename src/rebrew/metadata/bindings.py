@@ -591,41 +591,6 @@ class SourceBinding:
         return errors, warnings
 
 
-def make_function_binding(
-    va: int,
-    size: int,
-    name: str,
-    symbol: str,
-    status: str,
-    cflags: str,
-    kind: str,
-    filepath: str,
-    module: str = "",
-    source: str = "",
-    blocker: str = "",
-    note: str = "",
-    globals_list: list[str] | None = None,
-    toolchain: str = "",
-) -> SourceBinding:
-    """Create a SourceBinding instance."""
-    return SourceBinding(
-        va=va,
-        size=size,
-        name=name,
-        symbol=symbol,
-        module=module,
-        status=status,
-        cflags=cflags,
-        toolchain=toolchain,
-        kind=kind,
-        filepath=filepath,
-        source=source,
-        blocker=blocker,
-        note=note,
-        globals_list=globals_list or [],
-    )
-
-
 # ---------------------------------------------------------------------------
 # Parsers
 # ---------------------------------------------------------------------------
@@ -2092,7 +2057,6 @@ __all__ = [
     "kind_for_module",
     "library_bindings_for_file",
     "library_inventory_bindings",
-    "make_function_binding",
     "min_valid_va_for",
     "module_for_va",
     "note_skipped_records",

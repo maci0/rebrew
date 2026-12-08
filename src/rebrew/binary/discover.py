@@ -47,9 +47,11 @@ from rebrew.cli import (
     error_exit,
     json_print,
     option_default,
+    page_truncated,
     require_non_negative,
     resolve_binary_arg,
     select_output_fields,
+    truncated_notice,
 )
 lazy from rebrew.binary.analysis import (
     direct_call_target,
@@ -1212,7 +1214,7 @@ def main(
     paged = d.functions[offset_val:]
     if limit_val is not None:
         paged = paged[:limit_val]
-    truncated = total - offset_val - len(paged) > 0
+    truncated = page_truncated(total, offset_val, len(paged))
     text = "".join(f"0x{va:08x} {name} {size}\n" for va, size, name in paged)
 
     if output:
@@ -1262,8 +1264,13 @@ def main(
         console.print(f"[green]{total} functions[/green] from {d.sources}")
         if truncated:
             console.print(
-                f"[dim]showing {len(paged)} of {total} (offset {offset_val}, limit {limit_val}); "
-                "increase --limit or use --json for all[/dim]"
+                truncated_notice(
+                    len(paged),
+                    total,
+                    offset_val,
+                    limit_val,
+                    hint="increase --limit or use --json for all",
+                )
             )
         if output:
             console.print(f"  wrote {output}")

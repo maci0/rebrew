@@ -31,8 +31,10 @@ lazy from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    page_truncated,
     require_non_negative,
     select_output_fields,
+    truncated_notice,
 )
 lazy from rebrew.config import REBREW_SKILLS_DIR_ENV, ConfigError, env_dir_path
 lazy from rebrew.utils import TerminalTable, make_stdout_console, truncate_text
@@ -248,7 +250,7 @@ def list_skills(
         limit = require_non_negative(limit, "--limit", json_mode=json_output)
     skills = _list_skills()
     page = skills[offset : offset + limit if limit is not None else None]
-    truncated = len(skills) - offset - len(page) > 0
+    truncated = page_truncated(len(skills), offset, len(page))
     if json_output:
         json_print(
             {
@@ -267,8 +269,9 @@ def list_skills(
 
     if truncated:
         console.print(
-            f"[dim]showing {len(page)} of {len(skills)} (offset {offset}, limit {limit}); "
-            "increase --limit or omit it for all[/dim]"
+            truncated_notice(
+                len(page), len(skills), offset, limit, hint="increase --limit or omit it for all"
+            )
         )
     table = TerminalTable(show_header=True, header_style="bold")
     table.add_column("Name", style="cyan", no_wrap=True)
