@@ -1508,6 +1508,44 @@ class TestSinkCountPins:
         bench.bench_verify_cached()
         assert calls["n"] == 5
 
+    def test_catalog_grid_resets_structure_memo(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # catalog_grid timed the real catalog pipeline repeatedly in one
+        # process with no reset: the structure/function-list fingerprint
+        # memos (and parse/source-text/metadata memos) filled by the
+        # warm-up served every timed sample, so a regression in the cold
+        # read/scan path read as flat. The reset must drop them before
+        # every timed sample, as the sibling cold workloads do.
+        import rebrew.catalog.loaders as loaders_mod
+
+        calls = {"n": 0}
+        orig = loaders_mod.clear_structure_json_cache
+
+        def counting() -> None:
+            calls["n"] += 1
+            orig()
+
+        monkeypatch.setattr(loaders_mod, "clear_structure_json_cache", counting)
+        bench.bench_catalog_grid()
+        assert calls["n"] == 5
+
+    def test_ga_scoring_resets_register_mask_plans(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The warm-up filled the register-mask plan memo for all 400
+        # candidates; without a per-sample reset every timed sample hit
+        # it and timed no plan build, while production scores each
+        # candidate cold (diff_structural already resets for this).
+        import rebrew.matcher.scoring as scoring_mod
+
+        calls = {"n": 0}
+        orig = scoring_mod.clear_register_mask_plans
+
+        def counting() -> None:
+            calls["n"] += 1
+            orig()
+
+        monkeypatch.setattr(scoring_mod, "clear_register_mask_plans", counting)
+        bench.bench_ga_scoring()
+        assert calls["n"] == 5
+
     def test_mutation_apply_resets_parse_memo(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Without a reset every sample replays the warm-up's memoized
         # trees for the unchanged seed body (the review's memoized-result

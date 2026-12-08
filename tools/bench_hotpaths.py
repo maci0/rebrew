@@ -627,7 +627,19 @@ def bench_catalog_grid() -> dict[str, Any]:
                 # after timing (below) so json parsing is not timed.
                 payload_sink.append(r.stdout if r.exit_code == 0 else "")
 
-            row = measure(run, repeat=5)
+            def reset_catalog_caches() -> None:
+                # Cold per sample, as the sibling source scans claim: the
+                # catalog reads the structure/function-list fingerprint
+                # memos and the parse/source-text/metadata memos, which
+                # survive a repeat in one process. Without the reset every
+                # timed sample after the warm-up hit those memos, so a
+                # regression in the cold read/scan path read as flat.
+                _clear_parse_caches()
+                from rebrew.catalog.loaders import clear_structure_json_cache
+
+                clear_structure_json_cache()
+
+            row = measure(run, repeat=5, reset=reset_catalog_caches)
             # Every run (warm-up + 5 timed) must report the full fixture
             # work, not only exit 0: a catalog skipping the registry/grid
             # build (registry/text_size 0) would pass exit-code-only while
@@ -994,7 +1006,14 @@ def bench_ga_scoring() -> dict[str, Any]:
         for c in candidates:
             sink.append(score_candidate(target, c))
 
-    row = measure(run, repeat=5)
+    # Cold per sample, as diff_structural claims for the same scorer: the
+    # register-mask plan memoizes its detail-mode disassembly per code
+    # bytes, so the warm-up's 400 plans would serve every timed sample
+    # and a regression in the plan build read as flat. Production scores
+    # each GA candidate once, cold.
+    from rebrew.matcher.scoring import clear_register_mask_plans
+
+    row = measure(run, repeat=5, reset=clear_register_mask_plans)
     assert len(sink) == len(candidates) * 6
     # Every candidate in every timed run must score: a constant-score
     # shortcut (same score regardless of input) passes a bare ``> 0``
