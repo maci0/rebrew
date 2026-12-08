@@ -1,6 +1,7 @@
 """Tests for tools/bench_perf10_analysis.py and the depgraph edge list it times."""
 
 import json
+import sys
 from types import SimpleNamespace
 from typing import Any, cast
 lazy from pathlib import Path
@@ -11,6 +12,19 @@ from source_util import write_source
 from rebrew.depgraph import build_graph
 from tools import bench_perf10_analysis as bench
 lazy from rebrew.config import ProjectConfig
+
+
+def test_main_refuses_optimized_mode(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # ``-O`` strips asserts, so timings there cannot stand in for the
+    # shipped (standard) interpreter; the runner must refuse.
+    monkeypatch.setattr(bench, "BUILD_MODE", "optimized")
+    monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        bench.main()
+    assert exc.value.code == 2
+    assert "refusing to benchmark under -O" in capsys.readouterr().err
 
 
 def _once(

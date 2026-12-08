@@ -1,6 +1,7 @@
 """Cold metadata reads keep isolation, and the perf10 metadata benchmarks measure real work."""
 
 import json
+import sys
 from types import SimpleNamespace
 from typing import Any, override
 lazy from pathlib import Path
@@ -12,6 +13,19 @@ from rebrew.metadata.bindings import iter_source_bindings
 from rebrew.metadata.document import parse_metadata_doc
 from rebrew.metadata.functions import clear_metadata_cache, load_metadata, save_metadata
 from tools import bench_perf10_metadata as bench
+
+
+def test_main_refuses_optimized_mode(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # ``-O`` strips asserts, so timings there cannot stand in for the
+    # shipped (standard) interpreter; the runner must refuse.
+    monkeypatch.setattr(bench, "BUILD_MODE", "optimized")
+    monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        bench.main()
+    assert exc.value.code == 2
+    assert "refusing to benchmark under -O" in capsys.readouterr().err
 
 
 def _project(root: Path, backend: str) -> None:

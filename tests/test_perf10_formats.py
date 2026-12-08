@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import struct
+import sys
 lazy from pathlib import Path
 
 import pytest
@@ -11,6 +12,19 @@ import pytest
 from rebrew.formats.archives import parse_archive
 from rebrew.formats.omf16 import Omf16Module, parse_obj_omf16, parse_omf16
 from tools import bench_perf10_formats as bench
+
+
+def test_main_refuses_optimized_mode(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # ``-O`` strips asserts, so timings there cannot stand in for the
+    # shipped (standard) interpreter; the runner must refuse.
+    monkeypatch.setattr(bench, "BUILD_MODE", "optimized")
+    monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+    with pytest.raises(SystemExit) as exc:
+        bench.main()
+    assert exc.value.code == 2
+    assert "refusing to benchmark under -O" in capsys.readouterr().err
 
 
 def _record(rtype: int, body: bytes) -> bytes:
