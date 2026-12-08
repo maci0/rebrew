@@ -84,7 +84,7 @@ _GOOD_TARGET = _target(
 
 @settings(max_examples=200, deadline=None)
 @given(_JSON_VALUE)
-def test_compile_commands_survive_arbitrary_json(payload: Any) -> None:
+def test_compile_commands_survive_arbitrary_json(payload: Any) -> None:  # type: ignore[misc]
     """Invalid JSON / non-list roots give ``None``; entries keep their shape.
 
     A list root carrying a well-formed entry must yield that entry with
@@ -116,7 +116,7 @@ def test_compile_commands_survive_arbitrary_json(payload: Any) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(_JSON_VALUE, _JSON_VALUE)
-def test_cmake_file_api_survive_arbitrary_json(index_doc: Any, codemodel: Any) -> None:
+def test_cmake_file_api_survive_arbitrary_json(index_doc: Any, codemodel: Any) -> None:  # type: ignore[misc]
     """Any JSON in the reply files yields ``None`` or a well-typed result, never a crash."""
     with tempfile.TemporaryDirectory() as td:
         root = _reply_tree(
@@ -139,7 +139,7 @@ def test_cmake_file_api_survive_arbitrary_json(index_doc: Any, codemodel: Any) -
 
 @settings(max_examples=200, deadline=None)
 @given(st.one_of(st.integers(-2, 3), st.booleans(), st.text(max_size=8), st.none()))
-def test_cmake_file_api_rejects_non_list_and_bool_fields(idx: Any) -> None:
+def test_cmake_file_api_rejects_non_list_and_bool_fields(idx: Any) -> None:  # type: ignore[misc]
     """Scalar ``objects``/``targets``/``sources``/fragments and bool indices are dropped."""
     with tempfile.TemporaryDirectory() as td:
         root = _reply_tree(
@@ -174,7 +174,7 @@ def test_cmake_file_api_rejects_non_list_and_bool_fields(idx: Any) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.text(max_size=512))
-def test_text_parsers_survive_arbitrary_text(text: str) -> None:
+def test_text_parsers_survive_arbitrary_text(text: str) -> None:  # type: ignore[misc]
     """``flags.make`` / ``build.make`` readers never raise on arbitrary text."""
     recorded = parse_recorded(text)
     for obj, tokens in recorded.items():
@@ -188,7 +188,7 @@ def test_text_parsers_survive_arbitrary_text(text: str) -> None:
 
 @settings(max_examples=100, deadline=None)
 @given(st.text(max_size=300))
-def test_text_parsers_idempotent_on_own_output(text: str) -> None:
+def test_text_parsers_idempotent_on_own_output(text: str) -> None:  # type: ignore[misc]
     """Re-feeding canonical compile lines reproduces the same objects."""
     once = parse_compile_lines(text)
     rebuilt = "\n".join(line for _, line in once)

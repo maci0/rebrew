@@ -273,7 +273,7 @@ def _assert_yaml_subset_tree(val: Any) -> None:
 class TestYamlSubsetFuzz:
     @settings(max_examples=200, deadline=None)
     @given(st.text())
-    def test_parse_yaml_subset_adversarial_text_clean_exception(self, text: str) -> None:
+    def test_parse_yaml_subset_adversarial_text_clean_exception(self, text: str) -> None:  # type: ignore[misc]
         """Arbitrary strings into parse_yaml_subset must return a valid parsed
         structure or cleanly raise ValueError (never unhandled crash)."""
         try:
@@ -289,7 +289,7 @@ class TestYamlSubsetFuzz:
             max_size=300,
         )
     )
-    def test_parse_yaml_subset_syntax_chars_fuzz(self, text: str) -> None:
+    def test_parse_yaml_subset_syntax_chars_fuzz(self, text: str) -> None:  # type: ignore[misc]
         """Adversarial sequences of YAML syntax and delimiter tokens must raise
         ValueError or parse cleanly into a structure."""
         try:
@@ -314,7 +314,7 @@ class TestYamlSubsetFuzz:
             max_size=8,
         )
     )
-    def test_parse_yaml_subset_structured_roundtrip(self, mapping: dict[str, Any]) -> None:
+    def test_parse_yaml_subset_structured_roundtrip(self, mapping: dict[str, Any]) -> None:  # type: ignore[misc]
         """Structure-aware fuzzing: valid YAML subset mappings render and
         parse back preserving all keys and values."""
         lines: list[str] = []
@@ -342,7 +342,7 @@ class TestYamlSubsetFuzz:
         st.binary(min_size=1, max_size=64),
         st.integers(min_value=1, max_value=10),
     )
-    def test_parse_splat_config_fixture_mutation_clean_rejection(
+    def test_parse_splat_config_fixture_mutation_clean_rejection(  # type: ignore[misc]
         self, tmp_path: Path, noise: bytes, n_flips: int
     ) -> None:
         """Mutations of the production splat fixture must parse into SplatConfig
@@ -451,7 +451,7 @@ class TestParseSplatText:
 
     @settings(max_examples=60, deadline=None)
     @given(st.text(max_size=400))
-    def test_arbitrary_text_is_a_model_or_a_value_error(self, text: str) -> None:
+    def test_arbitrary_text_is_a_model_or_a_value_error(self, text: str) -> None:  # type: ignore[misc]
         try:
             cfg = parse_splat_text(text, Path("/virtual/splat.yaml"))
         except ValueError:

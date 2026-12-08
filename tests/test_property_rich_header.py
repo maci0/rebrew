@@ -51,7 +51,7 @@ def _stub(draw: st.DrawFn) -> bytes:
 
 @settings(max_examples=200, deadline=None)
 @given(_key, _entries)
-def test_encoded_header_decodes_back_to_its_parts(key: int, entries: list[tuple[int, int]]) -> None:
+def test_encoded_header_decodes_back_to_its_parts(key: int, entries: list[tuple[int, int]]) -> None:  # type: ignore[misc]
     # A header with no pairs has an empty entry block, which the decoder
     # declines: it only reports a Rich header that carries at least one
     # comp_id/count pair.
@@ -70,7 +70,7 @@ def test_encoded_header_decodes_back_to_its_parts(key: int, entries: list[tuple[
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=256), _stub())
-def test_decoder_declines_or_returns_re_encodable_parts(noise: bytes, stub: bytes) -> None:
+def test_decoder_declines_or_returns_re_encodable_parts(noise: bytes, stub: bytes) -> None:  # type: ignore[misc]
     for blob in (noise, stub):
         parts = _rich_header_parts_from_dos_stub(blob)
         event("decoded" if parts is not None else "declined")
@@ -95,7 +95,7 @@ def test_decoder_declines_or_returns_re_encodable_parts(noise: bytes, stub: byte
 
 @settings(max_examples=200, deadline=None)
 @given(_key, _entries)
-def test_encoded_header_layout_is_canonical(key: int, entries: list[tuple[int, int]]) -> None:
+def test_encoded_header_layout_is_canonical(key: int, entries: list[tuple[int, int]]) -> None:  # type: ignore[misc]
     blob = rich_header_bytes_from_parts(key, entries)
     assert blob.startswith(b"DanS")
     assert blob[-8:-4] == _MARKER

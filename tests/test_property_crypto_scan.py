@@ -39,7 +39,7 @@ _SEED_TABLES = tuple(_BY_NAME.values())
     )
 )
 @settings(max_examples=200, deadline=None)
-def test_constant_findings_match_the_bytes_they_claim(
+def test_constant_findings_match_the_bytes_they_claim(  # type: ignore[misc]
     sections: list[tuple[int, int, bytes]],
 ) -> None:
     """Every finding must be backed by the table bytes at the reported VA."""
@@ -65,7 +65,7 @@ def test_constant_findings_match_the_bytes_they_claim(
 
 @given(st.binary(max_size=64), st.integers(0, 0xFFFF), st.integers(0, 0xFFFF))
 @settings(max_examples=200, deadline=None)
-def test_constant_findings_find_a_spliced_table(
+def test_constant_findings_find_a_spliced_table(  # type: ignore[misc]
     junk: bytes, table_index: int, section_va: int
 ) -> None:
     """A table spliced into noise is found at its own VA; unrelated bytes are
@@ -93,7 +93,7 @@ _symbols = st.text(
     st.lists(_symbols, max_size=6),
 )
 @settings(max_examples=200, deadline=None)
-def test_name_findings_report_each_name_once(
+def test_name_findings_report_each_name_once(  # type: ignore[misc]
     junk_imports: list[dict[str, str]], names: list[str]
 ) -> None:
     """Names are matched at most once, imports rank high, functions medium, and
@@ -110,7 +110,7 @@ def test_name_findings_report_each_name_once(
 
 @given(st.text(max_size=32), st.text(max_size=32))
 @settings(max_examples=200, deadline=None)
-def test_name_findings_survive_hostile_names(import_name: str, function_name: str) -> None:
+def test_name_findings_survive_hostile_names(import_name: str, function_name: str) -> None:  # type: ignore[misc]
     """Control characters, markup, and regex metacharacters in a symbol name are
     either matched as a plain substring or ignored — never interpreted."""
     findings = name_findings([{"name": import_name}], [function_name])

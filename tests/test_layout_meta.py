@@ -392,7 +392,7 @@ def _assert_layout_shape(meta: object) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(min_size=0, max_size=512))
-def test_pe_header_random_bytes_no_crash(blob: bytes) -> None:
+def test_pe_header_random_bytes_no_crash(blob: bytes) -> None:  # type: ignore[misc]
     """Arbitrary bytes: pe_header returns a 5-tuple or ValueError — never
     IndexError/struct.error."""
     with suppress(ValueError):
@@ -405,7 +405,7 @@ def test_pe_header_random_bytes_no_crash(blob: bytes) -> None:
 
 @settings(max_examples=150, deadline=None)
 @given(st.binary(min_size=0, max_size=768))
-def test_extract_layout_random_bytes_no_crash(blob: bytes) -> None:
+def test_extract_layout_random_bytes_no_crash(blob: bytes) -> None:  # type: ignore[misc]
     """Arbitrary PE-ish bytes: extract_layout succeeds with a shaped
     LayoutMetadata or raises ValueError — never an unexpected crash."""
     with suppress(ValueError):
@@ -414,7 +414,7 @@ def test_extract_layout_random_bytes_no_crash(blob: bytes) -> None:
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(min_size=1, max_size=64))
-def test_extract_layout_fixture_mutation_no_crash(noise: bytes) -> None:
+def test_extract_layout_fixture_mutation_no_crash(noise: bytes) -> None:  # type: ignore[misc]
     """Byte-flip / splice mutations of a minimal valid PE must degrade
     cleanly (ValueError or shaped metadata)."""
     base = bytearray(_make_pe(_SECTIONS))
@@ -515,7 +515,7 @@ def _assert_extract_agrees(blob: bytes, meta: object) -> None:
 @given(_pe_header_dimensions())
 @example(_short_optional_header())
 @example(_make_pe(_SECTIONS))
-def test_extract_layout_shaped_pe_holds_invariants(blob: bytes) -> None:
+def test_extract_layout_shaped_pe_holds_invariants(blob: bytes) -> None:  # type: ignore[misc]
     """Data-directory walks on a drawn PE degrade with ValueError or agree.
 
     ``extract_layout`` and ``pe_image.parse_pe`` both walk the export and

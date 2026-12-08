@@ -17,7 +17,7 @@ class TestDataDocuments:
         section=st.sampled_from([".data", ".rdata", ".bss"]),
         size=st.integers(min_value=0, max_value=2**30),
     )
-    def test_qualified_rows_round_trip_and_filter(
+    def test_qualified_rows_round_trip_and_filter(  # type: ignore[misc]
         self, module: str, va: int, section: str, size: int
     ) -> None:
         fields = {"name": "g", "size": size, "section": section}
@@ -35,7 +35,7 @@ class TestDataDocuments:
         )
     )
     @settings(max_examples=200)
-    def test_untrusted_documents_are_valid_or_explicitly_rejected(
+    def test_untrusted_documents_are_valid_or_explicitly_rejected(  # type: ignore[misc]
         self, doc: dict[str, Any]
     ) -> None:
         try:
@@ -56,7 +56,7 @@ class TestDataDocuments:
             list(iter_data_symbols({"format": 2, key: {"size": 4}}, None))
 
     @given(va=st.integers(min_value=1, max_value=2**32 - 1))
-    def test_duplicate_spellings_fail_instead_of_merging(self, va: int) -> None:
+    def test_duplicate_spellings_fail_instead_of_merging(self, va: int) -> None:  # type: ignore[misc]
         doc = {"format": 2, f"S.0x{va:08x}": {"size": 4}, f"S.0X{va:X}": {"name": "alias"}}
         with pytest.raises(ValueError, match="duplicate"):
             list(iter_data_symbols(doc, None))

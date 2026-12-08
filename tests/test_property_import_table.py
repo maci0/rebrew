@@ -51,7 +51,7 @@ def _assert_import_shape(records: list[dict[str, object]]) -> None:
 @pytest.mark.parametrize("seed", [_PE_SEED, _NE_SEED])
 @settings(max_examples=100, deadline=None)
 @given(st.data())
-def test_mutated_image_imports_are_shaped_and_consistent(seed: bytes, data: st.DataObject) -> None:
+def test_mutated_image_imports_are_shaped_and_consistent(seed: bytes, data: st.DataObject) -> None:  # type: ignore[misc]
     blob = data.draw(_mutated_image(seed))
     import tempfile
 
@@ -72,7 +72,7 @@ def test_mutated_image_imports_are_shaped_and_consistent(seed: bytes, data: st.D
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(max_size=1024))
-def test_random_bytes_yield_empty_or_shaped_imports(blob: bytes) -> None:
+def test_random_bytes_yield_empty_or_shaped_imports(blob: bytes) -> None:  # type: ignore[misc]
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmp:

@@ -23,7 +23,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 import types
-from typing import Any
+from typing import Any, override
 
 import pytest
 
@@ -51,6 +51,7 @@ def _install_fake_angr(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     class _FakeRegs:
         esp = 0x7FFF0000
 
+        @override
         def __setattr__(self, name: str, value: Any) -> None:
             pass
 

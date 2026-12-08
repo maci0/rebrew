@@ -54,7 +54,7 @@ def _spans_or_refuse(blob: bytes, suffix: str) -> list[tuple[int, int]] | None:
 class TestRelocationSpansFuzz:
     @_SETTINGS
     @given(_mutated(_PE_SEED))
-    def test_pe_mutated_fixture_is_self_consistent(self, blob: bytes) -> None:
+    def test_pe_mutated_fixture_is_self_consistent(self, blob: bytes) -> None:  # type: ignore[misc]
         spans = _spans_or_refuse(blob, ".exe")
         event("parsed" if spans is not None else "rejected")
         if spans is None:
@@ -66,7 +66,7 @@ class TestRelocationSpansFuzz:
 
     @_SETTINGS
     @given(_mutated(_ELF_SEED))
-    def test_elf_mutated_fixture_is_self_consistent(self, blob: bytes) -> None:
+    def test_elf_mutated_fixture_is_self_consistent(self, blob: bytes) -> None:  # type: ignore[misc]
         spans = _spans_or_refuse(blob, ".elf")
         event("parsed" if spans is not None else "rejected")
         if spans is None:
@@ -78,7 +78,7 @@ class TestRelocationSpansFuzz:
 
     @_SETTINGS
     @given(st.binary(max_size=1024))
-    def test_random_bytes_rejected_or_consistent(self, blob: bytes) -> None:
+    def test_random_bytes_rejected_or_consistent(self, blob: bytes) -> None:  # type: ignore[misc]
         for suffix in (".exe", ".elf"):
             spans = _spans_or_refuse(blob, suffix)
             if spans is None:

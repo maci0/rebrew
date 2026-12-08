@@ -69,7 +69,7 @@ def _mutate(blob: bytes, noise: bytes) -> bytes:
 
 @given(st.binary(max_size=512))
 @settings(max_examples=300, deadline=None)
-def test_sections_rejects_or_bounds_arbitrary_bytes(blob: bytes) -> None:
+def test_sections_rejects_or_bounds_arbitrary_bytes(blob: bytes) -> None:  # type: ignore[misc]
     """Arbitrary bytes into ``_sections`` raise ``ResidueError`` or return a
     table whose extents lie inside the buffer -- never struct.error,
     IndexError, or a section pointing past the end of the image."""
@@ -95,7 +95,7 @@ def test_sections_rejects_or_bounds_arbitrary_bytes(blob: bytes) -> None:
     ),
 )
 @settings(max_examples=200, deadline=None)
-def test_residue_report_bounds_hostile_section_geometry(
+def test_residue_report_bounds_hostile_section_geometry(  # type: ignore[misc]
     body: bytes, geometry: list[tuple[int, int]]
 ) -> None:
     """Section extents that point outside the image (negative, past EOF, huge)
@@ -116,7 +116,7 @@ def test_residue_report_bounds_hostile_section_geometry(
 
 @given(st.binary(max_size=48), st.binary(max_size=48))
 @settings(max_examples=150, deadline=None)
-def test_residue_report_rejects_malformed_images(ref_body: bytes, built_body: bytes) -> None:
+def test_residue_report_rejects_malformed_images(ref_body: bytes, built_body: bytes) -> None:  # type: ignore[misc]
     """Two fuzzed images either both parse and report, or fail loudly with
     ``ResidueError`` -- a truncated or headerless image is never reported as a
     clean zero residue."""
@@ -256,7 +256,7 @@ def test_layout_map_gate_flags_a_real_shortfall_and_passes_a_full_map() -> None:
 @given(st.text())
 @settings(max_examples=200)
 @example("\u200d")  # a trailing zero-width joiner joins the first padding space
-def test_name_column_is_exactly_the_declared_width(text: str) -> None:
+def test_name_column_is_exactly_the_declared_width(text: str) -> None:  # type: ignore[misc]
     """The name column holds ``_NAME_COLUMN`` terminal columns, whatever the text.
 
     Padding by code points (``f"{name:40s}"``) let a CJK or emoji symbol name

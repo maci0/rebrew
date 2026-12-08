@@ -100,7 +100,7 @@ def _toml_like(draw: st.DrawFn) -> bytes:
 
 @settings(max_examples=60, deadline=None)
 @given(_toml_like(), st.sampled_from(_KINDS), st.booleans())
-def test_serial_load_never_raises_unexpected(data: bytes, kind: str, many: bool) -> None:
+def test_serial_load_never_raises_unexpected(data: bytes, kind: str, many: bool) -> None:  # type: ignore[misc]
     """Raw/mutated BinSync TOML must never make the loader raise anything
     but ValueError, and any parsed artifact must round-trip dumps->loads."""
     _run_one(data, kind, many=many)
@@ -108,7 +108,7 @@ def test_serial_load_never_raises_unexpected(data: bytes, kind: str, many: bool)
 
 @settings(max_examples=20, deadline=None)
 @given(st.sampled_from(_SEEDS), st.sampled_from(_KINDS))
-def test_seed_roundtrip(seed: tuple[str, bytes], kind: str) -> None:
+def test_seed_roundtrip(seed: tuple[str, bytes], kind: str) -> None:  # type: ignore[misc]
     """Unmutated seeds parse under their own kind and round-trip; under a
     foreign kind they must still not raise anything but ValueError."""
     _run_one(seed[1], kind, many=False)
@@ -116,7 +116,7 @@ def test_seed_roundtrip(seed: tuple[str, bytes], kind: str) -> None:
 
 @settings(max_examples=10, deadline=None)
 @given(st.binary(max_size=64), st.sampled_from(_KINDS))
-def test_missing_file_contract(data: bytes, kind: str) -> None:
+def test_missing_file_contract(data: bytes, kind: str) -> None:  # type: ignore[misc]
     """A missing file is None/[], never an error, regardless of kind."""
     missing = Path(tempfile.mkdtemp()) / "nope.toml"
     assert serial.load_artifact(missing, kind) is None

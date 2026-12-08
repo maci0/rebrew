@@ -110,7 +110,7 @@ def _write(tmp: str, data: bytes) -> Path:
 
 @settings(max_examples=150, deadline=None)
 @given(_c_source())
-def test_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:
+def test_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:  # type: ignore[misc]
     """Every emitted signature is Ghidra-safe and never raises on junk input.
 
     The normalizer's contract: one line, no MSVC calling conventions, no
@@ -140,7 +140,7 @@ def test_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:
 
 @settings(max_examples=150, deadline=None)
 @given(_c_source())
-def test_struct_extraction_yields_balanced_bodies(data: bytes) -> None:
+def test_struct_extraction_yields_balanced_bodies(data: bytes) -> None:  # type: ignore[misc]
     """Struct extraction never raises and never emits an unbalanced body.
 
     Both are fed verbatim to Ghidra's ``parse-c-structure``, so a missing

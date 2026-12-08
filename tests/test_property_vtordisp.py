@@ -97,13 +97,13 @@ def _assert_well_formed(thunks: list[VtordispFunction], code: bytes, base: int) 
 
 @settings(max_examples=300, deadline=None)
 @given(_CODE, st.integers(min_value=0, max_value=0x1000000))
-def test_scan_yields_only_well_formed_thunks(code: bytes, base: int) -> None:
+def test_scan_yields_only_well_formed_thunks(code: bytes, base: int) -> None:  # type: ignore[misc]
     _assert_well_formed(list(find_vtordisps(code, base)), code, base)
 
 
 @settings(max_examples=100, deadline=None)
 @given(_CODE, st.integers(min_value=0, max_value=0x1000000))
-def test_base_addr_shifts_by_base_only(code: bytes, base: int) -> None:
+def test_base_addr_shifts_by_base_only(code: bytes, base: int) -> None:  # type: ignore[misc]
     """The scanner is a pure offset map: same bytes, same thunks, shifted."""
     plain = list(find_vtordisps(code, 0))
     shifted = list(find_vtordisps(code, base))
@@ -116,13 +116,13 @@ def test_base_addr_shifts_by_base_only(code: bytes, base: int) -> None:
 
 @settings(max_examples=100, deadline=None)
 @given(_CODE)
-def test_scan_is_deterministic(code: bytes) -> None:
+def test_scan_is_deterministic(code: bytes) -> None:  # type: ignore[misc]
     assert list(find_vtordisps(code)) == list(find_vtordisps(code))
 
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(max_size=256))
-def test_bytes_without_the_prefix_yield_nothing(code: bytes) -> None:
+def test_bytes_without_the_prefix_yield_nothing(code: bytes) -> None:  # type: ignore[misc]
     """No ``sub ecx, imm8`` prefix means no thunk, whatever the rest is."""
     if b"\x2b\x49" in code:
         return
@@ -138,7 +138,7 @@ def _code_with_cut(draw: st.DrawFn) -> tuple[bytes, int]:
 
 @settings(max_examples=100, deadline=None)
 @given(_code_with_cut(), st.integers(min_value=0, max_value=0x10000))
-def test_truncation_never_invents_a_thunk(drawn: tuple[bytes, int], base: int) -> None:
+def test_truncation_never_invents_a_thunk(drawn: tuple[bytes, int], base: int) -> None:  # type: ignore[misc]
     """A shape cut short by EOF is dropped, not decoded from a short buffer.
 
     Every thunk the truncated scan reports was also reported at the same

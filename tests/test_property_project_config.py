@@ -131,7 +131,7 @@ def _assert_shape(result: dict[str, Any]) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=512))
-def test_arbitrary_bytes_fail_only_with_config_error(data: bytes) -> None:
+def test_arbitrary_bytes_fail_only_with_config_error(data: bytes) -> None:  # type: ignore[misc]
     """Garbage / truncated TOML yields a config error or a well-typed load."""
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -152,7 +152,7 @@ def test_arbitrary_bytes_fail_only_with_config_error(data: bytes) -> None:
     ),
     _TOML_VALUE,
 )
-def test_typed_documents_fail_only_with_config_error(
+def test_typed_documents_fail_only_with_config_error(  # type: ignore[misc]
     fields: dict[str, Any], default_target: Any
 ) -> None:
     """Type-confused fields in a valid-shaped document never leak a raw error."""
@@ -170,7 +170,7 @@ def test_typed_documents_fail_only_with_config_error(
 
 @settings(max_examples=100, deadline=None)
 @given(st.text(max_size=300))
-def test_arbitrary_text_never_leaks_raw_error(text: str) -> None:
+def test_arbitrary_text_never_leaks_raw_error(text: str) -> None:  # type: ignore[misc]
     """Arbitrary text (valid UTF-8) is a config error or a well-typed load."""
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)

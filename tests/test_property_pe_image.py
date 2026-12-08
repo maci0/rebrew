@@ -67,7 +67,7 @@ def test_seed_fixture_parses_to_its_known_shape() -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(_mutated_image())
-def test_parse_pe_mutated_fixture_is_self_consistent(blob: bytes) -> None:
+def test_parse_pe_mutated_fixture_is_self_consistent(blob: bytes) -> None:  # type: ignore[misc]
     parsed = _parse(blob)
     event("parsed" if parsed is not None else "rejected")
     if parsed is None:
@@ -106,7 +106,7 @@ def test_parse_pe_mutated_fixture_is_self_consistent(blob: bytes) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(_mutated_image())
-def test_derive_link_options_is_deterministic_and_flag_shaped(blob: bytes) -> None:
+def test_derive_link_options_is_deterministic_and_flag_shaped(blob: bytes) -> None:  # type: ignore[misc]
     parsed = _parse(blob)
     if parsed is None:
         return
@@ -120,7 +120,7 @@ def test_derive_link_options_is_deterministic_and_flag_shaped(blob: bytes) -> No
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=1024))
-def test_parse_pe_random_bytes_rejected_or_consistent(blob: bytes) -> None:
+def test_parse_pe_random_bytes_rejected_or_consistent(blob: bytes) -> None:  # type: ignore[misc]
     parsed = _parse(blob)
     if parsed is None:
         return

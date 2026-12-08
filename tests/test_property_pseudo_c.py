@@ -75,7 +75,7 @@ def _outside_literals(text: str) -> str:
 
 @settings(max_examples=200, deadline=None)
 @given(source=_STATEMENT)
-def test_sanitize_tokens_converges(source: str) -> None:
+def test_sanitize_tokens_converges(source: str) -> None:  # type: ignore[misc]
     once, changes = sanitize_tokens(source)
     twice, changes_again = sanitize_tokens(once)
     assert twice == once
@@ -84,7 +84,7 @@ def test_sanitize_tokens_converges(source: str) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(source=_STATEMENT)
-def test_sanitize_tokens_preserves_literals(source: str) -> None:
+def test_sanitize_tokens_preserves_literals(source: str) -> None:  # type: ignore[misc]
     once, _ = sanitize_tokens(source)
     for span in protected_spans(source):
         literal = source[span[0] : span[1]]
@@ -113,7 +113,7 @@ def test_sanitize_tokens_preserves_a_literal_bearing_source_verbatim() -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(source=_STATEMENT)
-def test_sanitize_tokens_removes_pseudo_types(source: str) -> None:
+def test_sanitize_tokens_removes_pseudo_types(source: str) -> None:  # type: ignore[misc]
     once, changes = sanitize_tokens(source)
     assert not _PSEUDO_WORD_RE.search(_outside_literals(once))
     for change in changes:

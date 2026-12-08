@@ -50,7 +50,7 @@ def _load_coff_or_none(data: bytes) -> tuple[object, list[Any], list[str]] | Non
 class TestLoadCoffFuzz:
     @_SETTINGS
     @given(st.binary(max_size=512))
-    def test_raw_bytes_never_crashes(self, data: bytes) -> None:
+    def test_raw_bytes_never_crashes(self, data: bytes) -> None:  # type: ignore[misc]
         out = _load_coff_or_none(data)
         if out is None:
             return
@@ -69,7 +69,7 @@ class TestLoadCoffFuzz:
 
     @_SETTINGS
     @given(st.binary(max_size=512))
-    def test_names_agree_with_raw_reader(self, data: bytes) -> None:
+    def test_names_agree_with_raw_reader(self, data: bytes) -> None:  # type: ignore[misc]
         out = _load_coff_or_none(data)
         if out is None:
             return
@@ -96,7 +96,7 @@ class TestLoadCoffFuzz:
         st.binary(max_size=256, min_size=1),
         st.integers(min_value=0, max_value=64),
     )
-    def test_mutated_mini_obj_never_crashes(self, noise: bytes, flips: int) -> None:
+    def test_mutated_mini_obj_never_crashes(self, noise: bytes, flips: int) -> None:  # type: ignore[misc]
         seed = bytearray(_MINI_OBJ.read_bytes())
         # Flip a handful of bytes at deterministic pseudo-random offsets
         # derived from the fuzzed noise, plus optionally truncate.
@@ -121,7 +121,7 @@ class TestLoadCoffFuzz:
 class TestObjectArchFuzz:
     @_SETTINGS
     @given(st.binary(max_size=512))
-    def test_raw_bytes_never_crashes(self, data: bytes) -> None:
+    def test_raw_bytes_never_crashes(self, data: bytes) -> None:  # type: ignore[misc]
         # Pin the arch to the closed map object_arch documents: any
         # non-empty str passes a type check, so a machine mis-map (e.g.
         # ARM64 labelled "arm32") would slip through.  Seed tests above
@@ -154,7 +154,7 @@ class TestObjectArchFuzz:
 
     @_SETTINGS
     @given(st.binary(max_size=256, min_size=1))
-    def test_mutated_seed_never_crashes(self, noise: bytes) -> None:
+    def test_mutated_seed_never_crashes(self, noise: bytes) -> None:  # type: ignore[misc]
         seed = bytearray(_MINI_OBJ.read_bytes())
         for i, byte in enumerate(noise[: min(len(noise), 8)]):
             seed[(byte * 31 + i) % len(seed)] ^= 0xFF

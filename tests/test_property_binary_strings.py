@@ -65,7 +65,7 @@ def _check_entries(entries: list[StringEntry], raw: bytes, va: int) -> None:
 class TestScanHelpersFuzz:
     @_SETTINGS
     @given(st.binary(max_size=256), st.integers(min_value=1, max_value=8))
-    def test_scanners_never_raise_and_keep_shape(self, raw: bytes, min_len: int) -> None:
+    def test_scanners_never_raise_and_keep_shape(self, raw: bytes, min_len: int) -> None:  # type: ignore[misc]
         """The three run scanners surface any bytes cleanly, in VA order."""
         for scanner in (_scan_ascii, _scan_utf16, _scan_pascal):
             entries = scanner(raw, _SECTION_VA, ".rdata", min_len)
@@ -75,7 +75,7 @@ class TestScanHelpersFuzz:
 
     @_SETTINGS
     @given(st.binary(max_size=128), st.integers(min_value=1, max_value=8))
-    def test_ascii_utf16_roundtrip_at_reported_va(self, raw: bytes, min_len: int) -> None:
+    def test_ascii_utf16_roundtrip_at_reported_va(self, raw: bytes, min_len: int) -> None:  # type: ignore[misc]
         """An ascii/utf16 entry re-read at its VA reproduces its text (pair check)."""
         for scanner in (_scan_ascii, _scan_utf16):
             for entry in scanner(raw, _SECTION_VA, ".rdata", min_len):
@@ -88,7 +88,7 @@ class TestScanHelpersFuzz:
 
     @_SETTINGS
     @given(st.binary(max_size=128))
-    def test_truncation_yields_subset(self, raw: bytes) -> None:
+    def test_truncation_yields_subset(self, raw: bytes) -> None:  # type: ignore[misc]
         """Truncating a buffer can only drop or shorten entries, never move one.
 
         A truncated ascii run keeps its starts: the cut run's text is a
@@ -108,7 +108,7 @@ class TestScanHelpersFuzz:
 class TestIterStringsFuzz:
     @_SETTINGS
     @given(st.binary(max_size=512), st.integers(min_value=0, max_value=16))
-    def test_iter_strings_on_mutated_pe_never_raises(self, blob: bytes, min_len: int) -> None:
+    def test_iter_strings_on_mutated_pe_never_raises(self, blob: bytes, min_len: int) -> None:  # type: ignore[misc]
         """Fuzzed bytes in the code section yield well-formed, sorted strings
         (or a clean load refusal), never an unhandled exception."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -129,7 +129,7 @@ class TestIterStringsFuzz:
 
     @_SETTINGS
     @given(st.binary(max_size=256))
-    def test_string_refs_stay_inside_target_set(self, blob: bytes) -> None:
+    def test_string_refs_stay_inside_target_set(self, blob: bytes) -> None:  # type: ignore[misc]
         """``string_refs`` keys are exactly string VAs; its values are sorted."""
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "target.exe"

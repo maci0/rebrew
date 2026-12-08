@@ -625,7 +625,7 @@ def test_carry_of_a_toml_target_without_applied_proposals_moves_only_its_config(
         ("no-functions", f"invalid metadata set: carried metadata holds no {REGISTRY}"),
     ],
 )
-def test_carry_refuses_inconsistent_inputs(
+def test_carry_refuses_inconsistent_inputs(  # type: ignore[misc]
     tmp_path: Path,
     v1_reanalysed: tuple[WorkerConfig, dict[str, bytes], dict[str, Any]],
     damage: str,
@@ -659,7 +659,7 @@ def test_carry_refuses_inconsistent_inputs(
 
 
 @pytest.mark.parametrize("registry", ["", REGISTRY])
-def test_carry_of_a_sqlite_config_without_its_store_reads_what_the_target_published(
+def test_carry_of_a_sqlite_config_without_its_store_reads_what_the_target_published(  # type: ignore[misc]
     v1_reanalysed: tuple[WorkerConfig, dict[str, bytes], dict[str, Any]], registry: str
 ) -> None:
     """An imported target whose config selects SQLite but whose tree holds no store: none at

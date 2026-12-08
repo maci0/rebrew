@@ -131,7 +131,7 @@ class TestInventoryRepair:
             [{"va": 0x401000, "size": 16}, "invalid row"],
         ],
     )
-    def test_invalid_native_store_is_not_rewritten(
+    def test_invalid_native_store_is_not_rewritten(  # type: ignore[misc]
         self, tmp_path: Path, document: list[Any]
     ) -> None:
         cfg, inventory = _project(tmp_path)
@@ -310,7 +310,7 @@ class TestReviewedInventoryProtection:
             pytest.raises(typer.Exit) as caught,
         ):
             main(
-                binary=str(cfg.target_binary),
+                binary=cfg.target_binary,
                 output=str(inventory),
                 min_size=1,
                 json_output=True,

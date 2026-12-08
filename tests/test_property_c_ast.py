@@ -34,7 +34,7 @@ def _assert_tree(source: bytes, tree: object) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.binary(max_size=_MAX))
-def test_parse_c_ast_arbitrary_bytes(data: bytes) -> None:
+def test_parse_c_ast_arbitrary_bytes(data: bytes) -> None:  # type: ignore[misc]
     clear_parse_tree_memo()
     try:
         tree = parse_c_ast(data)
@@ -52,7 +52,7 @@ def test_parse_c_ast_arbitrary_bytes(data: bytes) -> None:
 
 @settings(max_examples=150, deadline=None)
 @given(st.text(max_size=512))
-def test_codec_roundtrip_text(text: str) -> None:
+def test_codec_roundtrip_text(text: str) -> None:  # type: ignore[misc]
     """Well-formed text (incl. lone-surrogate escapees) round-trips."""
     try:
         text.encode("utf-8", "surrogateescape")
