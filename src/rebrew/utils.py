@@ -962,10 +962,22 @@ def floor_pct(part: float, whole: float, decimals: int = 1) -> float:
     # never crosses a boundary the inputs did not cross. Huge ints take
     # the same path (Fraction(int) is exact); a quotient past float range
     # saturates, like the float-overflow path it replaces.
+    #
+    # Exception: ``whole == 100`` means *part* is already a percent (a
+    # stored ``match_percent``), whose value is the decimal its shortest
+    # repr round-trips through JSON. The exact binary value of float
+    # 99.6 sits below 99.6, so flooring it read a stored 99.6 as 99.5.
+    # Floor the repr decimal there; computed shares (whole 1.0, counts)
+    # keep the exact-binary floor above.
     from fractions import Fraction
 
     try:
-        scaled = Fraction(part) * 100 * (10**decimals) / Fraction(whole)
+        if isinstance(part, float) and whole == 100:
+            from decimal import Decimal
+
+            scaled = Fraction(Decimal(repr(part))) * 100 * (10**decimals) / Fraction(whole)
+        else:
+            scaled = Fraction(part) * 100 * (10**decimals) / Fraction(whole)
     except OverflowError, ZeroDivisionError, ValueError:
         return float(10**6) if part > 0 else 0.0
     units = scaled.numerator // scaled.denominator

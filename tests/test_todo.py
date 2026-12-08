@@ -1858,6 +1858,24 @@ class TestProverCandidatesWithAngr:
         assert len(items) == 1
         assert items[0].va == 0x1000
 
+    def test_prover_gate_exact_at_diff_cap_without_counts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Percent-only legacy row: the stored float percent estimates
+        # 8.000000000000002 diff bytes on a 24B function, which skipped it
+        # at exactly the 8-byte cap even though the share is at-cap.
+        import sys
+        from types import SimpleNamespace as SN
+
+        monkeypatch.setitem(sys.modules, "angr", SN())
+        existing = {0x1000: {"status": "NEAR_MATCHING", "symbol": "a", "size": "24"}}
+        verify_entries = {
+            "0x00001000": SN(status="NEAR_MATCHING", match_percent=2 / 3 * 100, delta=1)
+        }
+        items = _collect_prover_candidates(existing, {0x1000: 24}, verify_entries)
+        assert len(items) == 1
+        assert items[0].va == 0x1000
+
     def test_prover_candidates_empty_or_invalid_size(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import sys
         from types import SimpleNamespace as SN

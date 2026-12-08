@@ -526,7 +526,12 @@ def collect_prover_candidates(
                     continue
             else:
                 est_diff = size * (100.0 - match_pct) / 100.0
-                if est_diff > PROVE_MAX_DIFF_BYTES:
+                # Tolerance for the stored float percent's representation
+                # error: ``2/3`` of 24B stores as ``66.66666666666666``,
+                # estimating 8.000000000000002 diff bytes and skipping a
+                # function at exactly the cap. A genuine over-cap estimate
+                # from a rational percent clears the cap by far more.
+                if est_diff > PROVE_MAX_DIFF_BYTES + 1e-9:
                     continue
 
         # Exact integer threshold when the cached counts survive: the float

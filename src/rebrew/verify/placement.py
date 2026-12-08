@@ -205,14 +205,16 @@ def main(
 
     # Only objects with at least one misplaced symbol, worst delta first.
     def _mean_delta(delta_sum: int, misplaced: int) -> float:
-        # Two decimals: round() with no digits returns an int and banks
-        # rounds, so a mean byte delta of 1/2 read as 0 and the sort put
-        # the drifted object last. Divide in integers first: a hand-edited
-        # metadata VA past float range (0x + 400 hex digits) makes
-        # ``delta_sum / misplaced`` OverflowError, aborting the report; the
-        # floored hundredth below saturates at float max for such a drift.
+        # Two decimals, floored in exact integers (like ``floor_pct``):
+        # ``round(599999 / 100000, 2)`` is 6.0 and ``round(-2675 / 1000, 2)``
+        # is -2.67, the float quotient landing across the hundredth, so
+        # the reported mean and its sort key both drifted from the counts.
+        # Integer hundredths also keep a hand-edited metadata VA past
+        # float range (0x + 400 hex digits) exact until the final
+        # conversion, which saturates at float max for such a drift
+        # instead of aborting the report.
         try:
-            return round(delta_sum / misplaced, 2)
+            return (100 * delta_sum) // misplaced / 100
         except OverflowError:
             return -_MEAN_DELTA_MAX if delta_sum < 0 else _MEAN_DELTA_MAX
 

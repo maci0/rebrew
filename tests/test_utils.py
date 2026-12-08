@@ -2256,6 +2256,13 @@ class TestFloorPct:
         assert floor_pct(0.011, 1.0) == 1.0
         assert floor_pct(0.57, 1.0) == 56.9
 
+    def test_stored_percent_floors_its_decimal(self) -> None:
+        # whole=100: part is already a percent stored through JSON, so
+        # 99.6 floors to 99.6, not 99.5 (its exact binary value is below).
+        assert floor_pct(99.6, 100) == 99.6
+        assert floor_pct(57.3, 100.0) == 57.3
+        assert floor_pct(99.95, 100) == 99.9
+
     def test_zero_whole(self) -> None:
         assert floor_pct(5, 0) == 0.0
 
