@@ -230,6 +230,105 @@ class TestNeComparison:
         ]
         assert keys.tolist() == expected
 
+    @pytest.mark.parametrize(
+        ("left_at", "right_at", "agree"),
+        [
+            (0, 0, 0),
+            (5, 7, 63),
+            (5, 7, 64),
+            (10, 3, 65),
+            (10, 3, 191),
+            (10, 3, 192),
+            (10, 3, 400),
+        ],
+    )
+    def test_agreeing_prefix_matches_scalar_prefix_at_span_seams(
+        self, left_at: int, right_at: int, agree: int
+    ) -> None:
+        """Doubling spans agree with a byte-wise prefix count at every seam.
+
+        The first span is 64 bytes; a differ in the last byte of a span, the
+        first byte of the next, and agreement spanning three spans all pin
+        the ``done + differ[0]`` arithmetic and the slice offsets.
+        """
+        import numpy as np
+
+        from rebrew.formats.ne_analysis import _agreeing_prefix
+
+        common = bytes((i * 37 + 11) & 0xFF for i in range(agree))
+        left = b"\x01" * left_at + common + b"\xaa" + b"\x02" * 29
+        right = b"\x03" * right_at + common + b"\x55" + b"\x04" * 41
+        got = _agreeing_prefix(
+            np.frombuffer(left, dtype=np.uint8),
+            left_at,
+            np.frombuffer(right, dtype=np.uint8),
+            right_at,
+        )
+        assert got == agree
+
+    def test_agreeing_prefix_runs_to_the_shorter_side_and_empty_remainder(self) -> None:
+        """Full agreement stops at the shorter side; an empty remainder is 0."""
+        import numpy as np
+
+        from rebrew.formats.ne_analysis import _agreeing_prefix
+
+        common = bytes((i * 37 + 11) & 0xFF for i in range(300))
+        left = b"\x01" * 9 + common + b"\x02" * 13
+        right = b"\x03" * 4 + common
+        got = _agreeing_prefix(
+            np.frombuffer(left, dtype=np.uint8), 9, np.frombuffer(right, dtype=np.uint8), 4
+        )
+        assert got == len(common)
+        assert (
+            _agreeing_prefix(
+                np.frombuffer(left, dtype=np.uint8),
+                len(left),
+                np.frombuffer(right, dtype=np.uint8),
+                0,
+            )
+            == 0
+        )
+
+    def test_equal_runs_match_scalar_runs_including_leading_zero(self) -> None:
+        """Run starts/lengths equal a scalar walk, incl. a leading zero byte."""
+        import numpy as np
+
+        from rebrew.formats.ne_analysis import _equal_runs
+
+        def _scalar(data: bytes) -> tuple[list[int], list[int]]:
+            starts: list[int] = []
+            lengths: list[int] = []
+            for i, byte in enumerate(data):
+                if i and byte == data[i - 1]:
+                    lengths[-1] += 1
+                else:
+                    starts.append(i)
+                    lengths.append(1)
+            return starts, lengths
+
+        for data in (
+            b"",
+            b"\x07",
+            b"\x07" * 5,
+            b"\x00\x00\x01\x01\x01\x00\xff\xff",
+            bytes(range(256)) + b"\x00",
+        ):
+            starts, lengths = _equal_runs(np.frombuffer(data, dtype=np.uint8))
+            assert (starts.tolist(), lengths.tolist()) == _scalar(data), data[:20]
+
+    def test_window_starts_follow_long_diagonal_past_first_agree_span(self) -> None:
+        """A >64-byte agreement marks every start on the diagonal exactly once."""
+        common = (bytes(range(256)) * 2)[:300]
+        image = b"H" + common + b"!"
+        data = b"X" + common + b"?"
+        window = 8
+        present = {image[j : j + window] for j in range(len(image) - window + 1)}
+        expected = bytes(data[i : i + window] in present for i in range(len(data) - window + 1))
+        # The diagonal run must exceed the first 64-byte span, else this
+        # never leaves the single-span lane.
+        assert sum(expected) > 64 + window
+        assert WindowIndex(image, window).starts(data) == expected
+
     def test_fixups_and_truncation(self, tmp_path: Path) -> None:
         path = tmp_path / "a.exe"
         data = bytearray(make_ne(segments=[(bytes(16), 0x100)]))
