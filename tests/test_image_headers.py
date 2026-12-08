@@ -205,7 +205,11 @@ def test_unresolved_and_macro_includes_stay_unknown(tmp_path: Path, runtime, dir
     # exact incomplete-closure entry per case — a literal miss names its
     # header, a macro include leaves the closure inconsistent with no name.
     assert unknown == [
-        {"context": str(unit), "reason": "include closure is incomplete or changed", "missing": missing}
+        {
+            "context": str(unit),
+            "reason": "include closure is incomplete or changed",
+            "missing": missing,
+        }
     ]
 
 

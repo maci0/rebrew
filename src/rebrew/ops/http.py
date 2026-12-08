@@ -123,7 +123,7 @@ def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
     and localhost aliases; a wildcard bind also accepts the machine's own
     addresses. Anything else gets 403 before the bearer check.
     """
-    wildcard = host in ("0.0.0.0", "::", "")
+    wildcard = host in ("0.0.0.0", "::", "")  # noqa: S104 -- host classification, not a bind
     loopback = wildcard or host in ("127.0.0.1", "localhost", "::1")
     names = {host} if host else set()
     if loopback:
