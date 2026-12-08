@@ -3044,9 +3044,7 @@ class TestVendorRetryAfterPartialFailure:
         assert result2.exit_code == 0, result2.output
         assert cli_payload(result2)["already_present"] is True
 
-    def test_vendor_runs_serialize(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_vendor_runs_serialize(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """A concurrent vendor run waits, then sees the finished tree.
 
         Without the install lock the second run wipes the first run's

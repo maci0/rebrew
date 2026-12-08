@@ -2,7 +2,7 @@
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-dispatch-schema-check gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
-	warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check \
+	warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check \
 	warn-vnu warn-java warn-curl warn-tar ensure-git \
 	vnu biome rust \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
@@ -221,7 +221,7 @@ help:
 		'  make build-repro        # rebuild HEAD under .scratch/ at another path/mode/TZ/locale and diff the hashes (clean tree)' \
 		'  make verify-dist        # re-check dist/rebrew.buildinfo against the artifacts actually in dist/' \
 		'  make smoke-wheel        # install dist/*.whl into .venv-pkg and smoke-import it (CI package job)' \
-		'  make all                # local mirror of CI lint+test(+coverage floor)+cli-contract gates' \
+		'  make all                # lint+test(+coverage floor)+cli-contract gates (make pr-check adds hooks, platforms, package)' \
 		'  make pr-check           # full local CI verification (all + check + platforms + build + sdist-check + smoke-wheel + build-repro + verify-dist + sbom)' \
 		'  make gen-fixtures       # regenerate tests/fixtures/ from tools/gen_fixtures.py' \
 		'  make gen-fixtures-check # tools/gen_fixtures.py --check' \
@@ -550,6 +550,17 @@ warn-clang-tidy:
 	  echo "  apt install clang-tidy / pacman -S clang-tidy / dnf install clang-tools-extra"; \
 	fi
 
+# The C sanitizer check compiles with gcc specifically (cc may be clang,
+# which lacks libclang_rt.asan on many hosts), so it skips itself when gcc
+# is absent: name it in doctor/check before the gate, like clang-tidy.
+warn-gcc:
+	@set -eu; \
+	if ! command -v gcc >/dev/null 2>&1; then \
+	  echo "WARNING: gcc not on PATH; the C sanitizer check skips itself locally."; \
+	  echo "CI installs it (build-essential), so a clean 'make check' here can still fail after push:"; \
+	  echo "  apt install gcc / pacman -S gcc / dnf install gcc"; \
+	fi
+
 # The dashboard JavaScript hook skips formatting and lint checks when Biome is absent.
 warn-biome:
 	@set -eu; \
@@ -760,7 +771,7 @@ warn-test-extras: ensure-uv
 doctor:
 	@set -u; \
 	rc=0; setup_rc=0; uv_rc=0; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy warn-vnu warn-java warn-curl warn-tar ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy warn-gcc warn-vnu warn-java warn-curl warn-tar ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv $(UV_VERSION) on PATH (CI pin)" ;; \
@@ -778,6 +789,7 @@ doctor:
 	    warn-clang) label='clang on PATH (multi-arch fixture assembly)' ;; \
 	    warn-clang-format) label='clang-format on PATH (C format check, CI lint job; make check)' ;; \
 	    warn-clang-tidy) label='clang-tidy on PATH (C analysis check, CI lint job; make check)' ;; \
+	    warn-gcc) label='gcc on PATH (C sanitizer check, CI lint job; make check)' ;; \
 	    warn-vnu) label='vnu on PATH (W3C validation of the HTML surfaces)' ;; \
 	    warn-java) label='java on PATH (JDK for make vnu)' ;; \
 	    warn-curl) label='curl on PATH (make biome, make vnu downloads)' ;; \
@@ -1069,7 +1081,7 @@ c-sanitizer-check:
 # Keeping them out of `check` stops a `make all && make check` sequence —
 # and the CI lint + pre-commit jobs on one push — from compiling the one
 # shipped .c three times per mode for the same commit.
-check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check warn-resembl ensure-uv
+check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check warn-resembl ensure-uv
 	@set -eu; \
 	if [ "$${SKIP:-}" ]; then \
 	  echo "SKIPPED-hooks: $$SKIP (from SKIP env; hooks skipped by pre-commit)"; \

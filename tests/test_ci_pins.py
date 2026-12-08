@@ -3333,6 +3333,21 @@ unshare() {
         assert "warn-curl" in doctor_line
         assert "warn-tar" in doctor_line
 
+    def test_gcc_is_preflighted_for_the_sanitizer_check(self) -> None:
+        """``make c-sanitizer-check`` compiles with gcc, not cc: it skips
+        itself when gcc is absent, so a host with only a clang cc passed
+        ``make check``/``make all`` locally while CI's lint job (which
+        installs build-essential) ran the ASan/UBSan gate. Doctor and
+        ``make check`` must name gcc up front, like clang-tidy.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "command -v gcc" in text
+        assert "warn-gcc" in _makefile_prereqs("check")
+        doctor_line = next(line for line in text.splitlines() if "for check in" in line)
+        assert "warn-gcc" in doctor_line
+        recipe = text.split("\nwarn-gcc:\n", 1)[1].split("\n\n", 1)[0]
+        assert "sanitizer check" in recipe
+
     def test_doctor_covers_every_preflight(self) -> None:
         """``make doctor`` is the one-shot version of the per-target preflights.
 
