@@ -778,7 +778,7 @@ def _validate_and_refine(
             and nxt is not None
             and nxt not in vouched
             and decoded_end >= nxt
-            and last_mnemonic != ""
+            and last_mnemonic
             and last_mnemonic.split()[-1] != "jmp"
             and last_mnemonic not in ("int3", "hlt", "ud2", "nop")
         )

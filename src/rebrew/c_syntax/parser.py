@@ -458,7 +458,7 @@ def _char_literal_size(literal_text: str) -> int | None:
     if quote < 0:
         return None
     prefix = literal_text[:quote]
-    if prefix == "":
+    if not prefix:
         return 4
     if prefix in {"L", "u"}:
         return 2

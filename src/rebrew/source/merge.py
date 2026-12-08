@@ -325,7 +325,7 @@ def consolidate_declarations(text: str, *, syntax: Any = None) -> tuple[str, Ext
         else:
             prev_blank = False
         body_lines.append(line)
-    while body_lines and body_lines[0].strip() == "":
+    while body_lines and not body_lines[0].strip():
         body_lines.pop(0)
 
     out = "".join(header) + "".join(body_lines)
@@ -436,10 +436,10 @@ def _norm_c(text: str) -> str:
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     lines = [line.rstrip() for line in normalized.split("\n")]
     start = 0
-    while start < len(lines) and lines[start] == "":
+    while start < len(lines) and not lines[start]:
         start += 1
     end = len(lines)
-    while end > start and lines[end - 1] == "":
+    while end > start and not lines[end - 1]:
         end -= 1
     return "\n".join(lines[start:end])
 

@@ -298,7 +298,7 @@ def save_metadata(
     path = (dir_path / METADATA_FILENAME).resolve()
     safe = {key: {f: toml_safe(v) for f, v in entry.items()} for key, entry in data.items()}
     with metadata_write_lock(dir_path, METADATA_FILENAME):
-        if expected_hash != "":
+        if expected_hash:
             current = metadata_store(path).digest()
             if current != expected_hash:
                 raise ValueError(f"{path} changed since its rows were reviewed")

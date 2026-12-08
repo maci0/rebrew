@@ -1003,6 +1003,14 @@ def json_print(data: dict[str, Any] | list[Any]) -> None:
     print(text)
 
 
+def print_report(report: dict[str, Any] | list[Any], *, json_output: bool) -> None:
+    """Print *report* as JSON when *json_output*, else as console text."""
+    if json_output:
+        json_print(report)
+    else:
+        console.print(report)
+
+
 CACHE_STATS_FIELDS = {
     "exists": "boolean",
     "backend": "string",

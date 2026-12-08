@@ -1193,7 +1193,7 @@ def path_is_relative_to(path: Path, other: Path) -> bool:
     other_parts = other.parts
     count = len(other_parts)
     if count == 0:
-        return path.anchor == ""
+        return not path.anchor
     if len(path_parts) < count:
         return False
     head = path_parts[:count]
@@ -1622,7 +1622,7 @@ def split_source_lines(text: str, *, keepends: bool = False) -> list[str]:
             lines.append(text[start : idx + 1])
             start = idx + 1
     lines = text.split("\n")
-    if lines and lines[-1] == "":
+    if lines and not lines[-1]:
         lines.pop()
     return lines
 

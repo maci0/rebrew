@@ -28,6 +28,7 @@ from rebrew.cli import (
     error_exit,
     json_print,
     parse_va,
+    print_report,
     require_config,
     require_non_negative,
     select_output_fields,
@@ -411,10 +412,7 @@ def review_native_cmd(
         )
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    if json_output:
-        json_print(report)
-    else:
-        console.print(report)
+    print_report(report, json_output=json_output)
 
 
 def _resolve_root(dir_arg: str | None) -> Path:

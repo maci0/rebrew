@@ -181,7 +181,7 @@ def _statements(
     while i < hi:
         stripped = code[i]
         if first is None:
-            if stripped.strip() == "":
+            if not stripped.strip():
                 i += 1
                 continue
             first = i
@@ -189,7 +189,7 @@ def _statements(
         if depth == 1 and (stripped.rstrip().endswith(";") or stripped.rstrip().endswith("}")):
             last = i
             j = i + 1
-            while j < hi and lines[j].strip() == "":
+            while j < hi and not lines[j].strip():
                 last = j
                 j += 1
             out.append((first, last))

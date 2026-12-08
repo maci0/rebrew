@@ -15,6 +15,7 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    print_report,
     require_config,
 )
 
@@ -379,10 +380,7 @@ def contracts_cmd(
         report = audit_contracts(cfg, name=name, use_image_headers=image_headers)
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    if json_output:
-        json_print(report)
-    else:
-        console.print(report)
+    print_report(report, json_output=json_output)
     if report["unknown"] or any(f["severity"] == "error" for f in report["findings"]):
         raise typer.Exit(code=EXIT_MISMATCH)
 
@@ -437,10 +435,7 @@ def reconcile_cmd(
         )
     except (OSError, ValueError, RenameError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    if json_output:
-        json_print(report)
-    else:
-        console.print(report)
+    print_report(report, json_output=json_output)
 
 
 if __name__ == "__main__":

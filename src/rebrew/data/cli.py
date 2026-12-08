@@ -24,6 +24,7 @@ from rebrew.cli import (
     json_print,
     option_default,
     parse_va,
+    print_report,
     refusal_kind,
     require_config,
 )
@@ -853,10 +854,7 @@ def audit_literals_cmd(
         )
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
-    if json_output:
-        json_print(report)
-    else:
-        console.print(report)
+    print_report(report, json_output=json_output)
     if not report["complete"]:
         raise typer.Exit(code=EXIT_MISMATCH)
 

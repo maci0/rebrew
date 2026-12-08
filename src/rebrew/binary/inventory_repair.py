@@ -9,6 +9,7 @@ from rebrew.cli import (
     error_exit,
     json_print,
     parse_va,
+    print_report,
     require_config,
 )
 lazy from rebrew.catalog.inventory import preview_verified_extents, repair_inventory_extents
@@ -101,10 +102,7 @@ def main(
             sizes[int(merged["va"], 16)] = int(merged["new_size"])
         module = str(getattr(cfg, "module", "") or "")
         report["rows_synced"] = set_function_extents(cfg.metadata_dir, sizes, module=module)
-    if json_output:
-        json_print(report)
-    else:
-        console.print(report)
+    print_report(report, json_output=json_output)
 
 
 def main_entry() -> None:
