@@ -172,7 +172,7 @@ make lint   # ruff check . + ruff format --check (make format for the formatter,
 make biome-check  # biome check on dashboard JS (make biome-format writes; make biome installs the pin)
 make mypy   # checks the modules listed in pyproject.toml
 make check  # pre-commit hooks with consistent terminal settings
-make all    # lint+test(+coverage floor)+cli-contract gates; make pr-check adds hooks, platforms, package gates
+make all    # lint+test(+coverage floor)+cli-contract+platforms C gates; make pr-check adds hooks, platforms, package gates
 ```
 
 ## Performance notes (GA scoring hot loop)
