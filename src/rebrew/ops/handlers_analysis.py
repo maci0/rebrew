@@ -516,23 +516,38 @@ def binary_operand_locations(config: WorkerConfig, req: OperandLocationsRequest)
             raise invalid_request("operand locations are outside their bounds")
     with binary_file(config, req.file, req.url, req.sha256, "file") as path:
         info = load_binary(path)
-        decoder = capstone_handle(*capstone_config_for(info), detail=True)
+        cs_arch, cs_mode = capstone_config_for(info)
+        lite = capstone_handle(cs_arch, cs_mode, detail=False)
+        detail = capstone_handle(cs_arch, cs_mode, detail=True)
         results: list[list[list[int]]] = []
         for function in req.functions:
             code = extract_bytes_at_va(info, function.va, function.size, trim_padding=False)
             if code is None or len(code) != function.size:
                 raise invalid_request("operand extent is not file backed")
             wanted = set(function.locations)
+            if not wanted:
+                results.append([])
+                continue
+            wanted_offs = {off for off, _idx in wanted}
+            max_off = max(wanted_offs)
+            mv = memoryview(code)
             valid: set[tuple[int, int]] = set()
-            for instruction in decoder.disasm(code, function.va):
-                offset = int(instruction.address) - function.va
-                valid.update(
-                    (offset, index)
-                    for index in range(len(instruction.operands))
-                    if (offset, index) in wanted
-                )
-                if valid == wanted:
+            for addr, size, _mnem, _op_str in lite.disasm_lite(mv, function.va):
+                offset = int(addr) - function.va
+                if offset > max_off:
                     break
+                if offset in wanted_offs:
+                    for instruction in detail.disasm(
+                        mv[offset : offset + int(size)], int(addr), count=1
+                    ):
+                        valid.update(
+                            (offset, index)
+                            for index in range(len(instruction.operands))
+                            if (offset, index) in wanted
+                        )
+                        break
+                    if valid == wanted:
+                        break
             results.append([list(location) for location in sorted(valid)])
     return {"locations": results}
 

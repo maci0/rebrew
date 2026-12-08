@@ -314,15 +314,21 @@ def load_metadata_collection(
         if validate is not None:
             validate(plain)
         return plain
-    merged: dict[str, Any] = tomlkit.document() if roundtrip else {}
+    # For split .d/ collections (len(paths) > 1), write_metadata_collection
+    # diffs the merged mapping against original_records and lazily opens only
+    # modified drop-ins via _roundtrip_member; eager tomlkit.parse on every
+    # drop-in is pure waste.
+    merged: dict[str, Any] = {}
     owners: dict[tuple[str, ...], Path] = {}
     for member in paths:
-        doc = load(member)
+        stat = member.stat()
+        fingerprint = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
+        doc = clone_plain(_parsed_member(member, fingerprint))
         if validate is not None:
             validate(doc)
         for container in ("definitions", "files", "types"):
             if container in doc and container not in merged:
-                merged[container] = tomlkit.table() if roundtrip else {}
+                merged[container] = {}
         if "source" in doc:
             merged.setdefault("source", {"definitions": {}, "files": {}})
         if "format" in doc:

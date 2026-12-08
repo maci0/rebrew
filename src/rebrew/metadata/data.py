@@ -805,21 +805,21 @@ def patch_data_fields_batch(
     directory = resolve_metadata_dir(directory)
     path = directory / DATA_METADATA_FILENAME
 
-    def prepare() -> tuple[Any, str, int]:
+    def prepare(*, locked: bool) -> tuple[Any, str, int]:
         digest = _data_document_digest(path)
         if expected_digest is not None and digest != expected_digest:
             raise ValueError("data metadata changed since preview; review a new preview")
         doc = load_metadata_for_write(path, "data metadata", known_fields=DATA_METADATA_FIELDS)
-        if _data_document_digest(path) != digest:
+        if not locked and _data_document_digest(path) != digest:
             raise ValueError("data metadata changed while reading; retry")
         changed = _patch_data_document(doc, normalized, now=now)
         return doc, digest, changed
 
-    # Validate the whole operation before the lock can create any files.
-    doc, digest, changed = prepare()
-    if not dry_run:
+    if dry_run:
+        _doc, digest, changed = prepare(locked=False)
+    else:
         with metadata_write_lock(directory, DATA_METADATA_FILENAME):
-            doc, digest, changed = prepare()
+            doc, digest, changed = prepare(locked=True)
             if changed:
                 stamp_format(doc)
                 metadata_store(path).write(doc, "metadata")

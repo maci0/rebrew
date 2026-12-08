@@ -66,6 +66,21 @@ class _Chunk:
         return self.doc
 
 
+_PLAIN_TOML_SCALARS = (str, int, float, bool)
+
+
+def _is_plain_toml_value(value: Any) -> bool:
+    """True when *value* contains only plain Python TOML types safe for ``rtoml.dumps``."""
+    vtype = type(value)
+    if vtype in _PLAIN_TOML_SCALARS:
+        return True
+    if vtype is dict:
+        return all(type(k) is str and _is_plain_toml_value(v) for k, v in value.items())
+    if vtype is list:
+        return all(_is_plain_toml_value(item) for item in value)
+    return False
+
+
 class LazyDocument(MutableMapping[str, Any]):
     """A TOML document whose top-level tables are tomlkit-parsed on first access."""
 
@@ -103,16 +118,44 @@ class LazyDocument(MutableMapping[str, Any]):
             # tomlkit places a new scalar before the first table.
             self._preamble[key] = value
         else:
-            # tomlkit appends a new table after the last item; parsing the last
-            # record with it reproduces the separator tomlkit would choose.
-            if not self._chunks:
-                self._chunks.append(_Chunk("", key))
-                self._chunks[-1].doc = tomlkit.document()
+            # Give each newly inserted table its own chunk so batch inserts do
+            # not build one giant tail TOMLDocument (O(N^2) tomlkit AST/dumps).
+            # Trailing blank lines belong to the preceding chunk/preamble so
+            # every chunk begins at '[' and _rendered_chunks hits the split cache.
+            prev_live: _Chunk | None = None
+            for cand in reversed(self._chunks):
+                if cand.keys:
+                    prev_live = cand
+                    break
+            if prev_live is not None:
+                if prev_live.doc is None:
+                    if prev_live.raw and not prev_live.raw.endswith("\n"):
+                        prev_live.raw += "\n\n"
+                    elif prev_live.raw and not prev_live.raw.endswith("\n\n"):
+                        prev_live.raw += "\n"
+                else:
+                    prev_text = tomlkit.dumps(prev_live.doc)
+                    if prev_text and not prev_text.endswith("\n\n"):
+                        prev_live.doc.add(tomlkit.nl())
+            elif self._preamble:
+                pre_text = tomlkit.dumps(self._preamble)
+                if pre_text and not pre_text.endswith("\n\n"):
+                    self._preamble.add(tomlkit.nl())
+            if type(value) is dict and _is_plain_toml_value(value):
+                import rtoml
+
+                piece = rtoml.dumps({key: value})
+                chunk = _Chunk(piece, key)
+                self._chunks.append(chunk)
+                self._index[key] = chunk
+                self._plain[key] = clone_plain(value)
             else:
-                self._chunks[-1].keys.append(key)
-            tail = self._chunks[-1]
-            tail.parsed()[key] = value
-            self._index[key] = tail
+                chunk = _Chunk("", key)
+                doc = tomlkit.document()
+                doc[key] = value
+                chunk.doc = doc
+                self._chunks.append(chunk)
+                self._index[key] = chunk
 
     @override
     def __delitem__(self, key: str) -> None:
