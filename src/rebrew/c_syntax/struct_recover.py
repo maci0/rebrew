@@ -1003,7 +1003,7 @@ def recover_project_structs(
     # a second run would re-append the same typedefs (duplicate definitions).
     if output is not None and output.exists():
         apply_key = output.resolve()
-        if apply_key not in {p.resolve() for p in sources}:
+        if not any(p.resolve() == apply_key for p in sources):
             sources.append(output)
     existing = existing_structs(sources)
     # Offsets ≥ the image base are absolute addresses (Kuna folds

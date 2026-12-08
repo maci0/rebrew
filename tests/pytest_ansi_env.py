@@ -307,18 +307,6 @@ _GATED_FILES: dict[str, frozenset[str]] = {
             "test_decompiler",
         }
     ),
-    "declib": frozenset(
-        {
-            "test_binsync_cli",
-            "test_binsync_diff",
-            "test_binsync_export",
-            "test_binsync_import",
-            "test_binsync_overlay",
-            "test_binsync_reconcile",
-            "test_binsync_roundtrip",
-            "test_property_binsync_serial",
-        }
-    ),
     "resembl": frozenset({"test_scoring", "test_verify_extended"}),
     # Whole-module ``importorskip("declib")`` files collect zero tests
     # without the extra, so ``-rs`` stays silent; ``test_doctor`` gates

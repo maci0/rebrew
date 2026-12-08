@@ -774,16 +774,28 @@ def _plan(
     names = _constant_sites(raw, sites) if sites else None
     contexts: dict[tuple[str, ...], set[str]] = {}
     resolved_source = source.resolve()
+    # One resolve per config root, not one per (config, root) inside the
+    # generator re-evaluated per element; roots repeat across configs only
+    # via shared_dir, so cache by path.
+    _resolved_roots: dict[Path, Path] = {}
+
+    def _resolve_root(path: Path) -> Path:
+        hit = _resolved_roots.get(path)
+        if hit is None:
+            hit = path.resolve()
+            _resolved_roots[path] = hit
+        return hit
+
     for cfg in configs:
         module = target_module(cfg)
         roots = [cfg.reversed_dir, *([cfg.shared_dir] if cfg.shared_dir is not None else [])]
         selected = (
-            [source]
-            if any(resolved_source.is_relative_to(path.resolve()) for path in roots)
-            else []
+            [source] if any(resolved_source.is_relative_to(_resolve_root(p)) for p in roots) else []
         )
         files, _ = collect_target_sources(cfg, module, sources=selected)
-        if resolved_source not in {file.resolve() for file in files}:
+        # Membership against the returned list (usually 0/1 files here) via
+        # any() avoids resolving every file to build a set discarded at once.
+        if not any(resolved_source == file.resolve() for file in files):
             continue
         rel = identity_file(source, cfg.metadata_dir)
         rows = [

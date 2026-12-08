@@ -396,6 +396,10 @@ def _change(
     replacement_text = ""
     replacement_encoding = ""
 
+    # Discovered sources, scanned once: the replacement check below and the
+    # reference walk further down both need the same inventory.
+    discovered_sources: list[Path] | None = None
+
     def pin(path: Path, parsed_text: str | None = None) -> None:
         raw = path.read_bytes()
         if parsed_text is not None:
@@ -425,7 +429,8 @@ def _change(
             or (history[-1]["previous"].get("kind") if history else None)
             or "FUNCTION"
         )
-        game_source = source in {path.resolve() for path in iter_sources(cfg.reversed_dir, cfg)}
+        discovered_sources = list(iter_sources(cfg.reversed_dir, cfg))
+        game_source = any(p.resolve() == source for p in discovered_sources)
         if kind == "LIBRARY" and not current.get("kind") and game_source:
             # A retired library claim rebound to the target's own source is game code.
             kind = "FUNCTION"
@@ -509,7 +514,9 @@ def _change(
                     )
     old_name = str(current.get("name") or "")
     references = []
-    sources = list(iter_sources(cfg.reversed_dir, cfg))
+    sources = discovered_sources if discovered_sources is not None else list(
+        iter_sources(cfg.reversed_dir, cfg)
+    )
     # A file bound only to another target declares that target's function; the
     # same placeholder name there is not this binding's caller. Only the
     # prototype check below reads it, and it runs for a replacement alone.
