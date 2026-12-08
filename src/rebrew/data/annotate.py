@@ -377,6 +377,7 @@ def _source_decls_by_va(
     cfg: ProjectConfig | None = None,
     *,
     extra_files: list[Path | None] | None = None,
+    scanned: list[Path] | None = None,
 ) -> dict[int, tuple[str, str]]:
     """Index VA → ``(name, type)`` from VA-anchored source declarations.
 
@@ -395,7 +396,13 @@ def _source_decls_by_va(
     from rebrew.utils import read_source_text
 
     found: dict[int, tuple[str, str]] = {}
-    files = sorted(iter_sources(src_dir, cfg)) if src_dir.exists() else []
+    files = (
+        list(scanned)
+        if scanned is not None
+        else sorted(iter_sources(src_dir, cfg))
+        if src_dir.exists()
+        else []
+    )
     for extra in extra_files or []:
         if extra is not None and extra.is_file() and extra not in files:
             files.append(extra)
@@ -478,14 +485,17 @@ def gen_globals_header(
     # constants owned by the rdata_restore blob) have their bindings and
     # VA-anchored declarations only there.
     stub_path = cfg.root / "src" / "link_stubs.c"
-    source_decls = _source_decls_by_va(src_dir, cfg, extra_files=[stub_path])
+    # One tree walk for both passes: _source_decls_by_va and the binding
+    # scan below iterate the same src_dir sources.
+    header_sources = sorted(iter_sources(src_dir, cfg)) if src_dir.exists() else []
+    source_decls = _source_decls_by_va(
+        src_dir, cfg, extra_files=[stub_path], scanned=header_sources
+    )
     source_types = {va: typ for va, (_name, typ) in source_decls.items()}
     source_names = {va: name for va, (name, _typ) in source_decls.items()}
 
     rows: list[dict[str, Any]] = []
     seen_va: set[int] = set()
-
-    header_sources = sorted(iter_sources(src_dir, cfg))
     if stub_path is not None and stub_path.is_file() and stub_path not in header_sources:
         header_sources.append(stub_path)
 
