@@ -50,7 +50,12 @@ def test_target_must_be_nfc():
     with pytest.raises(CoverageInputError):
         canonical_coverage_input(value)
     value["target"] = "caf\u00e9"
-    assert canonical_coverage_input(value)
+    # Bare truthiness passed for any non-empty bytes (including a
+    # wrong-encoding canonicalizer): pin the digest the bytes must give.
+    assert (
+        coverage_input_digest(value) == hashlib.sha256(canonical_coverage_input(value)).hexdigest()
+    )
+    assert "target" in canonical_coverage_input(value).decode("utf-8")
     value["target"] = "bad\ud800target"
     with pytest.raises(CoverageInputError):
         canonical_coverage_input(value)
@@ -285,7 +290,11 @@ def test_verification_id_must_be_nfc() -> None:
         "reloc_count": 0,
         "result_digest": "b" * 64,
     }
-    assert canonical_verification_records([row])
+    # Exact bytes, not bare truthiness: any non-empty return passed.
+    canonical = canonical_verification_records([row])
+    assert canonical.startswith(b'[{"match_count":4,"obj_size":4,"reloc_count":0,')
+    assert canonical.endswith(b'"verification_id":"caf\xc3\xa9"}]')
+    assert b'"source":"src/add.c"' in canonical
     for bad in ("cafe\u0301", "bad\udcff"):
         with pytest.raises(CoverageInputError):
             canonical_verification_records([{**row, "verification_id": bad}])

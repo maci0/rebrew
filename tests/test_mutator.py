@@ -1589,9 +1589,16 @@ class TestWhileToGotoLoop:
     def test_preserves_body(self) -> None:
         src = "void f() { while (cond) {\n    foo();\n    bar();\n} }"
         result = mut_while_to_goto_loop(src, _rng())
+        # Exact: substring checks alone pass on the unchanged input, so a
+        # mutant returning src would keep the body asserts while never
+        # converting the loop to gotos (sibling test above pins the
+        # goto shape, but this case must not pass over identity output).
         assert result is not None
+        assert result != src, result
+        assert "while" not in result, result
         assert "foo()" in result
         assert "bar()" in result
+        assert result.index("foo()") < result.index("bar()"), result
 
 
 class TestInjectDummyVar:
@@ -1637,10 +1644,11 @@ class TestScopeVariable:
     def test_scopes_variable_in_block(self) -> None:
         src = "int f() {\n    int x;\n    x = 5;\n    return x;\n}"
         result = mut_scope_variable(src, _rng())
-        assert result is not None
-        assert "{" in result
-        assert "int x" in result
-        assert "x = 5" in result
+        # Exact: every substring below already occurs in src, so an
+        # identity mutant passed all three; pin the scoped block shape.
+        assert result == (
+            "int f() {\n    {\n        int x;\n        x = 5;\n    }\n    return x;\n}"
+        )
 
     def test_no_match(self) -> None:
         assert mut_scope_variable("// no function", _rng()) is None
@@ -1794,11 +1802,20 @@ void f(int uMsg) {
 class TestReorderSwitchCases:
     def test_reorders_switch_cases(self) -> None:
         result = mut_reorder_switch_cases(SWITCH_SOURCE, _rng())
+        # Order matters: presence + ``!=`` passed for a whitespace-only
+        # rewrite that never moved a case. _rng() is seeded, so the
+        # case-label order is pinned exactly (seen from the implementation).
         assert result is not None
         assert result != SWITCH_SOURCE
-        assert "WM_COMMAND" in result
-        assert "WM_INITDIALOG" in result
-        assert "WM_INITMENU" in result
+        labels = [
+            line.strip() for line in result.splitlines() if "case " in line or "default:" in line
+        ]
+        assert labels == [
+            "case WM_INITDIALOG:",
+            "case WM_COMMAND:",
+            "case WM_INITMENU:",
+            "default:",
+        ], result
 
     def test_no_match_single_case(self) -> None:
         src = "void f(int x) { switch(x) { case 1: break; } }"
@@ -1846,9 +1863,20 @@ class TestSplitSwitch:
 class TestMoveSwitchDefault:
     def test_moves_switch_default(self) -> None:
         result = mut_move_switch_default(SWITCH_SOURCE, _rng())
+        # Position, not presence: "default" occurs in the input too, so
+        # a whitespace-only rewrite passed. Default must now lead.
         assert result is not None
-        assert "default" in result
         assert result != SWITCH_SOURCE
+        labels = [
+            line.strip() for line in result.splitlines() if "case " in line or "default:" in line
+        ]
+        assert labels[0] == "default:", result
+        assert set(labels) == {
+            "case WM_COMMAND:",
+            "case WM_INITDIALOG:",
+            "case WM_INITMENU:",
+            "default:",
+        }, result
 
     def test_no_default(self) -> None:
         no_default = "void f(int x) { switch(x) { case 1: break; case 2: break; } }"
