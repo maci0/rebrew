@@ -47,3 +47,12 @@ def _legacy_error(data: Any, result: Any) -> dict[str, Any] | None:
     if not {"kind", "message", "hint"} <= set(error):
         return None
     return {"error": error["message"], "code": getattr(result, "exit_code", None)}
+
+
+def undocumented_members(members: Any, command: str) -> list[str]:
+    """Members of a JSON reply that the ``### `rebrew <command>``` section of docs/CLI.md never names."""
+    from pathlib import Path
+
+    cli_md = (Path(__file__).resolve().parents[1] / "docs" / "CLI.md").read_text("utf-8")
+    section = cli_md.split(f"### `rebrew {command}`\n", 1)[1].split("\n### ", 1)[0]
+    return [key for key in members if f"`{key}`" not in section]

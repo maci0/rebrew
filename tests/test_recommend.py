@@ -56,6 +56,16 @@ class TestMerge:
         assert recs[0].files == ["a.c", "b.c"]
         assert "rebrew source merge" in recs[0].command
 
+    def test_json_row_members_are_documented(self) -> None:
+        from cli_json import undocumented_members
+
+        (rec,) = recommend_layout([_cluster(0, [0x1000, 0x1100])], {0x1000: "a.c", 0x1100: "b.c"})
+        row = rec.to_dict({0x1000: "f"})
+        assert (
+            undocumented_members(["recommendations", "applied", "failed", *row], "recommend") == []
+        )
+        assert undocumented_members(row["functions"][0], "recommend") == []
+
     def test_single_file_cluster_is_silent(self) -> None:
         recs = recommend_layout(
             [_cluster(0, [0x1000, 0x1100])],

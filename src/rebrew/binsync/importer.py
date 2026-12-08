@@ -781,7 +781,7 @@ def import_state(
                         log.warning("stub write failed for VA 0x%x", va, exc_info=True)
                         skipped += 1
                     continue
-                # Not creating — surface as proposed_missing
+                # Not creating: surface as a new_function row in proposed
                 proposed.append(
                     {
                         "va": f"0x{va:08x}",

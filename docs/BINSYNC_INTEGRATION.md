@@ -471,7 +471,7 @@ CONFLICT 0x10001000: local=_OldName vs binsync=_NewName
 ### Examples
 
 For a catalog-known VA with no local binding, a meaningful incoming name is
-eligible for `proposed_missing`. Pass `--create-missing` to materialize a `STUB`.
+eligible for a `new_function` row in import's `proposed` list. Pass `--create-missing` to materialize a `STUB`.
 
 ```bash
 # Preview what would be imported
@@ -561,7 +561,7 @@ for divergence, blocked reconciliation, or deletions requiring resolution.
 - **Prototypes**: BinSync `[header].type` vs local prototype (whitespace-normalized)
 - **Globals**: `global_vars.toml` labels missing or renamed locally
 - **New in BinSync**: catalog-known functions with meaningful incoming names
-  and no local binding, also reported by import as `proposed_missing`
+  and no local binding, also reported by import as `new_function` rows in `proposed`
 - **Types, locals, comments, and deletions**: shared field rules identify incoming, outgoing, and conflicting changes
 - **Freshness**: manifest schema/input/artifact digests and canonical origin/verification freshness in JSON `health`
 
@@ -654,7 +654,7 @@ graph TD
 - **Catalog-only functions**: `rebrew binsync diff` health lists their `name`
   and `size` as pending push, because its local view holds annotations only.
   A meaningful incoming name can appear in `new_in_binsync`. Import proposes
-  it in `proposed_missing` until `--create-missing` creates a `STUB`.
+  it as a `new_function` row in `proposed` until `--create-missing` creates a `STUB`.
 - **Struct layouts** with unknown members, conflicting definitions or unresolved
   scope are omitted from outgoing state (see [Structs](#structs)); existing
   remote layouts and shared history are preserved.

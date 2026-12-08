@@ -546,7 +546,7 @@ class TestBinsyncRoundTrip:
     def test_catalog_aware_import_proposes_missing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """BinSync names for catalog-only VAs surface as proposed_missing."""
+        """BinSync names for catalog-only VAs surface as new_function rows in proposed."""
         write_source(tmp_path / "rebrew-project.toml", _TOML_WITH_SERVER, encoding="utf-8")
         src = tmp_path / "src" / "server"
         src.mkdir(parents=True)

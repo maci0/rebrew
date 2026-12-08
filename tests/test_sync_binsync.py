@@ -6,7 +6,7 @@ from types import SimpleNamespace
 lazy from pathlib import Path
 
 import pytest
-from cli_json import cli_payload
+from cli_json import cli_payload, undocumented_members
 from typer.testing import CliRunner
 
 import rebrew.ghidra.cli as sync_cli
@@ -523,6 +523,7 @@ class TestSyncCli:
         payload = cli_payload(result)
         assert payload["state_dir"] == str(state)
         assert payload["create_functions"] == {"applied": 1, "errors": 1, "operations": 1}
+        assert undocumented_members(payload, "sync pull") == []
         import json
 
         text = result.stdout.strip()

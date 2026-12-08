@@ -11,7 +11,7 @@ from typing import Any, ClassVar, Self
 lazy from collections.abc import Callable, Generator, Iterator
 
 import pytest
-from cli_json import cli_payload
+from cli_json import cli_payload, undocumented_members
 
 from rebrew.compiler.toolchain import (
     TOOLCHAINS,
@@ -1190,6 +1190,7 @@ class TestCli:
         assert data["family"] == "msvc"
         assert data["version_hint"] == "MSVC 6.0"
         assert data["confidence"] == "high"
+        assert undocumented_members(data, "toolchain detect") == []
         assert "msvc-6.0" in data["compatible_profiles"]
         assert "profile" not in data and "aligned" not in data
 
@@ -1731,6 +1732,7 @@ class TestResolveBinaryCaseInsensitive:
         assert result.exit_code == 0
         data = cli_payload(result)
         assert data["host_binary_present"] is True
+        assert undocumented_members(data, "toolchain status") == []
 
 
 class TestDockerOnlyGuard:

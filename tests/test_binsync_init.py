@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from cli_json import cli_payload
+from cli_json import cli_payload, undocumented_members
 from typer.testing import CliRunner
 
 from rebrew.app.main import app
@@ -119,6 +119,7 @@ class TestInit:
         assert _git(state, "show", "binsync/__root__:.gitignore").stdout == ".git/*\n"
         branches = _git(state, "branch", "--list", "--format=%(refname:short)").stdout.split()
         assert "binsync/__root__" in branches
+        assert undocumented_members(payload, "binsync init") == []
         assert "binsync/tester" in branches
         assert _git(state, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == "binsync/tester"
         # Writable: BinSync's own commits rewrite the state files on this tree.

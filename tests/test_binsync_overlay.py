@@ -14,7 +14,7 @@ lazy from pathlib import Path
 import pytest
 import tomlkit
 from bin_util import make_pe
-from cli_json import cli_payload
+from cli_json import cli_payload, undocumented_members
 from source_util import write_source
 from typer.testing import CliRunner
 
@@ -165,6 +165,7 @@ class TestOverlayNameTransfer:
         assert payload["target"] == "B"
         assert payload["matches"] == 1
         assert payload["applied_names"] == 1
+        assert undocumented_members(payload, "binsync overlay") == []
         text = dest.read_text(encoding="utf-8")
         assert "Meaningful" in text
         assert "func_401040" not in text

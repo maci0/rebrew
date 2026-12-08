@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from typing import Self
 
 import pytest
-from cli_json import cli_payload
+from cli_json import cli_payload, undocumented_members
 from source_util import SourceFixture, write_source
 from typer.testing import CliRunner
 
@@ -647,4 +647,5 @@ class TestSkeletonCliModes:
         data = cli_payload(result)
         assert data["action"] == "none"
         assert data["covered_by"] == "func_a.c"
+        assert undocumented_members(data, "skeleton") == []
         assert not (cfg.reversed_dir / "func_a.c").exists()

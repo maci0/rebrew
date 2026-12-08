@@ -651,6 +651,10 @@ content still exits 2 without `--force`. In `--batch` mode, a VA whose name
 sanitizes to a file this batch already wrote is skipped with a `SKIP` line,
 even under `--force`.
 
+A single VA that an existing source already covers writes nothing and exits 0;
+its JSON reply has `action` `"none"`, `covered_by` (that source file) and
+`message`.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `VA` | str | none | Function VA in hex (e.g. 0x10003da0). Excludes --batch |
@@ -1220,6 +1224,14 @@ exception on a zero status, counts as 2. The shared-twins lane runs
 merges into its own new `<first file stem>_twins.c` in the project's `shared_dir`
 (numbered past an existing file, never replacing one); with no `shared_dir` the
 lane fails with status 2.
+
+`--json` prints `recommendations`, a list of rows. Each row has `kind` (the lane),
+`cluster_id` (the `cu-map` cluster, the twin group for `shared-twins`, `-1`
+for the other lanes without clusters),
+`confidence`, `functions` (`va`, `name`), `files`, `evidence`, `command` (empty
+when there is nothing to run) and `applyable` (whether `--apply` runs it).
+`--apply --json` prints `applied`, plus `failed` when a child failed; each
+entry is the child command line with its exit status.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -5842,6 +5854,13 @@ its fetch).
 `operations` on a preview. A non-zero `errors` count exits 2 after that
 document.
 
+The rest of the `--json` document is the [`rebrew binsync import`](#rebrew-binsync-import)
+reply: `state_dir`, the counts `applied_names`, `applied_prototypes`,
+`applied_globals`, `applied_structs`, `applied_enums`, `applied_typedefs`,
+`applied_locals`, `applied_comments` and `applied_notes`, `health`, `conflicts`,
+`skipped`, and when present `proposed`, `skipped_details`, `conflict_details`,
+`module` and `peers`.
+
 
 ```bash
 rebrew sync pull --dry-run --json
@@ -6001,6 +6020,9 @@ created from the root if missing. That covers a second user joining and a
 rerun after a crash past the root commit. A root `binary_hash` that differs
 from the target binary's MD5 errors.
 
+`--json` prints `state_dir`, `target`, `user`, `binary_hash`, `root_branch`
+(`binsync/__root__`), `user_branch` (`binsync/<user>`) and `dry_run`.
+
 A directory that is already a git repository with commits or staged files, and
 no `binsync/__root__`, is refused (with `--dry-run` too): the root is an orphan
 commit, which would carry that index, so the project's sources and binary would
@@ -6054,6 +6076,15 @@ resolves it; the command exits `1` while any conflict is unresolved. That exit
 comes after the run: without `--dry-run`, non-conflicting fields and definitions
 are already written. Use `--dry-run` to preview before writing.
 
+`--json` prints `state_dir`, `from_target` (the source target), `target`,
+`dry_run`, `matches` (structurally matched functions), the counts
+`applied_names`, `applied_prototypes`, `applied_notes`, `applied_globals`,
+`applied_structs`, `applied_enums`, `applied_typedefs`, `applied_locals`,
+`applied_comments` and `applied_ghidra` (BinSync names kept as the `ghidra`
+field under `--accept-local`), `skipped`, `touched_vas` (destination VAs whose
+metadata was written), `conflicts`, and `proposed` in the
+[`rebrew binsync import`](#rebrew-binsync-import) row shape.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `STATE_DIR` | path | required | BinSync state directory of the related target |
@@ -6091,6 +6122,8 @@ Import the other BinSync users' branches into the project.
 In a BinSync repo every binsync/<user> branch except rebrew's own is
 imported (fetched from --remote first when it is configured); a plain
 state directory is fast-forwarded and imported from its working tree.
+`--json` prints the [`rebrew binsync import`](#rebrew-binsync-import) reply,
+with `peers` in a BinSync repo.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -6138,6 +6171,14 @@ prototype is read from its C definition. JSON `warnings` lists a VA with two
 identities and a row name that is not a C identifier (exported as
 `func_<va>`). State files are written mode 0644 so BinSync can commit over them.
 
+`--json` also prints `outdir`, `dry_run`, the counts `functions`, `globals`,
+`structs`, `enums`, `typedefs` and `comments`, and the files written:
+`function_files` and `struct_files` (lists), `global_vars_file`, `enums_file`,
+`typedefs_file`, `comments_file` and `metadata_file` (`null` when not written).
+When present: `user` (the BinSync user written as), `health`, `cleaned` (stale
+state files `--clean` removed), `clean_skipped` (why `--clean` removed
+nothing), `commit` and `module`.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `OUTDIR` | path | required | Output directory for the BinSync state |
@@ -6153,8 +6194,21 @@ identities and a row name that is not a C identifier (exported as
 
 Import a BinSync state directory into rebrew metadata.  Also reads the project
 file / catalog so that BinSync names for **catalog-known but not yet reversed**
-functions surface as `proposed_missing`; pass `--create-missing` to materialize
-them as STUB files.
+functions surface in `proposed` (`field` `new_function`); pass
+`--create-missing` to materialize them as STUB files.
+
+`--json` prints `state_dir`, `dry_run`, one count per field kind applied
+(under `--dry-run`, the count that would apply): `applied_names`,
+`applied_prototypes`, `applied_globals`, `applied_structs`, `applied_enums`,
+`applied_typedefs`, `applied_locals`, `applied_comments`, `applied_notes`; then
+`health` ([BINSYNC_INTEGRATION.md](BINSYNC_INTEGRATION.md#field-ownership-reconciliation-and-provenance)),
+and the counts `conflicts` and `skipped`. Present only when non-empty:
+`proposed`, one row per change previewed, held as a conflict, or proposed for a
+catalog-only function (`va`, `field`, `local`, `binsync`, and `action` when the
+row needs one; a struct member row has `type` instead of `va`);
+`skipped_details` (`va`, `field`, `reason`); `conflict_details`. `module`
+appears with `--module`, and `peers` (the BinSync users imported) when the
+state directory is a BinSync repo.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -6933,6 +6987,13 @@ Podman or experimental unshare via `compiler.execution_backend`), so the image
 state is the primary signal; the vendored tree is informational (it is
 the byte-identical source the image builds from).
 
+`--json` prints `name`, `image`, `binary`, `description`, `image_pulled`
+(`null` with no image, no container runtime, or a failed inspect),
+`host_binary_present` (the vendored tree's binary, or for an image-less
+toolchain the binary on `PATH`; `null` when there is neither or the probe
+failed), `resolved_host` (the vendored binary's path) and `host_probe_error`
+(why the vendored probe failed).
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `NAME` | str | required | Toolchain name (e.g. msvc-6.0, delphi-1.0) |
@@ -6943,6 +7004,16 @@ the byte-identical source the image builds from).
 `rebrew toolchain detect [OPTIONS] BINARY`
 
 Detect which compiler/toolchain built a binary; check profile alignment.
+
+`--json` prints `binary`, `family` (`msvc`, `mingw`, `zig`, `delphi`, a plugin family,
+`unknown`), `version_hint`, `confidence` (`low`, `medium`, `high`),
+`detected_by` (the backend), `arch`, `flags`, `evidence`, `crt`, `crt_linkage`
+(`dynamic`, `static`, or `null` when unknown), `base_cflags_hint` (suggested
+`base_cflags` when the imports identify a CRT), `packed`, `packer`, `codegen`,
+`msvc_version` (the exact compiler version from PE metadata),
+`suggested_profiles` (version-exact profiles) and `compatible_profiles` (every
+profile that can match the detected family). `null` means not determined. Inside a project
+it adds `profile`, `aligned` and `explanation` for the configured profile.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

@@ -8,7 +8,7 @@ from typing import Any, cast
 
 import pytest
 import tomlkit
-from cli_json import cli_payload
+from cli_json import cli_payload, undocumented_members
 from source_util import SourceFixture, write_source, write_store_fixture
 from typer.testing import CliRunner
 
@@ -486,6 +486,7 @@ class TestBinsyncExportJson:
         assert "globals" in data
         assert "structs" in data
         assert "function_files" in data
+        assert undocumented_members(data, "binsync export") == []
         assert data["functions"] == 1
         assert data["globals"] == 0
 
@@ -1404,6 +1405,7 @@ class TestDeclibParse:
         monkeypatch.chdir(proj_b)
         result = runner.invoke(app, ["binsync", "import", str(state_a), "--json"])
         assert result.exit_code == 0, result.output
+        assert undocumented_members(cli_payload(result), "binsync import") == []
         entry = get_entry(proj_b, 0x10001000, "SERVER")
         assert entry.get("locals") == {"-4": {"name": "ret", "type": "int", "size": 4}}
         assert entry.get("comments")
