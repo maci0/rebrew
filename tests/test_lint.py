@@ -4452,6 +4452,68 @@ def test_batch_retired_paths_avoid_revalidating_each_source(
     assert result.kind_counts["INACTIVE"] == 1
 
 
+def test_retired_leftover_anchor_free_names_use_one_pass(tmp_path: Path) -> None:
+    """Anchor-free leftovers keep per-name outcomes through the batched lookup.
+
+    Pins the cases the per-definition scan decided: a nameless previous
+    claim retires any name, a previous claim in this file retires none, and
+    a row currently claiming this file under the name retires none.
+    """
+    from rebrew.lint.source_rules import retired_leftover
+
+    def event(previous: dict[str, str]) -> dict[str, Any]:
+        return {
+            "action": "retire",
+            "reason": "reviewed",
+            "changed_at": "2026-01-01T00:00:00+00:00",
+            "previous": previous,
+            "replacement": {},
+            "counterpart_va": 0,
+        }
+
+    def write(name: str, text: str) -> Path:
+        path = tmp_path / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    retired = write("moved.c", "int ret0(void) { return 0; }\n")
+    entries = {
+        ("SERVER", 1): {
+            "file": "elsewhere.c",
+            "name": "ret0",
+            "binding_history": [event({"file": "old.c", "name": "ret0"})],
+        }
+    }
+    assert retired_leftover(retired, entries, tmp_path, tmp_path)
+
+    mixed = write("mixed.c", "int ret0(void) { return 0; }\nint nope(void) { return 1; }\n")
+    assert not retired_leftover(mixed, entries, tmp_path, tmp_path)
+
+    nameless = write("nameless.c", "int anything(void) { return 0; }\n")
+    nameless_entries = {
+        ("SERVER", 1): {
+            "file": "elsewhere.c",
+            "name": "x",
+            "binding_history": [event({"file": "old.c", "name": ""})],
+        }
+    }
+    assert retired_leftover(nameless, nameless_entries, tmp_path, tmp_path)
+
+    here = tmp_path / "old.c"
+    here.write_text("int ret0(void) { return 0; }\n", encoding="utf-8")
+    assert not retired_leftover(here, entries, tmp_path, tmp_path)
+
+    current = write("current.c", "int ret0(void) { return 0; }\n")
+    current_entries = {
+        ("SERVER", 1): {
+            "file": "current.c",
+            "name": "ret0",
+            "binding_history": [event({"file": "old.c", "name": "ret0"})],
+        }
+    }
+    assert not retired_leftover(current, current_entries, tmp_path, tmp_path)
+
+
 def test_file_lint_reuses_batch_metadata_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

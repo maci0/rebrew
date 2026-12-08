@@ -312,16 +312,13 @@ def main(
     source_files: frozenset[str] | None = None
     provenance_by_file: dict[str, list[Any]] | None = None
     if cfg is not None:
-        from rebrew.metadata.binding_history import historical_source_files
+        from rebrew.metadata.binding_history import historical_source_paths
         from rebrew.metadata.source_provenance import load_source_files, load_source_provenance
 
         assert metadata_directory is not None
-        historical_sources = {
-            path
-            for row in (_preloaded_metadata or {}).values()
-            if row.get("binding_history", []) != []
-            for path in historical_source_files(row, metadata_directory, cfg.root)
-        }
+        historical_sources = historical_source_paths(
+            _preloaded_metadata or {}, metadata_directory, cfg.root
+        )
         # One store read for the batch. Loading it per file made lint stat and
         # glob the whole metadata collection once per source (`--fix` and the
         # plain check share this path).

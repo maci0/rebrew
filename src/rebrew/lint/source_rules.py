@@ -455,6 +455,9 @@ def retired_leftover(
         return True
     # An anchor-free leftover is recognised by the definitions it still holds:
     # each name must be one a reviewed change retired from a different file.
+    # One batched pass over the history rows answers every definition;
+    # asking per definition re-validated each row's history and re-resolved
+    # each retired path per name.
     definitions = [name for name, _line in find_c_function_definitions(source)]
     if not definitions:
         # A comment-only leftover has no definitions. Use its retired claim
@@ -468,15 +471,11 @@ def retired_leftover(
                 if previous_file and Path(previous_file).name == filepath.name:
                     return True
         return False
-    for name in definitions:
-        retired = False
-        for entry in entries.values():
-            if retired_source_elsewhere(entry, name, filepath, metadata_dir, project_root):
-                retired = True
-                break
-        if not retired:
-            return False
-    return True
+    from rebrew.metadata.binding_history import retired_names_elsewhere
+
+    return retired_names_elsewhere(
+        entries, metadata_dir, project_root, filepath, definitions
+    ) == set(definitions)
 
 
 def check_E023_naked_asm(
@@ -1211,7 +1210,7 @@ def lint_file(
         else load_data_metadata(_metadata_dir, deepcopy=False)
     )
     if not all_headers:
-        from rebrew.metadata.binding_history import historical_source_files
+        from rebrew.metadata.binding_history import historical_source_paths
         from rebrew.metadata.functions import resolve_metadata_dir
         from rebrew.workspace.config import walk_up_to_root
 
@@ -1221,11 +1220,8 @@ def lint_file(
         if (
             resolved in preloaded_historical_sources
             if preloaded_historical_sources is not None
-            else any(
-                resolved in historical_source_files(row, directory, project_root)
-                for row in _metadata_entries.values()
-                if row.get("binding_history", []) != []
-            )
+            else resolved is not None
+            and resolved in historical_source_paths(_metadata_entries, directory, project_root)
         ):
             # Explicitly retired TUs remain reviewable source, outside compilation.
             result.kind_counts["INACTIVE"] += 1

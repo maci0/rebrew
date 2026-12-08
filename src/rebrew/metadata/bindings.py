@@ -1037,8 +1037,6 @@ def file_backed_by_metadata(
     from rebrew.metadata.functions import resolve_metadata_dir
 
     metadata_dir = resolve_metadata_dir(metadata_dir)
-    rel = unicodedata.normalize("NFC", os.path.relpath(filepath, metadata_dir).replace(os.sep, "/"))
-    suffixes = {rel}
     if function_entries is None:
         from rebrew.metadata.functions import load_metadata
 
@@ -1049,11 +1047,18 @@ def file_backed_by_metadata(
         from rebrew.metadata.data import data_rows_for_path
 
         return bool(data_rows_for_path(metadata_dir, filepath))
-    for entry in data_entries.values():
-        stored = str(entry.get("file", "")).replace("\\", "/")
-        if stored and unicodedata.normalize("NFC", stored) in suffixes:
-            return True
-    return False
+    # Indexed by stored file path (NFC, backslashes folded) instead of
+    # rescanning every data row per anchor-free file; the index is memoized
+    # per loaded document, as in data_rows_for_path.
+    from rebrew.metadata.data import data_file_index, data_rows_for_path
+
+    return bool(
+        data_rows_for_path(
+            metadata_dir,
+            filepath,
+            index=data_file_index(metadata_dir, copy=False, data_entries=data_entries),
+        )
+    )
 
 
 def _annotations_from_metadata(

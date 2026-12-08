@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 lazy import copy
+lazy from collections.abc import Iterable
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
 lazy from typing import Any
@@ -112,6 +114,135 @@ def historical_source_files(
             root = project_root if claim.get("kind") == "LIBRARY" else metadata_dir
             paths.add((root / validate_identity_file(claim["file"])).resolve())
     return paths
+
+
+def historical_source_paths(
+    entries: dict[tuple[str, int], dict[str, Any]], metadata_dir: Path, project_root: Path
+) -> set[Path]:
+    """Resolved retired paths for a whole store, validated once per row with history.
+
+    A batch caller used to call :func:`historical_source_files` per row per
+    source file — O(files x history rows) validations plus one
+    ``Path.resolve()`` per event.  This builds the set the batch already
+    passed around one row at a time, without changing its contents.
+    """
+    paths: set[Path] = set()
+    for row in entries.values():
+        if row.get("binding_history", []) == []:
+            continue
+        paths.update(historical_source_files(row, metadata_dir, project_root))
+    return paths
+
+
+#: Per-store retired-claim index, keyed by (store identity, roots), and
+#: the store itself pinned so a freed dict's ``id`` is never reused as a
+#: live key (same shape as ``DATA_SECTION_NAMES`` in lint).  The index
+#: holds ``previous`` claims as resolved ``(path, name)`` pairs plus each
+#: row's current ``(path, name)``, so one pass serves every file in a
+#: batch; the per-name predicate used to re-validate every row's history
+#: and re-resolve every retired path on each call.  Capped like the
+#: sibling memos: past the cap both dicts clear, so a long-lived process
+#: over many stores does not pin them forever.
+_RETIRED_CLAIMS: dict[
+    tuple[int, str, str], list[tuple[Path | None, str | None, tuple[tuple[Path, str | None], ...]]]
+] = {}
+_RETIRED_CLAIMS_OWNER: dict[tuple[int, str, str], dict[tuple[str, int], dict[str, Any]]] = {}
+_RETIRED_CLAIMS_MAX = 4
+_RETIRED_CLAIMS_LOCK = threading.Lock()
+
+
+def _retired_claims(
+    entries: dict[tuple[str, int], dict[str, Any]], metadata_dir: Path, project_root: Path
+) -> list[tuple[Path | None, str | None, tuple[tuple[Path, str | None], ...]]]:
+    """Validated retired claims for *entries*, built once per store object.
+
+    Malformed history raises on build, exactly as the per-call predicate
+    raised on first use; a store mutated in place afterwards keeps the
+    index built from its earlier contents, as the sibling
+    ``DATA_SECTION_NAMES`` memo does.
+    """
+    key = (id(entries), str(metadata_dir), str(project_root))
+    with _RETIRED_CLAIMS_LOCK:
+        # Owner hit and the cap-clear below are one check-then-act over
+        # both dicts, as in DATA_SECTION_NAMES: a concurrent clear loses
+        # the entry and the caller rebuilds instead of KeyErroring.
+        if _RETIRED_CLAIMS_OWNER.get(key) is entries:
+            cached = _RETIRED_CLAIMS.get(key)
+            if cached is not None:
+                return cached
+    claims: list[tuple[Path | None, str | None, tuple[tuple[Path, str | None], ...]]] = []
+    for entry in entries.values():
+        if not entry.get("binding_history"):
+            continue
+        current_file = str(entry.get("file") or "")
+        current_root = project_root if entry.get("kind") == "LIBRARY" else metadata_dir
+        current = (
+            (
+                (current_root / current_file).resolve(),
+                entry.get("name"),
+            )
+            if current_file
+            else (None, None)
+        )
+        previous_claims: list[tuple[Path, str | None]] = []
+        for event in validated_history(entry):
+            previous = event["previous"]
+            previous_file = str(previous.get("file") or "")
+            if not previous_file:
+                continue
+            root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
+            previous_claims.append(((root / previous_file).resolve(), previous.get("name")))
+        claims.append((*current, tuple(previous_claims)))
+    with _RETIRED_CLAIMS_LOCK:
+        if _RETIRED_CLAIMS_OWNER.get(key) is entries:
+            cached = _RETIRED_CLAIMS.get(key)
+            if cached is not None:
+                return cached
+        if len(_RETIRED_CLAIMS) >= _RETIRED_CLAIMS_MAX:
+            _RETIRED_CLAIMS.clear()
+            _RETIRED_CLAIMS_OWNER.clear()
+        _RETIRED_CLAIMS[key] = claims
+        _RETIRED_CLAIMS_OWNER[key] = entries
+    return claims
+
+
+def retired_names_elsewhere(
+    entries: dict[tuple[str, int], dict[str, Any]],
+    metadata_dir: Path,
+    project_root: Path,
+    filepath: Path,
+    names: Iterable[str],
+) -> set[str]:
+    """Subset of *names* retired from a different file, in one pass over the index.
+
+    :func:`retired_source_elsewhere` answers one name at a time and
+    re-validates every row's history per call, so asking for each
+    definition in a file cost O(definitions x rows) validations plus a
+    ``Path.resolve()`` per event.  This is the same predicate batched over
+    the cached claims: a previous claim with no name counts for any name,
+    and a row whose current claim is *filepath* under the queried name
+    counts for none — including its nameless claims, as in the per-name
+    guard.
+    """
+    queried = set(names)
+    found: set[str] = set()
+    if not queried:
+        return found
+    resolved = filepath.resolve()
+    for current_path, current_name, previous_claims in _retired_claims(
+        entries, metadata_dir, project_root
+    ):
+        excluded = current_name if current_path == resolved else None
+        for previous_path, previous_name in previous_claims:
+            if previous_path == resolved:
+                continue
+            if previous_name in (None, ""):
+                found.update(queried - {excluded})
+            elif previous_name in queried and previous_name != excluded:
+                found.add(previous_name)
+        if found == queried:
+            break
+    return found
 
 
 def validated_history(entry: dict[str, Any]) -> list[dict[str, Any]]:
