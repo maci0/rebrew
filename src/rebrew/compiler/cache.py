@@ -1158,6 +1158,26 @@ _INCLUDE_CLOSURE_DISK: ContextVar[tuple[dict[str, Any], dict[str, _Closure]] | N
 )
 
 
+def clear_include_closure_memo() -> None:
+    """Drop every memoized include closure (tests / benchmark resets).
+
+    Mirrors ``include_fingerprint.cache_clear``: production callers rely on
+    the memo's own validity checks, so only a forced refresh (a benchmark
+    that must time the scan, not its hit) needs this. Also drops the
+    folded-children directory index the scan walks through: leaving it
+    warm makes a re-scan after this clear run at hit speed on its second
+    sample, still not the cold cost.
+    """
+    global _dir_index_names, _include_closure_memo_chars
+    with _INCLUDE_CLOSURE_LOCK:
+        _INCLUDE_CLOSURE_MEMO.clear()
+        _INCLUDE_CLOSURE_BY_PREFIX.clear()
+        _include_closure_memo_chars = 0
+    with _DIR_INDEX_LOCK:
+        _DIR_INDEX.clear()
+        _dir_index_names = 0
+
+
 def _include_closure_disk_version() -> bytes:
     """Release, platform and the source of the modules that resolve and prove closures.
 

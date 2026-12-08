@@ -1006,12 +1006,23 @@ def bench_verify_cached() -> dict[str, Any]:
 
     Each source includes one distinct header, so the header-fingerprint path
     does its dependency walk instead of the no-dependencies fast path a
-    headerless source takes. The reset clears the source memo only: header
-    dependency results stay memoized, as in a long-lived incremental verify
-    process (the closure memo has no public clear; its key re-stats files).
+    headerless source takes. The reset drops the source memo and the
+    include-closure memo before every timed sample: with only the source
+    memo dropped, samples decayed across repeats (0.47s, 0.11s, 0.066s in
+    one run) as closure hits replaced scans, so the median timed memo
+    hits, not the fingerprint work this bench exists to price. Fixture
+    files are backdated past the racy-stat window for the same reason:
+    inside it the directory index never caches, so the first timed
+    sample rebuilt it per lookup (0.59s) while later samples hit the
+    aged index (0.12s) — a decay no reset can remove.
     """
+    from rebrew.compiler.cache import clear_include_closure_memo
     from rebrew.config import ProjectConfig
     from rebrew.verify.hash import clear_source_memo, entry_headers_fp, source_hash
+
+    def reset() -> None:
+        clear_source_memo()
+        clear_include_closure_memo()
 
     with tempfile.TemporaryDirectory() as d:
         src_dir = Path(d) / "src"
@@ -1027,6 +1038,12 @@ def bench_verify_cached() -> dict[str, Any]:
                 encoding="utf-8",
             )
             paths.append(p)
+        # Backdate past the 2s racy-stat window (see docstring): aged
+        # stats let the directory index cache, so cleared samples time
+        # the same cold scan instead of decaying as the window lapses.
+        aged_ns = time.time_ns() - 3_000_000_000
+        for fixture_path in (*paths, *(src_dir / f"h_{i}.h" for i in range(500)), src_dir):
+            os.utime(fixture_path, ns=(aged_ns, aged_ns))
         cfg = ProjectConfig(root=Path(d), compiler_includes=src_dir)
 
         sink: list[str] = []
@@ -1036,7 +1053,7 @@ def bench_verify_cached() -> dict[str, Any]:
                 sink.append(source_hash(p))
                 sink.append(entry_headers_fp(cfg, p, "/O2"))
 
-        row = measure(run, repeat=5, reset=clear_source_memo)
+        row = measure(run, repeat=5, reset=reset)
         # Distinct per source, not merely non-empty: 500 copies of one hash
         # would pass ``all(sink)`` while every source after the first went
         # unread. Each run appends source hash then header fingerprint.
@@ -1082,9 +1099,16 @@ def bench_verify_cached() -> dict[str, Any]:
 
 
 def bench_mutation_apply() -> dict[str, Any]:
-    """mutate_code over a realistic function (the GA's per-candidate cost)."""
+    """mutate_code over a realistic function (the GA's per-candidate cost).
+
+    The reset drops the AST parse memo before every timed sample, as the
+    other cold benches do: without it every sample replays the warm-up's
+    memoized trees for the unchanged seed body, so a parse-cost change
+    between samples cannot appear in the verdict.
+    """
     import random
 
+    from rebrew.matcher.ast_engine import clear_parse_tree_memo
     from rebrew.matcher.mutator import mutate_code
 
     src = (
@@ -1108,12 +1132,7 @@ def bench_mutation_apply() -> dict[str, Any]:
     # mutated texts, so the parse-tree memo warm-up fills would serve
     # every timed parse as a hit while the GA's per-candidate cost
     # parses each candidate's evolved body cold.
-    def reset() -> None:
-        from rebrew.matcher.ast_engine import clear_parse_tree_memo
-
-        clear_parse_tree_memo()
-
-    row = measure(run, repeat=5, reset=reset)
+    row = measure(run, repeat=5, reset=clear_parse_tree_memo)
     assert len(sink) == 200 * 6
     # Every timed run (warm-up + 5 samples) must mutate: ``any`` over the
     # whole sink passes if only the warm-up mutated and timed runs returned

@@ -837,6 +837,43 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="hashed wrong source bytes"):
             bench.bench_verify_cached()
 
+    def test_verify_cached_resets_include_closure_memo(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # With only the source memo reset, samples decayed across repeats
+        # (0.47s, 0.11s, 0.066s) as include-closure hits replaced scans:
+        # the median timed memo hits, not the fingerprint work. The reset
+        # must drop the closure memo before every timed sample.
+        import rebrew.compiler.cache as cache_mod
+
+        calls = {"n": 0}
+        orig = cache_mod.clear_include_closure_memo
+
+        def counting() -> None:
+            calls["n"] += 1
+            orig()
+
+        monkeypatch.setattr(cache_mod, "clear_include_closure_memo", counting)
+        bench.bench_verify_cached()
+        assert calls["n"] == 5
+
+    def test_mutation_apply_resets_parse_memo(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Without a reset every sample replays the warm-up's memoized
+        # trees for the unchanged seed body (the review's memoized-result
+        # pattern); the parse memo must drop before every timed sample.
+        import rebrew.matcher.ast_engine as ast_mod
+
+        calls = {"n": 0}
+        orig = ast_mod.clear_parse_tree_memo
+
+        def counting() -> None:
+            calls["n"] += 1
+            orig()
+
+        monkeypatch.setattr(ast_mod, "clear_parse_tree_memo", counting)
+        bench.bench_mutation_apply()
+        assert calls["n"] == 5
+
     def test_verify_cached_rejects_canned_header_fingerprints(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
