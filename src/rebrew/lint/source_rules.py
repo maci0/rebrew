@@ -855,6 +855,35 @@ def strip_c_comments_strings(line: str, in_block_comment: bool) -> tuple[str, bo
     return "".join(out), state == _STRIP_BLOCK
 
 
+_STRIP_ALL_RE = re.compile(
+    r"//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|\"(?:\\[^\n]?|[^\"\\\n])*\"?|'(?:\\[^\n]?|[^'\\\n])*'?"
+)
+
+
+def _strip_all_match(m: re.Match[str]) -> str:
+    s = m.group(0)
+    c0 = s[0]
+    if c0 == "/":
+        if len(s) > 1 and s[1] == "*":
+            return "\n" * s.count("\n")
+        return ""
+    if "\\" not in s:
+        return " " * len(s)
+    # Match strip_c_comments_strings' exact escape accounting: opening quote,
+    # non-escape chars, and closing quote each emit one space; each backslash
+    # escape pair emits nothing.
+    spaces = 1  # opening quote
+    i = 1
+    n = len(s)
+    while i < n:
+        if s[i] == "\\":
+            i += 2
+        else:
+            spaces += 1
+            i += 1
+    return " " * spaces
+
+
 def strip_all(
     lines: list[str],
     *,
@@ -865,11 +894,17 @@ def strip_all(
     One stateful pass over the whole file.  E023, W020 and W022 read this
     shared view to avoid scanning the same source again.
     """
-    fn = strip_line or strip_c_comments_strings
+    if not lines:
+        return []
+    if strip_line is None or strip_line is strip_c_comments_strings:
+        joined = "\n".join(lines)
+        if '"' not in joined and "'" not in joined and "/" not in joined:
+            return list(lines)
+        return _STRIP_ALL_RE.sub(_strip_all_match, joined).split("\n")
     out: list[str] = []
     in_block = False
     for line in lines:
-        code, in_block = fn(line, in_block)
+        code, in_block = strip_line(line, in_block)
         out.append(code)
     return out
 

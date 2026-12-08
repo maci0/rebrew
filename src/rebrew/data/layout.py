@@ -471,6 +471,70 @@ def _read_sources_or_fail(files: list[Path]) -> list[tuple[Path, str]]:
     return texts
 
 
+class _IndexedReferences(list[tuple[Path, dict[str, int]]]):
+    """Reference-count table with an inverted ``ident -> [(file_idx, count)]`` index.
+
+    Subclasses ``list`` so callers that iterate, index, compare, or pass a
+    plain ``list[tuple[Path, dict[str, int]]]`` keep identical semantics, while
+    :func:`_owner_from_references` visits only files that mention the queried
+    symbol(s) instead of scanning every source file per symbol.
+    """
+
+    __slots__ = ("_by_ident", "_indexed_len")
+
+    def __init__(self, items: list[tuple[Path, dict[str, int]]] = ()) -> None:  # type: ignore[assignment]
+        super().__init__(items)
+        self._by_ident: dict[str, list[tuple[int, int]]] = {}
+        self._indexed_len = -1
+
+    def _index(self) -> dict[str, list[tuple[int, int]]]:
+        n = len(self)
+        if self._indexed_len != n:
+            by_ident: dict[str, list[tuple[int, int]]] = {}
+            for idx, (_path, counts) in enumerate(self):
+                for ident, count in counts.items():
+                    if count:
+                        postings = by_ident.get(ident)
+                        if postings is None:
+                            by_ident[ident] = [(idx, count)]
+                        else:
+                            postings.append((idx, count))
+            self._by_ident = by_ident
+            self._indexed_len = n
+        return self._by_ident
+
+    def best_owner(self, wanted: set[str]) -> Path | None:
+        """First file in *self* order whose total hit count across *wanted* is strictly highest."""
+        by_ident = self._index()
+        if len(wanted) == 1:
+            (name,) = wanted
+            postings = by_ident.get(name)
+            if not postings:
+                return None
+            best_idx = -1
+            best_n = 0
+            for idx, count in postings:
+                if count > best_n:
+                    best_idx = idx
+                    best_n = count
+            return self[best_idx][0] if best_idx >= 0 else None
+        totals: dict[int, int] = {}
+        for name in wanted:
+            postings = by_ident.get(name)
+            if postings:
+                for idx, count in postings:
+                    totals[idx] = totals.get(idx, 0) + count
+        if not totals:
+            return None
+        best_idx = -1
+        best_n = 0
+        for idx, count in totals.items():
+            if count > best_n or (count == best_n and idx < best_idx):
+                best_idx = idx
+                best_n = count
+        return self[best_idx][0] if best_idx >= 0 else None
+
+
 def reference_counts(files: list[Path]) -> list[tuple[Path, dict[str, int]]]:
     """AST identifier reference counts for each readable file, in *files* order.
 
@@ -480,7 +544,7 @@ def reference_counts(files: list[Path]) -> list[tuple[Path, dict[str, int]]]:
     """
     from rebrew.c_syntax.parser import mask_msvc_syntax, node_text, parse_c_source
 
-    indexed: list[tuple[Path, dict[str, int]]] = []
+    indexed = _IndexedReferences()
     for f, text in _read_sources_or_fail(files):
         tree, data = parse_c_source(mask_msvc_syntax(text))
         counts: dict[str, int] = {}
@@ -505,6 +569,8 @@ def _owner_from_references(
 ) -> Path | None:
     """First file whose whole-word hits of *names* are strictly the most."""
     wanted = set(names)
+    if isinstance(references, _IndexedReferences):
+        return references.best_owner(wanted)
     best: Path | None = None
     best_n = 0
     for path, counts in references:

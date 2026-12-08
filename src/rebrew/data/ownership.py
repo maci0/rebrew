@@ -466,22 +466,62 @@ def enrich_library_owners(
 def resolve_backing_owners(scan: ScanResult) -> None:
     """Propagate owners through explicit backing relationships, leaving cycles unknown."""
     # Aliases inherit the backing object's owner without claiming another
-    # definition. Resolve chains conservatively and leave cycles unresolved.
-    for _ in range(len(scan.globals)):
-        changed = False
-        for entry in scan.globals.values():
-            if not entry.backing or entry.generated_owners:
-                continue
-            backing = scan.globals.get(entry.backing)
-            if backing is None or backing is entry:
-                continue
-            owners = [
-                *backing.defined_in,
-                *backing.generated_owners,
-                *(f"{owner['library']}:{owner['member']}" for owner in backing.library_owners),
-            ]
-            if owners:
-                entry.generated_owners.extend(f"{owner} (via {entry.backing})" for owner in owners)
-                changed = True
-        if not changed:
-            break
+    # definition. Resolve chains in O(N) via memoized DFS and leave cycles unresolved.
+    globals_map = scan.globals
+    resolved: set[str] = set()
+    visiting: set[str] = set()
+    cycle_nodes: list[str] = []
+
+    def _resolve(name: str) -> None:
+        if name in resolved:
+            return
+        entry = globals_map[name]
+        if not entry.backing or entry.generated_owners:
+            resolved.add(name)
+            return
+        backing_name = entry.backing
+        backing = globals_map.get(backing_name)
+        if backing is None or backing is entry:
+            resolved.add(name)
+            return
+        if backing_name in visiting:
+            cycle_nodes.append(name)
+            return
+        visiting.add(name)
+        _resolve(backing_name)
+        visiting.discard(name)
+        owners = [
+            *backing.defined_in,
+            *backing.generated_owners,
+            *(f"{owner['library']}:{owner['member']}" for owner in backing.library_owners),
+        ]
+        if owners:
+            entry.generated_owners.extend(f"{owner} (via {backing_name})" for owner in owners)
+        resolved.add(name)
+
+    for name in globals_map:
+        _resolve(name)
+
+    if cycle_nodes:
+        # Rare case: a cycle node whose peer had direct defined_in owners.
+        for _ in range(len(cycle_nodes)):
+            changed = False
+            for name in cycle_nodes:
+                entry = globals_map[name]
+                if not entry.backing or entry.generated_owners:
+                    continue
+                backing = globals_map.get(entry.backing)
+                if backing is None or backing is entry:
+                    continue
+                owners = [
+                    *backing.defined_in,
+                    *backing.generated_owners,
+                    *(f"{owner['library']}:{owner['member']}" for owner in backing.library_owners),
+                ]
+                if owners:
+                    entry.generated_owners.extend(
+                        f"{owner} (via {entry.backing})" for owner in owners
+                    )
+                    changed = True
+            if not changed:
+                break

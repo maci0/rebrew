@@ -871,7 +871,7 @@ def _collect_functions(
     entries: dict[tuple[str, int], dict[str, Any]] = {}
     if isinstance(metadata_dir, Path):
         try:
-            entries = load_metadata(metadata_dir, deepcopy=False)
+            entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
         except (OSError, ValueError, KeyError) as exc:
             # A migrated project keeps STATUS and BLOCKER only in this store, so
             # a failed load renders every function as UNKNOWN with no blocker,
@@ -895,6 +895,7 @@ def _collect_functions(
         inventory_only=True,
         skip_contradicted=True,
         function_entries=entries or None,
+        include_evidence=False,
     ):
         for ann in annos:
             if ann.is_data:
