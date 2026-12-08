@@ -1544,6 +1544,7 @@ class TestCallDeadline:
             # Freeze monotonic: exact budget, no >1s-scheduling flake.
             frozen = 1_000_000.0
             import time as _time_mod
+
             monkeypatch.setattr(_time_mod, "monotonic", lambda: frozen)
             os.environ[CALL_REMAINING_ENV] = "270"
             deadline = call_deadline()

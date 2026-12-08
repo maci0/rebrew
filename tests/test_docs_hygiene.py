@@ -1098,5 +1098,14 @@ class TestCellStateMarks:
             ("invalid_va", "INVALID_VA"),
         ):
             assert f"`{STATUS_HEX[status]}`" in rows[state], (state, rows[state])
-        for state in ("none", "verified", "padding", "data", "thunk", "drift", "displaced", "unchecked"):
+        for state in (
+            "none",
+            "verified",
+            "padding",
+            "data",
+            "thunk",
+            "drift",
+            "displaced",
+            "unchecked",
+        ):
             assert "count only" in rows[state], (state, rows[state])

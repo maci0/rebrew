@@ -415,7 +415,13 @@ class TestDetectFormatAndArch:
         ],
     )
     def test_elf(
-        self, tmp_path: Path, ei_class: int, ei_data: int, endian: str, machine: int, expected_arch: str
+        self,
+        tmp_path: Path,
+        ei_class: int,
+        ei_data: int,
+        endian: str,
+        machine: int,
+        expected_arch: str,
     ) -> None:
         import struct
 
