@@ -3,7 +3,7 @@
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
 	warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check \
-	warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-git \
+	warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-git warn-pdbutil warn-kuna warn-mingw warn-openssl \
 	vnu biome rust \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
 	smoke-wheel \
@@ -597,6 +597,33 @@ warn-objconv:
 	  echo "Or install objconv on PATH. See CONTRIBUTING.md prerequisites."; \
 	fi
 
+# Optional host tools whose tests skip silently: name the skip in the
+# full-suite gates (like warn-objconv), not only in the -rs lines, so a
+# green run that never exercised them is visible without reading skips.
+warn-pdbutil:
+	@set -eu; \
+	if ! command -v llvm-pdbutil >/dev/null 2>&1; then \
+	  echo "SKIPPED-pdbutil: llvm-pdbutil not on PATH (PDB export tests skip; tests/test_pdb_export.py, tests/test_pdb_info.py)"; \
+	fi
+
+warn-kuna:
+	@set -eu; \
+	if ! command -v kuna >/dev/null 2>&1; then \
+	  echo "SKIPPED-kuna: kuna not on PATH (Kuna decompiler tests skip; tests/test_named_snapshot.py, tests/test_decompiler.py, tests/test_ne_decompile.py)"; \
+	fi
+
+warn-mingw:
+	@set -eu; \
+	if ! command -v i686-w64-mingw32-gcc >/dev/null 2>&1 && ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then \
+	  echo "SKIPPED-mingw: no MinGW gcc on PATH (MinGW-dependent tests skip; tests/test_data_layout.py, tests/test_discover.py, tests/test_native_strict_dispatch.py)"; \
+	fi
+
+warn-openssl:
+	@set -eu; \
+	if ! command -v openssl >/dev/null 2>&1; then \
+	  echo "SKIPPED-openssl: openssl not on PATH (tests/test_ops.py openssl test skips)"; \
+	fi
+
 # The dashboard JavaScript hook skips formatting and lint checks when Biome is absent.
 warn-biome:
 	@set -eu; \
@@ -807,7 +834,7 @@ warn-test-extras: ensure-uv
 doctor:
 	@set -u; \
 	rc=0; setup_rc=0; uv_rc=0; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy warn-gcc warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-git ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy warn-gcc warn-vnu warn-java warn-curl warn-tar warn-objconv warn-pdbutil warn-kuna warn-mingw warn-openssl ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv $(UV_VERSION) on PATH (CI pin)" ;; \
@@ -831,6 +858,10 @@ doctor:
 	    warn-curl) label='curl on PATH (make biome, make vnu downloads)' ;; \
 	    warn-tar) label='tar on PATH (make vnu archive extraction)' ;; \
 	    warn-objconv) label='objconv on PATH or vendored tools/objconv/objconv (OMF-to-COFF tests)' ;; \
+	    warn-pdbutil) label='llvm-pdbutil on PATH (PDB export tests)' ;; \
+	    warn-kuna) label='kuna on PATH (Kuna decompiler tests)' ;; \
+	    warn-mingw) label='MinGW gcc on PATH (MinGW-dependent tests)' ;; \
+	    warn-openssl) label='openssl on PATH (tests/test_ops.py)' ;; \
 	    ensure-extras) label="venv extras (angr with bundled Claripy, rapidfuzz/resembl, m2c)" ;; \
 	  esac; \
 	  case $$check in \
@@ -891,7 +922,7 @@ doctor:
 # scrub (CPATH/C_INCLUDE_PATH/…) matches the c-*-check recipes: an ambient
 # include or compiler-path variable would otherwise leak into the cc
 # subprocesses tests spawn and change the objects they build.
-test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-objconv ensure-uv ensure-test-extras
+test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-objconv warn-pdbutil warn-kuna warn-mingw warn-openssl ensure-uv ensure-test-extras
 	mkdir -p build/coverage
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_CONFIG -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
@@ -945,7 +976,7 @@ test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-cla
 # previous run in build/coverage (shard records plus `make test`'s
 # junit-test.xml, which it never deletes) and clears the shard ones.
 COVERAGE_TIMINGS_DIR ?=
-coverage: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-objconv ensure-uv ensure-test-extras
+coverage: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu warn-clang warn-objconv warn-pdbutil warn-kuna warn-mingw warn-openssl ensure-uv ensure-test-extras
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_CONFIG -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/coverage_shards.py --fail-under $(COV_FLOOR) $(if $(COVERAGE_TIMINGS_DIR),--timings-dir $(COVERAGE_TIMINGS_DIR),)
@@ -1192,6 +1223,7 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	@set -eu; \
 	if [ "$${SKIP:-}" ]; then \
 	  echo "SKIPPED-hooks: $$SKIP (from SKIP env; hooks skipped by pre-commit)"; \
+	  echo "SKIPPED-check-hooks: $$SKIP (make check adds no gate for skipped hooks; the owning job or 'make all' runs them)"; \
 	fi; \
 	missing=""; \
 	case ",$${SKIP:-}," in *",pytest,"*) ;; *) missing="pytest";; esac; \

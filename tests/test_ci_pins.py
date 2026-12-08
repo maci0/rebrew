@@ -3341,6 +3341,10 @@ class TestCiPins:
         # CI cannot install it: the step names the skip instead.
         assert "SKIPPED-objconv:" in install["run"]
         assert "tools/objconv/objconv" in install["run"]
+        # None of the other optional tools is installed either: the step
+        # names each absence instead of leaving it to the -rs lines.
+        for skipped in ("SKIPPED-pdbutil:", "SKIPPED-kuna:", "SKIPPED-mingw:", "SKIPPED-openssl:"):
+            assert skipped in install["run"], skipped
         helper = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
         assert "[cmake]=" in helper
         assert "[binutils]=" in helper
@@ -3476,6 +3480,13 @@ unshare() {
         assert "warn-objconv" in _makefile_prereqs("test")
         assert "warn-objconv" in _makefile_prereqs("coverage")
         assert "warn-objconv" in _makefile_prereqs("test-one")
+        # The other optional host tools the suite skipif-gates on
+        # (llvm-pdbutil, kuna, MinGW gcc, openssl) get the same
+        # full-suite naming, and stay out of the soft single-file loop.
+        for warn in ("warn-pdbutil", "warn-kuna", "warn-mingw", "warn-openssl"):
+            assert warn in _makefile_prereqs("test"), warn
+            assert warn in _makefile_prereqs("coverage"), warn
+            assert warn not in _makefile_prereqs("test-one"), warn
         # Single-file loop stays soft, like nasm and bun: the HTML tests skip
         # on their own, so unrelated work does not need the jar.
         assert "warn-vnu" not in _makefile_prereqs("test-one")
@@ -4070,6 +4081,10 @@ unshare() {
         makefile = MAKEFILE.read_text(encoding="utf-8")
         recipe = makefile.split("\ncheck:", 1)[1].split("\n#", 1)[0]
         assert "SKIPPED-hooks:" in recipe
+        # A SKIP env must also name that `make check` itself adds no
+        # gate for the skipped hooks (SKIPPED-check-hooks), not only
+        # that pre-commit skipped them.
+        assert "SKIPPED-check-hooks:" in recipe
         # The shellcheck/yamllint/biome hooks self-skip (exit 0 with their
         # own line) exactly like the C checks; the recipe names them too.
         assert "SKIPPED-shellcheck:" in recipe
@@ -4102,6 +4117,7 @@ unshare() {
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
         assert "SKIPPED-hooks: ruff-check,ruff-format,ruff-config,mypy" in pre_commit_job
+        assert "SKIPPED-check-hooks:" in pre_commit_job
         assert "SKIPPED-clang-config:" in pre_commit_job
         # The lint job owns each compile mode once; this job must name
         # the skip instead of silently recompiling them via `make check`.
@@ -4294,10 +4310,11 @@ unshare() {
         hook = hooks["clang-config"]
         assert "make --no-print-directory clang-format-check" in hook["entry"]
         assert "make --no-print-directory clang-tidy-check" in hook["entry"]
-        # Shipped .c edits trigger the hook too: both gates derive their
-        # set from `find src -name '*.c'`, so a C edit reformatting or
-        # breaking its own file must not pass every local hook while only
-        # CI's lint job catches it after push.
+        # Shipped .c edits trigger the hook too: the shipped C sources
+        # are in the files list, and both gates derive their set from
+        # `find src -name '*.c'`, so a C edit reformatting or breaking
+        # its own file must not pass every local hook while only CI's
+        # lint job catches it after push.
         assert hook["files"] == r"^(\.(clang-format|clang-tidy)|src/.*\.c)$", hook["files"]
         assert hook["pass_filenames"] is False
 
@@ -4536,7 +4553,7 @@ unshare() {
         for target in ("clang-format-check", "clang-tidy-check"):
             assert target in _makefile_prereqs("all"), target
             # Not `check` prerequisites: the clang-config hook runs both
-            # on a .clang-format/.clang-tidy edit, and a prerequisite
+            # on a config or shipped-.c edit, and a prerequisite
             # would pay each twice on exactly that edit.
             assert target not in _makefile_prereqs("check"), target
             recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]

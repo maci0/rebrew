@@ -183,6 +183,28 @@ jobs:
             echo "tools/objconv/objconv; OMF-to-COFF tests"
             echo "(tests/test_parsers_relocs_full.py) skip in this job"
           fi
+          # Same posture for the other optional host tools the suite
+          # skipif-gates on: none is installed above (no apt package is
+          # pinned for llvm-pdbutil/kuna, MinGW gcc is not in the install
+          # list, openssl arrives only with the runner image), so name
+          # each absence here, not only in the -rs lines.
+          if ! command -v llvm-pdbutil >/dev/null 2>&1; then
+            echo "SKIPPED-pdbutil: llvm-pdbutil not on PATH and not installed;"
+            echo "PDB export tests (tests/test_pdb_export.py) skip in this job"
+          fi
+          if ! command -v kuna >/dev/null 2>&1; then
+            echo "SKIPPED-kuna: kuna not on PATH and not installed;"
+            echo "Kuna decompiler tests skip in this job"
+          fi
+          if ! command -v i686-w64-mingw32-gcc >/dev/null 2>&1 \
+            && ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+            echo "SKIPPED-mingw: no MinGW gcc on PATH and none installed;"
+            echo "MinGW-dependent tests skip in this job"
+          fi
+          if ! command -v openssl >/dev/null 2>&1; then
+            echo "SKIPPED-openssl: openssl not on PATH; the openssl test"
+            echo "(tests/test_ops.py) skips in this job"
+          fi
       - name: Enable native namespace tests
         # Ubuntu's AppArmor userns restriction blocks the real helper. Change
         # only this disposable runner and fail if namespaces still cannot run.
@@ -664,6 +686,8 @@ jobs:
         run: |
           set -euo pipefail
           echo "SKIPPED-hooks: ruff-check,ruff-format,ruff-config,mypy (lint job runs them; see Lint job)"
+          echo "SKIPPED-check-hooks: ruff-check,ruff-format,ruff-config,mypy,clang-config"
+          echo "(make check adds no gate for skipped hooks; the lint job runs them)"
           echo "SKIPPED-clang-config: lint job runs clang-format-check and clang-tidy-check (see Lint job)"
           echo "SKIPPED-c-checks: c-unoptimized-check,c-optimized-check,c-sanitizer-check"
           echo "(lint job runs each once; make all owns them)"

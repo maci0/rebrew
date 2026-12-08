@@ -351,13 +351,14 @@ repos:
       # The CI pre-commit job SKIPs it (the lint job runs both gates); a
       # local `make check` runs it, so `check` no longer depends on the
       # C gates directly and never pays them twice.
-      # Shipped .c edits trigger it too: the gates derive their set from
+      # Shipped .c edits trigger it too: the files list also matches the
+      # shipped C sources themselves, and the gates derive their set from
       # `find src -name '*.c'`, so a C edit that only reformatted its own
       # file (or broke tidy) passed every local hook while CI's lint job
       # caught it after push. pass_filenames stays false: both targets
       # re-derive the whole shipped set themselves.
       - id: clang-config
-        name: Clang config (.clang-format/.clang-tidy)
+        name: Clang config (.clang-format/.clang-tidy) and shipped C
         entry: >-
           bash -c 'make --no-print-directory clang-format-check && make --no-print-directory clang-tidy-check' --
         language: system
