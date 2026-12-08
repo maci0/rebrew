@@ -707,6 +707,9 @@ class TestBinsyncRoundTrip:
         assert result.exit_code == 0, result.output
         data = cli_payload(result)
         assert data["applied_names"] == 2
+        # A --create-missing caller learns which STUB files to review.
+        assert data["created_vas"] == ["0x10002000", "0x10003000"]
+        assert data["touched_vas"] == ["0x10002000", "0x10003000"]
         assert (src / "AlsoBinSync.c").exists()
         assert (src / "FromBinSync.c").exists()
         # The stub carries only the marker — STATUS/SIZE/NOTE are

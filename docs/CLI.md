@@ -5858,7 +5858,8 @@ The rest of the `--json` document is the [`rebrew binsync import`](#rebrew-binsy
 reply: `state_dir`, the counts `applied_names`, `applied_prototypes`,
 `applied_globals`, `applied_structs`, `applied_enums`, `applied_typedefs`,
 `applied_locals`, `applied_comments` and `applied_notes`, `health`, `conflicts`,
-`skipped`, and when present `proposed`, `skipped_details`, `conflict_details`,
+`skipped`, `touched_vas`, `created_vas`, and when present `proposed`,
+`skipped_details`, `conflict_details`,
 `module` and `peers`.
 
 
@@ -6202,7 +6203,10 @@ functions surface in `proposed` (`field` `new_function`); pass
 `applied_prototypes`, `applied_globals`, `applied_structs`, `applied_enums`,
 `applied_typedefs`, `applied_locals`, `applied_comments`, `applied_notes`; then
 `health` ([BINSYNC_INTEGRATION.md](BINSYNC_INTEGRATION.md#field-ownership-reconciliation-and-provenance)),
-and the counts `conflicts` and `skipped`. Present only when non-empty:
+the counts `conflicts` and `skipped`, `touched_vas` (VAs whose source or
+metadata the import wrote, created stubs included) and `created_vas` (VAs whose
+STUB file `--create-missing` wrote; under `--dry-run`, would write), as
+`0x%08x` strings. Present only when non-empty:
 `proposed`, one row per change previewed, held as a conflict, or proposed for a
 catalog-only function (`va`, `field`, `local`, `binsync`, and `action` when the
 row needs one; a struct member row has `type` instead of `va`);

@@ -1894,6 +1894,8 @@ def print_import_result(result: dict[str, object], *, json_output: bool, dry_run
             "health": result.get("health", {}),
             "conflicts": conflicts,
             "skipped": result_count(result, "skipped"),
+            "touched_vas": [f"0x{int(va):08x}" for va in _result_items(result, "touched_vas")],
+            "created_vas": [f"0x{int(va):08x}" for va in _result_items(result, "created_vas")],
         }
         if proposed:
             payload["proposed"] = proposed
