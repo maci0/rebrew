@@ -25,7 +25,7 @@ from pathlib import Path
 
 from bin_util import make_pe
 from fuzz_harness import mutated_strategy
-from hypothesis import assume, event, given, settings
+from hypothesis import assume, event, example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.formats.pe_headers import (
@@ -71,6 +71,9 @@ def _field_mask(data: bytes, label: str) -> int | None:
 
 @settings(max_examples=200, deadline=None)
 @given(_mutated_image(), st.binary(max_size=1024))
+# Pin the unmutated seed: drawn mutations may reject every example in a
+# run, letting an always-None ``pe_layout`` pass the asserts below unseen.
+@example(_SEED, b"")
 def test_pe_layout_is_rejected_or_self_consistent(blob: bytes, noise: bytes) -> None:
     layout = pe_layout(blob)
     event("parsed" if layout is not None else "rejected")

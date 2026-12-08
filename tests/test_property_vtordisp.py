@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import struct
 
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rebrew.c_syntax.vtordisp import VtordispFunction, find_vtordisps
@@ -116,8 +116,16 @@ def test_base_addr_shifts_by_base_only(code: bytes, base: int) -> None:  # type:
 
 @settings(max_examples=100, deadline=None)
 @given(_CODE)
+# Pin one planted thunk: ``scan == scan`` also holds for an always-empty
+# scan, and drawn code may plant nothing, so without this example the
+# well-formedness check below can pass over an empty result.
+@example(b"\x90" * 4 + b"\x2b\x49\xf0\xe9\x00\x01\x00\x00")
 def test_scan_is_deterministic(code: bytes) -> None:  # type: ignore[misc]
-    assert list(find_vtordisps(code)) == list(find_vtordisps(code))
+    first = list(find_vtordisps(code))
+    assert first == list(find_vtordisps(code))
+    _assert_well_formed(first, code, 0)
+    if b"\x2b\x49\xf0\xe9\x00\x01\x00\x00" in code:
+        assert first, "planted thunk was not reported"
 
 
 @settings(max_examples=100, deadline=None)

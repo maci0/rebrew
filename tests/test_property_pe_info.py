@@ -45,6 +45,10 @@ def _run(blob: bytes) -> dict[str, object] | None:
 
 @settings(max_examples=150, deadline=None)
 @given(_mutated_image())
+# Pin both seeds: drawn mutations may reject every example in a run,
+# letting a ``pe_info`` that refused every mutated image pass unseen.
+@example(_SEEDS["pe"])
+@example(_SEEDS["elf"])
 def test_pe_info_mutated_fixture_payload_or_value_error(blob: bytes) -> None:  # type: ignore[misc]
     payload = _run(blob)
     event("parsed" if payload is not None else "rejected")

@@ -25,6 +25,7 @@ embedded NULs and multi-megabyte values all arrive) and assert:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from http import HTTPStatus
@@ -482,7 +483,16 @@ class TestResponseTagging:
     @given(query=_REQUEST_TEXT, name=st.sampled_from(["target", "q", "module"]))
     @settings(max_examples=200)
     def test_query_scope_is_a_function_of_the_query(self, query: str, name: str) -> None:
-        assert _query_scope(query) == _query_scope(query)
+        # ``f(q) == f(q)`` passes for a constant tag too, which would merge
+        # every representation under one ETag: pin the exact truncated
+        # sha256 the implementation documents, and a second draw must not
+        # reuse the first draw's tag when the query differs by ``name``.
+        expected = (
+            ""
+            if not query
+            else "-" + hashlib.sha256(query.encode("utf-8", "surrogateescape")).hexdigest()[:8]
+        )
+        assert _query_scope(query) == expected, (name, query)
         assert _query_scope("") == ""
 
     @given(path=st.sampled_from(["/app.js", "/boot-guard.js", "/api/health", "/api/functions"]))

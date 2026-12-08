@@ -43,8 +43,14 @@ class TestPrecompress:
 
         A dashboard ETag is the uncompressed hash and a report sidecar is
         rebuilt in place, so either would break on a differing timestamp.
+        Two calls in the same second compare equal even with ``mtime``
+        unset, so equality alone passes on the bug it guards: pin the
+        header's mtime field (bytes 4-7, little-endian) to zero instead.
         """
-        assert precompress(_COMPRESSIBLE, "gzip") == precompress(_COMPRESSIBLE, "gzip")
+        compressed = precompress(_COMPRESSIBLE, "gzip")
+        assert compressed is not None
+        assert compressed[4:8] == b"\x00\x00\x00\x00"
+        assert compressed == precompress(_COMPRESSIBLE, "gzip")
 
     def test_threaded_zstd_matches_serial_bytes_under_affinity_cap(
         self, monkeypatch: pytest.MonkeyPatch
