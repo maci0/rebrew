@@ -320,8 +320,11 @@ class TestRetargetFile:
         assert (root / "rebrew-functions.toml").read_text(encoding="utf-8") == _FUNCTIONS_TOML
         assert (root / "rebrew-data.toml").read_text(encoding="utf-8") == _DATA_TOML
 
-    def test_rerun_is_a_noop_success(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A retry after the first pass completes \u2014 or crashes midway \u2014 converges."""
+    def test_rerun_or_a_typo_onto_rows_already_at_the_destination_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Nothing records the path rows were moved from, so a finished rehome and a
+        mistyped ``--from`` look alike: both refuse, and nothing is written."""
         root = self._project(
             tmp_path, monkeypatch, "int g_count;\nint f(void)\n{\n\treturn 0;\n}\n"
         )
@@ -332,9 +335,10 @@ class TestRetargetFile:
             (root / "rebrew-functions.toml").read_bytes(),
             (root / "rebrew-data.toml").read_bytes(),
         )
-        second = self._rehome("--from", "src/a/x.c", "--to", "src/b/y.c", "--json")
-        assert second.exit_code == 0, second.output
-        assert cli_payload(second) == {"rows": [], "data": [], "dry_run": False, "changed": False}
+        for old in ("src/a/x.c", "src/a/typo.c"):
+            again = self._rehome("--from", old, "--to", "src/b/y.c", "--json")
+            assert again.exit_code == 2, again.output
+            assert f"no function or data row names {old}" in again.output
         assert stores == (
             (root / "rebrew-functions.toml").read_bytes(),
             (root / "rebrew-data.toml").read_bytes(),

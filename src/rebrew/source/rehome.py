@@ -242,12 +242,9 @@ def retarget_file(
         raise ValueError(f"--from and --to name the same file: {new_rel}")
     functions, data = _rows_naming(cfg, old_path)
     if not functions and not data:
-        # A rerun after a partial first pass (functions moved, data not yet)
-        # or a complete one already sits at *new*: success, not an error.
-        # Only a path nothing ever named is a typo worth refusing.
-        at_new_functions, at_new_data = _rows_naming(cfg, new_path)
-        if at_new_functions or at_new_data:
-            return [], []
+        # Nothing records where rows at *new* came from, so a finished
+        # rehome cannot be told from a mistyped *old*.  A partial first pass
+        # (functions moved, data not yet) still has rows naming *old*.
         raise ValueError(f"no function or data row names {old_rel}")
     defined = _defined_names(new_path)
     function_rows: list[dict[str, Any]] = []
