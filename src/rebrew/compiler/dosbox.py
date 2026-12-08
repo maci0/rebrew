@@ -73,6 +73,11 @@ _SANDBOXES: list[Path] = []
 #: orphaned dirs.
 _SANDBOX_BY_PREFIX: dict[tuple[str, int], Path] = {}
 _SANDBOX_TOKENS = threading.local()
+#: ``itertools.count.next`` is a read-modify-write, not an atomic increment
+#: (same hazard the dashboard and ops request-id minters guard): on a
+#: free-threaded build two workers minting concurrently could read the same
+#: value, handing both the same sandbox token and therefore the same staged
+#: tree.  :func:`_sandbox_token` advances it only under :data:`_SANDBOX_LOCK`.
 _SANDBOX_TOKEN_SEQ = itertools.count(1)
 #: sandbox token -> the thread that owns it, for the liveness check in
 #: :func:`_reap_dead_thread_sandboxes_locked`.  Guarded by
