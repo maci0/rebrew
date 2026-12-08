@@ -21,7 +21,7 @@ Endpoints
 ``GET /api/functions?target=``  → functions (status/module/q/limit/offset)
 ``GET /api/sections?target=``    → section cells and byte buckets
 ``GET /api/globals?target=``    → data rows (module/q/limit/offset)
-``GET /api/history?target=``    → durable status transitions (limit/offset)
+``GET /api/history?target=``    → durable status transitions (q/limit/offset)
 
 Target-scoped routes require a target (400 when absent, 404 when unknown).
 Status filters use the shared vocabulary. A present empty module matches blank
@@ -2868,7 +2868,7 @@ app = typer.Typer(
         "  /api/functions?target= · ·  Function rows (status/module/q/limit/offset)\n\n"
         "  /api/sections?target= · · · Per-section cell stats\n\n"
         "  /api/globals?target= · · ·  Global data rows (module/q/limit/offset)\n\n"
-        "  /api/history?target= · · ·  Status-change history (limit/offset)\n\n"
+        "  /api/history?target= · · ·  Status-change history (q/limit/offset)\n\n"
         '[dim]Read-only: project inputs and snapshot files are only read. Target-scoped routes need ?target= (400 if missing, 404 if unknown; in portable mode a target is one readable coverage-<target>.toml; an unknown status= is 400, not an empty page). A present empty module= matches a blank module. Non-GET/HEAD on a served route → 405 with Allow: GET, HEAD; a path the server does not serve → 404 whatever the method; a source with no readable target → 500 database_error on /api/health. A connection past the in-flight cap → 503 server_busy with Retry-After. Error bodies are {"error": "<message>", "code": "<code>"}; branch on code.[/dim]'
     ),
 )

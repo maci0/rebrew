@@ -6962,6 +6962,15 @@ class TestHumanReadableContract:
         for path in dashboard_module._KNOWN_ROUTES:
             assert path in endpoints, path
 
+    @pytest.mark.parametrize("route", ["/api/functions", "/api/globals", "/api/history"])
+    def test_help_and_docstring_name_q_on_every_searchable_route(self, route: str) -> None:
+        """Each route that reads ``?q=`` lists it among its parameters."""
+        rendered = CliRunner().invoke(dashboard_module.app, ["--help"]).output
+        docstring = dashboard_module.__doc__ or ""
+        for text in (rendered, docstring):
+            line = next(line for line in text.splitlines() if f"{route}?target=" in line)
+            assert "q/limit/offset" in line, line
+
     def test_human_summary_names_every_content_hashed_asset(self, dashboard: Dashboard) -> None:
         """The ETag sentence names every asset the server tags by content hash.
 
