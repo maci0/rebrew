@@ -1633,3 +1633,30 @@ class TestSiteDataKinds:
 
         with pytest.raises(ValueError, match="kinds"):
             _write_static(tmp_path / "page.html", "x", kinds, {})
+
+
+def test_report_write_pool_caps_workers_at_available_cpus(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report writer pool sizes from affinity, not host CPU count."""
+    import concurrent.futures
+
+    from rebrew.config import load_config
+    from rebrew.coverage import report as report_mod
+
+    _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(report_mod, "_available_cpus", lambda: 1)
+
+    seen: list[int] = []
+
+    class _RecordingPool(concurrent.futures.ThreadPoolExecutor):
+        def __init__(self, max_workers: int = 1, **kw: Any) -> None:
+            seen.append(max_workers)
+            super().__init__(max_workers=max_workers, **kw)
+
+    # generate_report imports ThreadPoolExecutor from concurrent.futures
+    # locally; patch there so the recording pool observes the call.
+    monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", _RecordingPool)
+    report_mod.generate_report(load_config(tmp_path), tmp_path / "site")
+    assert seen == [1]

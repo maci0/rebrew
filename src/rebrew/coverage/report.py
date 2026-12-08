@@ -111,6 +111,30 @@ _PAGES: list[tuple[str, str]] = [
 _TABLE_PAGE_SIZE = 250
 
 
+def _available_cpus() -> int:
+    """CPUs this process may run on, not the host's.
+
+    ``os.cpu_count()`` ignores affinity (taskset/cgroup cpuset), so a
+    pinned process would spawn more writer threads than cores.  Prefer
+    ``os.process_cpu_count()`` (affinity and quota, Python 3.13+), then
+    ``sched_getaffinity``, then ``cpu_count``.
+    """
+    import os
+
+    process_cpu_count = getattr(os, "process_cpu_count", None)
+    count = process_cpu_count() if process_cpu_count is not None else None
+    if count:
+        return count
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            affinity = len(os.sched_getaffinity(0))
+        except OSError:
+            affinity = 0
+        if affinity:
+            return affinity
+    return os.cpu_count() or 1
+
+
 def _total_pages(total: int) -> int:
     """Ceiling page count for *total* rows at ``_TABLE_PAGE_SIZE`` rows/page.
 
@@ -1810,7 +1834,6 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
     if spilled_mermaid is not None:
         written.append(("callgraph.mmd", spilled_mermaid, ("call_graph",)))
     if len(written) > 1:
-        import os
         from concurrent.futures import ThreadPoolExecutor
 
         def _write_one(
@@ -1821,7 +1844,7 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
             _write_static(out / item_name, item_content, item_kinds, local_declared)
             return local_declared
 
-        workers = min(len(written), os.cpu_count() or 2, 8)
+        workers = min(len(written), _available_cpus(), 8)
         with ThreadPoolExecutor(max_workers=workers) as pool:
             for part in pool.map(_write_one, written):
                 declared.update(part)
