@@ -230,7 +230,7 @@ def _refuse_generated_name_of_another_function(cfg: ProjectConfig, va: int, name
     if match is None or int(match.group(1), 16) == va:
         return
     named = int(match.group(1), 16)
-    rows = load_metadata(cfg.metadata_dir, deepcopy=False)
+    rows = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     known = (
         (target_module(cfg) or "", named) in rows
         or any(
@@ -381,7 +381,9 @@ def _obsolete_body(
         return None
     rows = [
         row
-        for (module, address), row in load_metadata(cfg.metadata_dir, deepcopy=False).items()
+        for (module, address), row in load_metadata(
+            cfg.metadata_dir, deepcopy=False, slim=True
+        ).items()
         if (module, address) != (target_module(cfg), va)
     ] + list(load_data_metadata(cfg.metadata_dir, deepcopy=False).values())
     for row in rows:

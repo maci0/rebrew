@@ -250,7 +250,7 @@ def _split_definitions(
         error_exit(str(exc), json_mode=json_output)
     functions = [span for span in spans if span.kind == "function"]
     stores = [span for span in spans if span.kind == "storage"]
-    entries = load_metadata(meta, deepcopy=False)
+    entries = load_metadata(meta, deepcopy=False, slim=True)
     by_label = _rows_by_label(entries, rel)
     eol = source_newline(text)
 
@@ -658,7 +658,7 @@ def _already_split_va(
     target_module_name = preset_module_key(cfg.module) if cfg.module else ""
     matched = [
         (module, entry)
-        for (module, row_va), entry in load_metadata(meta, deepcopy=False).items()
+        for (module, row_va), entry in load_metadata(meta, deepcopy=False, slim=True).items()
         if row_va == target_va
         and (not target_module_name or preset_module_key(module) == target_module_name)
         and str(entry.get("kind") or "FUNCTION") in FUNCTION_KINDS
@@ -714,7 +714,7 @@ def _already_split_all(
     functions = [span for span in spans if span.kind == "function"]
     if len(functions) < 2:
         return None
-    entries = load_metadata(meta, deepcopy=False)
+    entries = load_metadata(meta, deepcopy=False, slim=True)
     target_module_name = preset_module_key(cfg.module) if cfg.module else ""
     exts = source_exts(cfg) or [".c"]
     ext = source_path.suffix or exts[0]

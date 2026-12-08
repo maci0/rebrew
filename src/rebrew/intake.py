@@ -316,9 +316,9 @@ def classify_all(
     documented = 0
     # Two batched metadata writes (fields + statuses) instead of per-function
     # RMWs, each of which rewrites the whole TOML.
-    existing = load_metadata(meta_base, deepcopy=False)
+    existing = load_metadata(meta_base, deepcopy=False, slim=True)
     if _repair_free_text_names(meta_base, target_module_name, existing):
-        existing = load_metadata(meta_base, deepcopy=False)
+        existing = load_metadata(meta_base, deepcopy=False, slim=True)
     # A migrated source has no ADDRESS anchor. Its VA is visible only through
     # the row whose ``file`` matches, so the duplicate check has to read the
     # store. Without that, renaming a pure-C stub looks like a delete and

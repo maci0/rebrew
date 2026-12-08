@@ -590,7 +590,7 @@ def _refuse_taken_name(cfg: Any, module: str, va: int, name: str, symbol: str) -
     """Refuse a candidate naming its function as another function of *module* is named, or by its symbol."""
     from rebrew.metadata.functions import load_metadata
 
-    entries = load_metadata(cfg.metadata_dir, deepcopy=False)
+    entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     for (other_module, other_va), entry in sorted(entries.items()):
         if other_module != module or other_va == va:
             continue

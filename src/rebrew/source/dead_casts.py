@@ -803,7 +803,9 @@ def _plan(
         rel = identity_file(source, cfg.metadata_dir)
         rows = [
             row
-            for (owner, _), row in load_metadata(cfg.metadata_dir, deepcopy=False).items()
+            for (owner, _), row in load_metadata(
+                cfg.metadata_dir, deepcopy=False, slim=True
+            ).items()
             if owner == module and row.get("file") == rel
         ]
         overrides = {

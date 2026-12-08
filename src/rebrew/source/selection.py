@@ -61,11 +61,15 @@ def collect_target_sources(
     # Cache (is_library, stored) -> resolved_source and track only module keys
     # per path: collect_target_sources only inspects module membership, so
     # allocating tens of thousands of SourceBinding objects is pure overhead.
+    from rebrew.metadata.binding_history import retired_binding
+
     resolved_cache: dict[tuple[bool, str], Path] = {}
     compiled_modules: dict[Path, set[str]] = {}
     for (module, _va), row in function_entries.items():
         kind = row.get("kind")
         if kind not in compiled_kinds:
+            continue
+        if row.get("binding_history") and retired_binding(row):
             continue
         stored = row.get("file") or ""
         if not isinstance(stored, str):
@@ -132,11 +136,8 @@ def collect_target_sources(
 
             raw = parse_address_anchors(_read(src), syntax=getattr(cfg, "address_comments", None))
             modules_named = {preset_module_key(a.module) for a in raw}
-            if modules_named:
-                if target_key in modules_named:
-                    own.append(resolved)
-                else:
-                    foreign.append(resolved)
+            if modules_named and target_key not in modules_named:
+                foreign.append(resolved)
                 continue
             if not relative:
                 relative = identity_file(resolved, metadata_root)

@@ -79,7 +79,7 @@ def _rows_naming(
             function_rows_for_file(
                 path,
                 metadata_dir,
-                load_metadata(metadata_dir, deepcopy=False),
+                load_metadata(metadata_dir, deepcopy=False, slim=True),
                 project_root=cfg.root,
             )
         ),
@@ -110,7 +110,7 @@ def _check_definition_ownership(cfg: Any, rows: list[dict[str, Any]]) -> None:
 
     # The property probes the stores for every ancestor; read it once.
     metadata_dir = cfg.metadata_dir
-    stored = load_metadata(metadata_dir, deepcopy=False)
+    stored = load_metadata(metadata_dir, deepcopy=False, slim=True)
     changes = {
         (row["module"], row["va"]): stored.get((row["module"], row["va"]), {}) | row["identity"]
         for row in rows
@@ -161,7 +161,7 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
         raise ValueError("no target module configured to address the function metadata")
     # One snapshot for every spec: a get_entry per spec re-fingerprints and
     # re-hashes the whole store each time.  Entries are only read here.
-    stored = load_metadata(metadata_dir, deepcopy=False)
+    stored = load_metadata(metadata_dir, deepcopy=False, slim=True)
     module_key = unicodedata.normalize("NFC", module)
     defined_by_path: dict[Path, set[str]] = {}
     rows: list[dict[str, Any]] = []

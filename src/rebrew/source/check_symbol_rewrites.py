@@ -184,7 +184,7 @@ def _native_bindings(cfg: ProjectConfig, path: Path) -> dict[str, list[dict[str,
 def _rows(cfg: ProjectConfig) -> dict[str, dict[str, dict[str, Any]]]:
     module = target_module(cfg)
     out: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
-    for (row_module, _), row in load_metadata(cfg.metadata_dir, deepcopy=False).items():
+    for (row_module, _), row in load_metadata(cfg.metadata_dir, deepcopy=False, slim=True).items():
         if row_module == module and (file := row.get("file")) and (name := row.get("name")):
             out[file][name] = row
     return out
@@ -342,7 +342,7 @@ def main(
         names = {
             row["name"]
             for contents in (
-                load_metadata(project.metadata_dir, deepcopy=False),
+                load_metadata(project.metadata_dir, deepcopy=False, slim=True),
                 load_data_metadata(project.metadata_dir, deepcopy=False),
             )
             for row in contents.values()
