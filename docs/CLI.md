@@ -922,6 +922,15 @@ and `.rdata`. The symbol table beside it is a count, including `.bss`, and
 does not print a second percentage while the byte percentage is shown.
 `decompiled_pct` excludes matched `source = "naked"` assembly reconstructions.
 When any of those are byte-matched, the terminal prints `N/M functions decompiled`.
+JSON `naked_matched` and `naked_bytes` count those reconstructions and their
+bytes; both are already inside the matched counts and `matched_bytes`.
+`source_files` is the number of source files scanned under the reversed tree.
+`library_bytes`, `library_verified` and `library_verified_bytes` are filled
+only under trusted coverage (the coverage report and the ops worker), where a
+library row counts as matched only with a trusted verdict: `library_bytes` is
+every library row's extent, `library_verified`/`library_verified_bytes` the
+rows and bytes a trusted verdict matched. `library_verified_bytes` is inside
+`matched_bytes`; do not add it. `rebrew status` itself reports all three as 0.
 `Verify cache` prints `N/M byte-matched` across cached game-function verdicts,
 including older verdicts preserved by scoped runs. Its timestamp is the cache's
 last modification time, not a per-function verification time.
@@ -1034,7 +1043,11 @@ NEAR_MATCHING, and STUB stay visible at zero. `--json` keeps
 `coverage.pct_matched` as the function ratio. `coverage.byte_coverage_pct`
 is the code account, or null when `.text` was not measured.
 `coverage.statuses` counts every covered function once. `documented` is how
-many of the STUB rows are marked non-targets.
+many of the STUB rows are marked non-targets. `coverage.ghidra_funcs` is the
+function denominator `rebrew status` reports as `functions.total` (tracked
+rows plus discovered functions, without library rows and switch arms).
+`total_items` counts every action before `--offset` and `--limit`; `count` is
+the length of the returned page.
 
 `start-data` is the unchecked data lane after import slots, BSS, and
 zero-fill tails are skipped. It is not the status data table, which counts
@@ -6977,7 +6990,11 @@ List known toolchains and how each is invoked.
 | `--json` | flag | `False` | Output results as JSON |
 
 JSON is one document with `items` and `toolchains` naming the same page, plus
-`total`, `offset`, `limit`, `truncated`, and `docker_available`. Omitting
+`total`, `offset`, `limit`, `truncated`, and `docker_available`. Each row
+carries the `--fields` names: `name`, `image`, `binary`, `runtime`,
+`flags_style`, `obj_ext`, `host_path` (the vendored host tree the native
+runner searches for `binary`, or null for an image-only profile),
+`description`, `withdrawn`, `origin`, and `docker`. Omitting
 `--limit` lists every toolchain; a truncated page says so instead of silently
 cutting the list.
 
