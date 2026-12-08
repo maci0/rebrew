@@ -2154,6 +2154,11 @@ class _Handler(BaseHTTPRequestHandler):
             # flight is budgeted against the initial congestion window
             # and a constant reads the same in every request.
             route_ms = (time.perf_counter() - route_started) * 1000.0
+            # Same guard as log_request: a non-finite or backwards clock
+            # step must not emit ``dur=-1``/``nan``/``inf``, which the
+            # existing Server-Timing test rejects as non-finite/negative.
+            if not math.isfinite(route_ms) or route_ms < 0:
+                route_ms = 0.0
             self.send_header("Server-Timing", f"route;dur={route_ms:.1f}")
         self._write_security_headers(
             cache_control=(

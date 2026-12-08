@@ -46,6 +46,9 @@ _EPILOG = (
 )
 
 
+_MEAN_DELTA_MAX = float.fromhex("0x1.fffffffffffffp+1023")
+
+
 def data_shift_scores(
     reference: bytes, built: bytes, *, step: int, shifts: int
 ) -> list[dict[str, int]]:
@@ -188,15 +191,24 @@ def main(
     shift_report = _shift_report(cfg, dll, cut, shift_step, shifts, json_output)
 
     # Only objects with at least one misplaced symbol, worst delta first.
+    def _mean_delta(delta_sum: int, misplaced: int) -> float:
+        # Two decimals: round() with no digits returns an int and banks
+        # rounds, so a mean byte delta of 1/2 read as 0 and the sort put
+        # the drifted object last. Divide in integers first: a hand-edited
+        # metadata VA past float range (0x + 400 hex digits) makes
+        # ``delta_sum / misplaced`` OverflowError, aborting the report; the
+        # floored hundredth below saturates at float max for such a drift.
+        try:
+            return round(delta_sum / misplaced, 2)
+        except OverflowError:
+            return -_MEAN_DELTA_MAX if delta_sum < 0 else _MEAN_DELTA_MAX
+
     drifted: list[dict[str, Any]] = sorted(
         (
-            # Two decimals: round() with no digits returns an int and banks
-            # rounds, so a mean byte delta of 1/2 read as 0 and the sort put
-            # the drifted object last.
             {
                 "object": obj,
                 **stats,
-                "mean_delta": round(stats["delta_sum"] / stats["misplaced"], 2),
+                "mean_delta": _mean_delta(stats["delta_sum"], stats["misplaced"]),
             }
             for obj, stats in per_object.items()
             if stats["misplaced"]

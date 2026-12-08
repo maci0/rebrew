@@ -278,6 +278,27 @@ class TestVerifyPlacement:
         assert result.exit_code == 1
         assert "mean delta -0.50B" in result.output
 
+    def test_huge_expected_va_saturates_mean_delta(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.verify.placement import app
+
+        monkeypatch.chdir(_project(tmp_path))
+        # Hand-edited metadata VA past float range: delta_sum / misplaced
+        # OverflowErrors; the report must saturate, not abort.
+        _patch_layout(
+            monkeypatch,
+            objects=[(16, {"sym_a": 0})],
+            expected={"sym_a": 10**400, "sym_b": 0x3020},
+        )
+        result = CliRunner().invoke(app, ["--json"])
+        assert result.exit_code == 1, result.output
+        payload = cli_payload(result)
+        assert payload["per_object"][0]["mean_delta"] < 0
+        import math as _math
+
+        assert _math.isfinite(payload["per_object"][0]["mean_delta"])
+
     def test_json_fields_selects_row_keys(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

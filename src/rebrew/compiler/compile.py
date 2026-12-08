@@ -1881,10 +1881,15 @@ def _compile_via_recompile(
                 _recompile_release(client)
         finally:
             if remote is not None and call is not None:
+                # Guard before round(): round(inf) raises OverflowError and
+                # round(nan) ValueError inside this finally, masking the
+                # compile outcome; a backwards clock would write a negative
+                # wait the ledger reader drops. Unmeasured reads as 0.
+                waited_ms = (time.monotonic() - waited_from) * 1000.0
                 remote.record(
                     call,
                     outcome=outcome,
-                    wait_ms=round((time.monotonic() - waited_from) * 1000),
+                    wait_ms=round(waited_ms) if math.isfinite(waited_ms) and waited_ms >= 0 else 0,
                 )
     record: dict[str, Any] = {"flags": list(all_flags), "execution": res.execution}
     if bundle is not None:

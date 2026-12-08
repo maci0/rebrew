@@ -3296,6 +3296,21 @@ class TestServerTiming:
             dashboard.response_etag = real_etag  # type: ignore[method-assign]
         assert float(timing.removeprefix("route;dur=")) == pytest.approx(75.0)
 
+    def test_route_duration_clamps_backwards_clock(
+        self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A backwards perf_counter step must not emit negative/NaN dur."""
+        import rebrew.coverage.dashboard as dashboard_module
+
+        ticks = iter([10.0, 9.0])
+        monkeypatch.setattr(
+            dashboard_module.time,
+            "perf_counter",
+            lambda: next(ticks, 9.0),
+        )
+        timing = self._headers(dashboard, "/api/targets")["Server-Timing"]
+        assert timing == "route;dur=0.0"
+
 
 class TestHostValidation:
     """Requests with a foreign Host header must be rejected (DNS rebinding)."""
