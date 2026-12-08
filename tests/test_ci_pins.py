@@ -1945,7 +1945,7 @@ class TestCiPins:
             "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
             "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
             "-u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS "
-            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u RUSTFLAGS -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME "
+            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME "
             "-u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
         )
         # Timing recipes also drop the CPATH family (matching c-*-check):
@@ -1955,7 +1955,7 @@ class TestCiPins:
             "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
             "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
             "-u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS "
-            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u RUSTFLAGS -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME "
+            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME "
             "-u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
         )
         for target in ("test:", "test-one:", "coverage:"):
@@ -2014,9 +2014,7 @@ class TestCiPins:
         Makefile `env -u` scrub and the shared sync helper drop them.
         """
         rust_vars = (
-            "RUSTFLAGS",
-            "RUSTC_WRAPPER",
-            "RUSTC_WORKSPACE_WRAPPER",
+            "CARGO_ENCODED_RUSTFLAGS",
             "CARGO_BUILD_TARGET",
             "CARGO_TARGET_DIR",
             "CARGO_INCREMENTAL",
@@ -2032,8 +2030,14 @@ class TestCiPins:
         unset_lines = [line for line in helper.splitlines() if line.startswith("unset ")]
         for name in rust_vars:
             assert any(name in line.split() for line in unset_lines), name
-        # The helper unsets before its sync loop, so no attempt inherits them.
-        assert helper.index("unset RUSTFLAGS") < helper.index("uv sync --managed-python")
+        # RUSTFLAGS / the wrappers are pinned empty, not dropped: unset
+        # would let $HOME/.cargo/config.toml ([build] rustflags /
+        # rustc-wrapper) back in through the CARGO_HOME fallback.
+        for name in ("RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"):
+            assert f"export {name} :=" in text, name
+            assert f"export {name}=" in helper, name
+        # The helper neutralizes before its sync loop, so no attempt inherits them.
+        assert helper.index("export RUSTFLAGS=") < helper.index("uv sync --managed-python")
 
     def test_every_sync_drops_the_full_ambient_env_list(self) -> None:
         """The sync helper drops every var the Makefile scrubs, no fewer.
@@ -2054,7 +2058,7 @@ class TestCiPins:
                 break
         assert full, "no Makefile env scrub found"
         helper = (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
-        seg = helper[helper.index("unset RUSTFLAGS") : helper.index("MAX_ATTEMPTS=")]
+        seg = helper[helper.index("unset CARGO_ENCODED_RUSTFLAGS") : helper.index("MAX_ATTEMPTS=")]
         dropped = set(re.findall(r"[A-Z][A-Z_]{2,}", seg))
         assert set(full) <= dropped, sorted(set(full) - dropped)
         assert helper.index("unset CPATH") < helper.index("uv sync --managed-python")
@@ -2092,14 +2096,14 @@ class TestCiPins:
             "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
             "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
             "-u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS "
-            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u RUSTFLAGS -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME "
+            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME "
             "-u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
         )
         cpath_ambient = (
             "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
             "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
             "-u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS "
-            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u RUSTFLAGS -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH "
+            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH "
             "-u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
         )
         pinned = "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0"
@@ -2280,7 +2284,6 @@ class TestCiPins:
             "UV_NO_BUILD_ISOLATION",
             "UV_NO_BUILD_PACKAGE",
             "UV_NO_CACHE",
-            "UV_NO_CONFIG",
             "UV_NO_MANAGED_PYTHON",
             "UV_NO_SOURCES",
             "UV_NO_SOURCES_PACKAGE",
@@ -2312,6 +2315,7 @@ class TestCiPins:
             "UV_NO_PROGRESS",
             "UV_NO_PROJECT",
             "UV_NO_SYNC",
+            "UV_OFFLINE",
             "UV_OVERRIDE",
             "UV_PYTHON_INSTALL_DIR",
             "UV_SYSTEM_PYTHON",
@@ -2343,6 +2347,17 @@ class TestCiPins:
         # probes carry the pin too: --no-sync still runs the existing
         # venv's interpreter, so the pin only rejects a venv built on a
         # different CPython instead of probing it as the pinned one.
+        # Config discovery is pinned off, not scrubbed: unsetting
+        # UV_NO_CONFIG re-enables uv.toml discovery under
+        # $XDG_CONFIG_HOME/uv, so the Makefile exports it and the
+        # direct-invocation helpers set it the same way.
+        assert "export UV_NO_CONFIG := 1" in text
+        assert 'echo "UV_NO_CONFIG=1"' in text
+        assert "export UV_NO_CONFIG=1" in (ROOT / "tools" / "ci_uv_sync.sh").read_text(encoding="utf-8")
+        for workflow in (CI_YML, SYNC_YML):
+            assert "export UV_NO_CONFIG=1" in workflow.read_text(encoding="utf-8")
+        assert "UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER=" in UV_ENV_ACTION.read_text(encoding="utf-8")
+        assert "UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER=" in (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         for line in text.splitlines():
             stripped = line.strip()
             if "uv run --frozen" in stripped and not stripped.startswith("#"):
@@ -2508,7 +2523,7 @@ class TestCiPins:
             "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
             "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
             "-u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS "
-            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u RUSTFLAGS -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME "
+            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME "
             "-u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
         )
         pinned = "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0"
@@ -2525,7 +2540,7 @@ class TestCiPins:
             "unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH "
             "GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH C_COMPILER_PATH "
             "GCC_COMPARE_DEBUG GCC_COMPARE_DEBUG_SECOND CFLAGS CPPFLAGS "
-            "LDFLAGS CXXFLAGS CCACHE_DISABLE RUSTFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME PYTHONPATH"
+            "LDFLAGS CXXFLAGS CCACHE_DISABLE CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_TARGET CARGO_TARGET_DIR CARGO_INCREMENTAL RUSTC RUSTDOC CARGO_HOME RUSTUP_HOME PYTHONPATH"
             in recipe
         ), "cli-contract:"
         # `check` (pre-commit -> clang-tidy/cc) and `idempotency-check`
@@ -3262,7 +3277,7 @@ class TestCiPins:
         sbom = text.split("\nsbom: warn-uv-version\n", 1)[1].split("\n\n", 1)[0]
         assert "\t@umask 022 && mkdir -p dist" in sbom
         assert (
-            "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u RUSTFLAGS -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_CONFIG -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json"
+            "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json"
             in sbom
         )
 
@@ -4660,7 +4675,7 @@ unshare() {
         # long `env -u` list, which test_python_gate_entries_pin_standard_mode
         # counts per `uv run`.
         assert re.search(
-            r"RELOCATABLE uv run --frozen --managed-python\s*\n\s*--python 3\.15\.2 --no-default-groups --group dev python tools/validate_skill_commands\.py",
+            r"RELOCATABLE UV_NO_CONFIG=1 RUSTFLAGS= RUSTC_WRAPPER=\s*\n\s*RUSTC_WORKSPACE_WRAPPER= uv run --frozen --managed-python\s*\n\s*--python 3\.15\.2 --no-default-groups --group dev python tools/validate_skill_commands\.py",
             hook,
         )
         config = yaml.safe_load(text)
