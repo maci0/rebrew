@@ -2,14 +2,16 @@
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 from rebrew.catalog.registry import build_function_registry
+lazy from rebrew.config import ProjectConfig
 
 
-def _cfg(**overrides: object) -> SimpleNamespace:
-    defaults: dict = {"dll_exports": {}, "r2_bogus_vas": set(), "iat_thunks": set()}
+def _cfg(**overrides: Any) -> ProjectConfig:
+    defaults: dict[str, Any] = {"dll_exports": {}, "r2_bogus_vas": set(), "iat_thunks": set()}
     defaults.update(overrides)
-    return SimpleNamespace(**defaults)
+    return cast("ProjectConfig", SimpleNamespace(**defaults))
 
 
 class TestBuildFunctionRegistry:

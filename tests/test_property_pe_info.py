@@ -45,7 +45,7 @@ def _run(blob: bytes) -> dict[str, object] | None:
 
 @settings(max_examples=150, deadline=None)
 @given(_mutated_image())
-def test_pe_info_mutated_fixture_payload_or_value_error(blob: bytes) -> None:
+def test_pe_info_mutated_fixture_payload_or_value_error(blob: bytes) -> None:  # type: ignore[misc]
     payload = _run(blob)
     event("parsed" if payload is not None else "rejected")
     if payload is None:
@@ -59,7 +59,7 @@ def test_pe_info_mutated_fixture_payload_or_value_error(blob: bytes) -> None:
         "pe_info parsed on the first run and rejected the same bytes on the second"
     )
     if "binary" in payload:
-        assert Path(payload["binary"]).name == Path(repeat["binary"]).name == "target.bin"
+        assert Path(str(payload["binary"])).name == Path(str(repeat["binary"])).name == "target.bin"
         payload.pop("binary")
         repeat.pop("binary")
     assert json.dumps(repeat, sort_keys=True) == json.dumps(payload, sort_keys=True)
@@ -72,7 +72,7 @@ def test_pe_info_mutated_fixture_payload_or_value_error(blob: bytes) -> None:
 # keep the accepted path exercised on every run.
 @example(_SEEDS["pe"])
 @example(_SEEDS["elf"])
-def test_pe_info_random_bytes_payload_or_value_error(blob: bytes) -> None:
+def test_pe_info_random_bytes_payload_or_value_error(blob: bytes) -> None:  # type: ignore[misc]
     payload = _run(blob)
     event("parsed" if payload is not None else "rejected")
     if payload is None:

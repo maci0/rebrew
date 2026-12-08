@@ -346,7 +346,7 @@ ignore = ["E501", "B008"]
 # only partially mypy-checked (see [tool.mypy] files). Waiving per-code
 # instead of leaving the code unselected keeps the shipped tree gated;
 # drop an entry as tests/ comes clean, mirroring the mypy allowlist ratchet.
-"tests/**" = [
+    "tests/**" = [
     "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ARG001", "ARG002", "ARG005", "ASYNC401", "B903", "D415",
     "FURB148", "N812", "N814", "N817", "PLR0904", "PLW1510", "PLW1514", "PTH108", "PT006", "PT011", "PT012", "PT017", "PT019", "PT030", "PYI036", "RUF043", "RUF066", "RUF029", "RUF059", "RUF069", "S104", "S324", "S311", "TC002", "PLR0402", "RUF075", "PLR6301",
 ]
@@ -498,6 +498,17 @@ files = [
     "src/rebrew",
     "tools",
     "tests/pytest_ansi_env.py",
+    "tests/test_alignment.py",
+    "tests/test_catalog_registry_build.py",
+    "tests/test_cli_help_copy.py",
+    "tests/test_depgraph_focus_unicode.py",
+    "tests/test_link_sweep.py",
+    "tests/test_lint_rules.py",
+    "tests/test_property_float_const.py",
+    "tests/test_property_ghidra_cli_backend.py",
+    "tests/test_property_pe_info.py",
+    "tests/test_property_unshare_tar.py",
+    "tests/test_sync_validate.py",
     "tests/typer_command_cache.py",
     "tests/reply_paths.py",
     "tests/hypothesis_profile.py",

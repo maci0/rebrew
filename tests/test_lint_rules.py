@@ -2,7 +2,7 @@
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 from rebrew.lint import (
     LintResult,
@@ -14,6 +14,7 @@ from rebrew.lint import (
     _check_W015_va_case,
     _check_W018_cflags,
 )
+lazy from rebrew.config import ProjectConfig
 
 
 def _result() -> LintResult:
@@ -55,17 +56,19 @@ class TestRuleChecks:
 
     def test_W018_missing_cflags_warns(self) -> None:
         r = _result()
-        _check_W018_cflags(r, {}, SimpleNamespace(base_cflags=""))
+        _check_W018_cflags(r, {}, cast("ProjectConfig", SimpleNamespace(base_cflags="")))
         assert any(w[1] == "W018" for w in r.warnings)
 
     def test_W018_annotation_suppresses(self) -> None:
         r = _result()
-        _check_W018_cflags(r, {"CFLAGS": "/O2"}, SimpleNamespace(base_cflags=""))
+        _check_W018_cflags(
+            r, {"CFLAGS": "/O2"}, cast("ProjectConfig", SimpleNamespace(base_cflags=""))
+        )
         assert r.warnings == []
 
     def test_E015_library_target_module_mismatch(self) -> None:
         r = _result()
-        cfg = SimpleNamespace(library_modules={"MSVCRT"})
+        cfg = cast("ProjectConfig", SimpleNamespace(library_modules={"MSVCRT"}))
         _check_E015_kind_consistency(r, "FUNCTION", "MSVCRT", "EXACT", cfg)
         # A LIBRARY-origin module with a FUNCTION marker is inconsistent.
         assert any(e[1] == "E015" for e in r.errors)
@@ -100,7 +103,7 @@ class TestE015StubStatus:
 
     def test_function_marker_with_library_module_fires(self) -> None:
         r = LintResult(filepath=Path("x.c"))
-        cfg = SimpleNamespace(library_modules={"MSVCRT"})
+        cfg = cast("ProjectConfig", SimpleNamespace(library_modules={"MSVCRT"}))
         _check_E015_kind_consistency(r, "FUNCTION", "MSVCRT", "EXACT", cfg)
         assert any(e[1] == "E015" for e in r.errors)
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import struct
+lazy from collections.abc import Callable
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -62,7 +63,7 @@ def _image(draw: st.DrawFn) -> tuple[list[tuple[int, bytes]], list[tuple[int, in
     return regions, consts, draw(st.booleans())
 
 
-def _reader(short: bool):
+def _reader(short: bool) -> Callable[[int, int], bytes]:
     """An image reader that serves a fixed image, optionally truncating."""
     image = bytes(range(256)) * 4
 
@@ -80,7 +81,9 @@ def _reader(short: bool):
 
 @settings(max_examples=100, deadline=None)
 @given(_image())
-def test_find_float_consts_yields_invariants(sample) -> None:
+def test_find_float_consts_yields_invariants(  # type: ignore[misc]
+    sample: tuple[list[tuple[int, bytes]], list[tuple[int, int]], bool],
+) -> None:
     regions, spans, short = sample
     code_regions = [(_BASE_VA + va, data) for va, data in regions if data]
     const_regions = [(_CONST_VA + start, _CONST_VA + start + length) for start, length in spans]
@@ -111,7 +114,7 @@ def test_find_float_consts_yields_invariants(sample) -> None:
 
 @settings(max_examples=100, deadline=None)
 @given(st.binary(max_size=_MAX_BUFFER), st.binary(min_size=1, max_size=8))
-def test_find_float_consts_truncated_reader_yields_nothing(code: bytes, image: bytes) -> None:
+def test_find_float_consts_truncated_reader_yields_nothing(code: bytes, image: bytes) -> None:  # type: ignore[misc]
     """A reader that never returns the full ``size`` yields nothing, never raises."""
     consts = list(
         find_float_consts([(_BASE_VA, code)], [(0, 0x1000)], lambda va, size: image[: size - 1])

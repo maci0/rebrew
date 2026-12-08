@@ -57,7 +57,7 @@ _TOOL = st.one_of(st.sampled_from(sorted(_HEAD)), st.text(max_size=12), st.none(
 
 
 @st.composite
-def _op(draw: st.DrawFn) -> dict[str, Any]:
+def _op(draw: st.DrawFn) -> dict[str, Any]:  # type: ignore[misc]
     """An op dict with a drawn tool and a drawn ``args`` slot."""
     op: dict[str, Any] = {"tool": draw(_TOOL)}
     if draw(st.booleans()):
@@ -67,7 +67,7 @@ def _op(draw: st.DrawFn) -> dict[str, Any]:
 
 @settings(max_examples=300, deadline=None)
 @given(_op())
-def test_op_to_args_is_total_and_well_formed(op: dict[str, Any]) -> None:
+def test_op_to_args_is_total_and_well_formed(op: dict[str, Any]) -> None:  # type: ignore[misc]
     argv = _op_to_args(op)
     if argv is None:
         # Rejected: an unknown or absent tool, or a known tool whose ``args``
@@ -85,7 +85,7 @@ def test_op_to_args_is_total_and_well_formed(op: dict[str, Any]) -> None:
 
 @settings(max_examples=300, deadline=None)
 @given(st.sampled_from(sorted(_HEAD)), _JSON_VALUE)
-def test_a_known_tool_rejects_a_non_mapping_args(tool: str, args: Any) -> None:
+def test_a_known_tool_rejects_a_non_mapping_args(tool: str, args: Any) -> None:  # type: ignore[misc]
     """Every JSON value is an acceptable ``args``; only a dict translates."""
     argv = _op_to_args({"tool": tool, "args": args})
     head, min_len = _HEAD[tool]
@@ -99,7 +99,7 @@ def test_a_known_tool_rejects_a_non_mapping_args(tool: str, args: Any) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.sampled_from(sorted(_HEAD)))
-def test_an_empty_args_mapping_still_translates(tool: str) -> None:
+def test_an_empty_args_mapping_still_translates(tool: str) -> None:  # type: ignore[misc]
     """Absent fields are empty ones, so an empty ``args`` is a usable op."""
     head, min_len = _HEAD[tool]
     argv = _op_to_args({"tool": tool, "args": {}})
@@ -110,7 +110,7 @@ def test_an_empty_args_mapping_still_translates(tool: str) -> None:
 
 @settings(max_examples=200, deadline=None)
 @given(st.sampled_from(["address", "addressOrSymbol", "location"]), st.text(max_size=12))
-def test_every_address_alias_reaches_the_same_argv_slot(alias: str, value: str) -> None:
+def test_every_address_alias_reaches_the_same_argv_slot(alias: str, value: str) -> None:  # type: ignore[misc]
     """Which spelling a producer used cannot change what is sent."""
     assert _op_to_args({"tool": "create-function", "args": {alias: value}}) == [
         "function",
@@ -121,5 +121,5 @@ def test_every_address_alias_reaches_the_same_argv_slot(alias: str, value: str) 
 
 @settings(max_examples=200, deadline=None)
 @given(_op())
-def test_translation_is_deterministic(op: dict[str, Any]) -> None:
+def test_translation_is_deterministic(op: dict[str, Any]) -> None:  # type: ignore[misc]
     assert _op_to_args(op) == _op_to_args(op)
