@@ -6839,7 +6839,11 @@ class TestBenchBuildModeGate:
         for lineno, line in joined:
             if line.lstrip().startswith("#"):
                 continue
-            if re.search(r"\bexport\b[^|;&]*?\bPYTHONOPTIMIZE\s*=", line):
+            if re.search(
+                r"\bexport\b[^|;&]*?\bPYTHONOPTIMIZE\s*="
+                r"|\b(?:declare|typeset)\b[^|;&]*?\s-[A-Za-z]*x[A-Za-z]*\b[^|;&]*?\bPYTHONOPTIMIZE\s*=",
+                line,
+            ):
                 _exported = _pythonoptimize_mode(line)
                 if _exported is not None:
                     exported_mode = _exported
@@ -6858,7 +6862,9 @@ class TestBenchBuildModeGate:
                 _cl = re.search(r"(?:\bcl(?:\.exe)?\b|build\s+driver\s+cl\b)", line)
                 _cmake = re.search(r"\bcmake\b[^|;&]*(?:--build\b|-DCMAKE_BUILD_TYPE\s*=)", line)
                 _msvc_line = False
-                if _cl is not None and re.search(r"\.c(?:pp)?\b", line[_cl.start() :]):
+                if _cl is not None and re.search(
+                    r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)", line[_cl.start() :]
+                ):
                     _msvc_line = True
                     _seg = line[_cl.start() :]
                     _opts = list(self._MSVC_OPT.finditer(_seg))
@@ -6911,7 +6917,7 @@ class TestBenchBuildModeGate:
             if (
                 self._TIMED.search(line) is not None
                 and _cc_any is not None
-                and re.search(r"\.c(?:pp)?\b", line) is not None
+                and re.search(r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)", line) is not None
                 and _cl is None
             ):
                 _seg = line[_cc_any.start() :]
@@ -6964,7 +6970,7 @@ class TestBenchBuildModeGate:
                         line,
                     )
                     is not None
-                    and re.search(r"\.c(?:pp)?\b", line) is not None
+                    and re.search(r"\.(?:c|cc|cpp|cxx|cp|C|c\+\+)(?=[\s'\"]|$)", line) is not None
                 )
                 or (
                     re.search(r"\bunshare_runner\b", line) is not None
@@ -7523,6 +7529,37 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 9, offenders
+
+    def test_offenders_catch_cpp_extensions_and_declare_export(self, tmp_path: Path) -> None:
+        # Two respellings read clean: a timed C++ compile named its
+        # source ``foo.cc``/``foo.C``/``foo.cxx``/``foo.cp``, which the
+        # ``\.c(?:pp)?\b`` shape never matched (no boundary after
+        # ``c``/``cpp`` where the next char is ``c``/``x``/``p``), and
+        # a ``declare -x``/``typeset -x`` optimized export set the mode
+        # for later figure lines unseen by the ``export``-only tracking
+        # (a bare ``declare`` after them still inherits the exported
+        # optimized mode: reassignment keeps the export attribute).
+        # Shipped ``-O2`` spellings in each extension stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "time cc -O0 -c foo.cc\n"
+            "time cc -O0 -c foo.C\n"
+            "time cc -O0 -c foo.cxx\n"
+            "time cc -O0 -c foo.cp\n"
+            "hyperfine 'cc -O0 -c foo.cc'\n"
+            "time cc -O2 -c foo.cc\n"
+            "time cc -O2 -c foo.C\n"
+            "cc -O0 -c foo.cc\n"
+            "declare -x PYTHONOPTIMIZE=1\n"
+            "python tools/bench_hotpaths.py --json\n"
+            "typeset -x PYTHONOPTIMIZE=1\n"
+            "python tools/bench_hotpaths.py --json\n"
+            "declare PYTHONOPTIMIZE=1\n"
+            "python tools/bench_hotpaths.py --json\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 8, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
