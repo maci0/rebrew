@@ -127,6 +127,46 @@ class TestNeComparison:
         want = sum(x == y for x, y in zip(left, right, strict=False))
         assert _count_matching_bytes(left, bytes(right)) == want
 
+    def test_count_matching_bytes_forced_vector_and_fallback_match_scalar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Forced vector and no-numpy lanes equal the scalar count exactly.
+
+        The existing parametrized cases run whichever lane the probe
+        selected (numpy here), so they never prove the fallback agrees,
+        and a chunk-seam fault in the vector lane would only surface on
+        a machine whose probe cached the other lane.  Seeding the probe
+        cache forces each lane on every run; mismatched lengths exercise
+        the ``min`` tail and a seam flip pins the chunk boundary.
+        """
+        import random
+
+        import rebrew.binary.ne_compare as ne_compare
+        from rebrew.binary.ne_compare import _count_matching_bytes
+
+        rng = random.Random(23)
+        left = bytes(rng.randrange(256) for _ in range(2000))
+        right = bytearray(left)
+        for i in (0, 511, 512, 1023, 1024, 1999):
+            right[i] ^= 0xFF
+        right = bytes(right)
+        want = sum(x == y for x, y in zip(left, right, strict=False))
+        longer = right + b"extra"
+        want_longer = sum(x == y for x, y in zip(left, longer, strict=False))
+
+        monkeypatch.setattr(ne_compare, "_NP_CHECKED", True)
+        monkeypatch.setattr(ne_compare, "_NP_MOD", None)
+        assert ne_compare._NP_MOD is None
+        assert _count_matching_bytes(left, right) == want
+        assert _count_matching_bytes(left, longer) == want_longer
+
+        import numpy as np
+
+        monkeypatch.setattr(ne_compare, "_NP_MOD", np)
+        assert ne_compare._NP_MOD is np
+        assert _count_matching_bytes(left, right) == want
+        assert _count_matching_bytes(left, longer) == want_longer
+
     def test_empty_image_and_short_batch_never_match(self) -> None:
         """An empty image indexes nothing; a data batch shorter than the
         window has no starts — both lanes stay zero length / all-zero."""
