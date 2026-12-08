@@ -128,6 +128,19 @@ def test_struct_definitions_are_gherkin_ready(source: str) -> None:
             for definition in extract(path):
                 assert definition.count("{") == definition.count("}"), (source, definition)
                 assert "\0" not in definition, (source, definition)
+        # Non-vacuity: a generated unit may carry no definition at all,
+        # leaving the loops above vacuous. Planted definitions must be
+        # extracted verbatim by every extractor that owns their kind.
+        planted = Path(td) / "planted.c"
+        planted.write_text(
+            "typedef struct { int x; } Alias;\nstruct S { int y; };\nenum E { A };\n",
+            encoding="utf-8",
+        )
+        assert sorted(extract_structs_from_file(planted)) == [
+            "struct S { int y; };",
+            "typedef struct { int x; } Alias;",
+        ]
+        assert list(extract_enums_from_file(planted)) == ["enum E { A };"]
 
 
 @settings(max_examples=100, deadline=None)

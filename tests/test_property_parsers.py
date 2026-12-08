@@ -1175,12 +1175,19 @@ def _assert_symbol_row_shape(row: Any) -> None:
 def test_parse_symbol_addrs_random_text_no_crash(text: str) -> None:
     """Arbitrary text (Unicode, truncations, control chars) must never raise;
     every accepted row has a well-typed shape."""
-    from rebrew.symbol_addrs import parse_symbol_addrs
+    from rebrew.symbol_addrs import SymbolRow, parse_symbol_addrs
 
     rows = parse_symbol_addrs(text)
     assert isinstance(rows, list)
     for row in rows:
         _assert_symbol_row_shape(row)
+    # Non-vacuity: random text may yield no rows, leaving the shape loop
+    # above vacuous. A planted well-formed pair must come back exactly.
+    planted = parse_symbol_addrs("foo = 0x00001000; // type:func size:0x2A\n0x00002000,bar\n")
+    assert planted == [
+        SymbolRow(va=0x1000, name="foo", kind="func", size=0x2A),
+        SymbolRow(va=0x2000, name="bar", kind="func", size=None),
+    ]
 
 
 _SYMBOL_KIND_NAME = st.sampled_from(["func", "u32", "u8", "u16", "ptr", "ascii"])

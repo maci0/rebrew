@@ -324,6 +324,8 @@ def test_loads_parses_a_document_no_write_split(
 def test_small_documents_use_a_full_parse() -> None:
     doc = parse_roundtrip('format = 3\n\n["GAME.0x1000"]\nname = "a"\n')
     assert isinstance(doc, tomlkit.TOMLDocument)
+    # Type alone passes on an empty or wrongly-parsed document: pin content.
+    assert doc.unwrap() == {"format": 3, "GAME.0x1000": {"name": "a"}}
 
 
 def test_peek_reads_untouched_records_without_parsing_them(store: str) -> None:

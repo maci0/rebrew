@@ -249,6 +249,19 @@ def test_arbitrary_log_bytes_never_raise(tmp_path_factory: Any, data: bytes) -> 
     assert isinstance(entries, list)
     for entry in entries:
         _assert_well_typed(entry)
+    # Non-vacuity: arbitrary bytes may yield no entries, leaving the shape
+    # loop above vacuous. A planted well-formed win must survive exactly.
+    planted_path = tmp_path_factory.mktemp("ga_runs_planted") / "ga_runs.jsonl"
+    planted_path.write_text(
+        '{"symbol": "_f", "cflags": "/O2", "size": 4, "source_file": "src/f.c",'
+        ' "target": "MAIN", "score": 1.5, "generations": 2, "solved_at": "",'
+        ' "mutations": ["mut_a"], "source_sha": "", "matched": true}\nnot json\n',
+        encoding="utf-8",
+    )
+    planted = load_solutions_file(planted_path)
+    assert [(e.target, e.symbol, e.cflags, e.size, e.mutations) for e in planted] == [
+        ("MAIN", "_f", "/O2", 4, ("mut_a",))
+    ]
 
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
