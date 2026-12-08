@@ -1236,7 +1236,6 @@ def smart_reloc_compare(
     min_len = min(len(obj_bytes), len(target_bytes))
     max_len = max(len(obj_bytes), len(target_bytes))
 
-    # Trivial case: both empty → vacuous match
     if max_len == 0:
         return True, 0, 0, [], []
 

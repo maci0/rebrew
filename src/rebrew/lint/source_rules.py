@@ -815,7 +815,6 @@ def strip_c_comments_strings(line: str, in_block_comment: bool) -> tuple[str, bo
                 state = _STRIP_CODE
                 break
             continue
-        # state == _STRIP_CODE
         m = _STRIP_CODE_RE.search(line, i)
         if m is None:
             out.append(line[i:])
@@ -1260,7 +1259,6 @@ def lint_file(
             _file_modules.add(mod)
         va_str = found_keys.get("VA", "")
 
-        # Populate metadata fields for this source binding.
         _metadata_sourced_keys: set[str] = set()
         _va_int: int | None = None
         _metadata_size: str | None = None

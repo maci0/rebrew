@@ -2043,7 +2043,6 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
     if src_dir is None:
         return p
 
-    # Hex VA lookup — scan annotations for a matching VA.
     va_int: int | None = None
     stripped = source_arg.strip().lower()
     if stripped.startswith("0x"):

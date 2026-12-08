@@ -745,9 +745,8 @@ def import_state(
                         created_vas.append(va)
                         skipped += 1
                         continue
-                    # Create a STUB file for this new function.  Keep it minimal
-                    # (the shared skeleton helper has its own CLI parsing and
-                    # metadata logic that doesn't fit this batch path).
+                    # Minimal stub: the shared skeleton helper's CLI parsing
+                    # and metadata logic don't fit this batch path.
                     try:
                         size_hint = catalog_sizes.get(va, 0)
                         out_path, stub, mod = _stub_text(cfg, va, bs_name, bs_proto)
