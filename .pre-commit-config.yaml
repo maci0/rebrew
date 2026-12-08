@@ -400,7 +400,7 @@ repos:
           exec biome check' --
         language: system
         pass_filenames: false
-        files: ^(Makefile|tests/dashboard_.*\.mjs|biome\.json|src/rebrew/coverage/dashboard_assets\.py|src/rebrew/coverage/dashboard_(app|views)\.mjs)$
+        files: ^(Makefile|tests/dashboard_.*\.mjs|biome\.json|tools/ci_install_biome\.sh|src/rebrew/coverage/dashboard_assets\.py|src/rebrew/coverage/dashboard_(app|views)\.mjs)$
 
       - id: mypy
         name: Mypy type check

@@ -135,6 +135,10 @@ jobs:
           set -euo pipefail
           make c-sanitizer-check
       - name: C compile cost check
+        # One measurement: the baseline this run just wrote is its own
+        # baseline, so a second run could only pass (new/removed listed,
+        # growth measured against itself) while paying the full
+        # 5-sample compile set again. The first run already records it.
         shell: bash
         run: |
           set -euo pipefail

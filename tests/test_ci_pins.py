@@ -4033,6 +4033,12 @@ class TestCiPins:
         # (a changed flag) must re-run this same check at the commit
         # stage instead of passing locally untouched.
         assert "Makefile" in hook, "biome hook files must cover the Makefile recipes"
+        # tools/ci_install_biome.sh carries the BIOME_VERSION pin the
+        # cache key and installer verify; a pin bump there triggered no
+        # hook, so a broken pin passed pre-commit until CI's job ran.
+        assert "ci_install_biome" in hook, (
+            "biome hook files must cover the installer carrying the pin"
+        )
         # The hook must check the whole includes set, not the staged
         # files alone: dashboard scripts import each other
         # (dashboard_dom.mjs), so checking only the named file leaves
@@ -6032,6 +6038,10 @@ unshare() {
             CI_YML.read_text(encoding="utf-8").split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         )
         assert "make c-compile-cost" in lint_job
+        # Exactly one measurement per lint run: a second run against the
+        # baseline the first just wrote can only pass against itself
+        # while paying the full compile set again.
+        assert lint_job.count("make c-compile-cost") == 1, lint_job
 
     def test_c_compile_cost_baseline_is_checked_in(self) -> None:
         """The blocking compile-cost baseline must be a committed file.
