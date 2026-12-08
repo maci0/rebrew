@@ -11,22 +11,30 @@ not a reply and is not walked.  Loaded through ``addopts`` like ``pytest_ansi_en
 
 from __future__ import annotations
 
+import importlib.abc
+import importlib.util
 import json
+import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 lazy from collections.abc import Iterator, Mapping
 
 import pytest
 
-import rebrew.ops as ops
-
-_SCHEMA = json.loads(
-    (Path(__file__).parent / "fixtures" / "dispatch" / "rebrew.schema.json").read_text()
-)
+_SCHEMA_PATH = Path(__file__).parent / "fixtures" / "dispatch" / "rebrew.schema.json"
+_SCHEMA: dict[str, Any] | None = None
 _HANDLE = {"format": "workspace-path", "type": "string"}
 _ROOTS: list[str] = []
+_CACHED_BASE: Path | None = None
 _FOUND: list[str] = []
-_run_parsed = ops.run_parsed
+_WRAPPED = False
+
+
+def _schema() -> dict[str, Any]:
+    global _SCHEMA
+    if _SCHEMA is None:
+        _SCHEMA = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    return _SCHEMA
 
 
 def _is_handle(schema: Any) -> bool:
@@ -56,21 +64,68 @@ def _host_paths(value: Any, schema: Any, where: str) -> Iterator[str]:
         yield where
 
 
-def _checked(config: Any, name: str, op: Any, request: Any) -> Mapping[str, Any]:
-    reply = _run_parsed(config, name, op, request)
-    response = _SCHEMA["ops"].get(name, {}).get("response")
-    _FOUND.extend(f"{name} {where}" for where in _host_paths(reply, response, "$"))
-    return reply
+def _wrap_ops_module(ops: Any) -> None:
+    global _WRAPPED
+    if _WRAPPED:
+        return
+    _WRAPPED = True
+    run_parsed = ops.run_parsed
+
+    def _checked(config: Any, name: str, op: Any, request: Any) -> Mapping[str, Any]:
+        reply = run_parsed(config, name, op, request)
+        response = _schema()["ops"].get(name, {}).get("response")
+        _FOUND.extend(f"{name} {where}" for where in _host_paths(reply, response, "$"))
+        return reply
+
+    ops.__dict__["run_parsed"] = _checked
 
 
-ops.__dict__["run_parsed"] = _checked
+def _install_ops_hook() -> None:
+    loaded = sys.modules.get("rebrew.ops")
+    if loaded is not None:
+        _wrap_ops_module(loaded)
+        return
+
+    class _OpsReplyGuardFinder(importlib.abc.MetaPathFinder):
+        @override
+        def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
+            if fullname != "rebrew.ops":
+                return None
+            sys.meta_path.remove(self)
+            spec = importlib.util.find_spec(fullname)
+            if spec is None or spec.loader is None:
+                return spec
+            orig_loader = spec.loader
+
+            class _WrappingLoader(importlib.abc.Loader):
+                @override
+                def create_module(self, spec: Any) -> Any:
+                    return orig_loader.create_module(spec)
+
+                @override
+                def exec_module(self, module: Any) -> None:
+                    orig_loader.exec_module(module)
+                    _wrap_ops_module(module)
+
+            spec.loader = _WrappingLoader()
+            return spec
+
+    if not any(type(f).__name__ == "_OpsReplyGuardFinder" for f in sys.meta_path):
+        sys.meta_path.insert(0, _OpsReplyGuardFinder())
+
+
+_install_ops_hook()
 
 
 @pytest.fixture(autouse=True)
 def _no_host_path_in_replies(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    global _CACHED_BASE
     base = tmp_path_factory.getbasetemp()
-    _ROOTS[:] = sorted({str(base), str(base.resolve())})
+    if base != _CACHED_BASE:
+        _ROOTS[:] = sorted({str(base), str(base.resolve())})
+        _CACHED_BASE = base
     _FOUND.clear()
     yield
-    found, _FOUND[:] = list(_FOUND), []
-    assert not found, f"replies name a path of the engine's host: {found}"
+    if _FOUND:
+        found, _FOUND[:] = list(_FOUND), []
+        assert not found, f"replies name a path of the engine's host: {found}"

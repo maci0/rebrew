@@ -8,29 +8,20 @@ objects keep their identities. Pytest loads it through ``addopts``.
 
 from __future__ import annotations
 
+import importlib.abc
+import importlib.util
+import sys
 import weakref
-from typing import Any
+from typing import Any, override
 
-import typer
-import typer.main
-import typer.testing
-from typer import _click
-
-# typer.testing's private module global is what CliRunner.invoke calls.
-_TESTING_GLOBALS = vars(typer.testing)
-if _TESTING_GLOBALS.get("_get_command") is not typer.main.get_command:
-    raise RuntimeError(
-        "typer.testing no longer builds commands through typer.main.get_command;"
-        " update tests/typer_command_cache.py"
-    )
-
-_BUILT: weakref.WeakKeyDictionary[typer.Typer, tuple[tuple[Any, ...], _click.Command]] = (
-    weakref.WeakKeyDictionary()
-)
+_BUILT: weakref.WeakKeyDictionary[Any, tuple[tuple[Any, ...], Any]] = weakref.WeakKeyDictionary()
+_INSTALLED = False
 
 
-def _registrations(app: typer.Typer) -> tuple[Any, ...]:
+def _registrations(app: Any) -> tuple[Any, ...]:
     """The objects a build reads, compared by identity (none define ``__eq__``)."""
+    import typer
+
     return (
         app.info,
         app.registered_callback,
@@ -44,7 +35,9 @@ def _registrations(app: typer.Typer) -> tuple[Any, ...]:
     )
 
 
-def _cached_command(app: typer.Typer) -> _click.Command:
+def _cached_command(app: Any) -> Any:
+    import typer.main
+
     registrations = _registrations(app)
     hit = _BUILT.get(app)
     if hit is not None and hit[0] == registrations:
@@ -54,4 +47,55 @@ def _cached_command(app: typer.Typer) -> _click.Command:
     return command
 
 
-_TESTING_GLOBALS["_get_command"] = _cached_command
+def _patch_typer_testing(testing_mod: Any) -> None:
+    global _INSTALLED
+    if _INSTALLED:
+        return
+    _INSTALLED = True
+    import typer.main
+
+    # typer.testing's private module global is what CliRunner.invoke calls.
+    testing_globals = vars(testing_mod)
+    if testing_globals.get("_get_command") is not typer.main.get_command:
+        raise RuntimeError(
+            "typer.testing no longer builds commands through typer.main.get_command;"
+            " update tests/typer_command_cache.py"
+        )
+    testing_globals["_get_command"] = _cached_command
+
+
+def _install_typer_hook() -> None:
+    loaded = sys.modules.get("typer.testing")
+    if loaded is not None:
+        _patch_typer_testing(loaded)
+        return
+
+    class _TyperCacheFinder(importlib.abc.MetaPathFinder):
+        @override
+        def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
+            if fullname != "typer.testing":
+                return None
+            sys.meta_path.remove(self)
+            spec = importlib.util.find_spec(fullname)
+            if spec is None or spec.loader is None:
+                return spec
+            orig_loader = spec.loader
+
+            class _WrappingLoader(importlib.abc.Loader):
+                @override
+                def create_module(self, spec: Any) -> Any:
+                    return orig_loader.create_module(spec)
+
+                @override
+                def exec_module(self, module: Any) -> None:
+                    orig_loader.exec_module(module)
+                    _patch_typer_testing(module)
+
+            spec.loader = _WrappingLoader()
+            return spec
+
+    if not any(type(f).__name__ == "_TyperCacheFinder" for f in sys.meta_path):
+        sys.meta_path.insert(0, _TyperCacheFinder())
+
+
+_install_typer_hook()
