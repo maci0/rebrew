@@ -151,7 +151,7 @@ def test_coordinated_publish_readonly_mode_on_windows_unlink(
             and not candidate.stat().st_mode & 0o200
         ):
             raise PermissionError(13, "read-only file")
-        real_unlink(path, *args, **kwargs)  # type: ignore[arg-type]
+        real_unlink(path, *args, **kwargs)  # ty: ignore[invalid-argument-type]
 
     monkeypatch.delattr(os, "fchmod", raising=False)
     monkeypatch.setattr(os, "unlink", _windows_unlink)
@@ -266,7 +266,7 @@ def test_sqlite_restore_survives_unopenable_parent_dir(
     def _no_dir_open(path: object, flags: int, *args: object, **kwargs: object) -> int:
         if Path(str(path)).is_dir():
             raise PermissionError("cannot open directory")
-        return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+        return real_open(path, flags, *args, **kwargs)  # ty: ignore[invalid-argument-type]
 
     (tmp_path / "rebrew-project.toml").write_text("format=3\n", encoding="utf-8")
     store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)

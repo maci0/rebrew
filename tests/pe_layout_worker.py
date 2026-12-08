@@ -29,9 +29,9 @@ if __name__ == "__main__":
         def fake_version(distribution_name: str) -> str:
             return "999.0" if distribution_name == "lief" else installed_version(distribution_name)
 
-        importlib.metadata.version = fake_version
+        importlib.metadata.__dict__["version"] = fake_version
     elif override == "rebrew":
-        rebrew.__version__ = "999.0"
+        vars(rebrew)["__version__"] = "999.0"
     elif override == "format":
         fmt = "pe"
     elif override == "extractor":

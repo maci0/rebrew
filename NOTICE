@@ -83,15 +83,12 @@ tqdm 4.70.1 is declib's progress-bar dependency. Its metadata declares
 ``License: MPL-2.0 AND MIT``, and the upstream wheel's ``LICENCE``
 records the two grants and their file-level attributions.
 
-certifi, hypothesis, and pathspec
----------------------------------
+certifi and hypothesis
+----------------------
 
 The runtime dependency tree includes certifi 2026.11.20, which declares
 ``License: MPL-2.0``. The development group includes hypothesis 6.170.24
 for property tests, which declares ``License-Expression: MPL-2.0``.
-Development also pulls pathspec 1.1.1 through mypy. pathspec includes
-the MPL 2.0 text in ``LICENSE``, and the SBOM records the declared
-classifier ``OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)``.
 
 tzdata
 ------

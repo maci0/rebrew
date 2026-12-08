@@ -996,7 +996,7 @@ def test_shards_and_merge_pin_standard_mode(
             return 0
 
     def fake_popen(command: list[str], **kwargs: object) -> _Proc:
-        seen.append(kwargs["env"])  # type: ignore[arg-type]
+        seen.append(kwargs["env"])  # ty: ignore[invalid-argument-type]
         junit = next(arg for arg in command if arg.startswith("--junitxml="))
         Path(junit.split("=", 1)[1]).write_text(
             "<testsuites><testsuite>"
@@ -1007,7 +1007,7 @@ def test_shards_and_merge_pin_standard_mode(
         return _Proc()
 
     def fake_run(*_args: object, **kwargs: object) -> object:
-        seen.append(kwargs["env"])  # type: ignore[arg-type]
+        seen.append(kwargs["env"])  # ty: ignore[invalid-argument-type]
         return type("R", (), {"returncode": 0})()
 
     monkeypatch.setattr(subprocess, "Popen", fake_popen)

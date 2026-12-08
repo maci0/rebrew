@@ -7,7 +7,7 @@ Run from the project root, using the selected environment::
 The probe checks import availability without loading the packages. It reports
 the first incomplete dependency set and how to install it. Use ``--context test``
 for test-specific guidance and ``--soft`` to warn without failing a focused run.
-The default context is ``mypy``.
+The default context is ``ty``.
 
 ``UV_PROJECT_ENVIRONMENT`` selects the environment (default ``.venv``).
 Relative paths resolve from the project root. Make checks that the directory
@@ -29,7 +29,7 @@ lazy from pathlib import Path
 # ``make doctor`` must not create just by reporting on the environment.
 VENV_DIRNAME = ".venv"
 
-CONTEXTS = ("mypy", "test")
+CONTEXTS = ("ty", "test")
 
 
 class _Group(NamedTuple):
@@ -53,9 +53,7 @@ _GROUPS: tuple[_Group, ...] = (
         modules=("angr",),
         label="'prove' extra (angr with bundled Claripy)",
         why={
-            "mypy": (
-                "mypy reports phantom type errors without it (CI's lint job syncs --all-extras)"
-            ),
+            "ty": ("ty reports phantom type errors without it (CI's lint job syncs --all-extras)"),
             "test": (
                 "the prove tests skip without it, so a green run here is not the"
                 " coverage CI's test job runs (CI syncs --all-extras)"
@@ -81,7 +79,7 @@ _GROUPS: tuple[_Group, ...] = (
         modules=("rapidfuzz", "resembl"),
         label="scoring environment (core rapidfuzz and resembl from the 'similarity' group)",
         why={
-            "mypy": "mypy permits a missing resembl import, but CI installs the similarity group for lint",
+            "ty": "ty permits a missing resembl import, but CI installs the similarity group for lint",
             "test": (
                 "the similarity tests skip without it, so a green run here is not the"
                 " coverage CI's test job runs (CI syncs --group similarity)"
@@ -113,9 +111,9 @@ _DEFAULT_RESEMBL_DIR = "../resembl"
 def _satisfied(modules: Sequence[str]) -> bool:
     """True when every module resolves in this interpreter.
 
-    ``find_spec`` rather than ``import``: mypy only needs the package to
+    ``find_spec`` rather than ``import``: ty only needs the package to
     resolve, and importing angr costs seconds the caller would rather not pay
-    on every ``make mypy``.
+    on every ``make types``.
     """
     return all(importlib.util.find_spec(name) is not None for name in modules)
 
@@ -128,7 +126,7 @@ def _venv_dir() -> Path:
 
 def _parse(argv: Sequence[str]) -> tuple[str, bool, str] | None:
     """Split the flags from the optional path argument, or None if invalid."""
-    context = "mypy"
+    context = "ty"
     soft = False
     rest: list[str] = []
     for arg in argv:

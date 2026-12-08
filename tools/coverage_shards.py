@@ -57,6 +57,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import IO
 from xml.etree import ElementTree as ET
 
 #: Shards when ``--shards`` is not given: the CPUs of CI's ``ubuntu-24.04``
@@ -566,14 +567,14 @@ def main() -> int:
     # kill would land unnamed with no log tail kept.
     shard_deadline = time.monotonic() + SHARD_TIMEOUT_S
 
-    def finish(index: int, log: object, rc: int, t0: float) -> None:
+    def finish(index: int, log: IO[str], rc: int, t0: float) -> None:
         # Print each shard as it ends, with its own elapsed time: waiting
         # in index order and stamping one shared clock at print time
         # reported every later shard at the slowest shard's duration and
         # withheld a failed shard's log behind a hung earlier shard.
         if rc != 0:
             failed.append(index)
-        log.close()  # type: ignore[attr-defined]
+        log.close()
         sys.stdout.write(
             f"--- shard {index} ({len(shards[index])} files, {time.monotonic() - t0:.1f}s) ---\n"
         )

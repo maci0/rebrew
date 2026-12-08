@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import TypedDict
 lazy import hashlib
 lazy import json
 lazy import re
@@ -866,7 +867,14 @@ def rebind_batch(
         rows = json.loads(read_json_text(plan_file))
         if not isinstance(rows, list) or not rows:
             raise ValueError("binding plan must be a nonempty JSON array")
-        operations = []
+
+        class _Operation(TypedDict):
+            va: int
+            source: Path
+            name: str
+            symbol: str | None
+
+        operations: list[_Operation] = []
         visited: set[int] = set()
         for row in rows:
             if not isinstance(row, dict) or not {"va", "file", "name"} <= row.keys():

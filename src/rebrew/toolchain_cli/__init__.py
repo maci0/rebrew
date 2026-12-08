@@ -481,9 +481,11 @@ def detect_cmd(
             )
     for e in info.evidence:
         console.print(f"  [dim]•[/dim] {untrusted_text(e)}")
-    compat = data["compatible_profiles"]
-    if compat:
-        console.print(f"  compatible profiles: {', '.join(untrusted_ident(p) for p in compat)}")
+    compatible_profiles = data["compatible_profiles"]
+    if compatible_profiles:
+        console.print(
+            f"  compatible profiles: {', '.join(untrusted_ident(p) for p in compatible_profiles)}"
+        )
     elif info.family != "unknown":
         console.print("[yellow]  no rebrew compiler profile can byte-match this family[/yellow]")
     if "aligned" in data:

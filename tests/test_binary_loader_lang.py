@@ -74,7 +74,7 @@ class TestLoadMacho:
                 ),
             ],
         )
-        info = bl._load_macho(macho, tmp_path / "x")  # type: ignore[arg-type]
+        info = bl._load_macho(macho, tmp_path / "x")  # ty: ignore[invalid-argument-type]
         assert info.format == "macho"
         assert info.image_base == 0x1000
         assert info.text_va == 0x1000
@@ -93,7 +93,7 @@ class TestLoadMacho:
                 )
             ],
         )
-        info = bl._load_macho(macho, tmp_path / "x")  # type: ignore[arg-type]
+        info = bl._load_macho(macho, tmp_path / "x")  # ty: ignore[invalid-argument-type]
         assert info.text_size == 0
 
 

@@ -263,7 +263,11 @@ class TestColdLoadIsolation:
                     retained.append(doc)
                     return validate(doc) if validate else None
 
-                doc = super().read(description, **{**kwargs, "validate": keep})
+                doc = super().read(
+                    description,
+                    validate=keep,
+                    **{k: v for k, v in kwargs.items() if k != "validate"},
+                )
                 retained.append(doc)
                 return doc
 
@@ -471,7 +475,7 @@ class TestParsedMemberReset:
             parses += 1
             return orig_load(path, raw)
 
-        files._load_member = counting_load
+        vars(files)["_load_member"] = counting_load
         try:
             shutil.rmtree(root / ".rebrew", ignore_errors=True)
             _fully_cold(root)

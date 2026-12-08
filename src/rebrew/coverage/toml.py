@@ -657,7 +657,13 @@ def _read_previous(path: Path) -> dict[str, Any]:
 
 #: Per-target thread locks complement the file lock in _coverage_write_lock.
 #: Refcounts discard entries when the final writer releases them.
-_COVERAGE_WRITE_LOCKS: dict[str, list[Any]] = {}
+@dataclass
+class _WriteLock:
+    lock: threading.Lock
+    count: int = 0
+
+
+_COVERAGE_WRITE_LOCKS: dict[str, _WriteLock] = {}
 _COVERAGE_WRITE_LOCKS_LOCK = threading.Lock()
 
 
@@ -675,17 +681,17 @@ def _coverage_write_lock(root_dir: Path, target_name: str) -> Generator[None]:
     with _COVERAGE_WRITE_LOCKS_LOCK:
         entry = _COVERAGE_WRITE_LOCKS.get(target_name)
         if entry is None:
-            entry = [threading.Lock(), 0]
+            entry = _WriteLock(threading.Lock())
             _COVERAGE_WRITE_LOCKS[target_name] = entry
-        entry[1] += 1
-        lock = entry[0]
+        entry.count += 1
+        lock = entry.lock
     try:
         with lock, file_lock(root_dir / ".rebrew" / f"coverage-{target_name}.toml.lock"):
             yield
     finally:
         with _COVERAGE_WRITE_LOCKS_LOCK:
-            entry[1] -= 1
-            if entry[1] == 0:
+            entry.count -= 1
+            if entry.count == 0:
                 del _COVERAGE_WRITE_LOCKS[target_name]
 
 

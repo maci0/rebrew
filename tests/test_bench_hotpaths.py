@@ -2,7 +2,7 @@
 
 import json
 import sys
-from typing import Any
+from typing import Any, cast
 lazy from pathlib import Path
 
 import pytest
@@ -1695,7 +1695,10 @@ class TestCompareVerdict:
                 "new_wall_samples": tight,
             },
         ):
-            assert bench.compare_verdict(1.0, tight, 0.5, fast, **kwargs) == "inconclusive"
+            assert (
+                bench.compare_verdict(1.0, tight, 0.5, fast, **cast("dict[str, Any]", kwargs))
+                == "inconclusive"
+            )
         # A CPU regression stays a regression even with bad wall sides:
         # the veto never talks a failing verdict down.
         assert (

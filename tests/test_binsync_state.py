@@ -376,8 +376,8 @@ class TestDefinitionFileScan:
 
         monkeypatch.setattr(state, "_unsafe_type_names", counted)
         monkeypatch.setattr(struct_parser, "_definition_blocks", counted_blocks)
-        records = state.type_sync_records(cfg)  # type: ignore[arg-type]
-        aliases = state.type_aliases(cfg, local_records=records)  # type: ignore[arg-type]
+        records = state.type_sync_records(cfg)  # ty: ignore[invalid-argument-type]
+        aliases = state.type_aliases(cfg, local_records=records)  # ty: ignore[invalid-argument-type]
         assert aliases["uint_alias"] == "unsigned int"
         assert aliases["WORD"] == "unsigned short"
         assert walks == [(cfg.reversed_dir,)]
@@ -394,7 +394,7 @@ class TestDefinitionFileScan:
 
         cfg = self._cfg(tmp_path)
         walks = self._count_walks(monkeypatch)
-        paths = sync_watch_paths(cfg, tmp_path / "state")  # type: ignore[arg-type]
+        paths = sync_watch_paths(cfg, tmp_path / "state")  # ty: ignore[invalid-argument-type]
         assert walks == [(cfg.reversed_dir,)]
         assert cfg.reversed_dir / "point.h" in paths
 
@@ -407,10 +407,10 @@ class TestPeerDir:
 
         cfg = SimpleNamespace(root=tmp_path, reversed_dir=tmp_path / "src")
         state_dir = tmp_path / "state"
-        path = _peer_dir(cfg, state_dir, "alice")  # type: ignore[arg-type]
+        path = _peer_dir(cfg, state_dir, "alice")  # ty: ignore[invalid-argument-type]
         assert path.parent.parent.name == "peers"
         assert path.parent.parent.parent.name == "sync"
         assert path.name == "alice"
         for peer in ("..", "../evil", "/etc", "a/b", "", ".", "a\\b"):
             with pytest.raises(ValueError, match="invalid BinSync peer name"):
-                _peer_dir(cfg, state_dir, peer)  # type: ignore[arg-type]
+                _peer_dir(cfg, state_dir, peer)  # ty: ignore[invalid-argument-type]

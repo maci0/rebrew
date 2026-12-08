@@ -675,6 +675,9 @@ def change_source_bindings_batch(
     path = directory / METADATA_FILENAME
     fields = _binding_fields()
 
+    metadata_dir: Path = directory
+    root: Path = project_root
+
     def prepare() -> tuple[Any, dict[str, Any]]:
         for input_path, expected in (expected_inputs or {}).items():
             actual = input_digest(input_path) if input_path.is_file() else ""
@@ -691,8 +694,8 @@ def change_source_bindings_batch(
         raw_events = [
             _apply_change(
                 doc,
-                directory,
-                project_root,
+                metadata_dir,
+                root,
                 change["module"],
                 change["va"],
                 reason=change["reason"],

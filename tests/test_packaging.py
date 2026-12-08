@@ -1394,7 +1394,7 @@ class TestCycloneDxSbom:
 
     def test_every_component_is_scoped_required_or_optional(self) -> None:
         """The lock resolves one file for a dev group, two extras, and the
-        runtime tree, so an unscoped BOM reads as shipping mypy, pytest, and
+        runtime tree, so an unscoped BOM reads as shipping ty, pytest, and
         angr to every consumer of the wheel.  `required` is the closure of
         `[project].dependencies`; everything else the lock holds is optional.
         """
@@ -1435,7 +1435,7 @@ class TestCycloneDxSbom:
             assert name in by_scope["required"], name
         # Dev group, the prove/binsync extras, and the non-shipping groups.
         for name in (
-            "mypy",
+            "ty",
             "pytest",
             "ruff",
             "pre-commit",

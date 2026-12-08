@@ -170,7 +170,7 @@ def test_seed_corpus_passes() -> None:
             ran += 1
             path = _FIXTURES / seed
             assert path.is_file(), f"{stem} seed corpus has no file: {seed}"
-            entry(path.read_bytes())  # type: ignore[operator]
+            entry(path.read_bytes())  # ty: ignore[not-callable]
     assert ran, "fuzz harness seed corpus must contain at least one seed file"
 
 
@@ -179,7 +179,7 @@ def test_seed_corpus_passes() -> None:
 def test_arbitrary_bytes(data: bytes) -> None:  # type: ignore[misc]
     """Arbitrary bytes: documented errors only, never a wrong-type raise."""
     for _stem, entry, _seeds in _SEEDS:
-        entry(data)  # type: ignore[operator]
+        entry(data)  # ty: ignore[not-callable]
 
 
 def test_every_fuzz_harness_has_a_collected_driver() -> None:

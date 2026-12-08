@@ -402,12 +402,12 @@ repos:
         pass_filenames: false
         files: ^(Makefile|tests/dashboard_.*\.mjs|biome\.json|tools/ci_install_biome\.sh|src/rebrew/coverage/dashboard_assets\.py|src/rebrew/coverage/dashboard_(app|views)\.mjs)$
 
-      - id: mypy
-        name: Mypy type check
-        # `make mypy` first checks the `prove` extra is installed: without it
-        # mypy reports dependency-related errors (unknown SimProcedure, unused-ignore,
+      - id: ty
+        name: ty type check
+        # `make types` first checks the `prove` extra is installed: without it
+        # ty reports dependency-related errors (unknown SimProcedure, unused-ignore,
         # import-not-found) that all trace to the missing extra, not the diff.
-        entry: make --no-print-directory mypy
+        entry: make --no-print-directory types
         language: system
         pass_filenames: false
         always_run: true

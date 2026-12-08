@@ -20,7 +20,7 @@ _PROJECT = {"rebrew-project.toml": b"[project]\n", "src/a.c": b"int a;\n"}
 
 def _tar(members: dict[str, bytes], mode: str = "w", fmt: int = tarfile.PAX_FORMAT) -> bytes:
     buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode=mode, format=fmt) as archive:  # type: ignore[call-overload]
+    with tarfile.open(fileobj=buffer, mode=mode, format=fmt) as archive:  # ty: ignore[no-matching-overload]
         for name, data in members.items():
             info = tarfile.TarInfo(name)
             info.size = len(data)

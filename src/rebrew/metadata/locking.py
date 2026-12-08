@@ -2,12 +2,19 @@
 
 import contextlib
 import threading
+from dataclasses import dataclass
 lazy from collections.abc import Generator
 lazy from pathlib import Path
-lazy from typing import Any
 
 lazy from rebrew.utils import file_lock
 lazy from rebrew.workspace.config import CONFIG_NAME
+
+
+@dataclass
+class _WriteLock:
+    lock: threading.RLock
+    count: int = 0
+
 
 #: Per-file thread locks for :func:`file_transaction` (one lock per
 #: metadata filename so the function and data stores don't contend).
@@ -18,7 +25,7 @@ lazy from rebrew.workspace.config import CONFIG_NAME
 #: the live metadata filenames.  A lock per filename ever written would pin
 #: one ``RLock`` per name for the life of a long-lived process (verify
 #: --watch, dashboard), long after that file left the tree.
-METADATA_WRITE_LOCKS: dict[str, list[Any]] = {}
+METADATA_WRITE_LOCKS: dict[str, _WriteLock] = {}
 _METADATA_WRITE_LOCKS_LOCK = threading.Lock()
 
 #: Per-thread reentrancy depth per resolved metadata path, so a nested acquisition
@@ -62,10 +69,10 @@ def file_transaction(directory: Path, filename: str) -> Generator[None]:
     with _METADATA_WRITE_LOCKS_LOCK:
         entry = METADATA_WRITE_LOCKS.get(filename)
         if entry is None:
-            entry = [threading.RLock(), 0]
+            entry = _WriteLock(threading.RLock())
             METADATA_WRITE_LOCKS[filename] = entry
-        entry[1] += 1
-        lock = entry[0]
+        entry.count += 1
+        lock = entry.lock
     depth: dict[str, int] | None = getattr(_METADATA_WRITE_DEPTH, "depth", None)
     if depth is None:
         depth = {}
@@ -93,6 +100,6 @@ def file_transaction(directory: Path, filename: str) -> Generator[None]:
                 depth.pop(key, None)
     finally:
         with _METADATA_WRITE_LOCKS_LOCK:
-            entry[1] -= 1
-            if entry[1] == 0:
+            entry.count -= 1
+            if entry.count == 0:
                 del METADATA_WRITE_LOCKS[filename]

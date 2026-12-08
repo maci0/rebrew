@@ -1346,17 +1346,25 @@ class TestDeclibParse:
         assert result.exit_code == 0, result.output
 
         func = Function.loads((outdir / "functions" / "10001000.toml").read_text())
+        assert isinstance(func, Function)
         assert func.addr == 0x10001000
         assert func.name == "foo"
         comments = Comment.loads_many((outdir / "comments.toml").read_text())
-        assert any((c.comment or "").startswith("[rebrew:note]") for c in comments)
+        assert any(
+            isinstance(c, Comment) and (c.comment or "").startswith("[rebrew:note]")
+            for c in comments
+        )
         gvars = GlobalVariable.loads_many((outdir / "global_vars.toml").read_text())
+        assert isinstance(gvars[0], GlobalVariable)
         assert gvars[0].addr == 0x01008000
         enums = Enum.loads_many((outdir / "enums.toml").read_text())
+        assert isinstance(enums[0], Enum)
         assert enums[0].name == "E"
         typedefs = Typedef.loads_many((outdir / "typedefs.toml").read_text())
+        assert isinstance(typedefs[0], Typedef)
         assert typedefs[0].name == "uint32_t"
         struct = Struct.loads((outdir / "structs" / "Point.toml").read_text())
+        assert isinstance(struct, Struct)
         assert struct.name == "Point"
         assert struct.members[0].name == "x"
         metadata = tomlkit.parse((outdir / "metadata.toml").read_text())

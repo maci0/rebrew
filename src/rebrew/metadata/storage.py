@@ -44,12 +44,12 @@ class MetadataStore(Protocol):
     location: Path
 
     def read(
-        self, description: str, *, validate: Validator | None = None, roundtrip: bool = False
+        self, description: str, /, *, validate: Validator | None = None, roundtrip: bool = False
     ) -> dict[str, Any]:
         """Read without creating storage; validate physical members and the combined document."""
         ...
 
-    def write(self, doc: dict[str, Any], description: str) -> None:
+    def write(self, doc: dict[str, Any], description: str, /) -> None:
         """Write a document atomically within the active transaction."""
         ...
 

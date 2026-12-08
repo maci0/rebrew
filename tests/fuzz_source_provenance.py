@@ -35,6 +35,8 @@ from fuzz_harness import run_main
 
 from rebrew.metadata.source_provenance import (
     SOURCE_PROVENANCE_FILENAME,
+    AssemblyProvenance,
+    SourceFilePurpose,
     clear_source_read_cache,
     load_source_files,
     load_source_provenance,
@@ -45,7 +47,9 @@ _MAX_BYTES = 65536
 _HEX = frozenset("0123456789abcdef")
 
 
-def _load_one(data: bytes) -> tuple[tuple[object, ...], tuple[object, ...]] | None:
+def _load_one(
+    data: bytes,
+) -> tuple[tuple[AssemblyProvenance, ...], tuple[SourceFilePurpose, ...]] | None:
     """One run of both readers over *data* as the store; ``None`` = refused.
 
     Only ``ValueError`` / ``UnicodeError`` / ``OSError`` may escape; any
@@ -69,14 +73,16 @@ def _load_one(data: bytes) -> tuple[tuple[object, ...], tuple[object, ...]] | No
     return (records, files)
 
 
-def _assert_records(records: tuple[object, ...], files: tuple[object, ...]) -> None:
+def _assert_records(
+    records: tuple[AssemblyProvenance, ...], files: tuple[SourceFilePurpose, ...]
+) -> None:
     """The invariants the asm lint trusts without re-checking them."""
     for record in records:
-        file = record.file  # type: ignore[attr-defined]
-        symbol = record.symbol  # type: ignore[attr-defined]
-        module = record.module  # type: ignore[attr-defined]
-        digest = record.source_hash  # type: ignore[attr-defined]
-        evidence = record.evidence  # type: ignore[attr-defined]
+        file = record.file
+        symbol = record.symbol
+        module = record.module
+        digest = record.source_hash
+        evidence = record.evidence
         assert isinstance(file, str) and file
         assert unicodedata.normalize("NFC", file) == file
         assert "\\" not in file and ".." not in file.split("/")
@@ -87,9 +93,9 @@ def _assert_records(records: tuple[object, ...], files: tuple[object, ...]) -> N
         assert isinstance(digest, str) and len(digest) == 64 and _HEX.issuperset(digest)
         assert isinstance(evidence, str) and evidence.strip() and len(evidence) <= 2000
     for purpose in files:
-        file = purpose.file  # type: ignore[attr-defined]
-        module = purpose.module  # type: ignore[attr-defined]
-        text = purpose.purpose  # type: ignore[attr-defined]
+        file = purpose.file
+        module = purpose.module
+        text = purpose.purpose
         assert isinstance(file, str) and file
         assert unicodedata.normalize("NFC", file) == file
         assert isinstance(module, str) and module and preset_module_key(module) == module

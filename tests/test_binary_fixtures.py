@@ -211,9 +211,9 @@ class TestFlirtPipeline:
         import flirt  # python-flirt package (module name is flirt)
 
         line = bytes_to_pat_line("_func1", FUNC1, {5, 6, 7, 8})
-        sigs = flirt.parse_pat(line + "\n---\n")  # .pat files end with a --- terminator
+        sigs = vars(flirt)["parse_pat"](line + "\n---\n")  # .pat files end with a --- terminator
         assert sigs, "python-flirt must accept the generated .pat line"
-        matcher = flirt.compile(sigs)
+        matcher = vars(flirt)["compile"](sigs)
 
         info = load_binary(FIXTURES / "mini_pe.exe")
         text = info.sections[".text"]

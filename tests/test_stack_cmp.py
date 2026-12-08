@@ -245,7 +245,6 @@ class TestRunStackCmp:
         assert calls == []
 
     def _patch(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, obj_bytes: bytes) -> Path:
-        import rebrew.matching.cli
 
         cfg = SimpleNamespace(arch="x86_32", compile_timeout=None)
         src = tmp_path / "f.c"
@@ -272,7 +271,9 @@ class TestRunStackCmp:
         )
         # run_stack_cmp imports these inside the function — patch the modules
         # they are imported from.
-        monkeypatch.setattr(rebrew.matching.sweep, "resolve_build_params", lambda *a, **k: params)
+        from rebrew.matching import sweep
+
+        monkeypatch.setattr(sweep, "resolve_build_params", lambda *a, **k: params)
 
         res_cls = type("_Res", (), {"ok": True, "obj_bytes": obj_bytes, "error_msg": ""})
         monkeypatch.setattr(

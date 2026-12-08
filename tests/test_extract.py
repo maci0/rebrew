@@ -69,7 +69,7 @@ class TestLoadFunctions:
             ),
             encoding="utf-8",
         )
-        funcs = load_functions(cfg)  # type: ignore[arg-type]
+        funcs = load_functions(cfg)  # ty: ignore[invalid-argument-type]
         assert len(funcs) == 2
         assert funcs[0]["va"] == 0x1000
         assert funcs[0]["size"] == 48
@@ -98,7 +98,7 @@ class TestLoadFunctions:
         import pytest
 
         with pytest.raises(FileNotFoundError):
-            load_functions(cfg)  # type: ignore[arg-type]
+            load_functions(cfg)  # ty: ignore[invalid-argument-type]
 
 
 # ---------------------------------------------------------------------------
@@ -188,7 +188,7 @@ class TestCmdExtractErrors:
                 [(0x2000, 50, "func_b")],
                 0x1000,
                 tmp_path / "bin",
-                cfg=cfg,  # type: ignore[arg-type]
+                cfg=cfg,  # ty: ignore[invalid-argument-type]
                 json_output=True,
             )
 

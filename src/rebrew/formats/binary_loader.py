@@ -1588,8 +1588,9 @@ def detect_source_language(binary_path: Path) -> tuple[str, str]:
     except (AttributeError, TypeError) as exc:
         log.debug("symbol table of %s unreadable while guessing language: %s", binary_path, exc)
     try:
-        if hasattr(parsed, "exported_functions"):
-            for func in parsed.exported_functions:
+        exports = getattr(parsed, "exported_functions", None)
+        if exports is not None:
+            for func in exports:
                 if hasattr(func, "name") and func.name:
                     symbols.append(decode_binary_name(func.name))
     except (AttributeError, TypeError) as exc:

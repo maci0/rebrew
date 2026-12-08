@@ -265,7 +265,7 @@ class TestCatalogCli:
 
         def spy(path: Path, *a: object, **k: object) -> object:
             parsed.append(path)
-            return _real_parse(path, *a, **k)  # type: ignore[arg-type]
+            return _real_parse(path, *a, **k)  # ty: ignore[invalid-argument-type]
 
         monkeypatch.setattr("rebrew.metadata.bindings.read_source_bindings", spy)
         monkeypatch.setattr("rebrew.cli.stdin_is_tty", lambda: True)

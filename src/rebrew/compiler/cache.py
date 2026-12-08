@@ -393,7 +393,7 @@ class CompileCache:
         hit_rate = (1000 * hits // total_lookups) / 10 if total_lookups > 0 else 0.0
         with self._store_lock:
             store = self._cache
-            size_limit = store.size_limit if store is not None else 0
+            size_limit = getattr(store, "size_limit", 0) if store is not None else 0
         volume = self.volume
         return {
             "entries": self.count,
@@ -704,7 +704,7 @@ def include_fingerprint(include_dir: str) -> str:
 
 
 # Test / forced-refresh hook — same attribute name as the former ``lru_cache``.
-include_fingerprint.cache_clear = _clear_include_fingerprint_cache  # type: ignore[attr-defined]
+include_fingerprint.__dict__["cache_clear"] = _clear_include_fingerprint_cache
 
 
 #: Retained source text for :func:`source_digest`, bounded by BYTES.  One

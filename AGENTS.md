@@ -4,7 +4,7 @@ Edit by hand; never overwrite from `src/rebrew/AGENTS.md.template` (see [generat
 
 Rebrew (`src/rebrew/`) compares compiled C against native game functions for byte matches. `make doctor` before `make setup` ([bootstrap](CONTRIBUTING.md#bootstrap-clean-clone)); `make help` lists targets.
 
-**Never:** weaken ruff/mypy gates or lower `COV_FLOOR` (raise only; keep Makefile/pyproject in step); hand-edit managed metadata (mode 0444 — write only via `rebrew.metadata.functions`/`data`); write `STATUS` in C; import another module's `_name`; add a `rebrew-<command>` console script (only `rebrew` ships).
+**Never:** weaken ruff/ty gates or lower `COV_FLOOR` (raise only; keep Makefile/pyproject in step); hand-edit managed metadata (mode 0444 — write only via `rebrew.metadata.functions`/`data`); write `STATUS` in C; import another module's `_name`; add a `rebrew-<command>` console script (only `rebrew` ships).
 
 ## Compiler Profiles
 
@@ -30,7 +30,7 @@ Bare `uv run --frozen pytest` shares the config but syncs only the default group
 
 ## Code Style
 
-- **Python 3.15+**; ruff/mypy gates in `pyproject.toml` (see Never)
+- **Python 3.15+**; ruff/ty gates in `pyproject.toml` (see Never)
 - `T | None`, not `Optional`; config as `ProjectConfig` (`getattr` defensively); prefer `Any` over bare `object`
 - Library code raises specific exceptions; no bare `except`
 - Module-level imports are `lazy` (PEP 810) unless read while loading (decorator, base class, default, class body, module statement) or imported for side effects. Tests eager, except annotation-only stdlib imports (ruff TC defers with `lazy`)
@@ -96,3 +96,7 @@ Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binari
   for relocation-backed changes. Recheck affected targets after editing.
 - **Checkpoint gates** use `metadata checkpoint --base REV` for stored verdicts
   and `lint --warnings-as-errors` for strict lint.
+
+## Python type checking
+
+Use `ty` for local Python type checking. Run `uvx ty check` on the relevant paths from the project root, or `uv run ty check` if the project already pins `ty`.

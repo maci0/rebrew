@@ -390,7 +390,7 @@ class TestAppendDurability:
         def _open(path: object, flags: int, *args: object, **kwargs: object) -> int:
             if flags == os.O_RDONLY and not isinstance(path, int):
                 raise OSError(errno.EACCES, "no directory fd here")
-            return real_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+            return real_open(path, flags, *args, **kwargs)  # ty: ignore[invalid-argument-type]
 
         monkeypatch.setattr(os, "open", _open)
         record_ga_run(

@@ -22,6 +22,7 @@ lazy from typing import Any
 
 import typer
 lazy import tomlkit
+lazy from tomlkit.exceptions import TOMLKitError
 
 from rebrew.binsync.repo import USER_HELP, checkout_user_branch, is_binsync_repo, resolve_user
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config, run_standalone
@@ -42,7 +43,7 @@ lazy from rebrew.binsync.state import (
 )
 lazy from rebrew.catalog import scan_reversed_dir
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.metadata.bindings import span_contains_factory
+lazy from rebrew.metadata.bindings import SourceBinding, span_contains_factory
 lazy from rebrew.utils import (
     is_safe_c_ident,
     md5_file,
@@ -426,7 +427,7 @@ def export_state(
     # been reversed (no .c annotation).  This makes BinSync reflect the full
     # binary, not just the reversed subset, so that collaborators see the
     # complete function list with offsets and sizes.
-    catalog_func_entries: list[object] = []
+    catalog_func_entries: list[_CatalogFunction] = []
     # Whether every catalog function was read: --clean deletes only against a whole list.
     catalog_complete = True
     try:
@@ -516,8 +517,11 @@ def export_state(
         }
 
     # Merge annotation funcs + catalog-only funcs for export
-    all_func_entries: list[object] = list(func_entries) + list(catalog_func_entries)
-    local_records = local_sync_records(cfg, all_func_entries + list(global_entries))
+    all_func_entries: list[SourceBinding | _CatalogFunction] = [
+        *func_entries,
+        *catalog_func_entries,
+    ]
+    local_records = local_sync_records(cfg, [*all_func_entries, *global_entries])
     remote_records = (
         remote_sync_records(cfg, outdir, local=local_records) if outdir.exists() else {}
     )
@@ -561,7 +565,7 @@ def export_state(
     exported_from: dict[int, str] = {}
     function_keys = keys_by_va(local_records, "function")
     for entry in all_func_entries:
-        va = entry.va  # type: ignore[attr-defined]
+        va = entry.va
         name = getattr(entry, "symbol", "") or getattr(entry, "name", "") or f"func_{va:08x}"
         origin_file = str(getattr(entry, "filepath", "") or "catalog")
         if va in exported_from:
@@ -717,7 +721,7 @@ def export_state(
         console.print(f"[yellow]warning:[/] --clean skipped: {clean_skipped}; nothing was removed")
     elif clean and not dry_run:
         try:
-            alive_vas = {int(e.va) for e in all_func_entries}  # type: ignore[attr-defined]
+            alive_vas = {int(e.va) for e in all_func_entries}
             funcs_dir = outdir / "functions"
             if funcs_dir.is_dir():
                 for p in funcs_dir.glob("*.toml"):
@@ -837,7 +841,7 @@ def _write_manifest(
             parsed = tomlkit.parse(manifest_path.read_text(encoding="utf-8-sig", newline=""))
             if isinstance(parsed, dict):
                 existing = dict(parsed)
-        except OSError, TypeError, ValueError, tomlkit.exceptions.TOMLKitError:
+        except OSError, TypeError, ValueError, TOMLKitError:
             existing = None
     if existing is not None and existing.get("content_hash") == content_hash:
         same_target = not target or existing.get("target") == target

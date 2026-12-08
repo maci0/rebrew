@@ -1,6 +1,6 @@
 .PHONY: help doctor setup clean test test-one test-failed platforms lint fix format format-check biome-check biome-format check build sbom all pr-check ensure-local-gates \
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-dispatch-schema-check gen-skills gen-skills-check gen-flags gen-flags-check \
-	cycles-check idempotency-check mypy audit \
+	cycles-check idempotency-check types audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
 	warn-yamllint warn-biome biome-format-check warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check c-fast c-compile-cost \
 	warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-git warn-git warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains \
@@ -283,7 +283,7 @@ help:
 		'  make c-sanitizer-check  # ASan/UBSan compile of every shipped C source, usage run of the unshare helper (warns and skips without gcc/pkg-config/json-c)' \
 		'  make c-fast             # edit loop: -O0 compile (C_SRC=<file>|all) + link/usage smoke when the file is the shipped binary, then one test (default tests/test_unshare.py -k compiler_exit_125_preserved); installs nothing' \
 		'  make c-compile-cost      # per-source C compile CPU/wall at -O0/-O2 to a temp dir (JSON; gate vs tools/c-compile-baseline.json; C_COMPILE_REFRESH=1 refreshes it)' \
-		'  make mypy               # mypy (matches CI lint job)' \
+		'  make types               # ty (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
 		'  make cli-contract       # help and schema checks (CI cli-contract job)' \
@@ -363,6 +363,9 @@ warn-uv-version: ensure-uv
 
 ensure-resembl: ensure-uv
 	@set -eu; \
+	if command -v git >/dev/null 2>&1; then \
+	  for name in $$(git rev-parse --local-env-vars); do unset "$$name"; done; \
+	fi; \
 	if [ ! -e "$(RESEMBL_DIR)/pyproject.toml" ]; then \
 	  echo "ERROR: sibling resembl checkout missing at $(RESEMBL_DIR)"; \
 	  echo "A locked uv sync (make setup) needs it even without the similarity"; \
@@ -1056,12 +1059,12 @@ add-dep: warn-uv-version
 	@echo "  make setup && make test"
 
 # `uv run` syncs the default groups, never the optional extras, so a venv made
-# by a bare `uv sync` has no angr.  mypy then reports a wall of phantom errors
+# by a bare `uv sync` has no angr.  ty then reports a wall of phantom errors
 # (unknown SimProcedure, import-not-found, unused-ignore) whose real cause is
 # the missing extra.  Name it before the run instead of after.
 #
 # Scoring uses rapidfuzz from the base install and resembl from the similarity
-# group. CI installs both. The similarity tests skip without resembl, and mypy
+# group. CI installs both. The similarity tests skip without resembl, and ty
 # permits its import to be missing.
 #
 # `uv run` creates .venv on first use, so the probe cannot go through it on a
@@ -1072,7 +1075,7 @@ ensure-extras: ensure-uv
 	@if [ -d "$${UV_PROJECT_ENVIRONMENT:-.venv}" ]; then \
 	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 	    SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-	    uv run --frozen --managed-python --python $(PYTHON_PIN) --no-sync python tools/require_extras.py --context=mypy $(RESEMBL_DIR); \
+	    uv run --frozen --managed-python --python $(PYTHON_PIN) --no-sync python tools/require_extras.py --context=ty $(RESEMBL_DIR); \
 	else \
 	  echo "ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' and 'binsync'"; \
 	  echo "extras, 'similarity' and 'm2c' groups cannot be checked."; \
@@ -1813,12 +1816,12 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	elif ! unshare --user --map-root-user true >/dev/null 2>&1; then \
 	  echo "SKIPPED-unshare: unshare --user --map-root-user failed (native namespace tests will skip in 'make test'; CI relaxes AppArmor and probes it)"; \
 	fi; \
-	case ",$${SKIP:-}," in *",mypy,"*) ;; \
+	case ",$${SKIP:-}," in *",ty,"*) ;; \
 	*) \
-	  if ! mypy_probe=$$($(MAKE) --no-print-directory ensure-resembl ensure-extras 2>&1); then \
-	    printf '%s\n' "$$mypy_probe" | grep -v '^make\[[0-9]*\]: \*\*\*'; \
-	    echo "SKIPPED-mypy: sibling resembl / venv extras incomplete (see above; run 'make clone-resembl' + 'make setup', then re-run 'make check' to run mypy; CI's pre-commit job skips mypy the same way and its lint job runs it)"; \
-	    if [ "$${SKIP:-}" ]; then SKIP="$$SKIP,mypy"; else SKIP="mypy"; fi; \
+	  if ! ty_probe=$$($(MAKE) --no-print-directory ensure-resembl ensure-extras 2>&1); then \
+	    printf '%s\n' "$$ty_probe" | grep -v '^make\[[0-9]*\]: \*\*\*'; \
+	    echo "SKIPPED-ty: sibling resembl / venv extras incomplete (see above; run 'make clone-resembl' + 'make setup', then re-run 'make check' to run ty; CI's pre-commit job skips ty the same way and its lint job runs it)"; \
+	    if [ "$${SKIP:-}" ]; then SKIP="$$SKIP,ty"; else SKIP="ty"; fi; \
 	    export SKIP; \
 	  fi ;; \
 	esac; \
@@ -2311,7 +2314,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 	  .venv-pkg/bin/rebrew --help >/dev/null
 
 # Run all non-mutating verification gates (mirrors CI lint + test +
-# cli-contract jobs: ruff, ruff format, C format and analysis checks, mypy, uv audit,
+# cli-contract jobs: ruff, ruff format, C format and analysis checks, ty, uv audit,
 # pytest under the
 # COV_FLOOR gate (CI runs `make coverage` on Python 3.15.2), fixture
 # freshness (fixtures + dispatch schema), idempotency sweep, CLI help greps, plus the
@@ -2323,7 +2326,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # the sole owner of the shipped-C compile modes (-O0 unoptimized, -O2 shipped,
 # ASan/UBSan): CI's lint job runs each once and `test` builds the helper at
 # runtime, so no other target repeats them (`check` intentionally omits them).
-all: ensure-local-gates warn-clang-format warn-clang-tidy warn-gcc warn-unshare-build warn-biome format-check biome-format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check c-compile-cost lint mypy audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
+all: ensure-local-gates warn-clang-format warn-clang-tidy warn-gcc warn-unshare-build warn-biome format-check biome-format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check c-compile-cost lint types audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
 
 # `all`/`pr-check` claim full local CI verification, but clang-format,
 # clang-tidy, gcc+pkg-config/json-c, cc+pkg-config/json-c and biome each
@@ -2478,13 +2481,13 @@ idempotency-check: warn-resembl ensure-uv
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups python tools/check_idempotency.py --fixture-dir .scratch/rebrew-idem
 
-# Type check (CI lint job). Same pinned env as gen-fixtures: mypy reads
+# Type check (CI lint job). Same pinned env as gen-fixtures: ty reads
 # ambient PYTHONPATH/GIT_* the same way the other tools do, so a hook-exported
 # GIT_DIR or a shadow module must not change the verdict CI reports.
-mypy: ensure-resembl ensure-extras ensure-uv
+types: ensure-resembl ensure-extras ensure-uv
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-	uv run --frozen --managed-python --python $(PYTHON_PIN) mypy
+	uv run --frozen --managed-python --python $(PYTHON_PIN) ty check
 
 # Dependency advisory gate (CI lint job).  PYSEC-2026-2447 (diskcache
 # unsafe-pickle) is ignored with --ignore-until-fixed, so a fixed diskcache
@@ -2514,7 +2517,7 @@ mypy: ensure-resembl ensure-extras ensure-uv
 # Those carry the soft `warn-resembl` (SKIPPED-resembl) instead of the hard
 # gate, exactly as missing nasm only warns in test-one.  The hard
 # `ensure-resembl` stays on the targets that resolve the similarity group
-# or the full lock (`setup`, `audit`, `mypy`, `test`, `coverage`,
+# or the full lock (`setup`, `audit`, `ty`, `test`, `coverage`,
 # `release-check`); artifact targets (`build`, `sbom`, `sdist-check`,
 # `smoke-wheel`, `verify-dist`) and `add-dep` run `--no-project`/
 # `--no-sources` and need neither gate.

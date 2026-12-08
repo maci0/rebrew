@@ -447,7 +447,7 @@ def _parked_unbounded_skeleton(config: WorkerConfig, request: Any) -> Mapping[st
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as barrier:
         barrier.connect(_barrier_address(config))
         barrier.recv(2)
-    skeleton.MAX_DECORATED_ARG_BYTES = 10**40
+    vars(skeleton)["MAX_DECORATED_ARG_BYTES"] = 10**40
     return answer(config, request)
 
 
@@ -489,7 +489,7 @@ def _import_killed_once_staged(config: WorkerConfig, request: Any) -> Mapping[st
         raise AssertionError("SIGKILL ends the process")
 
     # The child answers this call only, so the patch reaches no other.
-    rebrew.workspace.read_config = killed
+    vars(rebrew.workspace)["read_config"] = killed
     return import_archive(config, request)
 
 
@@ -617,6 +617,7 @@ class TestContract:
         import dataclasses
 
         for name, op in OPS.items():
+            assert dataclasses.is_dataclass(op.request)
             code = {f.name for f in dataclasses.fields(op.request)}
             contract = set(_CONTRACT["ops"][name]["request"].get("properties", {}))
             assert code == contract, name
@@ -774,7 +775,10 @@ class TestContract:
         for name, op in OPS.items():
             if op.ceilings is None and name not in PARTLY_SUPERVISED:
                 continue
-            runs = reaches(op.run.__name__, {"run_rebrew", "run_rebrew_child"})
+            runs = reaches(
+                getattr(op.run, "__name__", type(op.run).__name__),
+                {"run_rebrew", "run_rebrew_child"},
+            )
             assert (op.commands == "one") == runs, name
             assert (op.local_compilers != "none") == (name in COMPILING_OPS), name
             entry = _CONTRACT["ops"][name]
@@ -823,7 +827,9 @@ class TestContract:
 
         wrong = {}
         for name, op in ops.OPS.items():
-            other = reached(op.run.__name__) - ops.DISPATCH_PROBLEMS
+            other = (
+                reached(getattr(op.run, "__name__", type(op.run).__name__)) - ops.DISPATCH_PROBLEMS
+            )
             # The supervisor, not the handler, refuses a call that meets its op's ceilings,
             # or one on a host that cannot supervise.
             if op.ceilings is not None:
@@ -3189,7 +3195,8 @@ def _retained_coverage_request(
     filestore = config.filestore
     analysed = {**fresh_analysis[1], "project": str(project)}
     capture = analysed["analysis_capture"]
-    files = []
+    assert isinstance(capture, dict)
+    files: list[dict[str, Any]] = []
     source_paths = {entry["path"] for entry in capture["entries"] if entry.get("role") == "source"}
     for entry in capture["entries"]:
         if entry["kind"] != "file":
@@ -3521,7 +3528,8 @@ class TestReconstructionOps:
         status, body = dispatch(config, "rebrew.report", json.dumps(site).encode())
         refusal = json.loads(body)
         assert (status, refusal["error"]) == (500, "report-output-invalid"), refusal
-        assert not (config.workspace / site["output_dir"]).exists()
+        assert config.workspace is not None
+        assert not (config.workspace / str(site["output_dir"])).exists()
 
     def test_a_retained_report_that_wrote_nothing_is_the_engines_failure(
         self,
@@ -3993,7 +4001,7 @@ class TestReconstructionOps:
                 self.wfile.write(data)
 
             @override
-            def log_message(self, *_args: Any) -> None:
+            def log_message(self, *_args: Any, **_kwargs: Any) -> None:
                 return
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Recompile)
@@ -4179,7 +4187,7 @@ class TestReconstructionOps:
             calls["n"] += 1
             return answers.pop(0)
 
-        _fake_probe.cache_clear = lambda: None  # type: ignore[attr-defined]
+        _fake_probe.cache_clear = lambda: None  # ty: ignore[missing-attribute]
         monkeypatch.setattr(supervise, "_probe_capabilities", _fake_probe)
         assert not supervise.capabilities().preloaded
         assert supervise.capabilities().preloaded
@@ -4486,7 +4494,9 @@ class TestReconstructionOps:
             )
             header += bytes(12) + struct.pack("<BH", len(name), 0) + struct.pack("<IHH", 1, 32, 0)
             if callable(body):
-                return header + name + body(zlib.compressobj(9))
+                result = body(zlib.compressobj(9))
+                assert isinstance(result, bytes)
+                return header + name + result
             return header + name + body
 
         def zeros(size: int) -> Callable[[Any], bytes]:
@@ -6566,7 +6576,8 @@ class TestRetainedSnapshotApi:
                 document.setdefault("project", tomlkit.table())["output_dir"] = "../outside"
                 data = tomlkit.dumps(document).encode()
                 digest, key = _store(config.filestore, data)
-                entry = {**entry, "digest": digest, "key": key, "size": len(data)}
+                updated: dict[str, Any] = {**entry, "digest": digest, "key": key, "size": len(data)}
+                entry = updated
             entries.append(RetainedFile(**entry))
         with (
             pytest.raises(OpsError) as refused,
@@ -7857,7 +7868,7 @@ class TestSurrogatePaths:
                 return Path("/nonexistent-workspace")
 
         with pytest.raises(OpsError, match="lone surrogates"):
-            _binary_project(_Cfg(), "\ud800bad", "0" * 64)  # type: ignore[arg-type]
+            _binary_project(_Cfg(), "\ud800bad", "0" * 64)  # ty: ignore[invalid-argument-type]
 
     def test_error_body_replaces_surrogateescape_in_detail(self) -> None:
         """A detail naming a non-UTF-8 disk path must not crash the refusal."""
@@ -9974,7 +9985,7 @@ def test_slow_ops_request_warns_with_its_request_id(
     handler._request_started = time.perf_counter() - 1.0
     handler.path = "/ping"
     # ``_route`` reads ``self.server.ops``; no server means /unknown.
-    handler.server = None  # type: ignore[assignment]
+    handler.server = None  # ty: ignore[invalid-assignment]
     with caplog.at_level(logging.WARNING, logger="rebrew.ops.http"):
         handler.log_request(200, 10)
     messages = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]

@@ -272,8 +272,8 @@ def _refuse_lief_bytes() -> None:
 
             class _WrappingLoader(importlib.abc.Loader):
                 @override
-                def create_module(self, s: Any) -> Any:
-                    return orig_loader.create_module(s)
+                def create_module(self, spec: Any) -> Any:
+                    return orig_loader.create_module(spec)
 
                 @override
                 def exec_module(self, module: Any) -> None:

@@ -169,7 +169,9 @@ def run_catalog(
         if text_sec is not None:
             sec_va = text_sec.get("va", 0)
             labels = []
-            for cell in text_sec.get("cells", []):
+            cells = text_sec.get("cells", [])
+            assert isinstance(cells, list)
+            for cell in cells:
                 if cell["state"] in ("data", "thunk"):
                     cell_va = sec_va + cell["start"]
                     labels.append(

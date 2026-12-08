@@ -104,7 +104,7 @@ _TAIL_INDEX_DDLS = tuple(
 # apart from the digest: the server hashes ``content`` (as ``_revision``
 # already does), so a remote lookup transfers only ``(path, digest)``
 # rows, never every matching document body to re-hash locally.
-_NAMED_DIGESTS_SQL = {
+_NAMED_DIGESTS_SQL: dict[int, LiteralString] = {
     17: (
         "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
         "FROM public.rebrew_metadata_documents "

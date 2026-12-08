@@ -21,6 +21,7 @@ lazy from typing import Any
 
 lazy import msgspec
 lazy import tomlkit
+lazy from tomlkit.exceptions import TOMLKitError
 
 lazy from rebrew.c_syntax.types import StructDef
 lazy from rebrew.catalog import build_function_registry, cached_function_list, scan_reversed_dir
@@ -196,7 +197,7 @@ def load_manifest(state_dir: Path) -> dict[str, str]:
         return {}
     try:
         doc = tomlkit.parse(manifest.read_text(encoding="utf-8-sig", newline=""))
-    except (OSError, ValueError, tomlkit.exceptions.TOMLKitError) as exc:
+    except (OSError, ValueError, TOMLKitError) as exc:
         raise ValueError(f"unparseable BinSync manifest {manifest}: {exc}") from exc
     out: dict[str, str] = {}
     for key in (

@@ -512,8 +512,11 @@ class Component(Protocol):
     alone. Retained contexts reject access after their activation ends.
     """
 
-    needs: tuple[str, ...]
-    provides: tuple[str, ...]
+    @property
+    def needs(self) -> tuple[str, ...]: ...
+
+    @property
+    def provides(self) -> tuple[str, ...]: ...
 
     def apply(self, ctx: Context) -> None:
         """Install this component's effects on its scoped context."""

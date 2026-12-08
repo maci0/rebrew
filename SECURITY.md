@@ -105,7 +105,7 @@ the composite action's `github-token` input, the test job's
 previous-run lookup (`GH_TOKEN` env on that step only) and its
 first-party `actions/download-artifact` restore (`github-token`
 input, with a per-job `actions: read` grant in `test:`); pytest,
-ruff and mypy never see it (commit 155c17890, `.github/workflows/ci.yml`).
+ruff and ty never see it (commit 155c17890, `.github/workflows/ci.yml`).
 No workflow interpolates an attacker-controlled `${{ }}` value (such as a
 fork branch name) inside a `run:` script: the timings lookup passes
 branch/run-id/repo/workflow via `env:` (`HEAD_BRANCH`/`CURRENT_RUN_ID`/

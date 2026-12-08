@@ -641,8 +641,8 @@ def parse_signature_file(path: Path) -> list[Any]:
         content = inflated_sig(content, path.name)
     try:
         if is_sig:
-            return list(flirt.parse_sig(content))
-        return list(flirt.parse_pat(content.decode("utf-8", errors="replace")))
+            return list(flirt.__dict__["parse_sig"](content))
+        return list(flirt.__dict__["parse_pat"](content.decode("utf-8", errors="replace")))
     except EXITS:
         raise
     except BaseException as exc:  # a python-flirt panic is a BaseException
@@ -661,7 +661,7 @@ def compile_signatures(sigs: list[Any]) -> Any:
     if flirt is None:
         raise SignatureFileError(FLIRT_MISSING_MSG)
     try:
-        return flirt.compile(sigs)
+        return flirt.__dict__["compile"](sigs)
     except BaseException as exc:
         kind = type(exc)
         if (kind.__module__, kind.__qualname__) != ("pyo3_runtime", "PanicException"):

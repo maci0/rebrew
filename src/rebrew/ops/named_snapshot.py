@@ -93,7 +93,8 @@ def _validate_manifest(req: Any) -> None:
         total = 0
         for item, entry in zip(manifest["files"], req.files, strict=True):
             if (
-                type(item) is not dict
+                not isinstance(item, dict)
+                or type(item) is not dict
                 or set(item) != {"digest", "path", "size"}
                 or type(item["path"]) is not str
                 or type(item["digest"]) is not str

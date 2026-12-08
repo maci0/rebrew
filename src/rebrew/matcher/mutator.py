@@ -497,19 +497,20 @@ def mutate_code(
                 mut_func = rng.choices(population, weights=weights, k=1)[0]
             else:
                 mut_func = rng.choice(population)
+            mutation_name = getattr(mut_func, "__name__", type(mut_func).__name__)
             try:
                 new_body = mut_func(body, rng)
             except Exception as exc:
                 # A plugin mutation is an optional registration: one that
                 # raises is a failed attempt, not a GA abort.
                 with _MUTATIONS_LOCK:
-                    first_failure = mut_func.__name__ not in _FAILED_MUTATIONS
+                    first_failure = mutation_name not in _FAILED_MUTATIONS
                     if first_failure:
-                        _FAILED_MUTATIONS.add(mut_func.__name__)
+                        _FAILED_MUTATIONS.add(mutation_name)
                 if first_failure:
                     logger.warning(
                         "mutation %s raised %s: %s (treated as no-op)",
-                        mut_func.__name__,
+                        mutation_name,
                         type(exc).__name__,
                         exc,
                     )
@@ -521,7 +522,7 @@ def mutate_code(
                 new_source = preamble + "\n" + new_body if preamble else new_body
                 if quick_validate(new_source):
                     if track_mutation:
-                        return new_source, mut_func.__name__
+                        return new_source, mutation_name
                     return new_source
     finally:
         if saved_range is None:

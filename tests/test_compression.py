@@ -79,7 +79,7 @@ class TestPrecompress:
             options = kwargs.get("options") or {}
             if isinstance(options, dict):
                 workers_seen.append(int(options.get(CompressionParameter.nb_workers, 0)))
-            return real_compress(data, **kwargs)  # type: ignore[arg-type]
+            return real_compress(data, **kwargs)  # ty: ignore[invalid-argument-type]
 
         monkeypatch.setattr(zstd_module, "compress", _spy)
         compressed = precompress(raw, "zstd")

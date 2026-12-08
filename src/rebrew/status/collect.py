@@ -349,11 +349,12 @@ class StatusReport:
             },
         }
         if self.data_total_bytes > 0:
-            d["data"]["verified_bytes"] = self.data_verified_bytes
-            d["data"]["total_bytes"] = self.data_total_bytes
-            d["data"]["byte_pct"] = self.data_byte_pct
-            d["data"]["bytes"] = self.data_bytes
-            d["data"]["conflicting_verified_bytes"] = self.data_conflicting_verified_bytes
+            data: dict[str, Any] = d["data"]
+            data["verified_bytes"] = self.data_verified_bytes
+            data["total_bytes"] = self.data_total_bytes
+            data["byte_pct"] = self.data_byte_pct
+            data["bytes"] = self.data_bytes
+            data["conflicting_verified_bytes"] = self.data_conflicting_verified_bytes
         if self.total_text_bytes > 0:
             d["matched_bytes"] = self.matched_bytes
             d["total_text_bytes"] = self.total_text_bytes
@@ -392,7 +393,7 @@ class StatusReport:
             }
 
         if self.file_total_bytes > 0:
-            d["file"] = {
+            file: dict[str, Any] = {
                 "matched_bytes": self.file_matched_bytes,
                 "total_bytes": self.file_total_bytes,
                 "similarity_pct": self.file_similarity_pct,
@@ -400,8 +401,9 @@ class StatusReport:
                 "unmatched_bytes": self.file_total_bytes - self.file_matched_bytes,
                 "sections": self.file_sections,
             }
+            d["file"] = file
             if self.file_content_bytes is not None:
-                d["file"]["content"] = {
+                file["content"] = {
                     "window": self.file_content_window,
                     "covered_bytes": self.file_content_bytes,
                     "reference_bytes": self.file_reference_bytes,
