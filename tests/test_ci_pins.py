@@ -5914,7 +5914,7 @@ unshare() {
             r"(?:\S*/(?:python3?(?:\.\d+)*|pytest|rebrew)\b|rebrew\b|python3?(?:\.\d+)*\b|uv\b))"
             r"|`?perf\s+(?:stat|record)\b[^\n]*?\bon\s+`?rebrew\b"
             r"|`?perf\s+(?:stat|record)\s+-[A-Za-z]*r\s+\d+`?[^\n]*,\s*same\s+host:"
-            r"|\bhyperfine\b[^`]*?(?:rebrew|python)"
+            r"|\bhyperfine\b[^`]*?(?:rebrew|python|pytest)"
             r"|-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument|viztracer|profile)\b"
             # External sampling profilers and pytest benchmark runs
             # take the same figure with no runner refusal between
@@ -5953,12 +5953,18 @@ unshare() {
             # -v`` prints a path and runs nothing, so it stays clean.
             # Wrappers (``uv run``, ``env``, ``taskset``) between
             # ``time`` and the timed command count too, as does a
-            # versioned interpreter.
+            # versioned interpreter. ``timeout`` wraps the timed
+            # command the same way (``time timeout 60 python …``,
+            # ``time timeout -k 5 60s rebrew …``): its duration and
+            # options sit between ``time`` and the command, so the
+            # adjacent-only shape never matched and an ambient export
+            # silently optimized the timed run.
             r"|(?:^|[`;(]|[*+\-|]\s*|\$\()\s*(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
             r"(?:(?:command|nice)\s+(?![-]\S+\s+)(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
             r"|env\s+(?:(?:-\S+|[\w.=]+)\s+)*?(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*))?"
             r"(?:time\s+(?:-p\s+)?|(?:\S*/)?time\s+(?:-\S+\s+)*?)"
             r"(?:(?:\S*/)?time\s+(?:-\S+\s+)*?)?"
+            r"(?:timeout\s+(?:(?:-\S+(?:\s+\S+)?\s+)*?)?\S+\s+)?"
             r"(?:(?:\S*/)?(?:python3?(?:\.\d+)*|pytest|rebrew)\b"
             r"|(?:uv\s+run\b|env\b|taskset\b|nice\b|command\b)[^|;&]*?"
             r"\b(?:python3?(?:\.\d+)*|pytest|rebrew)\b)"
@@ -8722,7 +8728,12 @@ class TestBenchBuildModeGate:
         # matched at the prefix itself), so an exported
         # ``PYTHONOPTIMIZE=1`` silently optimized the timed command.
         # Pinned spellings and ``command -v`` (prints a path, runs
-        # nothing) stay clean. The gate's regexes are the ones its own
+        # nothing) stay clean. ``timeout`` between ``time`` and its
+        # command (``time timeout 60 python …``) and hyperfine of the
+        # ``pytest`` binary (no ``python``/``rebrew`` token) timed the
+        # same way unpinned, so both shapes join the gate; ``make``
+        # targets stay exempt because their recipes scrub
+        # ``PYTHONOPTIMIZE`` internally. The gate's regexes are the ones its own
         # scan builds: recover their literal pattern from the gate's
         # AST instead of asserting only against the checked-in
         # surfaces (the pattern is an implicit concatenation of string
@@ -8773,8 +8784,18 @@ class TestBenchBuildModeGate:
             "nice time python x.py\n"
             "env time pytest -q\n"
             "time rebrew status --json\n"
+            "hyperfine 'pytest tests/'\n"
+            "hyperfine '.venv/bin/pytest tests/'\n"
+            "hyperfine 'uv run pytest tests/'\n"
+            "hyperfine 'timeout 60 pytest tests/'\n"
+            "time timeout 60 python -m pytest tests/\n"
+            "time timeout -k 5 60s rebrew status --json\n"
+            "time timeout --signal=KILL 60 uv run pytest tests/\n"
             "env -u PYTHONOPTIMIZE command time rebrew status --json\n"
             "PYTHONOPTIMIZE=0 command time rebrew status --json\n"
+            "PYTHONOPTIMIZE=0 hyperfine 'pytest tests/'\n"
+            "hyperfine 'PYTHONOPTIMIZE=0 pytest tests/'\n"
+            "PYTHONOPTIMIZE=0 time timeout 60 python -m pytest tests/\n"
             "command -v time rebrew status\n"
             "time is a shell keyword\n",
             encoding="utf-8",
@@ -8782,7 +8803,7 @@ class TestBenchBuildModeGate:
         offenders = [
             line for line in probe.read_text(encoding="utf-8").splitlines() if _offender(line)
         ]
-        assert len(offenders) == 8, offenders
+        assert len(offenders) == 15, offenders
 
     def test_offenders_catch_gnu_time_wrapped_optimized_figures(self, tmp_path: Path) -> None:
         # GNU time (``/usr/bin/time -v``) and a nested timer
