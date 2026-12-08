@@ -165,7 +165,7 @@ def residue_report(
     )
     ref_text = np.frombuffer(reference, dtype=np.uint8, count=n, offset=t_ptr)
     built_text = np.frombuffer(built, dtype=np.uint8, count=n, offset=p_ptr)
-    diffs: list[int] = np.flatnonzero(ref_text != built_text).tolist()
+    diffs = np.flatnonzero(ref_text != built_text)
 
     # Extend each span to the next unmatched start so bytes after its body,
     # such as a trailing jump table, can contribute to the attribution.
@@ -179,23 +179,28 @@ def residue_report(
         end = ordered[nxt][0] if nxt < len(starts) else lo + size
         extents.append((lo, end, name))
 
-    # ``diffs`` is ascending, so each extent's share is two bisections.
+    # ``diffs`` is ascending, so each extent's share is two vectorized bisections.
     counts: dict[str, int] = {}
     first: dict[str, int] = {}
-    for lo, end, name in extents:
-        left = bisect.bisect_left(diffs, lo)
-        right = bisect.bisect_left(diffs, end)
-        if right > left:
-            counts[name] = counts.get(name, 0) + (right - left)
-            first.setdefault(name, diffs[left])
-    outside = len(diffs) - sum(counts.values())
+    if extents and diffs.size:
+        los_arr = np.fromiter((lo for lo, _, _ in extents), dtype=np.int64, count=len(extents))
+        ends_arr = np.fromiter((end for _, end, _ in extents), dtype=np.int64, count=len(extents))
+        lefts = np.searchsorted(diffs, los_arr, side="left")
+        rights = np.searchsorted(diffs, ends_arr, side="left")
+        for idx, (_lo, _end, name) in enumerate(extents):
+            left = int(lefts[idx])
+            right = int(rights[idx])
+            if right > left:
+                counts[name] = counts.get(name, 0) + (right - left)
+                first.setdefault(name, int(diffs[left]))
+    outside = int(diffs.size) - sum(counts.values())
     if outside:
         # Extents tile [first start, last end), so residue outside them is
         # either before the first function or after the last one.
-        if extents and bisect.bisect_left(diffs, extents[0][0]) == 0:
-            first_outside = diffs[bisect.bisect_left(diffs, extents[-1][1])]
+        if extents and int(np.searchsorted(diffs, extents[0][0], side="left")) == 0:
+            first_outside = int(diffs[int(np.searchsorted(diffs, extents[-1][1], side="left"))])
         else:
-            first_outside = diffs[0]
+            first_outside = int(diffs[0])
         counts["<outside the non-matching functions>"] = outside
         first["<outside the non-matching functions>"] = first_outside
     funcs = [

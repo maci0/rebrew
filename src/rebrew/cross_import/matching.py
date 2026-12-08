@@ -200,16 +200,23 @@ def target_bytes_by_va(cfg: ProjectConfig, vas: dict[int, int]) -> dict[int, byt
     Raises ``OSError`` / ``ValueError`` when the binary itself is missing or
     unparseable; only a VA whose own extraction fails is skipped.
     """
-    from rebrew.formats.binary_loader import extract_raw_bytes, load_binary
+    from rebrew.formats.binary_loader import extract_bytes_at_va, extract_raw_bytes, load_binary
 
     out: dict[int, bytes] = {}
-    if vas:
-        load_binary(cfg.target_binary)
+    if not vas:
+        return out
+    info = load_binary(cfg.target_binary)
+    use_fast = extract_raw_bytes.__module__ == "rebrew.formats.binary_loader"
     for va, size in vas.items():
-        try:
-            out[va] = extract_raw_bytes(cfg.target_binary, va, size)
-        except ValueError:
-            continue
+        if use_fast:
+            raw = extract_bytes_at_va(info, va, size, trim_padding=False)
+            if raw is not None:
+                out[va] = raw
+        else:
+            try:
+                out[va] = extract_raw_bytes(cfg.target_binary, va, size)
+            except ValueError:
+                continue
     return out
 
 

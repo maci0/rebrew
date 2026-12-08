@@ -329,18 +329,52 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
         text = _built_raw_section(built, info_b, ".text")
         moved = 0
         skipped = 0
-        for off in range(text.file_offset + 2, text.file_offset + text.raw_size - 3):
-            v = struct.unpack_from("<I", built, off)[0]
-            slot = v - info_b.image_base
-            if slot not in remap:
-                continue
-            # Rewrite only remapped slot addresses preceded by FF 15 (indirect
-            # call) or FF 25 (indirect jump) in the x86 byte stream.
-            if built[off - 2] != 0xFF or built[off - 1] not in (0x15, 0x25):
-                skipped += 1
-                continue
-            struct.pack_into("<I", built, off, remap[slot] + info_b.image_base)
-            moved += 1
+        scan_start = text.file_offset + 2
+        scan_end = text.file_offset + text.raw_size - 3
+        if scan_end > scan_start:
+            img_base = info_b.image_base
+            if scan_end - scan_start >= 4096:
+                import numpy as np
+
+                min_va = min(remap) + img_base
+                max_va = max(remap) + img_base
+                sub = memoryview(built)[scan_start : scan_end + 3]
+                sub_len = len(sub)
+                cand_offs: list[int] = []
+                for align in range(4):
+                    n_words = (sub_len - align) // 4
+                    if n_words <= 0:
+                        continue
+                    view = np.frombuffer(sub, dtype="<u4", count=n_words, offset=align)
+                    hits = np.flatnonzero((view >= min_va) & (view <= max_va))
+                    if hits.size:
+                        cand_offs.extend(scan_start + align + idx * 4 for idx in hits.tolist())
+                cand_offs.sort()
+                for off in cand_offs:
+                    if off >= scan_end:
+                        continue
+                    v = struct.unpack_from("<I", built, off)[0]
+                    slot = v - img_base
+                    if slot not in remap:
+                        continue
+                    if built[off - 2] != 0xFF or built[off - 1] not in (0x15, 0x25):
+                        skipped += 1
+                        continue
+                    struct.pack_into("<I", built, off, remap[slot] + img_base)
+                    moved += 1
+            else:
+                for off in range(scan_start, scan_end):
+                    v = struct.unpack_from("<I", built, off)[0]
+                    slot = v - img_base
+                    if slot not in remap:
+                        continue
+                    # Rewrite only remapped slot addresses preceded by FF 15 (indirect
+                    # call) or FF 25 (indirect jump) in the x86 byte stream.
+                    if built[off - 2] != 0xFF or built[off - 1] not in (0x15, 0x25):
+                        skipped += 1
+                        continue
+                    struct.pack_into("<I", built, off, remap[slot] + img_base)
+                    moved += 1
         report.stats["slot_operands_rewritten"] = moved
         report.stats["slot_operands_skipped"] = skipped
         report.changed = report.changed or moved > 0

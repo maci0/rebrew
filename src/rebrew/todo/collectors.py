@@ -656,15 +656,27 @@ def collect_new_functions(
 
     lib_probe_warned = False
 
+    binary_info = load_target_binary(cfg)
+
     def _library_match(probe: int, probe_size: int) -> list[tuple[str, str]]:
         """Candidate symbols when *probe* is linked library code."""
         nonlocal lib_probe_warned
         if lib_index is None or match_bytes_fn is None:
             return []
-        from rebrew.formats.binary_loader import extract_raw_bytes
+        from rebrew.formats.binary_loader import extract_bytes_at_va, extract_raw_bytes
 
+        want_size = probe_size or 64
         try:
-            data = extract_raw_bytes(cfg.target_binary, probe, probe_size or 64)
+            if (
+                binary_info is not None
+                and extract_raw_bytes.__module__ == "rebrew.formats.binary_loader"
+            ):
+                extracted = extract_bytes_at_va(binary_info, probe, want_size, trim_padding=False)
+                if extracted is None:
+                    raise ValueError(f"VA 0x{probe:08x} not in binary")
+                data = extracted
+            else:
+                data = extract_raw_bytes(cfg.target_binary, probe, want_size)
         except (OSError, ValueError, RuntimeError) as exc:
             # An unreadable target disables the filter for every probe; say so
             # once instead of recommending library code as new work silently.
@@ -676,8 +688,6 @@ def collect_new_functions(
                 )
             return []
         return list(match_bytes_fn(lib_index, data))
-
-    binary_info = load_target_binary(cfg)
 
     import heapq
 

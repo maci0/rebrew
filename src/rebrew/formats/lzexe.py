@@ -282,8 +282,11 @@ def _decompress_impl(data: bytes, stream_off: int, *, max_out: int) -> bytes:
         if len(out) + length > max_out:
             raise NotLzexeError(f"corrupt LZEXE stream: decompressed size exceeds {max_out} bytes")
         start = len(out) - dist
-        for k in range(length):
-            out.append(out[start + k])
+        if dist >= length:
+            out.extend(out[start : start + length])
+        else:
+            for k in range(length):
+                out.append(out[start + k])
     return bytes(out)
 
 

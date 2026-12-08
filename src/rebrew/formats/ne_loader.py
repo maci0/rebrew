@@ -22,6 +22,7 @@ source (``dlls/winedump/ne.c``) — field offsets below follow that layout.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import override
 lazy import itertools
@@ -32,6 +33,7 @@ from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo
 
 logger = logging.getLogger(__name__)
+_NE_PROLOG_RE = re.compile(rb"(?=\x55|\xc8..\x00)", re.DOTALL)
 
 NE_MAGIC = b"NE"
 
@@ -350,10 +352,10 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
         # Find candidate prologs, starting after any Borland marker/name
         # prefix (MSVC segments have none, so the scan starts at 0).
         content_start = _segment_content_start(raw, seg.index)
-        candidates: set[int] = set()
-        for off in range(content_start, len(raw) - 3):
-            if _is_prolog(raw, off):
-                candidates.add(off)
+        limit = len(raw) - 3
+        candidates: set[int] = {
+            m.start() for m in _NE_PROLOG_RE.finditer(raw, content_start) if m.start() < limit
+        }
         # MSVC-style code segments (no Borland ``[index\x00]`` marker) start
         # directly with a real function — the segment entry — even when it
         # does not open with a recognizable prolog (16-bit MSVC entry code

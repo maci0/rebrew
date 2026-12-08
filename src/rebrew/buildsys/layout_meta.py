@@ -397,19 +397,54 @@ def extract_layout(data: bytes, target: str = "") -> LayoutMetadata:
     hi_d = data_sec.va + data_sec.vs
 
     operands: dict[int, int] = {}
-    for i in range(len(tb) - 3):
-        v = struct.unpack_from("<I", tb, i)[0]
-        rva = v - image_base
-        if (lo_r <= rva < hi_r) or (lo_d <= rva < hi_d):
-            operands[i] = v
-
     calls: dict[int, tuple[int, int, int, int | None]] = {}
-    for i in range(3, len(tb) - 5):
-        if tb[i - 1] in (0xE8, 0xE9):
-            rel32 = struct.unpack_from("<I", tb, i)[0]
-            pre = int.from_bytes(tb[i - 3 : i - 1], "big")
-            suf = int.from_bytes(tb[i + 4 : i + 6], "big")
-            calls[i] = (rel32, pre, suf, tb[i - 1])
+    tb_len = len(tb)
+    if tb_len >= 4096:
+        import numpy as np
+
+        mv = memoryview(tb)
+        lo_r_va = lo_r + image_base
+        hi_r_va = hi_r + image_base
+        lo_d_va = lo_d + image_base
+        hi_d_va = hi_d + image_base
+        op_hits: list[tuple[int, int]] = []
+        for align in range(4):
+            n_words = (tb_len - align) // 4
+            if n_words <= 0:
+                continue
+            view = np.frombuffer(mv, dtype="<u4", count=n_words, offset=align)
+            mask = ((view >= lo_r_va) & (view < hi_r_va)) | ((view >= lo_d_va) & (view < hi_d_va))
+            idxs = np.flatnonzero(mask)
+            if idxs.size:
+                vals = view[idxs].tolist()
+                op_hits.extend(
+                    (align + idx * 4, int(val))
+                    for idx, val in zip(idxs.tolist(), vals, strict=True)
+                )
+        op_hits.sort()
+        operands = dict(op_hits)
+
+        if tb_len > 8:
+            u8 = np.frombuffer(mv, dtype=np.uint8)
+            call_sites = np.flatnonzero((u8[2:-6] == 0xE8) | (u8[2:-6] == 0xE9)) + 3
+            for i in call_sites.tolist():
+                rel32 = struct.unpack_from("<I", tb, i)[0]
+                pre = int.from_bytes(tb[i - 3 : i - 1], "big")
+                suf = int.from_bytes(tb[i + 4 : i + 6], "big")
+                calls[i] = (rel32, pre, suf, tb[i - 1])
+    else:
+        for i in range(tb_len - 3):
+            v = struct.unpack_from("<I", tb, i)[0]
+            rva = v - image_base
+            if (lo_r <= rva < hi_r) or (lo_d <= rva < hi_d):
+                operands[i] = v
+
+        for i in range(3, tb_len - 5):
+            if tb[i - 1] in (0xE8, 0xE9):
+                rel32 = struct.unpack_from("<I", tb, i)[0]
+                pre = int.from_bytes(tb[i - 3 : i - 1], "big")
+                suf = int.from_bytes(tb[i + 4 : i + 6], "big")
+                calls[i] = (rel32, pre, suf, tb[i - 1])
 
     exp = binary.get_export()
     export_stamp = (int(exp.export_flags), int(exp.timestamp)) if exp is not None else (0, 0)

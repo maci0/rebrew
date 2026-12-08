@@ -7,7 +7,6 @@ from typing import Any
 lazy import csv
 lazy from bisect import bisect_right
 lazy from collections import Counter, defaultdict
-lazy from difflib import SequenceMatcher
 lazy from pathlib import Path
 
 lazy from rebrew.config import ProjectConfig, target_module
@@ -185,20 +184,19 @@ def pairing_candidates(
                 unit.append(fragment)
                 size += decoded.size
                 content += decoded.mnemonics
-                # quick_ratio() is an upper bound on ratio() (multiset
-                # overlap only); donors below min_score even then cannot
-                # reach the ranked/competing thresholds, so skip the
-                # quadratic ratio() for them -- the same prune
-                # global_pair_candidates applies.
-                matcher = SequenceMatcher(None, (), content, autojunk=False)
+                from rapidfuzz.distance import Indel
+
+                cutoff = max(0.0, min_score / 100.0)
                 scored: list[tuple[float, int]] = []
                 for source in source_vas:
                     if not _size_within_band(size, donors[source].size):
                         continue
-                    matcher.set_seq2(donors[source].mnemonics)
-                    if 100 * matcher.quick_ratio() < min_score:
+                    sim = Indel.normalized_similarity(
+                        content, donors[source].mnemonics, score_cutoff=cutoff
+                    )
+                    if sim < cutoff:
                         continue
-                    scored.append((100 * matcher.ratio(), source))
+                    scored.append((100.0 * sim, source))
                 ranked = sorted(scored, reverse=True)
                 if not ranked or ranked[0][0] < min_score:
                     continue
@@ -245,20 +243,24 @@ def global_pair_candidates(
     min_gap: float,
 ) -> list[dict[str, Any]]:
     """Report mutual best mnemonic pairs when link order is unavailable."""
+    from rapidfuzz.distance import Indel
+
     by_source: dict[int, list[tuple[float, int]]] = defaultdict(list)
     by_destination: dict[int, list[tuple[float, int]]] = defaultdict(list)
+    cutoff = max(0.0, (min_score - min_gap) / 100.0)
     for source, left in donors.items():
-        matcher = SequenceMatcher(None, (), left.mnemonics, autojunk=False)
+        left_mnems = left.mnemonics
+        left_size = left.size
         for destination, right in destinations.items():
             # A zero-size side (directly constructed Instructions) would
-            # pass 0 <= 0 <= 0 and score SequenceMatcher([], []) as a
+            # pass 0 <= 0 <= 0 and score Indel([], []) as a
             # perfect 100.0 match; an empty function matches nothing.
-            if not _size_within_band(right.size, left.size):
+            if not _size_within_band(right.size, left_size):
                 continue
-            matcher.set_seq1(right.mnemonics)
-            if 100 * matcher.quick_ratio() < min_score - min_gap:
+            sim = Indel.normalized_similarity(right.mnemonics, left_mnems, score_cutoff=cutoff)
+            if sim < cutoff:
                 continue
-            score = 100 * matcher.ratio()
+            score = 100.0 * sim
             by_source[source].append((score, destination))
             by_destination[destination].append((score, source))
     for ranked in (*by_source.values(), *by_destination.values()):
