@@ -106,9 +106,13 @@ After `make setup` (bootstrap in [CONTRIBUTING.md](../CONTRIBUTING.md#bootstrap-
 uv run --frozen rebrew <route> --help  # replace with the complete route, such as build layout
 make test-one T="tests/test_<name>.py tests/test_docs_hygiene.py tests/test_cli_contract.py"
 make cli-contract
-uv run --frozen ruff check <module-path> tests/test_<name>.py
-uv run --frozen mypy <module-path>
+make lint  # ruff check + format check over the tree
+uv run --frozen mypy <module-path>  # focused; run `make mypy` for the full gate
 ```
 
 Keep `--frozen` in the uv commands to preserve `uv.lock`. `make test-one`
-accepts one or more test paths or node IDs.
+accepts one or more test paths or node IDs. Bare `uv run --frozen pytest`
+syncs only the default groups (no `prove`/`similarity` extras, no sibling
+preflight), so prefer `make test-one`; full `make mypy` needs `make setup`
+first (sibling checkout + extras), while a focused `uv run --frozen mypy
+<path>` runs on the default sync.

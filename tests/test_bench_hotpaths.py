@@ -666,9 +666,7 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="returned wrong bindings"):
             bench.bench_annotation_parsing()
 
-    def test_signature_search_rejects_canned_ranking(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_signature_search_rejects_canned_ranking(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # A canned 10-row ranking passed the row-count check while timing
         # no search (~3µs vs ~4ms real); the exact ranking must be pinned.
         import rebrew.compare.similar as similar_mod
@@ -683,9 +681,7 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="wrong ranking"):
             bench.bench_signature_search()
 
-    def test_verify_cached_rejects_canned_hashes(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_verify_cached_rejects_canned_hashes(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Distinct canned strings passed the distinctness check while
         # timing no file reads; hashes must match the file bytes.
         import rebrew.verify.hash as hash_mod

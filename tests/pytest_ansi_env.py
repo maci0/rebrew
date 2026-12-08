@@ -216,7 +216,6 @@ _MISSING_GROUPS: tuple[tuple[str, str, str], ...] = (
     ("angr", "'prove' extra (angr)", "SKIPPED-prove: prove tests not run"),
     ("declib", "'binsync' extra (declib)", "SKIPPED-binsync: binsync tests not run"),
     ("resembl", "'similarity' group (resembl)", "SKIPPED-similarity: similarity tests not run"),
-    ("declib", "'binsync' extra (declib)", "SKIPPED-binsync: binsync tests not run"),
 )
 
 
