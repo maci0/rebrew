@@ -53,7 +53,7 @@ RESEMBL_SHA ?= 453916018b58fd417a0ea89132c23376d389d9e3
 RESEMBL_DIR := $(abspath $(CURDIR)/../resembl)
 # Match the CI uv pin so local sync/audit behavior tracks CI.
 UV_VERSION ?= 0.13.10
-# Match the CI bun pin (.github/workflows/ci.yml bun-version). Bun or
+# Match the CI bun pin (tools/ci_install_bun.sh). Bun or
 # node presence is hard for `make test`, bun version drift only warns,
 # like uv above (the dashboard scripts run under either runtime).
 BUN_VERSION ?= 1.4.5
@@ -485,7 +485,7 @@ ensure-bun:
 	@set -eu; \
 	if ! command -v bun >/dev/null 2>&1 && ! command -v node >/dev/null 2>&1; then \
 	  echo "ERROR: bun or node not on PATH (required by the dashboard interaction tests, same as CI)."; \
-	  echo "Install bun $(BUN_VERSION) (CI bun-version) or any Node.js, then re-run: e.g. pacman -S bun (packagers pin it; https://bun.sh/docs/installation for the upstream installer — verify its checksum before piping it to a shell)"; \
+	  echo "Install bun $(BUN_VERSION) (CI pin in tools/ci_install_bun.sh) or any Node.js, then re-run: e.g. pacman -S bun (packagers pin it; https://bun.sh/docs/installation for the upstream installer — verify its checksum before piping it to a shell)"; \
 	  echo "Or iterate without it: make test-one T=tests/test_annotation_roundtrip.py (dashboard_*.mjs tests skip)."; \
 	  exit 1; \
 	fi; \
@@ -500,7 +500,7 @@ warn-bun:
 	@set -eu; \
 	if ! command -v bun >/dev/null 2>&1 && ! command -v node >/dev/null 2>&1; then \
 	  echo "SKIPPED-dashboard-js: bun or node not on PATH (required by the dashboard interaction tests; they skip in make test-one)."; \
-	  echo "Install bun $(BUN_VERSION) (CI bun-version) or any Node.js before running the full suite: e.g. pacman -S bun (packagers pin it; https://bun.sh/docs/installation for the upstream installer — verify its checksum before piping it to a shell)"; \
+	  echo "Install bun $(BUN_VERSION) (CI pin in tools/ci_install_bun.sh) or any Node.js before running the full suite: e.g. pacman -S bun (packagers pin it; https://bun.sh/docs/installation for the upstream installer — verify its checksum before piping it to a shell)"; \
 	elif command -v bun >/dev/null 2>&1; then \
 	  bun_ver=$$(bun --version); \
 	  if [ "$$bun_ver" != "$(BUN_VERSION)" ]; then \

@@ -1433,6 +1433,7 @@ class TestCiPins:
         for helper, env_name, tool in (
             ("tools/ci_install_vnu.sh", "REBREW_VNU_DIR", "vnu"),
             ("tools/ci_install_biome.sh", "REBREW_BIOME_DIR", "biome"),
+            ("tools/ci_install_bun.sh", "REBREW_BUN_DIR", "bun"),
         ):
             victim = tmp_path / "other"
             victim.mkdir(exist_ok=True)
@@ -1463,6 +1464,7 @@ class TestCiPins:
         for helper, marker in (
             ("tools/ci_install_biome.sh", ".biome.incoming.XXXXXX"),
             ("tools/ci_install_vnu.sh", ".vnu.incoming.XXXXXX"),
+            ("tools/ci_install_bun.sh", ".bun.incoming.XXXXXX"),
             ("tools/ci_clone_resembl.sh", ".resembl.clone.XXXXXX"),
         ):
             text = (ROOT / helper).read_text(encoding="utf-8")
@@ -1480,7 +1482,11 @@ class TestCiPins:
         so MAX_ATTEMPTS of backoff never happens and the 20-30 min job
         timeout is the only failure signal.
         """
-        for helper in ("tools/ci_install_vnu.sh", "tools/ci_install_biome.sh"):
+        for helper in (
+            "tools/ci_install_vnu.sh",
+            "tools/ci_install_biome.sh",
+            "tools/ci_install_bun.sh",
+        ):
             text = (ROOT / helper).read_text(encoding="utf-8")
             assert "--speed-time 30" in text, helper
             assert "--speed-limit 10240" in text, helper
@@ -3011,16 +3017,26 @@ class TestCiPins:
             for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", CI_YML.read_text(encoding="utf-8"))
             if block.splitlines()[0].strip().rstrip(":") == "test"
         )
-        assert "oven-sh/setup-bun@" in test_job
-        # The pin lives in the workflow and the Makefile mirrors it, like
-        # UV_VERSION; a bun bump that only lands in one place
-        # silently drifts the dashboard gate.
+        assert "tools/ci_install_bun.sh" in test_job
+        assert "oven-sh/setup-bun@" not in test_job
+        # The pin lives in the CI helper script and the Makefile mirrors
+        # it, like UV_VERSION; a bun bump that only lands in one place
+        # silently drifts the dashboard gate. The helper also pins the
+        # release zip digest (SHASUMS256.txt): oven-sh/setup-bun verified
+        # neither digest, so a republished asset ran unchecked.
         m = re.search(r"(?m)^BUN_VERSION\s*\?=\s*(\S+)\s*$", text)
         assert m is not None, "BUN_VERSION missing from Makefile"
-        ci_bun = re.search(r"(?m)^\s+bun-version:\s*(\S+)\s*$", CI_YML.read_text(encoding="utf-8"))
-        assert ci_bun is not None, "bun-version missing from CI test job"
+        helper = (ROOT / "tools/ci_install_bun.sh").read_text(encoding="utf-8")
+        ci_bun = re.search(r"(?m)^BUN_VERSION=\"(\S+)\"$", helper)
+        assert ci_bun is not None, "BUN_VERSION missing from tools/ci_install_bun.sh"
         assert m.group(1) == ci_bun.group(1), (
-            f"Makefile BUN_VERSION={m.group(1)} != CI bun-version={ci_bun.group(1)}"
+            f"Makefile BUN_VERSION={m.group(1)} != CI bun pin={ci_bun.group(1)}"
+        )
+        assert re.search(r"(?m)^BUN_SHA256=\"[0-9a-f]{64}\"$", helper), (
+            "tools/ci_install_bun.sh must pin the bun zip sha256"
+        )
+        assert re.search(r"(?m)^BUN_BINARY_SHA256=\"[0-9a-f]{64}\"$", helper), (
+            "tools/ci_install_bun.sh must pin the extracted bun binary sha256"
         )
 
     def test_m2c_end_to_end_runs_in_ci_test_job(self) -> None:

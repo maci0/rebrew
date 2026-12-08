@@ -188,10 +188,15 @@ jobs:
         # tests/dashboard_*.mjs run through `bun` (node fallback in
         # test_dashboard.py), and test_dashboard.py skips them when
         # neither is present, so a job without it would report green
-        # having never exercised the dashboard JS.
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.5
+        # having never exercised the dashboard JS. The helper pins the
+        # release zip by version and sha256 (SHASUMS256.txt) and verifies
+        # the extracted binary's version before installing it, like the
+        # biome/vnu helpers; oven-sh/setup-bun verified neither.
+        run: |
+          set -euo pipefail
+          bin_dir="$(bash tools/ci_install_bun.sh)"
+          printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
+          "$bin_dir/bun" --version
       # The eleven steps below are gated to the pinned 3.15.2 leg (ten
       # plain gates, including the vnu cache-result report, plus the
       # timings upload's `always() &&` gate). On any other
