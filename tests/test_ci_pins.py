@@ -3810,6 +3810,12 @@ unshare() {
         # already warns; see test_one's prereqs).
         assert "warn-clang" in _makefile_prereqs("test")
         assert "warn-clang" in _makefile_prereqs("coverage")
+        # The warn line must name every file a missing clang skips:
+        # test_drop_dead_casts is whole-module skipif'd on clang, so
+        # naming only test_multi_arch_p0 read as that file ran.
+        warn_clang = text.split("\nwarn-clang:\n", 1)[1].split("\n\n", 1)[0]
+        assert "tests/test_drop_dead_casts.py" in warn_clang
+        assert "tests/test_multi_arch_p0.py" in warn_clang
         # The OMF-to-COFF tests skip without objconv in every gate (CI
         # installs none; the vendored binary is gitignored), so every gate
         # names that skip up front like warn-vnu/warn-clang instead of

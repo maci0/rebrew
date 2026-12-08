@@ -567,12 +567,14 @@ warn-yamllint:
 	  echo "  apt install yamllint / pacman -S yamllint / dnf install yamllint"; \
 	fi
 
-# Multi-arch fixture tests assemble with clang --target=<triple>. Without
-# it they skip silently, so a green local run exercised none of them.
+# Multi-arch fixture tests assemble with clang --target=<triple>, and
+# tests/test_drop_dead_casts.py is whole-module skipped without it
+# (pytestmark skipif on clang). Without clang they skip, so a green
+# local run exercised none of them.
 warn-clang:
 	@set -eu; \
 	if ! command -v clang >/dev/null 2>&1; then \
-	  echo "SKIPPED-clang: clang not on PATH (multi-arch fixture assemblies skip; tests/test_multi_arch_p0.py)"; \
+	  echo "SKIPPED-clang: clang not on PATH (multi-arch fixture assemblies skip; tests/test_multi_arch_p0.py, tests/test_drop_dead_casts.py)"; \
 	  echo "Install it before running the full suite: apt install clang / pacman -S clang / dnf install clang"; \
 	fi
 
