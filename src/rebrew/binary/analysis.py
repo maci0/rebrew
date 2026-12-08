@@ -687,6 +687,7 @@ def scan_references(
     md = capstone_for(info)
     starts, ends = _merged_ranges(info)
     screen = _screens_operands(info, starts)
+    md_lite = capstone_for(info, detail=False) if screen else None
     slots: frozenset[int] = frozenset()
     if info.format == "pe" and info.arch == "x86_32":
         slots = iat_slot_vas(info.path)
@@ -701,21 +702,45 @@ def scan_references(
         # instruction stream — skipping it keeps the disasm aligned.
         start = 2 if info.format == "ne" else 0
         held = _RegisterImportCalls(md, raw, va, slots, starts, ends) if slots else None
-        for insn in md.disasm(raw[start:], va + start):
-            mnemonic = insn.mnemonic
-            # skipdata placeholders have no operands; screened instructions
-            # print no in-image value, so decoding their details finds none.
-            candidate = mnemonic != "db" and (
-                not screen or _prints_image_address(insn.op_str, starts, ends)
-            )
-            refs = _classify_insn(info, insn, include_indexed=include_indexed) if candidate else ()
-            if held is not None:
-                held.observe(insn, mnemonic, refs, candidate)
-            for kind, from_va, to_va in refs:
-                if target_va is not None and to_va != target_va:
-                    continue
-                if _inside_ranges(starts, ends, to_va):
-                    xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
+        if md_lite is not None:
+            # Two-phase sweep: disasm_lite filters out ~85% of instructions
+            # without detail=True CsInsn allocation; only candidates decode
+            # full operand details.
+            raw_view = memoryview(raw)
+            for address, insn_size, mnemonic, op_str in md_lite.disasm_lite(
+                raw_view[start:], va + start
+            ):
+                if mnemonic != "db" and _prints_image_address(op_str, starts, ends):
+                    off = address - va
+                    insn = next(md.disasm(raw_view[off : off + insn_size], address, count=1), None)
+                    if insn is None:
+                        if held is not None:
+                            held.observe_lite(address, mnemonic, op_str)
+                        continue
+                    refs = _classify_insn(info, insn, include_indexed=include_indexed)
+                    if held is not None:
+                        held.observe(insn, mnemonic, refs, True)
+                    for kind, from_va, to_va in refs:
+                        if target_va is not None and to_va != target_va:
+                            continue
+                        if _inside_ranges(starts, ends, to_va):
+                            xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
+                elif held is not None:
+                    held.observe_lite(address, mnemonic, op_str)
+        else:
+            for insn in md.disasm(raw[start:], va + start):
+                mnemonic = insn.mnemonic
+                candidate = mnemonic != "db"
+                refs = (
+                    _classify_insn(info, insn, include_indexed=include_indexed) if candidate else ()
+                )
+                if held is not None:
+                    held.observe(insn, mnemonic, refs, candidate)
+                for kind, from_va, to_va in refs:
+                    if target_va is not None and to_va != target_va:
+                        continue
+                    if _inside_ranges(starts, ends, to_va):
+                        xrefs.append(Xref(kind=kind, from_va=from_va, to_va=to_va))
         if held is not None:
             xrefs.extend(
                 Xref(kind=kind, from_va=from_va, to_va=to_va)
@@ -1105,6 +1130,19 @@ class _RegisterImportCalls:
         self._sites: list[tuple[int, str, int]] = []
         self._effects: dict[int, tuple[int, int, int]] = {}
         self._op_mem = _op_constants()[2]
+
+    def observe_lite(self, va: int, mnemonic: str, op_str: str) -> None:
+        """Record a non-candidate instruction from ``disasm_lite`` without a CsInsn."""
+        self._vas.append(va)
+        self._falls_through.append(mnemonic not in _NO_FALLTHROUGH)
+        if mnemonic in ("call", "jmp"):
+            register = _TRACKED_REGISTERS.get(op_str)
+            if register is not None:
+                self._sites.append((va, mnemonic, register))
+        elif mnemonic.startswith(("j", "loop")):
+            target = _immediate_address(op_str)
+            if target is not None:
+                self._branch_sources.setdefault(target, []).append(va)
 
     def observe(
         self,
