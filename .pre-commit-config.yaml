@@ -77,8 +77,11 @@ repos:
         # Only actual SKILL.md files — the broader dir pattern matched
         # references/*.md too, which agentskills validate rejects ("Not a
         # directory"), failing `pre-commit run --all-files` (CI) on a
-        # valid tree.
-        files: ^src/rebrew/agent-skills/[^/]+/SKILL\.md$
+        # valid tree. The rendered `.agents/skills/` copies are SKILL.md
+        # files this repo checks in and edits (test_skills_sync pins them
+        # to the canonical tree), so they validate here too instead of
+        # only at the pre-push pytest hook.
+        files: ^(src/rebrew/agent-skills/[^/]+/SKILL\.md|\.agents/skills/[^/]+/SKILL\.md)$
 
       - id: ruff-check
         name: Ruff Lint
@@ -354,7 +357,10 @@ repos:
       # so editing a helper alone leaves its importers unchecked when
       # only the named files reach `biome check "$@"`. biome.json's
       # files.includes selects the same set, so named-file selection
-      # only ever checked a subset of the gate.
+      # only ever checked a subset of the gate. The Makefile is in the
+      # files list too: it carries the biome-check/biome-format recipes,
+      # so a recipe-only edit re-runs this same `biome check` here
+      # instead of passing the commit stage untouched.
       - id: biome-check
         name: Biome Check (dashboard JS)
         entry: >-
@@ -363,7 +369,7 @@ repos:
           exec biome check' --
         language: system
         pass_filenames: false
-        files: ^(tests/dashboard_.*\.mjs|biome\.json|src/rebrew/coverage/dashboard_assets\.py)$
+        files: ^(Makefile|tests/dashboard_.*\.mjs|biome\.json|src/rebrew/coverage/dashboard_assets\.py)$
 
       - id: mypy
         name: Mypy type check

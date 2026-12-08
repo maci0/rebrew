@@ -3675,6 +3675,10 @@ class TestCiPins:
         # config-only edit must trigger the hook, not slip past it.
         assert "biome\\.json" in hook, "biome hook files must cover biome.json"
         assert "dashboard_assets" in hook, "biome hook files must cover the shipped JS"
+        # The Makefile carries the biome recipes, so a recipe-only edit
+        # (a changed flag) must re-run this same check at the commit
+        # stage instead of passing locally untouched.
+        assert "Makefile" in hook, "biome hook files must cover the Makefile recipes"
         # The hook must check the whole includes set, not the staged
         # files alone: dashboard scripts import each other
         # (dashboard_dom.mjs), so checking only the named file leaves
@@ -4377,6 +4381,30 @@ unshare() {
         # `make check` is `pre-commit run --all-files`, so a stage-gated hook
         # is one no gate invokes.
         assert "pre-commit run --all-files" in MAKEFILE.read_text(encoding="utf-8")
+
+    def test_skills_ref_hook_covers_rendered_tree(self) -> None:
+        """A rendered `.agents/skills/` SKILL.md edit must validate locally.
+
+        The canonical tree under `src/rebrew/agent-skills/` is the one
+        `skills-ref` named, but this repo checks in (and edits) the
+        rendered copy under `.agents/skills/` too, pinned to the
+        canonical tree by `test_skills_sync`. A broken-frontmatter
+        rendered edit previously selected no hook at the commit stage
+        and only failed later; the same validate command now runs on
+        either tree's SKILL.md (never `references/*.md`, which the
+        validator rejects as not-a-directory).
+        """
+        import yaml
+
+        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        hook = next(h for repo in config["repos"] for h in repo["hooks"] if h["id"] == "skills-ref")
+        pattern = hook["files"]
+        assert re.search(pattern, "src/rebrew/agent-skills/rebrew-workflow/SKILL.md")
+        assert re.search(pattern, ".agents/skills/rebrew-workflow/SKILL.md")
+        assert not re.search(
+            pattern, "src/rebrew/agent-skills/rebrew-workflow/references/round-trip.md"
+        )
+        assert not re.search(pattern, ".agents/skills/rebrew-workflow/references/round-trip.md")
 
     def test_ruff_config_hook_covers_pyproject_toml(self) -> None:
         """A ruff-config-only edit must run ruff, not skip both ruff hooks.
