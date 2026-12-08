@@ -4035,6 +4035,45 @@ unshare() {
             "CI must probe shellcheck after installing it or the hook skips green"
         )
 
+    def test_shell_syntax_hook_covers_makefile_and_uv_env(self) -> None:
+        """Recipes and uv-env run blocks parse locally, or the defect ships.
+
+        ``types: [shell]`` never selects the Makefile and no YAML gate
+        parses the shell inside a ``run:`` block, so without this hook
+        an unbalanced ``if`` in either body passes every local gate
+        and fails only when that target/action next runs. The hook
+        parse-checks (full ShellCheck is unsound on make idioms) via
+        ``tools/check_shell_syntax.py``; pin the selector, the tool,
+        and that the extracted bodies actually parse on a clean tree.
+        """
+        text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        hook = text.split("- id: shell-syntax\n", 1)[1].split("- id:", 1)[0]
+        assert r"files: ^(Makefile|\.github/actions/[^/]+/action\.yml)$" in hook, (
+            "shell-syntax hook must select the Makefile and composite actions"
+        )
+        assert "tools/check_shell_syntax.py" in hook
+        assert "SKIPPED-shell-syntax:" in hook, (
+            "a missing parser must name its skip, not pass silently"
+        )
+        from tools.check_shell_syntax import check_files
+
+        assert check_files([Path("Makefile"), UV_ENV_ACTION.relative_to(ROOT)], ROOT) == []
+
+    def test_shell_syntax_fails_closed_on_broken_bodies(self, tmp_path: Path) -> None:
+        """Broken, empty, and missing inputs error; none reads as a pass."""
+        from tools.check_shell_syntax import check_files
+
+        (tmp_path / "Makefile").write_text("x:\n\tif true; then echo hi\n", encoding="utf-8")
+        errors = check_files([Path("Makefile")], tmp_path)
+        assert any("syntax error" in e for e in errors), errors
+        (tmp_path / "Makefile").write_text("# no targets\n", encoding="utf-8")
+        errors = check_files([Path("Makefile")], tmp_path)
+        assert any("no shell bodies" in e for e in errors), errors
+        errors = check_files([Path("Makefile")], tmp_path / "missing-root")
+        assert any("unreadable" in e for e in errors), errors
+        (tmp_path / "Makefile").write_text("x:\n\techo hi\n", encoding="utf-8")
+        assert check_files([Path("Makefile")], tmp_path) == []
+
     def test_yamllint_hook_is_installed_before_it_runs(self) -> None:
         """The YAML gate is only real if CI installs the binary it skips without.
 
