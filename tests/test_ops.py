@@ -8812,6 +8812,49 @@ class TestCallerOpTable:
                 serving.join(WAIT_SECONDS)
         assert calls == 2
 
+    def test_an_idempotency_key_binds_the_op_name(self) -> None:
+        """The same key and body sent to another op is a reused key, not a replay."""
+        from rebrew.ops import OpsServer, WorkerConfig
+
+        def post(port: int, op: str) -> tuple[int, Any]:
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+            try:
+                connection.request(
+                    "POST",
+                    f"/{op}",
+                    body=b"{}",
+                    headers={
+                        "Authorization": f"Bearer {TOKEN}",
+                        "Content-Type": "application/json",
+                        "Idempotency-Key": "call-1",
+                    },
+                )
+                response = connection.getresponse()
+                return response.status, json.loads(response.read())
+            finally:
+                connection.close()
+
+        with OpsServer(
+            ("127.0.0.1", 0),
+            WorkerConfig(),
+            TOKEN,
+            2,
+            ops={"engine.echo", "engine.other"},
+            answer=lambda _config, name, _body: (200, json.dumps({"op": name}).encode()),
+        ) as server:
+            serving = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            serving.start()
+            port = server.server_address[1]
+            try:
+                assert post(port, "engine.echo") == (200, {"op": "engine.echo"})
+                status, reply = post(port, "engine.other")
+                assert (status, reply["error"]) == (409, "idempotency-key-reused")
+            finally:
+                server.shutdown()
+                serving.join(WAIT_SECONDS)
+
     def test_a_retry_after_the_caller_left_runs_the_op(self) -> None:
         """A key whose first call ended 499 caller-gone is not replayed: the retry runs.
 

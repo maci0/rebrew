@@ -8309,7 +8309,8 @@ command exits 143.
 `rebrew ops serve [OPTIONS]`
 
 Serves `POST /<op>` until interrupted. `GET` and `HEAD` on `/health` (JSON
-running totals, `"status"` `up` or `draining`) and `/metrics` (Prometheus
+running totals, `"status"` `up` with HTTP 200, or `draining` with HTTP 503 once
+the server stops admitting calls) and `/metrics` (Prometheus
 `rebrew_ops_*` text) also answer, bearer-gated like every other route; other
 methods on those paths answer 405 `Allow: GET, HEAD`. Every request needs
 `Authorization: Bearer $REBREW_OPS_TOKEN`; the command exits 2 when the
@@ -8339,7 +8340,7 @@ answers 504 `deadline-exceeded`, or 499 `caller-gone` to a closed caller. Work
 an op runs in the worker process itself is not interrupted and holds the slot
 until it returns.
 
-A caller may name one logical call across its retries with an `Idempotency-Key` header. A repeated key with a byte-identical body replays the first reply instead of running the op again; a duplicate that arrives while the first call is still running waits for that reply (bounded by its `X-Rebrew-Timeout` budget, if set) and then replays it, drawing 409 `idempotency-key-in-progress` only when the budget expires first. The same key with a different body is answered 409 (`idempotency-key-reused`). A call that ended 499 `caller-gone` is not kept: the retry after a dropped connection runs the op. Completed replies are kept for one hour and at most 1024 keys; a retry after that re-runs the op. Without a key a call runs as before.
+A caller may name one logical call across its retries with an `Idempotency-Key` header. The key binds the op name and the body: a repeated key on the same op with a byte-identical body replays the first reply instead of running the op again; a duplicate that arrives while the first call is still running waits for that reply (at most its `X-Rebrew-Timeout` budget, or 60 seconds without that header) and then replays it, drawing 409 `idempotency-key-in-progress` only when that wait runs out first. The same key with a different body or on another op is answered 409 (`idempotency-key-reused`). A call that ended 499 `caller-gone` is not kept: the retry after a dropped connection runs the op. Completed replies are kept for one hour and at most 1024 keys; a retry after that re-runs the op. Without a key a call runs as before.
 
 Requests with an unlisted HTTP `Host` authority get 403. `--allowed-hosts`
 (or `REBREW_OPS_ALLOWED_HOSTS`) adds exact names and ports to the automatic
