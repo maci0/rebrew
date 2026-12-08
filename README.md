@@ -38,6 +38,9 @@ Install it from its download directory.
 uv tool install ./rebrew-*.whl
 ```
 
+In PowerShell or `cmd` (which do not expand the glob), name the downloaded
+wheel exactly, e.g. `uv tool install .\rebrew-X.Y.Z-py3-none-any.whl`.
+
 Or install from source at a pinned release tag (an unpinned `git+` URL
 tracks the moving default branch):
 
