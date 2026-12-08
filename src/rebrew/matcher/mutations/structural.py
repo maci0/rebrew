@@ -507,7 +507,9 @@ def mut_reorder_switch_cases(s: str, rng: random.Random) -> str | None:
 
     MSVC6 generates comparison chains for sparse case values (e.g. Windows
     message IDs) in **source order**.  Reordering cases directly changes
-    the cmp/je/jne branch tree layout.
+    the cmp/je/jne branch tree layout.  Returns None when either clause
+    falls through or is reached by a fallthrough: moving it would change
+    what its value runs.
     """
     b_source = encode_source(s)
     tree = parse_c_ast(b_source)
@@ -517,11 +519,8 @@ def mut_reorder_switch_cases(s: str, rng: random.Random) -> str | None:
 
     body_node = caps["body"][0]
 
-    case_nodes = [
-        c
-        for c in body_node.children
-        if c.type == "case_statement" and c.children and c.children[0].type == "case"
-    ]
+    clauses = [c for c in body_node.children if c.type == "case_statement"]
+    case_nodes = [c for c in clauses if c.children and c.children[0].type == "case"]
     if len(case_nodes) < 2:
         return None
 
@@ -530,6 +529,10 @@ def mut_reorder_switch_cases(s: str, rng: random.Random) -> str | None:
     n2 = case_nodes[j]
     if n1.start_byte > n2.start_byte:
         n1, n2 = n2, n1
+    for node in (n1, n2):
+        at = clauses.index(node)
+        if not _ends_case(node) or (at > 0 and not _ends_case(clauses[at - 1])):
+            return None
 
     n1_text = b_source[n1.start_byte : n1.end_byte]
     n2_text = b_source[n2.start_byte : n2.end_byte]

@@ -1834,6 +1834,15 @@ class TestReorderSwitchCases:
         src = "void f(int x) { switch(x) { case 1: break; } }"
         assert mut_reorder_switch_cases(src, _rng()) is None
 
+    def test_fallthrough_cases_stay_in_place(self) -> None:
+        """Case 1 falls into case 2: moving either changes what x == 1 runs."""
+        src = (
+            "void f(int x) { switch(x) { case 1: y += 1; case 2: y += 2; break; "
+            "case 3: y = 3; break; } }"
+        )
+        for seed in range(16):
+            assert mut_reorder_switch_cases(src, random.Random(seed)) is None
+
     def test_no_switch(self) -> None:
         assert mut_reorder_switch_cases("int f() { return 0; }", _rng()) is None
 
