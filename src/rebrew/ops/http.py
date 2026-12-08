@@ -1290,9 +1290,20 @@ class OpsHandler(BaseHTTPRequestHandler):
         while True:
             existing = server._idempotency_claim(key, fingerprint)
             if existing is None:
+                # Re-read under the ledger lock: the claim just inserted
+                # this entry, but a racing abandon (the leader's escape
+                # path) plus a fresh claim can have replaced it between
+                # ``_idempotency_claim`` returning and this store, which
+                # would bind this request to the predecessor's dead entry
+                # (its reply never publishes here, and its completion
+                # never reaches the live entry's waiters).  Loop until the
+                # stored entry is the one still in the ledger.
                 with server._idempotency_lock:
-                    self._idempotency_claim = (key, server._idempotency[key])
-                return True
+                    current = server._idempotency.get(key)
+                    if current is not None and current.fingerprint == fingerprint:
+                        self._idempotency_claim = (key, current)
+                        return True
+                continue
             if existing.fingerprint != fingerprint:
                 self._refuse(
                     IDEMPOTENCY_KEY_REUSED,
