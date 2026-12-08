@@ -100,6 +100,21 @@ class TestPeChecksum:
         # Length term: appending a zero word changes only FileLength.
         assert _pe_checksum(data + b"\x00\x00") == _pe_checksum(data) + 2
 
+    def test_checksum_wraps_at_u32(self) -> None:
+        """Folded sum plus a near-4GiB length wraps as the u32 field does,
+        instead of overflowing ``patch_pe_headers``' ``pack_into``."""
+        from rebrew.formats.pe_headers import _pe_checksum
+
+        class _HugeLen(bytes):
+            def __len__(self) -> int:
+                return 0xFFFFFFFF
+
+        base = _fixture()
+        folded = _pe_checksum(base) - len(base)
+        result = _pe_checksum(_HugeLen(base))
+        assert result == (folded + 0xFFFFFFFF) & 0xFFFFFFFF
+        assert result <= 0xFFFFFFFF
+
     def test_checksum_verifies_with_pefile(self) -> None:
         """pefile recomputes the checksum independently; its verifier must
         accept the value patch_pe_headers writes."""

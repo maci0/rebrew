@@ -123,13 +123,24 @@ class LzexeResult:
         return self.header_words[0x0B]
 
     def to_bytes(self) -> bytes:
-        """Assemble the unpacked file: rebuilt header + relocation table + image."""
-        header = bytearray(self.cparhdr * 16)
-        # Only the first 14 header words are written (like unlzexe); the
-        # packed file's words 14-15 ("LZ90"/"LZ91" magic) are dropped.
-        struct.pack_into("<14H", header, 0, *self.header_words[:14])
-        for i, (rel_off, rel_seg) in enumerate(self.relocs):
-            struct.pack_into("<HH", header, 0x1C + 4 * i, rel_off, rel_seg)
+        """Assemble the unpacked file: rebuilt header + relocation table + image.
+
+        Raises :class:`NotLzexeError` when a rebuilt header word or a
+        relocation entry does not fit its 16-bit MZ field (a crafted
+        table can carry more than 0xFFFF relocations), instead of leaking
+        a raw ``struct.error`` the CLI's corrupt-file contract excludes.
+        """
+        try:
+            header = bytearray(self.cparhdr * 16)
+            # Only the first 14 header words are written (like unlzexe); the
+            # packed file's words 14-15 ("LZ90"/"LZ91" magic) are dropped.
+            struct.pack_into("<14H", header, 0, *self.header_words[:14])
+            for i, (rel_off, rel_seg) in enumerate(self.relocs):
+                struct.pack_into("<HH", header, 0x1C + 4 * i, rel_off, rel_seg)
+        except struct.error as exc:
+            raise NotLzexeError(
+                "corrupt LZEXE file: rebuilt MZ header or relocation does not fit a word"
+            ) from exc
         return bytes(header) + self.image
 
 

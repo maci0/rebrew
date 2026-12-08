@@ -301,8 +301,11 @@ def _pe_checksum(data: bytes) -> int:
     # file length added to the folded 16-bit sum — the result may exceed 0xFFFF
     # and is stored as a u32.  Folding again here destroyed the length term
     # (e.g. 0x2A492 -> 0xA494), so every non-trivial PE got a checksum that
-    # Windows/pefile reject.
-    return (total & 0xFFFF) + len(data)
+    # Windows/pefile reject. Mask to the DWORD the field occupies: a
+    # near-4GiB image's folded sum plus length passes 2**32, and
+    # ``pack_into("<I", ...)`` would raise instead of wrapping as the
+    # u32 field does.
+    return ((total & 0xFFFF) + len(data)) & 0xFFFFFFFF
 
 
 def patch_pe_headers(data: bytes, fields: dict[str, int]) -> bytes:

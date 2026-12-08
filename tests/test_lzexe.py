@@ -165,6 +165,30 @@ class TestCorruption:
                 unpack_lzexe(f)
 
 
+class TestToBytesOverflow:
+    def test_reloc_count_past_word_raises_cleanly(self) -> None:
+        """65536 relocations overflow the 16-bit MZ crlc field: a crafted
+        table must raise NotLzexeError, not a raw struct.error."""
+        result = LzexeResult(
+            version=91,
+            image=b"\x00" * 8,
+            header_words=[0] * 14,
+            relocs=[(0, 0)] * 0x10000,
+        )
+        result.header_words[3] = len(result.relocs)
+        result.header_words[4] = ((0x1C + 4 * len(result.relocs) + 0x1FF) & ~0x1FF) >> 4
+        with pytest.raises(NotLzexeError):
+            result.to_bytes()
+
+    def test_reloc_segment_past_word_raises_cleanly(self) -> None:
+        result = LzexeResult(
+            version=91, image=b"\x00" * 8, header_words=[0] * 14, relocs=[(0, 0x10000)]
+        )
+        result.header_words[4] = 2
+        with pytest.raises(NotLzexeError):
+            result.to_bytes()
+
+
 class TestReloc90:
     """The v0.90 relocation table decoder (the LZEXE 0.90 path has no real
     fixture — unit-test the table decode + truncation directly)."""
