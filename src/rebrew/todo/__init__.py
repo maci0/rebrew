@@ -304,7 +304,7 @@ def main(
     from rebrew.source.discovery import scan_files
 
     tree = scan_files(cfg.reversed_dir)
-    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
     try:
         loaded = load_data(cfg, tree=tree, metadata=function_entries)
         ghidra_funcs, existing, covered_vas = loaded

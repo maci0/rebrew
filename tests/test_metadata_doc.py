@@ -179,6 +179,65 @@ class TestParsedDocumentCache:
         assert peered
 
 
+class TestSimilarityReadersAfterSlimSidecar:
+    """Readers of stored similarity see ``verification`` in a process that finds
+    the slim sidecar another process wrote."""
+
+    @staticmethod
+    def _project(root: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+        from rebrew.config import ProjectConfig
+        from rebrew.metadata.functions import clear_metadata_cache, load_metadata
+
+        src = root / "src"
+        src.mkdir()
+        (src / "f.c").write_text("// GAME 0x00001000\nint f(void) { return 1; }\n")
+        (root / "rebrew-functions.toml").write_text(
+            'format = 3\n["GAME.0x00001000"]\nfile = "src/f.c"\nname = "f"\nsymbol = "_f"\n'
+            'kind = "FUNCTION"\nsize = 8\nstatus = "NEAR_MATCHING"\nsimilarity = 97.5\n'
+            '["GAME.0x00001000".verification]\nstatus = "NEAR_MATCHING"\nwriter = "verify"\n'
+            f'input_hash = "{"a" * 64}"\nsimilarity = 97.5\n',
+            encoding="utf-8",
+        )
+        # The receipt's input hashes are not under test: answer the stored score
+        # whenever the row the reader hands over still carries its evidence.
+        monkeypatch.setattr(
+            "rebrew.verify.hash.similarity_checker",
+            lambda _cfg: (
+                lambda row: (
+                    row.get("similarity") if isinstance(row.get("verification"), dict) else None
+                )
+            ),
+        )
+        # An earlier process's full load writes the full and slim sidecars.
+        load_metadata(root, deepcopy=False)
+        assert (root / ".rebrew" / "metadata-doc" / "rebrew-functions.toml.slim.json").is_file()
+        clear_metadata_cache()
+        return ProjectConfig(
+            root=root, reversed_dir=src, module="GAME", target_name="GAME", source_ext=".c"
+        )
+
+    def test_naming_load_data_keeps_similarity(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.naming import load_data
+
+        cfg = self._project(tmp_path, monkeypatch)
+        _ghidra, existing, _covered = load_data(cfg)
+        assert existing[0x1000]["similarity"] == "97.5"
+
+    def test_coverage_import_keeps_receipt_similarity(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.coverage.db import import_verify_rows
+
+        cfg = self._project(tmp_path, monkeypatch)
+        (tmp_path / "rebrew-project.toml").write_text("")
+        monkeypatch.setattr("rebrew.coverage.db.load_config", lambda root, target: cfg)
+        rows = import_verify_rows(tmp_path, "GAME", {}, "now")
+        assert rows is not None
+        assert [(row[1], row[5]) for row in rows] == [(0x1000, 0.975)]
+
+
 class TestQualifiedKey:
     def test_with_module(self) -> None:
         from rebrew.metadata.document import qualified_key

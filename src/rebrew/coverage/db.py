@@ -448,9 +448,7 @@ def import_verify_rows(
     durable: dict[int, dict[str, Any]] = {}
     if hasattr(cfg, "metadata_dir"):
         target_mod = target_module(cfg)
-        for (module, va), metadata_row in load_metadata(
-            cfg.metadata_dir, deepcopy=False, slim=True
-        ).items():
+        for (module, va), metadata_row in load_metadata(cfg.metadata_dir, deepcopy=False).items():
             if module == target_mod and "similarity" in metadata_row:
                 durable[va] = metadata_row
     cache_path = cache_path_for(cfg, for_read=True)

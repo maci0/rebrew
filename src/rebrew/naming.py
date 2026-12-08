@@ -311,7 +311,7 @@ def load_data(
     if metadata is None:
         from rebrew.metadata.functions import load_metadata
 
-        metadata = load_metadata(metadata_root, deepcopy=False, slim=True)
+        metadata = load_metadata(metadata_root, deepcopy=False)
     source_vas: set[int] = set()
     target_key = preset_module_key(module_name) if module_name else ""
     floor = min_valid_va_for(cfg)
