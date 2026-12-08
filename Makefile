@@ -904,7 +904,7 @@ test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch wa
 # a log line); $(FLAGS) follows every default, so a FLAGS `--junitxml=` /
 # `--durations=` / `--tb=` / `-q` still wins (pytest keeps the last value).
 TEST_ONE_JUNITXML ?= build/coverage/junit-test-one.xml
-test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang ensure-uv warn-test-extras
+test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-objconv ensure-uv warn-test-extras
 	@if [ -z "$(T)" ]; then \
 	  echo "ERROR: make test-one needs a target (empty T would run the full suite)."; \
 	  echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \

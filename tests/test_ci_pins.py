@@ -3318,12 +3318,13 @@ class TestCiPins:
             assert "ensure-unshare-build" in _makefile_prereqs(target)
 
     def test_cmake_and_objdump_run_in_ci_test_job(self) -> None:
-        """``cmake``/``objdump``-gated tests must not skip in every CI run.
+        """``cmake``/``objdump``/``clang``-gated tests must not skip in every CI run.
 
-        The generated-toolchain tests skip on ``shutil.which("cmake")``
-        and the objdump COFF-parse test on ``which("objdump")``; without
-        pinned installs and probes those skips hold in every gate while
-        the job stays green, the same shape as the m2c gap above.
+        The generated-toolchain tests skip on ``shutil.which("cmake")``,
+        the objdump COFF-parse test on ``which("objdump")`` and the
+        multi-arch cross-compile tests on ``shutil.which("clang")``;
+        without pinned installs and probes those skips hold in every gate
+        while the job stays green, the same shape as the m2c gap above.
         """
         import yaml
 
@@ -3331,10 +3332,11 @@ class TestCiPins:
         install = next(
             step for step in job["steps"] if "ci_apt_install.sh nasm" in step.get("run", "")
         )
-        for package in ("cmake", "binutils"):
+        for package in ("cmake", "binutils", "clang"):
             assert package in install["run"].split(), package
         assert "cmake --version" in install["run"]
         assert "objdump --version" in install["run"]
+        assert "clang --version" in install["run"]
         # objconv has no apt package and tools/objconv/ is gitignored, so
         # CI cannot install it: the step names the skip instead.
         assert "SKIPPED-objconv:" in install["run"]
@@ -3342,6 +3344,7 @@ class TestCiPins:
         helper = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
         assert "[cmake]=" in helper
         assert "[binutils]=" in helper
+        assert "[clang]=" in helper
 
     def test_native_runner_preflight_names_missing_development_files(self, tmp_path: Path) -> None:
         result = subprocess.run(
@@ -3466,12 +3469,13 @@ unshare() {
         # already warns; see test_one's prereqs).
         assert "warn-clang" in _makefile_prereqs("test")
         assert "warn-clang" in _makefile_prereqs("coverage")
-        # Full-suite gates name the objconv skip the same way: the
-        # OMF-to-COFF tests skip without it, and the warn target already
-        # existed for doctor only.
+        # The OMF-to-COFF tests skip without objconv in every gate (CI
+        # installs none; the vendored binary is gitignored), so every gate
+        # names that skip up front like warn-vnu/warn-clang instead of
+        # leaving only the -rs line at the bottom of a long log.
         assert "warn-objconv" in _makefile_prereqs("test")
         assert "warn-objconv" in _makefile_prereqs("coverage")
-        assert "warn-objconv" not in _makefile_prereqs("test-one")
+        assert "warn-objconv" in _makefile_prereqs("test-one")
         # Single-file loop stays soft, like nasm and bun: the HTML tests skip
         # on their own, so unrelated work does not need the jar.
         assert "warn-vnu" not in _makefile_prereqs("test-one")
@@ -4290,7 +4294,11 @@ unshare() {
         hook = hooks["clang-config"]
         assert "make --no-print-directory clang-format-check" in hook["entry"]
         assert "make --no-print-directory clang-tidy-check" in hook["entry"]
-        assert hook["files"] == r"^\.(clang-format|clang-tidy)$", hook["files"]
+        # Shipped .c edits trigger the hook too: both gates derive their
+        # set from `find src -name '*.c'`, so a C edit reformatting or
+        # breaking its own file must not pass every local hook while only
+        # CI's lint job catches it after push.
+        assert hook["files"] == r"^(\.(clang-format|clang-tidy)|src/.*\.c)$", hook["files"]
         assert hook["pass_filenames"] is False
 
     def test_profiling_recipes_use_shipped_standard_mode(self) -> None:

@@ -162,6 +162,9 @@ jobs:
         # toolchain tests and the objdump COFF-parse test skip when their
         # binary is absent, so an install that left either off PATH would
         # read green having never run them (same posture as nasm/cc above).
+        # clang is probed for the same reason: the multi-arch cross-compile
+        # tests skip on `shutil.which("clang")`, so an install that left it
+        # off PATH (or at the wrong pin) would read green having never run.
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh nasm patch build-essential pkg-config libjson-c-dev clang cmake binutils
@@ -169,6 +172,7 @@ jobs:
           patch --version
           cc --version
           pkg-config --modversion json-c
+          clang --version
           cmake --version
           objdump --version
           # objconv converts the OMF fixtures for test_parsers_relocs_full.py.
