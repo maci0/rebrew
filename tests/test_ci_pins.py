@@ -3335,6 +3335,10 @@ class TestCiPins:
             assert package in install["run"].split(), package
         assert "cmake --version" in install["run"]
         assert "objdump --version" in install["run"]
+        # objconv has no apt package and tools/objconv/ is gitignored, so
+        # CI cannot install it: the step names the skip instead.
+        assert "SKIPPED-objconv:" in install["run"]
+        assert "tools/objconv/objconv" in install["run"]
         helper = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
         assert "[cmake]=" in helper
         assert "[binutils]=" in helper
@@ -3462,6 +3466,12 @@ unshare() {
         # already warns; see test_one's prereqs).
         assert "warn-clang" in _makefile_prereqs("test")
         assert "warn-clang" in _makefile_prereqs("coverage")
+        # Full-suite gates name the objconv skip the same way: the
+        # OMF-to-COFF tests skip without it, and the warn target already
+        # existed for doctor only.
+        assert "warn-objconv" in _makefile_prereqs("test")
+        assert "warn-objconv" in _makefile_prereqs("coverage")
+        assert "warn-objconv" not in _makefile_prereqs("test-one")
         # Single-file loop stays soft, like nasm and bun: the HTML tests skip
         # on their own, so unrelated work does not need the jar.
         assert "warn-vnu" not in _makefile_prereqs("test-one")

@@ -171,6 +171,14 @@ jobs:
           pkg-config --modversion json-c
           cmake --version
           objdump --version
+          # objconv converts the OMF fixtures for test_parsers_relocs_full.py.
+          # No apt package carries it and tools/objconv/ is gitignored, so CI
+          # has neither: name the skip here, not only in the -rs lines.
+          if ! command -v objconv >/dev/null 2>&1 && [ ! -x tools/objconv/objconv ]; then
+            echo "SKIPPED-objconv: objconv not on PATH and no vendored"
+            echo "tools/objconv/objconv; OMF-to-COFF tests"
+            echo "(tests/test_parsers_relocs_full.py) skip in this job"
+          fi
       - name: Enable native namespace tests
         # Ubuntu's AppArmor userns restriction blocks the real helper. Change
         # only this disposable runner and fail if namespaces still cannot run.
