@@ -4586,6 +4586,13 @@ unshare() {
             CI_YML,
             SYNC_YML,
             UV_ENV_ACTION,
+            # Globbed, not hand-named: a new workflow or composite
+            # action carrying an unpinned timed recipe (ambient
+            # ``PYTHONOPTIMIZE=1`` or explicit ``-O``) escaped this
+            # ambient-pin check while the sibling bench gate already
+            # globbed workflows. Pin every file on disk instead.
+            *sorted((ROOT / ".github" / "workflows").glob("*.yml")),
+            *sorted((ROOT / ".github" / "actions").glob("*/action.yml")),
             ROOT / "README.md",
             ROOT / "CONTRIBUTING.md",
             ROOT / "pyproject.toml",
@@ -4601,10 +4608,10 @@ unshare() {
         # as a profiling command, so match the invocation shape only.
         recipe = re.compile(
             r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+-\S*O\S*"
-            r"\s+(?:-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler)"
-            r"|.*(?:bench_|cProfile|py[-_]spy|memray|scalene|line_profiler|slipcover|\.venv/bin/rebrew|--benchmark))"
+            r"\s+(?:-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument)"
+            r"|.*(?:bench_|cProfile|py[-_]spy|memray|scalene|line_profiler|pyinstrument|slipcover|\.venv/bin/rebrew|--benchmark))"
             r"|PYTHONOPTIMIZE\s*=\s*[12]\s+(?:uv\s+run\b[^|;&]*?\b)?(?:python3?(?:\.\d+)*|py[-_]spy)\s+"
-            r".*(?:cProfile|bench_|py[-_]spy|memray|scalene|line_profiler|slipcover|\.venv/bin/rebrew|--benchmark)"
+            r".*(?:cProfile|bench_|py[-_]spy|memray|scalene|line_profiler|pyinstrument|slipcover|\.venv/bin/rebrew|--benchmark)"
         )
         # Silent-mix recipes: a timed/profiled command whose figure a
         # gate or record takes, with no fail-closed runner in between.
@@ -4624,7 +4631,7 @@ unshare() {
             r"|`?perf\s+(?:stat|record)\b[^\n]*?\bon\s+`?rebrew\b"
             r"|`?perf\s+(?:stat|record)\s+-[A-Za-z]*r\s+\d+`?[^\n]*,\s*same\s+host:"
             r"|\bhyperfine\b[^`]*?(?:rebrew|python)"
-            r"|-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler)\b"
+            r"|-m\s+(?:cProfile|py_spy|memray|scalene|line_profiler|pyinstrument)\b"
             # External sampling profilers and pytest benchmark runs
             # take the same figure with no runner refusal between
             # recipe and figure, so an ambient ``PYTHONOPTIMIZE=1``
@@ -6088,7 +6095,7 @@ class TestBenchBuildModeGate:
         # ``line_profiler``) take the same speed figure with no runner
         # refusal in between, and ``pytest --benchmark-only`` is a
         # bench figure command, not a plain test run.
-        r"|\bpy[-_]spy\b|\bmemray\b|\bscalene\b|\bline_profiler\b|--benchmark(?:-only)?\b"
+        r"|\bpy[-_]spy\b|\bmemray\b|\bscalene\b|\bline_profiler\b|\bpyinstrument\b|\bviztracer\b|--benchmark(?:-only)?\b"
         # Any ``timeit`` figure command, not only ``python -m timeit``:
         # ``python -O -m timeit``, a path/versioned interpreter, and a
         # ``uv run`` prefix all timed shipped code under -O while the
@@ -6109,6 +6116,12 @@ class TestBenchBuildModeGate:
     # ``python -X dev -O``, ``env -u PYTHONOPTIMIZE python -B -O`` all
     # run optimized while the adjacent-only shape above never matches).
     _OPT_BEFORE_FIGURE = re.compile(r"(?:^|\s)-\S*O\S*(?:\s|$)")
+    # ``python -O`` (non-adjacent flags included) after a wrapping
+    # figure token: ``perf stat -- python -O ...``,
+    # ``hyperfine 'python -B -O ...'``.
+    _EXPLICIT_OPT_TAIL = re.compile(
+        r"(?:python3?(?:\.\d+)*|uv\s+run\b[^|;&]*?\bpython3?(?:\.\d+)*)\s+(?:-\S+\s+)*?-\S*O\S*(?:\s|$)"
+    )
     _OPT_ASSIGN = re.compile(r"PYTHONOPTIMIZE\s*=\s*['\"]?[1-9]")
     # Standard-mode pins: unsetting or zeroing PYTHONOPTIMIZE. A pin
     # excuses an ambient assignment only when it comes after it on the
@@ -6164,14 +6177,38 @@ class TestBenchBuildModeGate:
             # line's later ``--`` is a flag of the timed command
             # itself (``--target ...``), and prose naming ``python
             # -O`` after it is not a command.
+            # ``perf``/``hyperfine`` wrap the timed command the same
+            # way (``perf stat -- python -O ...``,
+            # ``hyperfine 'python -O ...'``): their ``-O`` also sits
+            # after the figure token, so scan their tail too. A
+            # ``python -O`` shape anywhere after the figure counts
+            # (``python -B -O`` included); a perf flag such as
+            # ``-o``/``--output`` or prose naming ``-O`` without an
+            # interpreter stays clean.
+            _wrapped = re.match(r"(?:perf\s+(?:stat|record)|hyperfine)\b", line[figure.start() :])
+            if _wrapped and self._EXPLICIT_OPT_TAIL.search(line[figure.start() :]):
+                hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
             if not re.match(
-                r"(?:py[-_]spy|memray|scalene|line_profiler)\b", line[figure.start() :]
+                r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|perf\s+(?:stat|record)|hyperfine)\b",
+                line[figure.start() :],
             ):
                 sep = -1
             else:
                 sep = line.find("--", figure.start())
-            if sep >= 0 and (
-                self._EXPLICIT_OPT.search(line[sep:]) or self._OPT_BEFORE_FIGURE.search(line[sep:])
+            if sep >= 0 and self._EXPLICIT_OPT_TAIL.search(line[sep:]):
+                hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
+            if (
+                sep >= 0
+                and re.match(
+                    r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument)\b",
+                    line[figure.start() :],
+                )
+                and (
+                    self._EXPLICIT_OPT.search(line[sep:])
+                    or self._OPT_BEFORE_FIGURE.search(line[sep:])
+                )
             ):
                 hits.append(f"{path}:{lineno}: {line.strip()}")
                 continue
@@ -6312,6 +6349,30 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 8, offenders
+
+    def test_offenders_catch_wrapped_and_pyinstrument_spellings(self, tmp_path: Path) -> None:
+        # ``perf``/``hyperfine`` carry the timed command after the
+        # figure token (``perf stat -- python -O ...``,
+        # ``hyperfine 'python -B -O ...'``), so the prefix scan never
+        # saw the ``-O``; ``pyinstrument`` took the same figure with
+        # no runner refusal and matched no closed name. Standard
+        # perf/hyperfine recipes and prose naming ``-O`` stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "perf stat -- python -O tools/bench_hotpaths.py --json\n"
+            "perf stat -- python -O -m cProfile x.py\n"
+            "hyperfine 'python -O tools/bench_hotpaths.py'\n"
+            "hyperfine 'python -B -O tools/bench_hotpaths.py'\n"
+            "python -O -m pyinstrument x.py\n"
+            "pyinstrument -- python -O x.py\n"
+            "perf stat -e instructions:u -- rebrew status\n"
+            "hyperfine '.venv/bin/rebrew status'\n"
+            "hyperfine --runs 3 'rebrew status'  # -O strips asserts\n"
+            "perf record -o /tmp/perf.data -- .venv/bin/rebrew lint --json\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 6, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
