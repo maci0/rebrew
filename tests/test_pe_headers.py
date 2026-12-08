@@ -143,6 +143,49 @@ class TestPeChecksum:
             data = _fixture() + bytes(rng.randrange(256) for _ in range(extra))
             assert _pe_checksum(data) == scalar(data), f"extra={extra} len={len(data)}"
 
+    def test_checksum_matches_scalar_sum_at_odd_lfanew(self) -> None:
+        """A checksum field at an odd offset zeroes lane-for-lane.
+
+        ``_pe_checksum`` subtracts the 4-byte checksum field from the word
+        sum with separate even/odd-offset arithmetic; the fixture's
+        ``e_lfanew`` (0x80) puts the field at an even offset, so an
+        odd-offset drift (a shifted byte in the subtraction) would zero
+        the wrong words on odd-``e_lfanew`` images. Pin the exact value
+        against the spec's scalar sum with the field zeroed, at odd
+        ``e_lfanew`` and odd total length.
+        """
+        from rebrew.formats.pe_headers import _pe_checksum, pe_lfanew
+
+        def scalar(data: bytes) -> int:
+            lfanew = pe_lfanew(data)
+            tmp = bytearray(data)
+            if lfanew is not None and lfanew + 0x58 + 4 <= len(tmp):
+                tmp[lfanew + 0x58 : lfanew + 0x58 + 4] = bytes(4)
+            if len(tmp) & 1:
+                tmp.append(0)
+            total = sum(int.from_bytes(tmp[i : i + 2], "little") for i in range(0, len(tmp), 2))
+            while total >> 16:
+                total = (total & 0xFFFF) + (total >> 16)
+            return ((total & 0xFFFF) + len(data)) & 0xFFFFFFFF
+
+        base = bytearray(_fixture())
+        lfanew = int.from_bytes(base[0x3C:0x40], "little")
+        # Odd e_lfanew: move the PE signature (and its checksum field at
+        # +0x58) by one byte, keeping the rest of the image lane-equal.
+        shifted = bytearray(base[:lfanew])
+        shifted.extend(b"\x00")
+        shifted.extend(base[lfanew:])
+        shifted[0x3C:0x40] = (lfanew + 1).to_bytes(4, "little")
+        # Nonzero field bytes: the fixture's checksum field is zero, which
+        # would make any odd-offset subtraction drift invisible.
+        field = lfanew + 1 + 0x58
+        shifted[field : field + 4] = b"\x01\x02\x03\x04"
+        data = bytes(shifted)
+        assert pe_lfanew(data) == lfanew + 1
+        assert (lfanew + 1 + 0x58) & 1
+        assert _pe_checksum(data) == scalar(data)
+        assert _pe_checksum(data + b"\x5a") == scalar(data + b"\x5a")
+
     def test_checksum_verifies_with_pefile(self) -> None:
         """pefile recomputes the checksum independently; its verifier must
         accept the value patch_pe_headers writes."""
