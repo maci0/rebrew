@@ -2453,7 +2453,7 @@ generation seed. See the [LLM budget settings](CONFIG.md#llm-seeding-llm).
 
 `rebrew match batch [OPTIONS]`
 
-Select project functions and run `--algorithm ga`, `flags`, or `flags-then-ga`. `--target` and `--all-targets` are mutually exclusive. `--max-stubs 0` means unlimited; `--max-size` defaults to `9999`, which disables the upper size cap (a smaller value keeps only functions at or below it). `--seed-llm` is confined to `match run`.
+Select project functions and run `--algorithm ga`, `flags`, or `flags-then-ga`. `--target` and `--all-targets` are mutually exclusive. `--max-stubs 0` means unlimited; `--max-size` is unset by default (no upper size cap); a given value keeps only functions at or below it. `--seed-llm` is confined to `match run`.
 
 `--all-targets` continues after a compiler or config exception on one target.
 `errors` counts those targets, and the command exits 2, including
@@ -2480,7 +2480,7 @@ before compiling, so `failed` stays 0 on that preview.
 | `--fix-cflags` | flag | `False` | With --algorithm flags: auto-update CFLAGS metadata on exact match |
 | `--max-stubs` | int range (≥ 0) | `0` | Maximum functions to process (0 means all) |
 | `--min-size` | int | `10` | Min target size to attempt |
-| `--max-size` | int | `9999` | Max target size to attempt |
+| `--max-size` | int | none | Max target size to attempt (default: no bound) |
 | `--filter` | str | `""` | Only process functions matching substring |
 | `--timeout-min` | int | `30` | Per-function GA timeout (minutes) |
 | `--seed-solved` / `--no-seed-solved` | flag | `True` | Seed GA population from similar solved functions |

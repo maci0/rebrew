@@ -881,7 +881,7 @@ class TestRunAllBatch:
         dry_run: bool = False,
         json_output: bool = False,
         min_size: int = 0,
-        max_size: int = 9999,
+        max_size: int | None = None,
         filter_str: str = "",
         max_stubs: int = 0,
         skip_recent_hours: int = 0,
@@ -939,6 +939,40 @@ class TestRunAllBatch:
         assert [item["symbol"] for item in data["items"]] == ["a.c", "b.c"][:expected_count]
         if expected_count == 2:
             assert data["items"][1]["size"] == 200
+
+    @pytest.mark.parametrize(
+        ("max_size", "expected"),
+        [(None, ["a.c", "b.c", "c.c"]), ("20000", ["a.c", "b.c"]), ("100", ["a.c"])],
+    )
+    def test_cli_max_size_bounds_at_every_value(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        max_size: str | None,
+        expected: list[str],
+    ) -> None:
+        import json
+
+        from typer.testing import CliRunner
+
+        from rebrew.matching.cli import app
+
+        stubs = [
+            self._stub("a.c", "0x10001000", 100),
+            self._stub("b.c", "0x10001010", 15000),
+            self._stub("c.c", "0x10001020", 30000),
+        ]
+        monkeypatch.setattr("rebrew.matching.run.find_all_stubs", lambda *a, **k: stubs)
+        cfg = self._cfg(tmp_path)
+        cfg.default_jobs = 1
+        monkeypatch.setattr("rebrew.matching.cli.require_config", lambda **kw: cfg)
+        args = ["batch", "--dry-run", "--json"]
+        if max_size is not None:
+            args += ["--max-size", max_size]
+        result = CliRunner().invoke(app, args)
+        assert result.exit_code == 0, result.output
+        items = json.loads(result.stdout)["items"]
+        assert [item["symbol"] for item in items] == expected
 
     def test_size_and_string_filters(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
@@ -2083,7 +2117,7 @@ class TestFindSizeMismatch:
             timeout_min=5,
             dry_run=False,
             min_size=0,
-            max_size=9999,
+            max_size=None,
             filter_str="",
             near_miss=False,
             improve=False,

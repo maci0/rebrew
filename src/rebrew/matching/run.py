@@ -24,7 +24,7 @@ lazy from rebrew.cli import EXIT_MISMATCH, console, json_print
 lazy from rebrew.compiler.compile import resolve_compiler_env
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import extract_raw_bytes
-lazy from rebrew.limits import NO_DELTA, NO_MAX_SIZE
+lazy from rebrew.limits import NO_DELTA
 lazy from rebrew.matcher import GACheckpoint, SolutionEntry, iter_ga_runs, load_ga_runs
 lazy from rebrew.matcher.core import EXACT_SCORE_THRESHOLD
 lazy from rebrew.matching.batch import (
@@ -1158,7 +1158,7 @@ def run_all(
     timeout_min: int,
     dry_run: bool,
     min_size: int,
-    max_size: int,
+    max_size: int | None,
     filter_str: str,
     near_miss: bool,
     improve: bool,
@@ -1237,7 +1237,7 @@ def run_all(
         )
         mode_label = "STUB"
 
-    if max_size < NO_MAX_SIZE:
+    if max_size is not None:
         stubs = [s for s in stubs if s.size <= max_size]
     if filter_str:
         stubs = [s for s in stubs if filter_str in str(s.filepath)]
