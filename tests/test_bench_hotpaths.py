@@ -744,6 +744,199 @@ class TestCompareVerdict:
                 == "inconclusive"
             )
 
+    def test_wall_regression_vetoes_cpu_speedup(self) -> None:
+        # Planted sleep/lock shape: CPU tight at half, wall tight at
+        # double. CPU time excludes waits, so a CPU-only verdict exits
+        # 0 on a change users feel as twice as slow.
+        tight_old = [0.99, 1.0, 1.01]
+        tight_new = [0.495, 0.5, 0.505]
+        tight_wall = [1.99, 2.0, 2.01]
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight_old,
+                0.5,
+                tight_new,
+                old_wall_median=1.0,
+                old_wall_samples=tight_old,
+                new_wall_median=2.0,
+                new_wall_samples=tight_wall,
+            )
+            == "regression"
+        )
+        # CPU-flat/equal medians with doubled wall is a regression too,
+        # not the inconclusive an unchanged build gets.
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight_old,
+                1.0,
+                tight_old,
+                old_wall_median=1.0,
+                old_wall_samples=tight_old,
+                new_wall_median=2.0,
+                new_wall_samples=tight_wall,
+            )
+            == "regression"
+        )
+
+    def test_wall_never_upgrades_cpu_verdict(self) -> None:
+        tight = [0.99, 1.0, 1.01]
+        # Wall halved tight cannot rescue a CPU regression or an
+        # inconclusive CPU shift: wall only ever vetoes.
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight,
+                2.0,
+                [1.99, 2.0, 2.01],
+                old_wall_median=2.0,
+                old_wall_samples=[1.99, 2.0, 2.01],
+                new_wall_median=1.0,
+                new_wall_samples=tight,
+            )
+            == "regression"
+        )
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight,
+                1.0,
+                tight,
+                old_wall_median=2.0,
+                old_wall_samples=[1.99, 2.0, 2.01],
+                new_wall_median=1.0,
+                new_wall_samples=tight,
+            )
+            == "inconclusive"
+        )
+        # A wall shift inside either wall spread vetoes nothing.
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight,
+                0.5,
+                [0.495, 0.5, 0.505],
+                old_wall_median=1.0,
+                old_wall_samples=[0.5, 1.0, 1.5],
+                new_wall_median=1.2,
+                new_wall_samples=[0.6, 1.2, 1.8],
+            )
+            == "speedup"
+        )
+
+    def test_unverifiable_wall_fails_closed_for_speedup(self) -> None:
+        tight = [0.99, 1.0, 1.01]
+        fast = [0.495, 0.5, 0.505]
+        nan3 = [float("nan")] * 3
+        # A would-be speedup with unverifiable wall sides is
+        # inconclusive, never a pass: NaN/short/bool/partial wall
+        # figures decide nothing.
+        for kwargs in (
+            {
+                "old_wall_median": 1.0,
+                "old_wall_samples": tight,
+                "new_wall_median": float("nan"),
+                "new_wall_samples": nan3,
+            },
+            {
+                "old_wall_median": 1.0,
+                "old_wall_samples": tight,
+                "new_wall_median": 1.0,
+                "new_wall_samples": [1.0],
+            },
+            {
+                "old_wall_median": True,
+                "old_wall_samples": [True] * 3,
+                "new_wall_median": 1.0,
+                "new_wall_samples": tight,
+            },
+            {"old_wall_median": 1.0},
+            {
+                "old_wall_median": 1.0,
+                "old_wall_samples": tight,
+                "new_wall_median": 9.0,
+                "new_wall_samples": tight,
+            },
+        ):
+            assert bench.compare_verdict(1.0, tight, 0.5, fast, **kwargs) == "inconclusive"
+        # A CPU regression stays a regression even with bad wall sides:
+        # the veto never talks a failing verdict down.
+        assert (
+            bench.compare_verdict(
+                1.0,
+                tight,
+                2.0,
+                [1.99, 2.0, 2.01],
+                old_wall_median=1.0,
+                old_wall_samples=tight,
+                new_wall_median=float("nan"),
+                new_wall_samples=nan3,
+            )
+            == "regression"
+        )
+        # No wall sides at all keeps the CPU-only verdict (old callers).
+        assert bench.compare_verdict(1.0, tight, 0.5, fast) == "speedup"
+
+    def test_wall_veto_exits_nonzero_through_main(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # End-to-end planted sleep: timed side CPU-tight flat at 1s,
+        # wall-tight doubled at 2s. ``--compare`` must exit 1; before
+        # the wall veto this read inconclusive and exited 0.
+        import platform as _platform
+        import statistics as _st
+
+        tight_old = [0.99, 1.0, 1.01]
+        tight_wall = [1.99, 2.0, 2.01]
+
+        def fake_measure(fn: Any, repeat: int = 7, **kwargs: Any) -> dict[str, Any]:
+            fn()
+            for _ in range(repeat):
+                reset = kwargs.get("reset")
+                if reset is not None:
+                    reset()
+                fn()
+            cpu_samples = [tight_old[i % 3] for i in range(repeat)]
+            wall_samples = [tight_wall[i % 3] for i in range(repeat)]
+            return {
+                "cpu_seconds": _st.median(cpu_samples),
+                "wall_seconds": _st.median(wall_samples),
+                "cpu_samples": cpu_samples,
+                "wall_samples": wall_samples,
+            }
+
+        monkeypatch.setattr(bench, "measure", fake_measure)
+        workloads = {}
+        for name, fn in bench._BENCHES.items():
+            row = fn()
+            workloads[name] = {
+                "ops": row["ops"],
+                "output_sha256": row["output_sha256"],
+                "cpu_seconds": 1.0,
+                "wall_seconds": 1.0,
+                "cpu_samples": tight_old,
+                "wall_samples": tight_old,
+            }
+        before = {
+            "schema": 1,
+            "clock": "process_time_ns",
+            "benchmark_sha256": bench._runner_fingerprint(),
+            "environment": {
+                "python": sys.version,
+                "build_mode": bench.BUILD_MODE,
+                "platform": _platform.platform(),
+                "revision": "test",
+                "diff_sha256": "0" * 64,
+                "native_threads": 1,
+            },
+            "benchmarks": workloads,
+        }
+        baseline = tmp_path / "baseline.json"
+        baseline.write_text(json.dumps(before), encoding="utf-8")
+        monkeypatch.setattr("sys.argv", ["bench_hotpaths.py", "--compare", str(baseline)])
+        assert bench.main() == 1
+
     def test_validator_refuses_short_baseline(self) -> None:
         import platform as _platform
 

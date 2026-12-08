@@ -536,7 +536,14 @@ def _compare_verdict(old: dict[str, Any], new: dict[str, Any]) -> str:
     from tools.bench_hotpaths import compare_verdict
 
     return compare_verdict(
-        old["cpu_median_seconds"], old["cpu_samples"], new["cpu_median_seconds"], new["cpu_samples"]
+        old["cpu_median_seconds"],
+        old["cpu_samples"],
+        new["cpu_median_seconds"],
+        new["cpu_samples"],
+        old_wall_median=old["wall_median_seconds"],
+        old_wall_samples=old["wall_samples"],
+        new_wall_median=new["wall_median_seconds"],
+        new_wall_samples=new["wall_samples"],
     )
 
 
@@ -597,7 +604,7 @@ def main(argv: list[str] | None = None) -> int:
             row["speedup"] = saved[name]["cpu_median_seconds"] / row["cpu_median_seconds"]
             _verdict = _compare_verdict(saved[name], row)
             row["verdict"] = _verdict
-            if _verdict == "inconclusive":
+            if _verdict != "speedup":
                 del row["speedup"]
     document = {
         "benchmark_sha256": fingerprint,
@@ -607,7 +614,7 @@ def main(argv: list[str] | None = None) -> int:
         "platform": platform.platform(),
         "build_mode": BUILD_MODE,
         "native_threads": 1,
-        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, labeled column only)",
+        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, regression veto)",
         "workloads": results,
     }
     if args.json:

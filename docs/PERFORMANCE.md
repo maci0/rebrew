@@ -2713,14 +2713,22 @@ Python/platform information, and source revision/diff fingerprints. Fixture
 creation, imports, and warmup stay outside the timed calls. Native library
 thread pools are fixed to one. Historical wall-time constants are removed;
 comparisons consume a saved report from the same benchmark harness instead.
-`--json` emits one JSON document without a preceding terminal table.
+CPU decides a comparison's direction; a wall-time regression outside both
+wall spreads vetoes it, because CPU time excludes waits (a sleep or lock
+regression must not read as a CPU speedup). `--json` emits one JSON
+document without a preceding terminal table.
 
 ```sh
 mkdir -p docs/benchmarks
 uv run --frozen python tools/bench_hotpaths.py --output docs/benchmarks/before.json
 # Change the implementation, keeping benchmark workloads unchanged.
 # A ``regression`` verdict exits 1; ``inconclusive`` (shift inside either
-# side's sample spread) and ``speedup`` exit 0.
+# side's sample spread) and ``speedup`` exit 0. CPU time decides the
+# direction, but a wall-time regression (shift outside both wall spreads)
+# vetoes a CPU speedup or flat verdict: CPU time excludes waits, so a
+# sleep/lock regression otherwise read as faster. A wall speedup never
+# upgrades a verdict, and unverifiable wall figures fail a would-be
+# speedup closed to ``inconclusive``.
 uv run --frozen python tools/bench_hotpaths.py --compare docs/benchmarks/before.json --output docs/benchmarks/after.json
 ```
 

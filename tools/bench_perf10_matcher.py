@@ -376,6 +376,10 @@ def _compare_verdict(old: dict[str, Any], new: dict[str, Any]) -> str:
         old["cpu_ns"]["samples"],
         new["cpu_ns"]["median"],
         new["cpu_ns"]["samples"],
+        old_wall_median=old["wall_ns"]["median"],
+        old_wall_samples=old["wall_ns"]["samples"],
+        new_wall_median=new["wall_ns"]["median"],
+        new_wall_samples=new["wall_ns"]["samples"],
     )
 
 
@@ -440,7 +444,7 @@ def main(argv: list[str] | None = None) -> int:
             row["speedup"] = saved[name]["cpu_ns"]["median"] / row["cpu_ns"]["median"]
             _verdict = _compare_verdict(saved[name], row)
             row["verdict"] = _verdict
-            if _verdict == "inconclusive":
+            if _verdict != "speedup":
                 del row["speedup"]
     doc = {
         "benchmark_sha256": fingerprint,
@@ -448,7 +452,7 @@ def main(argv: list[str] | None = None) -> int:
         "platform": platform.platform(),
         "build_mode": BUILD_MODE,
         "native_threads": 1,
-        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, labeled column only)",
+        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, regression veto)",
         "workloads": results,
     }
     if args.json:

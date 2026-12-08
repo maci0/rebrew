@@ -402,7 +402,14 @@ def _compare_verdict(old: dict[str, Any], new: dict[str, Any]) -> str:
     from tools.bench_hotpaths import compare_verdict
 
     return compare_verdict(
-        old["cpu_seconds_median"], old["cpu_samples"], new["cpu_seconds_median"], new["cpu_samples"]
+        old["cpu_seconds_median"],
+        old["cpu_samples"],
+        new["cpu_seconds_median"],
+        new["cpu_samples"],
+        old_wall_median=old["wall_seconds_median"],
+        old_wall_samples=old["wall_samples"],
+        new_wall_median=new["wall_seconds_median"],
+        new_wall_samples=new["wall_samples"],
     )
 
 
@@ -451,8 +458,8 @@ def main() -> int:
         except ValueError as exc:
             parser.error(str(exc))
     report: dict[str, Any] = {
-        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, labeled column only)",
-        "wall_clock": "perf_counter_ns (wall, labeled column only)",
+        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, regression veto)",
+        "wall_clock": "perf_counter_ns (wall, regression veto)",
         "benchmark_sha256": fingerprint,
         "seed": SEED,
         "samples": SAMPLES,
@@ -473,7 +480,7 @@ def main() -> int:
             row["speedup"] = saved[name]["cpu_seconds_median"] / row["cpu_seconds_median"]
             _verdict = _compare_verdict(saved[name], row)
             row["verdict"] = _verdict
-            if _verdict == "inconclusive":
+            if _verdict != "speedup":
                 del row["speedup"]
     if args.json:
         json.dump(report, sys.stdout, indent=2, allow_nan=False)

@@ -89,6 +89,11 @@ def compare_verdict(
     old_samples: list[float] | list[bool],
     new_median: float,
     new_samples: list[float] | list[bool],
+    *,
+    old_wall_median: float | None = None,
+    old_wall_samples: list[float] | list[bool] | None = None,
+    new_wall_median: float | None = None,
+    new_wall_samples: list[float] | list[bool] | None = None,
 ) -> str:
     """Classify a median ratio, or say the spread swamps it.
 
@@ -100,6 +105,16 @@ def compare_verdict(
     what an unchanged build produces run to run. Spans are scale-free
     (``(max - min) / median``), so the rule needs no tuned threshold
     and invents no noise floor the repo never measured.
+
+    CPU decides the direction, but a wall-time regression vetoes it:
+    CPU time excludes waits, so work that got faster on-clock while
+    sleeping, locking or waiting doubled its wall time read as a
+    speedup (or flat) under a CPU-only verdict. The wall sides are
+    judged by the same spread rule and only ever veto: a wall speedup
+    never upgrades an inconclusive or CPU-regressing verdict, and
+    unverifiable wall figures (short, non-positive, non-finite, bool,
+    median not recomputed) fail closed to ``inconclusive`` for a
+    would-be speedup, never to a pass.
     """
     if len(old_samples) < MIN_COMPARE_SAMPLES or len(new_samples) < MIN_COMPARE_SAMPLES:
         return "inconclusive"
@@ -125,16 +140,41 @@ def compare_verdict(
             and median == statistics.median(samples)
         )
 
-    if not _clean(old_median, old_samples) or not _clean(new_median, new_samples):
-        return "inconclusive"
-    if new_median == old_median:
-        return "inconclusive"
-    shift = abs(old_median - new_median) / old_median
-    old_spread = (max(old_samples) - min(old_samples)) / old_median
-    new_spread = (max(new_samples) - min(new_samples)) / new_median
-    if shift < old_spread or shift < new_spread:
-        return "inconclusive"
-    return "speedup" if new_median < old_median else "regression"
+    if (
+        not _clean(old_median, old_samples)
+        or not _clean(new_median, new_samples)
+        or new_median == old_median
+    ):
+        cpu_verdict = "inconclusive"
+    else:
+        shift = abs(old_median - new_median) / old_median
+        old_spread = (max(old_samples) - min(old_samples)) / old_median
+        new_spread = (max(new_samples) - min(new_samples)) / new_median
+        if shift < old_spread or shift < new_spread:
+            cpu_verdict = "inconclusive"
+        else:
+            cpu_verdict = "speedup" if new_median < old_median else "regression"
+    wall_args = (old_wall_median, old_wall_samples, new_wall_median, new_wall_samples)
+    if all(arg is None for arg in wall_args):
+        return cpu_verdict
+    if any(arg is None for arg in wall_args):
+        return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
+    assert old_wall_median is not None and new_wall_median is not None
+    assert old_wall_samples is not None and new_wall_samples is not None
+    if len(old_wall_samples) < MIN_COMPARE_SAMPLES or len(new_wall_samples) < MIN_COMPARE_SAMPLES:
+        return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
+    if not _clean(old_wall_median, old_wall_samples) or not _clean(
+        new_wall_median, new_wall_samples
+    ):
+        return "inconclusive" if cpu_verdict == "speedup" else cpu_verdict
+    if cpu_verdict == "regression":
+        return "regression"
+    wall_shift = (new_wall_median - old_wall_median) / old_wall_median
+    wall_old_spread = (max(old_wall_samples) - min(old_wall_samples)) / old_wall_median
+    wall_new_spread = (max(new_wall_samples) - min(new_wall_samples)) / new_wall_median
+    if wall_shift > 0 and wall_shift >= wall_old_spread and wall_shift >= wall_new_spread:
+        return "regression"
+    return cpu_verdict
 
 
 def compare_exit_code(verdicts: Any) -> int:
@@ -1697,10 +1737,17 @@ def main() -> int:
             # verdict: label it inconclusive and drop the bare speedup so
             # no reader can credit an unchanged build with a gain.
             verdict = compare_verdict(
-                old_cpu, old.get("cpu_samples") or [], cpu, row.get("cpu_samples") or []
+                old_cpu,
+                old.get("cpu_samples") or [],
+                cpu,
+                row.get("cpu_samples") or [],
+                old_wall_median=old.get("wall_seconds"),
+                old_wall_samples=old.get("wall_samples") or [],
+                new_wall_median=row.get("wall_seconds"),
+                new_wall_samples=row.get("wall_samples") or [],
             )
             row["verdict"] = verdict
-            if verdict == "inconclusive":
+            if verdict != "speedup":
                 del row["speedup"]
         results[name] = row
         if not args.json:

@@ -257,10 +257,17 @@ def _compare_fields(old: dict[str, Any], timing: dict[str, Any]) -> dict[str, An
     from tools.bench_hotpaths import compare_verdict
 
     verdict = compare_verdict(
-        old["cpu_seconds"], old["cpu_samples"], timing["cpu_seconds"], timing["cpu_samples"]
+        old["cpu_seconds"],
+        old["cpu_samples"],
+        timing["cpu_seconds"],
+        timing["cpu_samples"],
+        old_wall_median=old["wall_seconds"],
+        old_wall_samples=old["wall_samples"],
+        new_wall_median=timing["wall_seconds"],
+        new_wall_samples=timing["wall_samples"],
     )
     fields: dict[str, Any] = {"verdict": verdict}
-    if verdict != "inconclusive":
+    if verdict == "speedup":
         fields["speedup"] = old["cpu_seconds"] / timing["cpu_seconds"]
     return fields
 
@@ -392,7 +399,7 @@ def main() -> int:
                     "build_mode": "optimized" if sys.flags.optimize else "standard",
                     "python": sys.version,
                     "platform": platform.platform(),
-                    "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, labeled column only)",
+                    "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, regression veto)",
                     "native_threads": 1,
                     "output_sha256": hashlib.sha256(output).hexdigest(),
                     "runner_sha256": fingerprint,
