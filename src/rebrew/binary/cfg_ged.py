@@ -845,73 +845,125 @@ def cfg_similarity(
             "matched_blocks": 0,
         }
 
-    # Greedy best-match blocks by mnemonic-multiset cosine (vectorized via numpy),
-    # weighted by instruction count.
-    import numpy as np
-
     n_t = len(tb)
     n_c = len(cb)
-    vocab: dict[str, int] = {}
-    t_flat: list[int] = []
-    c_flat: list[int] = []
-    # First assign vocab IDs and collect (row, col) pairs in Python lists so
-    # numpy builds the histogram matrices in two C-level bincount calls instead
-    # of millions of Python->numpy scalar index updates.
-    t_rows: list[int] = []
-    t_cols: list[int] = []
-    for row_i, (_, _, mnems) in enumerate(tb):
-        for m in mnems:
-            col = vocab.get(m)
-            if col is None:
-                col = len(vocab)
-                vocab[m] = col
-            t_rows.append(row_i)
-            t_cols.append(col)
-    c_rows: list[int] = []
-    c_cols: list[int] = []
-    for row_i, (_, _, mnems) in enumerate(cb):
-        for m in mnems:
-            col = vocab.get(m)
-            if col is None:
-                col = len(vocab)
-                vocab[m] = col
-            c_rows.append(row_i)
-            c_cols.append(col)
-    dim = len(vocab)
-    if dim == 0:
-        sim_mat = np.zeros((n_t, n_c), dtype=np.float64)
-    else:
-        t_flat = [r * dim + c_idx for r, c_idx in zip(t_rows, t_cols, strict=True)]
-        c_flat = [r * dim + c_idx for r, c_idx in zip(c_rows, c_cols, strict=True)]
-        mt = np.bincount(t_flat, minlength=n_t * dim).reshape(n_t, dim).astype(np.float64)
-        mc = np.bincount(c_flat, minlength=n_c * dim).reshape(n_c, dim).astype(np.float64)
-        # Pre-normalize rows before the matmul so mt @ mc.T is already cosine
-        # similarity — avoids allocating the N x M np.outer(nt, nc) denominator.
-        nt = np.linalg.norm(mt, axis=1)
-        nc = np.linalg.norm(mc, axis=1)
-        mt /= np.where(nt > 0.0, nt, 1.0)[:, None]
-        mc /= np.where(nc > 0.0, nc, 1.0)[:, None]
-        sim_mat = mt @ mc.T
-        np.clip(sim_mat, 0.0, 1.0, out=sim_mat)
-
     sizes_t = [s for _, s, _ in tb]
     total_weights = sum(sizes_t)
     match_map: dict[int, int] = {}
     score_weight = 0.0
-    # 1D contiguous mask avoids strided sim_mat[:, best_c] = 0.0 column writes.
-    avail = np.ones(n_c, dtype=np.float64)
-    # Order target blocks by size (largest first) for a stable greedy.
-    for ti in sorted(range(n_t), key=lambda i: -sizes_t[i]):
-        row = sim_mat[ti] * avail
-        best_c = int(row.argmax())
-        best_score = float(row[best_c])
-        if best_score > 0.0:
-            match_map[ti] = best_c
-            score_weight += best_score * sizes_t[ti]
-            if len(match_map) == n_c:
-                break
-            # Zero scores cannot win. argmax keeps the first candidate on ties.
-            avail[best_c] = 0.0
+
+    # Small CFGs (common in near-match diagnostics): pure-Python dict cosine
+    # avoids 5+ NumPy array allocations and BLAS dispatch overhead per call.
+    if n_t <= 16 and n_c <= 16:
+        t_hists: list[tuple[dict[str, int], float]] = []
+        for _, _, mnems in tb:
+            h: dict[str, int] = {}
+            for m in mnems:
+                h[m] = h.get(m, 0) + 1
+            t_hists.append((h, math.sqrt(sum(v * v for v in h.values()))))
+        c_hists: list[tuple[dict[str, int], float]] = []
+        for _, _, mnems in cb:
+            h = {}
+            for m in mnems:
+                h[m] = h.get(m, 0) + 1
+            c_hists.append((h, math.sqrt(sum(v * v for v in h.values()))))
+        used_c = [False] * n_c
+        for ti in sorted(range(n_t), key=lambda i: -sizes_t[i]):
+            th, tn = t_hists[ti]
+            if not tn:
+                continue
+            best_c = -1
+            best_score = 0.0
+            for ci in range(n_c):
+                if used_c[ci]:
+                    continue
+                ch, cn = c_hists[ci]
+                if not cn:
+                    continue
+                dot = 0
+                if len(th) <= len(ch):
+                    for k, v in th.items():
+                        cv = ch.get(k)
+                        if cv:
+                            dot += v * cv
+                else:
+                    for k, v in ch.items():
+                        tv = th.get(k)
+                        if tv:
+                            dot += v * tv
+                if dot:
+                    sc = min(dot / (tn * cn), 1.0)
+                    if sc > best_score:
+                        best_score = sc
+                        best_c = ci
+            if best_c >= 0:
+                match_map[ti] = best_c
+                score_weight += best_score * sizes_t[ti]
+                used_c[best_c] = True
+                if len(match_map) == n_c:
+                    break
+    else:
+        # Greedy best-match blocks by mnemonic-multiset cosine (vectorized via numpy),
+        # weighted by instruction count.
+        import numpy as np
+
+        vocab: dict[str, int] = {}
+        t_flat: list[int] = []
+        c_flat: list[int] = []
+        # First assign vocab IDs and collect (row, col) pairs in Python lists so
+        # numpy builds the histogram matrices in two C-level bincount calls instead
+        # of millions of Python->numpy scalar index updates.
+        t_rows: list[int] = []
+        t_cols: list[int] = []
+        for row_i, (_, _, mnems) in enumerate(tb):
+            for m in mnems:
+                col = vocab.get(m)
+                if col is None:
+                    col = len(vocab)
+                    vocab[m] = col
+                t_rows.append(row_i)
+                t_cols.append(col)
+        c_rows: list[int] = []
+        c_cols: list[int] = []
+        for row_i, (_, _, mnems) in enumerate(cb):
+            for m in mnems:
+                col = vocab.get(m)
+                if col is None:
+                    col = len(vocab)
+                    vocab[m] = col
+                c_rows.append(row_i)
+                c_cols.append(col)
+        dim = len(vocab)
+        if dim == 0:
+            sim_mat = np.zeros((n_t, n_c), dtype=np.float64)
+        else:
+            t_flat = [r * dim + c_idx for r, c_idx in zip(t_rows, t_cols, strict=True)]
+            c_flat = [r * dim + c_idx for r, c_idx in zip(c_rows, c_cols, strict=True)]
+            mt = np.bincount(t_flat, minlength=n_t * dim).reshape(n_t, dim).astype(np.float64)
+            mc = np.bincount(c_flat, minlength=n_c * dim).reshape(n_c, dim).astype(np.float64)
+            # Pre-normalize rows before the matmul so mt @ mc.T is already cosine
+            # similarity — avoids allocating the N x M np.outer(nt, nc) denominator.
+            nt = np.linalg.norm(mt, axis=1)
+            nc = np.linalg.norm(mc, axis=1)
+            mt /= np.where(nt > 0.0, nt, 1.0)[:, None]
+            mc /= np.where(nc > 0.0, nc, 1.0)[:, None]
+            sim_mat = mt @ mc.T
+            np.clip(sim_mat, 0.0, 1.0, out=sim_mat)
+
+        # 1D contiguous mask avoids strided sim_mat[:, best_c] = 0.0 column writes.
+        avail = np.ones(n_c, dtype=np.float64)
+        # Order target blocks by size (largest first) for a stable greedy.
+        for ti in sorted(range(n_t), key=lambda i: -sizes_t[i]):
+            row = sim_mat[ti] * avail
+            best_c = int(row.argmax())
+            best_score = float(row[best_c])
+            if best_score > 0.0:
+                match_map[ti] = best_c
+                score_weight += best_score * sizes_t[ti]
+                if len(match_map) == n_c:
+                    break
+                # Zero scores cannot win. argmax keeps the first candidate on ties.
+                avail[best_c] = 0.0
 
     node_sim = score_weight / total_weights if total_weights else 0.0
 
