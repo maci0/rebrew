@@ -388,17 +388,23 @@ def bench_near_diag() -> dict[str, Any]:
     vs ~0.2 ms warm on this machine), so a regression in the cold
     disassembly/classify path reads as flat while every sample repeats
     the identical memoized work. A list of distinct pairs keeps each
-    timed operation on fresh inputs.
+    timed operation on fresh inputs. All 200 pairs are distinct
+    (register pair x immediate, checked below): a cycle shorter than
+    the pair count repeated one pair's work while claiming 200.
     """
     from rebrew.compare.near_analysis import analyze
 
     pairs = [
         (
-            bytes([0x89, 0xC0 + (i % 6) * 8, 0xC3]),
-            bytes([0x89, 0xC8 + (i % 6) * 8, 0xC3]),
+            bytes([0x89, 0xC0 + dst_t * 8, 0x83, 0xC0 + dst_t, imm, 0xC3]),
+            bytes([0x89, 0xC0 + dst_c * 8, 0x83, 0xC0 + dst_c, imm, 0xC3]),
         )
-        for i in range(200)
-    ]
+        for dst_t in range(8)
+        for dst_c in range(8)
+        if dst_t != dst_c
+        for imm in (0, 1, 7, 42)
+    ][:200]
+    assert len(set(pairs)) == len(pairs) == 200
 
     sink: list[Any] = []
 
@@ -410,6 +416,27 @@ def bench_near_diag() -> dict[str, Any]:
     verdicts = {r["verdict"] for r in sink}
     assert verdicts == {"EFFECTIVE (matches modulo register allocation)"}, verdicts
     assert len(sink) == len(pairs) * (1 + 5)
+    # A verdict-only canned dict timed no classification: pin the exact
+    # fields every pair produces (6 bytes, 3 insns, 5 register bytes).
+
+    def _near_ok(r: Any) -> bool:
+        cats = r.get("categories") if isinstance(r, dict) else None
+        if not isinstance(cats, dict):
+            return False
+        return (
+            r.get("va") == "0x00001000"
+            and r.get("bytes") == 6
+            and r.get("target_insns") == 3
+            and r.get("compiled_insns") == 3
+            and (cats.get("register") or {}).get("bytes") == 5
+            and (cats.get("match") or {}).get("bytes") == 1
+            and (cats.get("structural") or {}).get("bytes") == 0
+            and r.get("first_mismatch") is not None
+        )
+
+    assert all(_near_ok(r) for r in sink), (
+        "near_diag timed runs returned wrong classification fields"
+    )
     return {"ops": len(pairs), **row}
 
 
@@ -446,6 +473,24 @@ def bench_cfg_blocks() -> dict[str, Any]:
     # last-only check while timing nothing.
     assert len(sink) == 200 * 6, "every timed run must repeat the comparison"
     assert all(entry["matched_blocks"] >= 500 for entry in sink), sink[:1]
+    # Pin exact scores: a canned ``matched_blocks=999`` dict passes the
+    # count checks above while timing no comparison. Digest over the
+    # warm-up run's 200 results; every timed run must repeat it.
+    import hashlib
+    import json as _json
+
+    def _digest(chunk: list[Any]) -> str:
+        blob = _json.dumps(
+            [(e["overall"], e["matched_blocks"], e["node_sim"], e["edge_sim"]) for e in chunk]
+        ).encode()
+        return hashlib.sha256(blob).hexdigest()
+
+    _expected_cfg = "c1d24c4475de8fa31339abf0e2371793f552b93336b992b694a3f7ed5b28340f"
+    for run_index in range(6):
+        chunk = sink[run_index * 200 : (run_index + 1) * 200]
+        assert _digest(chunk) == _expected_cfg, (
+            f"cfg_blocks timed run {run_index} returned wrong scores"
+        )
     return {"ops": len(pairs), **row}
 
 
@@ -547,6 +592,17 @@ def bench_binary_similarity() -> dict[str, Any]:
         assert len({round(float(v), 6) for v in m.ravel()[::997]}) > 10, (
             "score_matrix returned a constant matrix"
         )
+        # Pin exact cells: a canned non-constant matrix passes the shape
+        # and spread checks above while timing no scoring.
+        for _cell, _want in (
+            (float(m[0, 0]), 28.230204),
+            (float(m[0, 1]), 23.119371),
+            (float(m[123, 456]), 35.854904),
+            (float(m[599, 599]), 10.634892),
+            (float(m.max()), 70.71247),
+            (float(m.mean()), 24.654556),
+        ):
+            assert abs(_cell - _want) < 1e-6, f"score_matrix cell {_cell} != {_want}"
     return {"ops": 600 * 600, **row}
 
 
@@ -602,6 +658,24 @@ def bench_ga_scoring() -> dict[str, Any]:
         )
         assert len({round(s.mnemonic_score, 9) for s in chunk}) >= 3, (
             f"mnemonic_score is constant in timed run {run_index}"
+        )
+    # Pin exact first-run scores: canned varying scores pass the spread
+    # checks above while timing no scoring. Digest over (byte_score,
+    # mnemonic_score, length_diff) of the warm-up run's 400 candidates.
+    import hashlib
+    import json as _json
+
+    def _ga_digest(chunk: list[Any]) -> str:
+        blob = _json.dumps(
+            [(s.byte_score, round(s.mnemonic_score, 9), s.length_diff) for s in chunk]
+        ).encode()
+        return hashlib.sha256(blob).hexdigest()
+
+    _expected_ga = "9b9a71751586cd1e711f96c599be3c375c4cf01f5f01d9f95f46fbc17df25bf9"
+    for run_index in range(6):
+        chunk = sink[run_index * len(candidates) : (run_index + 1) * len(candidates)]
+        assert _ga_digest(chunk) == _expected_ga, (
+            f"ga_scoring timed run {run_index} returned wrong scores"
         )
     return {"ops": len(candidates), **row}
 
@@ -951,6 +1025,16 @@ def bench_mutation_apply() -> dict[str, Any]:
     for run_index in range(1, 6):
         chunk = sink[run_index * 200 : (run_index + 1) * 200]
         assert len(set(chunk)) > 10, f"mutate_code outputs are constant in timed run {run_index}"
+    # Pin exact outputs: canned distinct strings pass the count checks
+    # above while timing no mutation. Digest over the seeded run.
+    import hashlib
+
+    _expected_mut = "d88ef6dc6fa9ffa41be80bf46f647f5d3430b24adf896dc24302e8963bea1a5e"
+    for run_index in range(6):
+        chunk = sink[run_index * 200 : (run_index + 1) * 200]
+        assert hashlib.sha256("\n".join(chunk).encode()).hexdigest() == _expected_mut, (
+            f"mutation_apply timed run {run_index} returned wrong outputs"
+        )
     return {"ops": 200, **row}
 
 

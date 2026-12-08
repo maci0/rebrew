@@ -690,6 +690,53 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="hashed wrong source bytes"):
             bench.bench_verify_cached()
 
+    def test_near_diag_rejects_canned_verdict(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A verdict-only dict passed the verdict-set check while timing
+        # no classification; exact fields (va/bytes/categories) pin it.
+        import rebrew.compare.near_analysis as near_mod
+
+        monkeypatch.setattr(
+            near_mod,
+            "analyze",
+            lambda *a, **k: {"verdict": "EFFECTIVE (matches modulo register allocation)"},
+        )
+        with pytest.raises(AssertionError, match="wrong classification"):
+            bench.bench_near_diag()
+
+    def test_cfg_blocks_rejects_canned_scores(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # ``matched_blocks=999`` passed the >=500 count check while
+        # timing no comparison; exact scores pin it.
+        import rebrew.binary.cfg_ged as cfg_mod
+
+        monkeypatch.setattr(
+            cfg_mod,
+            "cfg_similarity",
+            lambda *a, **k: {
+                "node_sim": 99.0,
+                "edge_sim": 99.0,
+                "overall": 99.0,
+                "target_blocks": 512,
+                "candidate_blocks": 512,
+                "matched_blocks": 512,
+            },
+        )
+        with pytest.raises(AssertionError, match="wrong scores"):
+            bench.bench_cfg_blocks()
+
+    def test_mutation_apply_rejects_canned_outputs(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Distinct canned strings passed count/distinct checks while
+        # timing no mutation; exact seeded outputs pin it.
+        import itertools
+
+        import rebrew.matcher.mutator as mut_mod
+
+        counter = itertools.count()
+        monkeypatch.setattr(
+            mut_mod, "mutate_code", lambda src, rng, *a, **k: f"mutated {next(counter)}\n"
+        )
+        with pytest.raises(AssertionError, match="wrong outputs"):
+            bench.bench_mutation_apply()
+
 
 class TestCompareExitCode:
     def test_regression_fails_the_gate(self) -> None:
