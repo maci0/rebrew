@@ -1965,7 +1965,9 @@ def scan_include_closure(
                 ):
                     consistent = False
                 content_digest = hashlib.sha256(raw).hexdigest()
-                if content_digest not in _HEADER_TIME_MACRO_CACHE:
+                with _HEADER_TIME_MACRO_LOCK:
+                    seen = content_digest in _HEADER_TIME_MACRO_CACHE
+                if not seen:
                     _record_header_time_macro(
                         content_digest, _TIME_VARYING_RE.search(raw) is not None
                     )
