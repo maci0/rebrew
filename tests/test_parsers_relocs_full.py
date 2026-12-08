@@ -370,13 +370,21 @@ def test_omf16_failure_falls_through_to_objconv(monkeypatch) -> None:
     # AttributeError from the fall-through restructure.
     try:
         code, relocs, records = parse_obj_symbol_and_relocs(omf, "_callg")
-    except ValueError, OSError:
+    except (ValueError, OSError):
         return  # stock objconv: conversion failed loudly — acceptable
+    # Accept exactly the two documented outcomes; any other shape (code
+    # without relocs, wrong bytes, records for a code-less result) fails.
+    # The old `if code is None: assert relocs is None / else: ...` passed
+    # vacuously when code was None and relocs was None even if records
+    # claimed entries, and never checked records in the success branch.
     if code is None:
         assert relocs is None, "fall-through must not return code-less relocs"
+        assert records == [], records
     else:
         assert code == bytes.fromhex("9a 00 00 00 00 03 06 00 00 cb")
+        assert relocs is not None
         assert sorted(relocs) == [1, 3, 7]
+        assert [r.offset for r in records] == [1, 3, 7], records
 
 
 def test_omf_to_coff_failed_conversion_raises(monkeypatch, tmp_path: Path) -> None:

@@ -316,7 +316,12 @@ class TestGenerateInlineC:
         )
         out = tmp_path / "naked"
         batch_extract_nasm(cfg, out, stubs_only=True, inline_c=True)
-        assert len(list(out.glob("*.c"))) == 1  # only the STUB one
+        # Only the STUB one: count alone also passes if stubs_only is
+        # inverted and the EXACT f is written instead of g.
+        files = sorted(out.glob("*.c"))
+        assert [p.name for p in files] == ["g.c.10002000.c"]
+        assert "0x10002000" in files[0].read_text(encoding="utf-8")
+        assert "0x10001000" not in files[0].read_text(encoding="utf-8")
 
 
 class TestParseAnnotations:

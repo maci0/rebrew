@@ -159,19 +159,26 @@ class TestPragmaMutations:
         assert quick_validate(out)
 
     def test_add_optimize_letters_and_modes(self) -> None:
-        """'' / 'y' / 'g' turn OFF; 's' / 't' / 'a' turn ON."""
+        """'' / 'y' / 'g' turn OFF; 's' / 't' / 'a' turn ON.
+
+        Collect across seeds: a per-seed or-chain passes if the mutator
+        always emits one alternative (e.g. always ``"", off``), leaving
+        the other letters/modes unproven. Pin the reachable set exactly.
+        """
+        allowed = {
+            '#pragma optimize("", off)',
+            '#pragma optimize("y", off)',
+            '#pragma optimize("g", off)',
+            '#pragma optimize("s", on)',
+            '#pragma optimize("t", on)',
+            '#pragma optimize("a", on)',
+        }
+        seen: set[str] = set()
         for seed in range(50):
             out = mut_add_optimize_pragma(self.SRC, random.Random(seed))
             assert out is not None
-            opening = out.splitlines()[0]
-            assert (
-                '"", off' in opening
-                or '"y", off' in opening
-                or '"g", off' in opening
-                or '"s", on' in opening
-                or '"t", on' in opening
-                or '"a", on' in opening
-            ), opening
+            seen.add(out.splitlines()[0])
+        assert seen == allowed, f"missing={allowed - seen} extra={seen - allowed}"
 
     def test_add_optimize_reaches_the_aliasing_letter(self) -> None:
         """``"a"`` (assume no aliasing) is the only lever for a transposed

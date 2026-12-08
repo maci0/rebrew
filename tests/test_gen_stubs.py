@@ -1377,9 +1377,12 @@ def test_parse_extern_decl_structured_no_crash() -> None:
         st.from_regex(r"\[(?:0[xX][0-9a-fA-F]{1,4}|\d{1,4})\]", fullmatch=True),
     )
 
+    accepted = 0
+
     @settings(max_examples=150, deadline=None)
     @given(ctype, cc, ident, params, arr)
     def _probe(ret: str, conv: str, name: str, par: str, bracket: str) -> None:
+        nonlocal accepted
         if bracket:
             decl = f"extern {ret} {name}{bracket};"
         elif conv:
@@ -1388,11 +1391,17 @@ def test_parse_extern_decl_structured_no_crash() -> None:
             decl = f"extern {ret} {name}{par};"
         info = parse_extern_decl(decl)
         if info is not None:
+            accepted += 1
             _assert_extern_info_shape(info)
             assert info["name"] == name
             assert info["full_decl"] == decl
 
     _probe()
+    # Guarded asserts above never run if parse_extern_decl regresses to
+    # always-None on these near-real shapes. Rejections are legitimate
+    # only for non-ASCII digits in `[...]` (``\d`` matches e.g. Devanagari
+    # digits, ~15% of draws), so pin a floor well above that noise.
+    assert accepted >= 100, f"only {accepted}/150 near-real decls accepted"
 
 
 class TestStrippedSourceMemo:
