@@ -857,7 +857,14 @@ def _section_entropy(section: Any) -> float | None:
     entropy = float(value)
     if not math.isfinite(entropy):
         return None
-    return round(entropy, 4)
+    # Shannon entropy over bytes lies in [0, 8] (log2 of 256 symbols); a
+    # value outside is not a measurement. Floor to 4dp like every gated
+    # percent in rebrew: round-half-even of 7.99997 reads 8.0, and of
+    # 8.00004 reads 8.0 too, hiding an impossible excursion either way.
+    if entropy < 0.0 or entropy > 8.0:
+        return None
+    floored = math.floor(entropy * 10000) / 10000
+    return floored + 0.0 if floored else 0.0
 
 
 def _exports(pe: Any) -> list[dict[str, object]]:

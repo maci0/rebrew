@@ -352,7 +352,13 @@ def cluster_functions(
 
         if call_map:
             boost, call_evidence = _call_graph_boost(set(vas), caller_map)
-            score = min(round(score + boost, 2), 1.0)
+            # Floor to hundredths in integers, not round-half-even: both
+            # addends are exact hundredths (score from integer penalties,
+            # boost in 0.05 steps), and round(0.995, 2) banker's-rounds a
+            # just-below-1.0 share to 1.0 on float dust. Integer sum keeps
+            # the displayed confidence exact and never above the parts.
+            hundredths = round(score * 100) + round(boost * 100)
+            score = min(hundredths, 100) / 100
             evidence.extend(call_evidence)
 
         result.append(

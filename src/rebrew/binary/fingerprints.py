@@ -354,14 +354,18 @@ def _shannon_entropy(data: bytes) -> float:
                     )
             nonzero = counts[counts > 0]
             probs = nonzero / float(total)
-            return float(-np.sum(probs * np.log2(probs)))
+            value = float(-np.sum(probs * np.log2(probs)))
+            return min(8.0, max(0.0, value)) + 0.0 if value else 0.0
         counts = [data.count(b) for b in range(256)]
     entropy = 0.0
     for count in counts:
         if count:
             p = count / total
             entropy -= p * math.log2(p)
-    return entropy
+    # Constant data sums to -0.0 (``-1.0 * log2(1.0)`` negated); normalise
+    # so JSON/text output reads 0.0, and clamp float dust past the [0, 8]
+    # domain (uniform data can sum to 8.000000000001).
+    return min(8.0, max(0.0, entropy)) + 0.0 if entropy else 0.0
 
 
 def _section_entropies_from_pe(pe: Any) -> list[dict[str, object]]:
@@ -372,7 +376,15 @@ def _section_entropies_from_pe(pe: Any) -> list[dict[str, object]]:
     out: list[dict[str, object]] = []
     for sec in pe.sections:
         raw_entropy = float(sec.entropy)
-        entropy = round(raw_entropy, 4) if math.isfinite(raw_entropy) else 0.0
+        # Shannon entropy over bytes lies in [0, 8]; outside that, or
+        # non-finite, the section's entropy is unmeasured, not 0.0 (a
+        # constant section's true entropy). Floor to 4dp so a just-over-8
+        # float excursion cannot round-trip to a plausible 8.0.
+        if math.isfinite(raw_entropy) and 0.0 <= raw_entropy <= 8.0:
+            floored = math.floor(raw_entropy * 10000) / 10000
+            entropy = floored + 0.0 if floored else 0.0
+        else:
+            entropy = None
         out.append(
             {
                 "name": decode_binary_name(sec.name).rstrip("\x00"),
@@ -416,13 +428,17 @@ def section_entropies(path: str | Path) -> list[dict[str, object]]:
         start = section.file_offset
         end = min(start + section.raw_size, len(raw))
         chunk = raw[start:end] if 0 <= start < end else b""
+        # Floor, not round: round(7.99997, 4) reports a perfect 8.0 for a
+        # section one ulp short of uniform, like every gated percent.
+        raw_entropy = _shannon_entropy(chunk)
+        floored = math.floor(raw_entropy * 10000) / 10000
         out.append(
             {
                 "name": name,
                 "va": section.va,
                 "vsize": section.size,
                 "raw_size": section.raw_size,
-                "entropy": round(_shannon_entropy(chunk), 4),
+                "entropy": floored + 0.0 if floored else 0.0,
             }
         )
     return out
@@ -605,12 +621,15 @@ def main(
         for section in sections:
             va = section["va"]
             va_text = f"0x{va:08x}" if isinstance(va, int) else str(va)
+            entropy_value = section["entropy"]
             section_table.add_row(
                 untrusted_ident(section["name"]),
                 va_text,
                 str(section["vsize"]),
                 str(section["raw_size"]),
-                f"{float(cast('float', section['entropy'])):.4f}",
+                f"{float(cast('float', entropy_value)):.4f}"
+                if isinstance(entropy_value, (int, float)) and not isinstance(entropy_value, bool)
+                else "-",
             )
         console.print(section_table)
 

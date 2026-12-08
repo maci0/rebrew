@@ -228,6 +228,19 @@ class TestSections:
         assert _section_entropy(SimpleNamespace()) is None
         assert _section_entropy(SimpleNamespace(entropy=6.0)) == 6.0
 
+    def test_entropy_none_outside_byte_domain_and_floored(self) -> None:
+        # Shannon entropy over bytes cannot leave [0, 8]; a LIEF value
+        # outside is not a measurement and must not render as-is.
+        assert _section_entropy(SimpleNamespace(entropy=-1.0)) is None
+        assert _section_entropy(SimpleNamespace(entropy=8.4)) is None
+        assert _section_entropy(SimpleNamespace(entropy=9.5)) is None
+        # Floor to 4dp: round-half-even of 7.99997 would read a perfect 8.0.
+        assert _section_entropy(SimpleNamespace(entropy=7.99997)) == 7.9999
+        assert _section_entropy(SimpleNamespace(entropy=8.0)) == 8.0
+        # -0.0 normalises to 0.0 for JSON/text consumers.
+        negzero = _section_entropy(SimpleNamespace(entropy=-0.0))
+        assert negzero == 0.0 and str(negzero) == "0.0"
+
 
 class TestExports:
     def test_missing_get_export_is_empty(self) -> None:

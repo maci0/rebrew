@@ -357,6 +357,39 @@ class TestShannonEntropy:
 
 
 class TestSectionEntropies:
+    def test_pe_entropy_out_of_domain_is_none_not_zero(self) -> None:
+        # Non-finite / out-of-[0,8] LIEF entropy is unmeasured (None), not
+        # 0.0: 0.0 is a constant section's true entropy and would lie.
+        from types import SimpleNamespace
+
+        from rebrew.binary.fingerprints import _section_entropies_from_pe
+
+        def _one(raw: float) -> object:
+            sec = SimpleNamespace(
+                entropy=raw,
+                name=".text",
+                virtual_address=0x1000,
+                virtual_size=10,
+                sizeof_raw_data=10,
+            )
+            pe = SimpleNamespace(
+                optional_header=SimpleNamespace(imagebase=0x400000), sections=[sec]
+            )
+            return _section_entropies_from_pe(pe)[0]["entropy"]
+
+        assert _one(float("inf")) is None
+        assert _one(float("nan")) is None
+        assert _one(-1.0) is None
+        assert _one(9.5) is None
+        assert _one(8.0) == 8.0
+        assert _one(7.99997) == 7.9999
+
+    def test_shannon_constant_data_is_positive_zero(self) -> None:
+        from rebrew.binary.fingerprints import _shannon_entropy
+
+        value = _shannon_entropy(b"A" * 600)
+        assert value == 0.0 and str(value) == "0.0"
+
     def test_mini_pe_text_section(self) -> None:
         sections = section_entropies(MINI_PE)
         assert len(sections) == 1
