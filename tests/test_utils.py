@@ -1740,6 +1740,84 @@ class TestParseIntLiteral:
             parse_int_literal("1_0", base=8)
 
 
+class TestTryParseInt:
+    """The size/VA fallback every metadata reader leans on: a bool, a
+    truncated float (``12.9``) or ``inf`` must read as absent (``None``),
+    never as ``1``/``12``/``OverflowError`` — see the callers that do
+    ``try_parse_int(...) or 0``."""
+
+    def test_passes_through_ints_and_integral_floats(self) -> None:
+        from rebrew.utils import try_parse_int
+
+        assert try_parse_int(7) == 7
+        assert try_parse_int(0) == 0
+        assert try_parse_int(-3) == -3
+        assert try_parse_int(2.0) == 2
+        assert try_parse_int(-4.0) == -4
+
+    def test_rejects_bool_nonintegral_and_nonfinite(self) -> None:
+        from rebrew.utils import try_parse_int
+
+        assert try_parse_int(True) is None
+        assert try_parse_int(False) is None
+        assert try_parse_int(2.9) is None
+        assert try_parse_int(12.9) is None
+        assert try_parse_int(float("inf")) is None
+        assert try_parse_int(float("-inf")) is None
+        assert try_parse_int(float("nan")) is None
+        assert try_parse_int(None) is None
+
+    def test_strings_go_through_parse_int_literal(self) -> None:
+        from rebrew.utils import try_parse_int
+
+        assert try_parse_int("12") == 12
+        assert try_parse_int(" 12 ") == 12
+        assert try_parse_int("-5") == -5
+        assert try_parse_int("0x10") == 16
+        assert try_parse_int("12", base=16) == 18
+        assert try_parse_int("1_0") is None
+        assert try_parse_int("") is None
+        assert try_parse_int("nope") is None
+        assert try_parse_int("\u0661\u0662") is None
+
+
+class TestParseDecimalInt:
+    """Decimal-only env-knob parsing: ``0x10`` is a typo there, not 16."""
+
+    def test_decimal_signs_and_whitespace(self) -> None:
+        from rebrew.utils import parse_decimal_int
+
+        assert parse_decimal_int("12") == 12
+        assert parse_decimal_int("-5") == -5
+        assert parse_decimal_int("+5") == 5
+        assert parse_decimal_int(" 12 ") == 12
+
+    def test_hex_underscore_and_garbage_raise(self) -> None:
+        from rebrew.utils import parse_decimal_int
+
+        for bad in ("0x10", "0X10", "-0x10", "1_0", "", "nope", "\u0661\u0662"):
+            with pytest.raises(ValueError, match="not a base-10 integer"):
+                parse_decimal_int(bad)
+
+
+class TestAsciiFoldPreserveCase:
+    def test_case_preserved_and_accents_dropped(self) -> None:
+        from rebrew.utils import ascii_fold_preserve_case
+
+        assert ascii_fold_preserve_case("Café") == "Cafe"
+        assert ascii_fold_preserve_case("Sleep") == "Sleep"
+        assert ascii_fold_preserve_case("CAFÉ") == "CAFE"
+        assert ascii_fold_preserve_case("café") == "cafe"
+
+    def test_nfc_and_nfd_unify(self) -> None:
+        import unicodedata
+
+        from rebrew.utils import ascii_fold_preserve_case
+
+        assert ascii_fold_preserve_case(unicodedata.normalize("NFD", "Café")) == "Cafe"
+        assert ascii_fold_preserve_case(unicodedata.normalize("NFC", "Café")) == "Cafe"
+
+
 class TestParseCIntegerLiteral:
     def test_c_radix_and_suffix(self) -> None:
         from rebrew.utils import parse_c_integer_literal

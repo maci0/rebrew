@@ -400,6 +400,14 @@ class TestBreakClassification:
     def _classify(self, before: str, after: str) -> tuple[bool, bool]:
         old, new = self._surface(f=before), self._surface(f=after)
         removed, changed, added = diff_surfaces(old, new)
+        # A break must land on the one name whose shape moved — a classified
+        # delta on any other name (or a spurious removal/addition of `f`) is
+        # the gate crying wolf or missing the real break.
+        if removed:
+            assert set(removed) == {"utils"} and set(removed["utils"]) == {"f"}, removed
+        if changed:
+            assert changed == {"utils": {"f": (old["utils"]["f"], new["utils"]["f"])}}, changed
+        assert not added, added
         return bool(removed), bool(changed)
 
     def test_appended_optional_parameter_is_not_a_break(self) -> None:
@@ -444,8 +452,9 @@ class TestBreakClassification:
         """A caller reading the result gets a value it did not get before."""
         old = {"utils": {"f": ("def f", "a: int", "-> int")}}
         new = {"utils": {"f": ("def f", "a: int", "-> int | None")}}
-        _, changed, _ = diff_surfaces(old, new)
-        assert changed
+        removed, changed, added = diff_surfaces(old, new)
+        assert (removed, added) == ({}, {})
+        assert changed == {"utils": {"f": (old["utils"]["f"], new["utils"]["f"])}}
 
     def test_renamed_parameter_is_a_break(self) -> None:
         _, changed = self._classify("def f|old: int|-> int", "def f|new: int|-> int")
@@ -474,8 +483,9 @@ class TestBreakClassification:
             "{'source': (C(name='a'), C(name='c'))}",
             "{'other': (C(name='a'), C(name='b'))}",
         ):
-            _, changed, _ = diff_surfaces({"m": {"T": (old,)}}, {"m": {"T": (after,)}})
-            assert changed, after
+            removed, changed, added = diff_surfaces({"m": {"T": (old,)}}, {"m": {"T": (after,)}})
+            assert (removed, added) == ({}, {}), after
+            assert changed == {"m": {"T": (((old,), (after,)))}}, after
 
     def test_move_reads_as_removal_plus_addition(self) -> None:
         """A moved helper is the case the gate exists for: gone here, there now."""

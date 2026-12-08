@@ -619,12 +619,10 @@ class TestBinaryCallEdges:
         p.write_bytes(raw)
         info = load_binary(p)
         funcs = enumerate_ne_functions(info)
-        assert len(funcs) >= 2
+        assert len(funcs) == 2
         ranges = [(f.va, f.va + f.size, f"fcn_{f.va:08x}") for f in funcs]
         edges = binary_call_edges(info, ranges)
-        assert len(edges) == 1  # fn1 -> fn2
-        assert edges[0][0] != edges[0][1]
-        assert "fcn_" in edges[0][0] and "fcn_" in edges[0][1]
+        assert edges == [(ranges[0][2], ranges[1][2])]  # fn1 -> fn2, only edge
 
     def test_ne_from_binary_edges_reach_annotated_nodes(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -675,12 +673,11 @@ class TestBinaryCallEdges:
         p.write_bytes(raw)
         info = load_binary(p)
         funcs = enumerate_ne_functions(info)
-        assert len(funcs) >= 2
+        assert len(funcs) == 2
         ranges = [(f.va, f.va + f.size, f"fcn_{f.va:08x}") for f in funcs]
         forward = binary_call_edges(info, ranges)
         backward = binary_call_edges(info, list(reversed(ranges)))
-        assert forward == backward
-        assert len(forward) == 1
+        assert forward == backward == [(ranges[0][2], ranges[1][2])]
 
 
 class TestFormatValidation:

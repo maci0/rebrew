@@ -5072,9 +5072,28 @@ class TestSupervisedCompiles:
         return config
 
     def test_every_compiling_op_answers_from_a_supervised_child(self) -> None:
-        assert {name: OPS[name].ceilings is not None for name in COMPILING_OPS} == dict.fromkeys(
-            COMPILING_OPS, True
+        # Every compiling op must carry the shared compile ceilings: losing
+        # one (ceilings=None or a stray value) would run its compiles in
+        # process, unbilled and unbounded, while its replies still claim
+        # remote totals.  Pin the exact object, not just non-None.
+        from rebrew.ops.supervise import COMPILE_CEILINGS
+
+        assert (
+            frozenset(
+                {
+                    "rebrew.apply_candidate",
+                    "rebrew.build",
+                    "rebrew.flag_search",
+                    "rebrew.retained_source_operation",
+                    "rebrew.verify_function",
+                    "rebrew.verify_target",
+                }
+            )
+            == COMPILING_OPS
         )
+        for name in sorted(COMPILING_OPS):
+            assert OPS[name].ceilings is COMPILE_CEILINGS, name
+            assert OPS[name].commands == "one", name
 
     def test_a_call_in_flight_when_the_child_is_killed_is_unsettled(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

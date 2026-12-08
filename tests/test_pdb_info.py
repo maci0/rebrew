@@ -156,7 +156,18 @@ class TestExtract:
         monkeypatch.setattr("rebrew.binary.pdb_info.run_process_group", _boom)
         info = extract_pdb_info(tmp_path / "prog.exe")
         assert info is not None
-        assert info.error  # reported unsupported, not raised
+        # Empty pdbutil output is the unsupported/crash path: reported, not
+        # raised, and carries no half-parsed compiler evidence.
+        assert info.error == (
+            "llvm-pdbutil unavailable or failed (classic VC2-6 PDBs unsupported; VC7 may crash it)"
+        )
+        assert (info.frontend, info.backend, info.flags, info.toolchain, info.functions) == (
+            "",
+            "",
+            [],
+            "",
+            [],
+        )
 
 
 class TestSymbolicCompileFlags:

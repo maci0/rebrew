@@ -900,10 +900,17 @@ class TestCrtMatchCliBranches:
             crt_sources={"MSVCRT": "crt"},
         )
         matches = match_all(cfg)
-        assert len(matches) >= 1
-        assert matches[0].binary_name == "free"
-        assert matches[0].source.module == "MSVCRT"
-        assert matches[0].source.file == "FREE.C"
+        # Index holds the parsed definition (line 1) and the filename-derived
+        # entry (line 0) for the same FREE.C; both match, highest confidence
+        # first.  An exact count/star tuple pins both, and a regression that
+        # dropped the fallback index would return [] here.
+        assert [
+            (m.binary_name, m.source.module, m.source.file, m.source.line) for m in matches
+        ] == [
+            ("free", "MSVCRT", "FREE.C", 1),
+            ("free", "MSVCRT", "FREE.C", 0),
+        ]
+        assert matches[0].confidence == 0.95
 
 
 class TestFixSourceDryRun:

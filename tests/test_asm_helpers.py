@@ -437,17 +437,31 @@ class TestListingRendererProbes:
         try:
             barrier = threading.Barrier(8)
             values: set[str] = set()
+            errors: list[BaseException] = []
 
             def worker() -> None:
-                barrier.wait()
-                values.add(asm.listing_renderer())
+                try:
+                    barrier.wait(timeout=30)
+                    values.add(asm.listing_renderer())
+                except BaseException as exc:  # surfaced below, not swallowed in threads
+                    errors.append(exc)
 
             threads = [threading.Thread(target=worker) for _ in range(8)]
             for thread in threads:
                 thread.start()
             for thread in threads:
                 thread.join(timeout=30)
+            assert not any(thread.is_alive() for thread in threads), "probe worker wedged"
+            assert errors == []
             assert len(values) == 1
             assert probes == 1
         finally:
+            # Restore the probe caches, not just the wrapper: leaving the
+            # counting wrapper's result (or the zero timestamps) behind
+            # would leak a stale renderer and a forced-negative probe into
+            # every later test in the worker.
             asm.run_process_group = original  # type: ignore[assignment]
+            asm._listing_renderer_cached.cache_clear()
+            asm._nasm_present.cache_clear()
+            asm._listing_renderer_at = None
+            asm._nasm_present_at = None
