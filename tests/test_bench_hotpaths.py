@@ -305,6 +305,16 @@ class TestMeasurement:
         with pytest.raises(RuntimeError, match="too few timed samples"):
             bench.measure(lambda: None, repeat=2)
 
+    def test_native_thread_env_pinned_at_import(self) -> None:
+        # Reports claim ``native_threads: 1``; the env vars must hold that
+        # value from import, before any workload imports numpy. Set only in
+        # ``main()``, a pool spawned earlier summed threaded CPU into the
+        # verdict and failed an unchanged build (A/A regression).
+        import os
+
+        for variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+            assert os.environ.get(variable) == "1", variable
+
     def test_measure_refuses_negative_median(self, monkeypatch: pytest.MonkeyPatch) -> None:
         cpu = iter([100, 0, 0, 0, 0, 0])
         wall = iter([0, 10, 10, 10, 10, 10])

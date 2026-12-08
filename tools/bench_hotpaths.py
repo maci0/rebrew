@@ -41,6 +41,14 @@ lazy import time
 lazy from collections.abc import Callable
 lazy from typing import Any, Self
 
+# One BLAS thread, set at import before any workload imports numpy: the
+# reports claim ``native_threads: 1`` and ``process_time`` sums every
+# thread, so a worker pool spawned before ``main()`` set these read its
+# summed CPU (and paired-wall violations) as a same-build regression on
+# an unchanged tree. Sibling runners set the same vars at import.
+for _variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ[_variable] = "1"
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _FIXTURE = _REPO_ROOT / "tests" / "fixtures" / "mini_pe.exe"
 _FIXTURE_COVERAGE = _FIXTURE.parent / "coverage" / "reloc-worker-reference.exe"
@@ -2061,8 +2069,6 @@ def main() -> int:
             "would exit 0 over regressions in the unselected workloads; "
             "run without --bench to verdict the whole table"
         )
-    for variable in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
-        os.environ[variable] = "1"
     fingerprint = _runner_fingerprint()
     before = None
     if args.compare:
