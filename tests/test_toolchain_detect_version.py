@@ -257,6 +257,34 @@ class TestIs16bitTarget:
         info = ToolchainInfo(family="msvc", arch="x86_16")
         assert _is_16bit_target(info, self._write(tmp_path, b"not-mz")) is True
 
+    def test_second_call_reuses_header_read_until_rewrite(self, tmp_path: Path) -> None:
+        """Memoised on stat identity: repeat calls skip the open; a rewrite re-reads."""
+        from rebrew.toolchain_detect.codegen import _is16_cache
+
+        _is16_cache.clear()
+        path = self._write(tmp_path, b"MZ" + b"\x00" * 30)
+        info = ToolchainInfo(family="unknown")
+        opens = 0
+        real_open = Path.open
+
+        def counting_open(self_path: Path, *args: object, **kwargs: object):
+            nonlocal opens
+            opens += 1
+            return real_open(self_path, *args, **kwargs)
+
+        import unittest.mock as mock
+
+        with mock.patch.object(Path, "open", counting_open):
+            assert _is_16bit_target(info, path) is True
+            assert _is_16bit_target(info, path) is True
+            assert opens == 1
+            # Rewrite with different size -> stat identity changes -> re-read.
+            # (write_bytes itself opens the path, hence snapshots of `opens`.)
+            before = opens
+            path.write_bytes(b"not-mz-at-all")
+            assert _is_16bit_target(info, path) is False
+            assert opens == before + 2  # write_bytes open + header re-read
+
     def test_reads_only_the_header(self, tmp_path: Path, monkeypatch) -> None:
         # The check needs the DOS header and the PE signature, not the image:
         # a full read copied a whole binary on every profile suggestion.

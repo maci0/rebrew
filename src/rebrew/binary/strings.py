@@ -77,6 +77,8 @@ def collect_strings(
     filter_regex: str | None = None,
     xref: bool = False,
     json_output: bool = False,
+    offset: int = 0,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """Extract strings from *binary* and return the CLI's ``--json`` payload.
 
@@ -85,7 +87,10 @@ def collect_strings(
     resolves each string's referencing code addresses.  Returns
     ``{"binary", "count", "strings"}`` — the exact object ``rebrew binary strings
     --json`` prints, with one record per string (``va`` / ``section`` /
-    ``kind`` / ``size`` / ``text`` / ``xrefs``).
+    ``kind`` / ``size`` / ``text`` / ``xrefs``).  *offset* / *limit* page the
+    rows exactly as the CLI does: ``count`` stays the unpaged total, and only
+    the paged rows are materialised and xref-looked-up (the xref disassembly
+    itself still scans all code, as a reference may sit anywhere).
 
     An empty result is valid; when *json_output* is false the matching
     "nothing to scan" note is printed to stderr, mirroring the CLI.  An
@@ -101,11 +106,16 @@ def collect_strings(
     strings = iter_strings(info, min_len=min_len, section_names=section_names)
     if matcher is not None:
         strings = [s for s in strings if matcher.search(s.text)]
+    total = len(strings)
+    if offset or limit is not None:
+        strings = strings[offset:]
+        if limit is not None:
+            strings = strings[:limit]
     refs: dict[int, list[Xref]] = {}
     if xref:
         refs = string_refs(info, strings)
 
-    if not strings and not json_output:
+    if not total and not json_output:
         if no_data_sections:
             # Lead with the stable phrase so narrow consoles cannot wrap it apart
             # (CliRunner uses COLUMNS≈80).
@@ -118,7 +128,7 @@ def collect_strings(
 
     return {
         "binary": str(binary),
-        "count": len(strings),
+        "count": total,
         "strings": [
             {
                 "va": s.va,
@@ -192,6 +202,8 @@ def main(
             filter_regex=filter_regex,
             xref=xref,
             json_output=json_output,
+            offset=offset_val,
+            limit=limit_val,
         )
     except re.error as exc:
         error_exit(f"invalid --filter regex: {exc}", json_mode=json_output, code=EXIT_ERROR)
@@ -202,10 +214,7 @@ def main(
         error_exit(f"string analysis failed: {exc}", json_mode=json_output, code=EXIT_ERROR)
 
     total = payload["count"]
-    all_strings = payload["strings"]
-    paged = all_strings[offset_val:]
-    if limit_val is not None:
-        paged = paged[:limit_val]
+    paged = payload["strings"]  # collect_strings already applied offset/limit
     truncated = page_truncated(total, offset_val, len(paged))
 
     if json_output:
