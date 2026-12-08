@@ -3385,6 +3385,13 @@ unshare() {
         assert "SKIPPED-c-unoptimized:" in recipe
         assert "SKIPPED-c-sanitizer:" in recipe
         assert "SKIPPED-unshare:" in recipe
+        # The mypy hook hard-fails without the sibling/extras (make mypy
+        # preflights them), so the recipe probes them up front, names the
+        # skip with the fix, and adds mypy to this run's SKIP instead of
+        # failing the hook late after every other hook passed.
+        assert "SKIPPED-mypy:" in recipe
+        assert "ensure-resembl ensure-extras" in recipe
+        assert 'SKIP="$${SKIP:-}"' in recipe
         assert "SKIPPED-pre-push: $$missing" in recipe
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]

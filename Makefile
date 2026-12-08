@@ -1041,10 +1041,19 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	  echo "SKIPPED-unshare: unshare not on PATH (native namespace tests will skip in 'make test'; CI probes it)"; \
 	elif ! unshare --user --map-root-user true >/dev/null 2>&1; then \
 	  echo "SKIPPED-unshare: unshare --user --map-root-user failed (native namespace tests will skip in 'make test'; CI relaxes AppArmor and probes it)"; \
-	fi
+	fi; \
+	case ",$${SKIP:-}," in *",mypy,"*) ;; \
+	*) \
+	  if ! mypy_probe=$$($(MAKE) --no-print-directory ensure-resembl ensure-extras 2>&1); then \
+	    printf '%s\n' "$$mypy_probe" | grep -v '^make\[[0-9]*\]: \*\*\*'; \
+	    echo "SKIPPED-mypy: sibling resembl / venv extras incomplete (see above; run 'make clone-resembl' + 'make setup', then re-run 'make check' to run mypy; CI's pre-commit job skips mypy the same way and its lint job runs it)"; \
+	    if [ "$${SKIP:-}" ]; then SKIP="$$SKIP,mypy"; else SKIP="mypy"; fi; \
+	    export SKIP; \
+	  fi ;; \
+	esac; \
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+		NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 SKIP="$${SKIP:-}" \
 		uv run --frozen --no-default-groups pre-commit run --all-files
 
 # CLI help and schema contract (CI cli-contract job). Same ANSI guards as

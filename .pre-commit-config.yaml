@@ -1,6 +1,9 @@
 # See https://pre-commit.com for more information
-# Install: uv run --frozen pre-commit install
-# Run all: uv run --frozen pre-commit run --all-files
+# Install hooks and sync the full dev environment (extras + similarity):
+#   make setup
+# Run all hooks with the pinned environment (make check names any hook it
+# skips for a missing sibling/extras instead of failing it late):
+#   make check
 
 # `default_install_hook_types` makes plain `pre-commit install`
 # (`make setup`) install the pre-push hook. Without this key only the
