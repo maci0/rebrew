@@ -4155,6 +4155,10 @@ class TestCiPins:
         assert result.returncode != 0
         assert "clang-format" in result.stdout + result.stderr
         assert "biome" in result.stdout + result.stderr
+        # Broken launchers (found by command -v, failing --version) fail too:
+        # warn-* treats them as present-but-broken and skips, so a
+        # presence-only probe here let make all skip its gates silently.
+        assert "$$tool --version" in recipe and "cc --version" in recipe
 
     def test_native_runner_prerequisites_cover_every_python_matrix_entry(self) -> None:
         import yaml
@@ -5430,7 +5434,7 @@ unshare() {
         assert '[ -z "$(T)" ]' in recipe
         assert "make test-one needs a target" in recipe
         assert "For the full suite use 'make test'." in recipe
-        assert recipe.index('[ -z "$(T)" ]') < recipe.index("pytest $$t_resolved")
+        assert recipe.index('[ -z "$(T)" ]') < recipe.index('pytest "$$@"')
         # Bare `make test-one` must refuse the same way: a `T ?=` default
         # file made the documented no-argument refusal a silent run of a
         # file the caller never named (CONTRIBUTING.md promises it refuses).
@@ -5539,12 +5543,12 @@ unshare() {
         assert "-*)" in recipe
         assert "must be a path or nodeid, not a pytest option" in recipe
         assert "FLAGS=" in recipe
-        assert recipe.index('case "$(T)" in') < recipe.index("pytest $$t_resolved")
+        assert recipe.index('case "$(T)" in') < recipe.index('pytest "$$@"')
         # A nonexistent path must fail before pytest with usage, not
         # pytest's bare "file or directory not found" collection error.
         assert "does not exist (checked" in recipe
         assert "ls tests/test_*.py" in recipe
-        assert recipe.index("does not exist (checked") < recipe.index("pytest $$t_resolved")
+        assert recipe.index("does not exist (checked") < recipe.index('pytest "$$@"')
         # A bare basename (``T=test_foo.py``) resolves under tests/, so the
         # natural single-file spelling runs instead of refusing.
         assert '[ -e "tests/$$t_path" ]' in recipe
@@ -5554,18 +5558,27 @@ unshare() {
         # "file or directory not found"; the fallthrough branch must name
         # the same usage before pytest starts.
         assert "'tests/$$t_path'" in recipe
-        assert recipe.rindex("does not exist (checked") < recipe.index("pytest $$t_resolved")
+        assert recipe.rindex("does not exist (checked") < recipe.index('pytest "$$@"')
         # A nodeid into an existing file (``T=...::NoSuchClass``) must fail
         # with the same usage, not pytest's bare "not found: ...::NoSuchClass".
         assert "does not define" in recipe
         assert "t_head" in recipe
-        assert recipe.rindex("does not define") < recipe.index("pytest $$t_resolved")
+        assert recipe.rindex("does not define") < recipe.index('pytest "$$@"')
         # A parametrized nodeid (``T=...::test_x[STATUS-EXACT]``) must run:
         # the head check strips the ``[...]`` suffix before grepping, so the
         # parameter id pytest prints never has to be a defined name. The
         # full suffix still reaches pytest via ``$$t_item``.
         assert "cut -d'[' -f1" in recipe
         assert 't_item="$$t_path::$$t_suffix"' in recipe
+        # A parametrized id containing spaces/parens (e.g. the BLOCKER
+        # round-trip value "register allocation (eax/ecx swap)") must reach
+        # pytest as ONE argument: the targets travel via a newline file
+        # and positional params, never word-splitting. A bare
+        # ``for t_only in $(T)`` splits on the spaces and a string variable
+        # re-splits (or syntax-errors on "(") at the pytest line.
+        assert "t_items_file" in recipe and "read -r t_only" in recipe
+        assert 'pytest "$$@"' in recipe
+        assert "for t_only in $(T)" not in recipe
 
     def test_test_one_fails_loud_on_zero_collected(self) -> None:
         """A filter matching nothing must not read as a passing edit loop.
@@ -5578,7 +5591,7 @@ unshare() {
         recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
         assert "collected no tests" in recipe
         assert "pytest_rc" in recipe
-        assert recipe.index("pytest $$t_resolved") < recipe.index("pytest_rc")
+        assert recipe.index('pytest "$$@"') < recipe.index("pytest_rc")
         assert recipe.index("collected no tests") < recipe.index("exit $$pytest_rc")
 
     def test_test_failed_reruns_recorded_failures(self) -> None:
@@ -5600,7 +5613,7 @@ unshare() {
         """
         makefile = MAKEFILE.read_text(encoding="utf-8")
         recipe = makefile.split("\ntest-failed:", 1)[1].split("\n\n", 1)[0]
-        assert "pytest $$lf_ok" in recipe
+        assert 'pytest "$$@"' in recipe
         assert "printf '{}' > .pytest_cache/v/cache/lastfailed" in recipe
         assert ".pytest_cache/v/cache/lastfailed" in recipe
         assert "found no recorded failures" in recipe
@@ -5611,8 +5624,8 @@ unshare() {
         assert "--collect-only" in recipe
         assert "no longer exist (stale lastfailed" in recipe
         assert "SKIPPED-stale-failures" in recipe
-        assert recipe.index("--collect-only") < recipe.index("pytest $$lf_ok")
-        assert recipe.index("printf '{}'") < recipe.index("pytest $$lf_ok")
+        assert recipe.index("--collect-only") < recipe.index('pytest "$$@"')
+        assert recipe.index("printf '{}'") < recipe.index('pytest "$$@"')
 
     def test_all_warns_before_shipped_c_gates_skip(self) -> None:
         """``make all`` must name a missing shipped-C tool before its gate skips.
