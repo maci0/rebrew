@@ -2,7 +2,7 @@
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-dispatch-schema-check gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
-	warn-yamllint warn-biome warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check \
+	warn-yamllint warn-biome biome-format-check warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check \
 	warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-git warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec \
 	vnu biome rust \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
@@ -226,6 +226,7 @@ help:
 		'  make format-check       # ruff format --check' \
 		'  make biome-check        # biome check on dashboard JS (CI pre-commit hook; warns and skips without biome)' \
 		'  make biome-format       # biome check --write on dashboard JS (writes)' \
+		'  make biome-format-check # biome check on dashboard JS (CI pre-commit job; warns and skips without biome)' \
 		'  make clang-format-check # clang-format on shipped C source (CI lint job; warns and skips without it)' \
 		'  make clang-tidy-check       # clang-tidy the shipped C source (warns and skips without clang-tidy)' \
 		'  make c-unoptimized-check  # cc -O0 compile every shipped C source to a temp object (warns and skips without cc/json-c)' \
@@ -1140,6 +1141,18 @@ biome-format: warn-biome
 	  echo "SKIPPED-biome-format: biome not on PATH (run 'make biome' to install the pin)"; \
 	fi
 
+# Verify every dashboard JS file is biome-clean (same check the
+# biome-check pre-commit hook runs: biome.json selects the includes).
+# Warns and skips when biome is absent, matching the other native
+# gates; CI's pre-commit job installs it so the check is blocking there.
+biome-format-check:
+	@set -eu; \
+	if command -v biome >/dev/null 2>&1; then \
+	  LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) biome check; \
+	else \
+	  echo "SKIPPED-biome: biome not on PATH; dashboard-JS check skipped (see warn-biome; CI installs it)"; \
+	fi
+
 # Verify every shipped C source is clang-formatted (see .clang-format),
 # derived from `find src -name '*.c' | LC_ALL=C sort` like c-unoptimized-check, so a new
 # shipped .c enters without a hand-kept list.
@@ -1889,7 +1902,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # the sole owner of the shipped-C compile modes (-O0 unoptimized, -O2 shipped,
 # ASan/UBSan): CI's lint job runs each once and `test` builds the helper at
 # runtime, so no other target repeats them (`check` intentionally omits them).
-all: warn-clang-format warn-clang-tidy warn-gcc warn-unshare-build format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check lint mypy audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
+all: warn-clang-format warn-clang-tidy warn-gcc warn-unshare-build warn-biome format-check biome-format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check lint mypy audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
 
 # Mirror CI locally. `sdist-check` and `build-repro` depend on the
 # dist/rebrew.buildinfo file rule. `smoke-wheel` installs the built wheel,

@@ -3550,6 +3550,24 @@ class TestCiPins:
             recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
             assert "SKIPPED-biome" in recipe, target
 
+    def test_biome_format_check_target_runs_in_make_all(self) -> None:
+        """Dashboard-JS gate must be runnable without pre-commit (``make all`` owns it).
+
+        Only ``make check`` (pre-commit) ran biome, so a contributor on the
+        documented `make lint`/`make all` loop got no biome verdict until
+        the hook or CI ran, and `make help` named no biome check target.
+        `biome-format-check` mirrors `clang-format-check`: warns and skips
+        without biome, runs in `all` (not `check`, where the hook already
+        runs the same check), and warns up front in `all` like the C gates.
+        """
+        assert "biome-format-check" in _makefile_prereqs("all")
+        assert "biome-format-check" not in _makefile_prereqs("check")
+        assert "warn-biome" in _makefile_prereqs("all")
+        text = MAKEFILE.read_text(encoding="utf-8")
+        recipe = text.split("\nbiome-format-check:\n", 1)[1].split("\n\n", 1)[0]
+        assert "biome check" in recipe
+        assert "SKIPPED-biome:" in recipe
+
     def test_native_runner_prerequisites_cover_every_python_matrix_entry(self) -> None:
         import yaml
 
