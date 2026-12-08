@@ -1880,6 +1880,64 @@ class TestToolchainSources:
             "https://github.com/ps2dev/ps2dev/releases/download/v2.0.0/ps2dev-ubuntu-2.0.0.tar.gz"
         )
 
+    def test_manifest_sources_cover_every_profile(self) -> None:
+        """``manifest_sources()`` spans the vendored manifest, not the
+        host-vendored subset: image-only profiles (``gcc-egcs-1.1.2-4`` etc.)
+        carry pins the images build from, so drift checks must see them.
+        Host-dir/layout stay empty — image builds unpack in-container."""
+        from rebrew.compiler.toolchain_data import manifest_sources, toolchains_manifest
+
+        sources = manifest_sources()
+        assert set(sources) == {e["id"] for e in toolchains_manifest()["toolchains"]}
+        for name, src in sources.items():
+            assert len(src.sha256) == 64, name
+        egcs = sources["gcc-egcs-1.1.2-4"]
+        assert "/releases/download/latest/" in egcs.url
+        assert egcs.host_dir == "" and egcs.layout == "tar"
+
+    def test_check_updates_rehashes_image_only_moving_pins(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A ``download/latest/`` pin outside ``pinned_sources()`` is
+        re-downloaded and re-hashed (drift reported), and two profiles
+        sharing one pin cost one download."""
+        import hashlib
+
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+        from rebrew.compiler import toolchain_data
+        from rebrew.compiler.toolchain_spec import ToolchainSource
+
+        payload = b"moved upstream"
+        pin = ToolchainSource(
+            url="https://github.com/x/y/releases/download/latest/y.tar.gz",
+            sha256="0" * 64,
+        )
+        monkeypatch.setattr(
+            toolchain_data,
+            "manifest_sources",
+            lambda: {"gcc-egcs-1.1.2-4": pin, "agbcc": pin},
+        )
+        downloads: list[str] = []
+
+        def download(url: str, dest: Path, **_k: object) -> None:
+            downloads.append(url)
+            dest.write_bytes(payload)
+
+        monkeypatch.setattr("rebrew.toolchain_cli._download_pinned_url", download)
+        result = CliRunner().invoke(umbrella, ["toolchain", "check-updates", "--json"])
+        assert result.exit_code == 0, result.output
+        actual = hashlib.sha256(payload).hexdigest()[:12]
+        assert cli_payload(result) == {
+            "toolchains": {
+                "agbcc": f"DRIFTED sha256 {'0' * 12} -> {actual}",
+                "gcc-egcs-1.1.2-4": f"DRIFTED sha256 {'0' * 12} -> {actual}",
+            },
+            "drifted": ["agbcc", "gcc-egcs-1.1.2-4"],
+        }
+        assert len(downloads) == 1
+
 
 class TestCompatLinksRemoved:
     """The legacy `tools/<name> → toolchain/<dir>` compat symlinks are gone:
@@ -2901,7 +2959,7 @@ class TestLiveCommitShaReply:
         from rebrew.toolchain_cli.updates import MAX_LIVE_SHA_BYTES
 
         src = toolchain_data.pinned_sources()["msvc-7.1-sp1"]
-        monkeypatch.setattr(toolchain_data, "pinned_sources", lambda: {"msvc-7.1-sp1": src})
+        monkeypatch.setattr(toolchain_data, "manifest_sources", lambda: {"msvc-7.1-sp1": src})
 
         def _github(url: str, *, headers: dict[str, str], **_kw: object) -> httpx.Response:
             request = httpx.Request("GET", url, headers=headers)

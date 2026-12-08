@@ -1763,9 +1763,17 @@ class TestCiPins:
         timing_ambient = (
             "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
         )
+        # Timing recipes also drop the CPATH family (matching c-*-check):
+        # tests spawn cc subprocesses, so an ambient include/compiler path
+        # would change the objects they build.
+        cpathed_ambient = (
+            "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
+            "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
+            "-u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
+        )
         for target in ("test:", "test-one:", "coverage:"):
             recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
-            assert timing_ambient in recipe, target
+            assert cpathed_ambient in recipe, target
         for target in ("lint:", "format:", "format-check:"):
             recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
             assert timing_ambient in recipe, target
@@ -1975,7 +1983,9 @@ class TestCiPins:
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         timing_ambient = (
-            "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
+            "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
+            "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
+            "-u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
         )
         pinned = "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0"
         recipe = text.split("\nplatforms:", 1)[1].split("\n\n", 1)[0]

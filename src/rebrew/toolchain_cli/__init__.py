@@ -970,52 +970,62 @@ def check_updates_cmd(
 ) -> None:
     """Detect upstream drift in pinned toolchain sources.
 
+    Every profile in the vendored manifest is checked, not only the
+    host-vendored ``pinned_sources()`` subset: the image profiles build from
+    the remaining pins, so a moving upstream there must drift-report too.
     GitHub-codeload sources (archaic-msvc, archaic-toolchains): compares the live head (the pinned branch's, or the default branch's for a pin that names a commit; GitHub API, no download) against the commit the pin was taken from.  A source whose URL names a ref upstream can republish in place (a moving release tag such as `Last-CI-build` or `latest`, a branch-named release, or a codeload `refs/tags/` ref) is re-downloaded and re-hashed.  Immutable release assets (decomp.me, archive.org) are reported as static.
     """
     import tempfile
 
-    from rebrew.compiler.toolchain_data import pinned_sources
+    from rebrew.compiler.toolchain_data import manifest_sources
 
     rows: dict[str, str] = {}
     drifted: list[str] = []
-    for name, src in sorted(pinned_sources().items()):
+    # Several profiles share one pin (msvc-7.0/-rtm, the watcom pair): check
+    # each distinct (url, sha256, commit) once, then fan the verdict out.
+    verdicts: dict[tuple[str, str, str], str] = {}
+    for name, src in sorted(manifest_sources().items()):
         url = src.url or ""
-        m = _codeload_pattern().match(url)
-        if m:
-            owner, repo, branch = m.group(1), m.group(2), _codeload_ref(m)
-            try:
-                live = _live_commit_sha(owner, repo, branch)
-            except Exception as exc:
-                logging.getLogger(__name__).warning(
-                    "cannot check %s (%s/%s@%s): %s", name, owner, repo, branch, exc
-                )
-                rows[name] = f"check failed ({exc.__class__.__name__})"
-                continue
-            if not src.commit:
-                rows[name] = f"unpinned (live {live[:12]})"
-                continue
-            if live == src.commit:
-                rows[name] = STATUS_CURRENT
-            else:
-                rows[name] = f"DRIFTED {src.commit[:12]} -> {live[:12]}"
-                drifted.append(name)
-            continue
-        if _is_moving_release_url(url):
-            try:
-                with tempfile.TemporaryDirectory() as td:
-                    path = Path(td) / "src.bin"
-                    _download_pinned_url(url, path, timeout=60)
-                    actual = sha256_file(path)
-                if actual == src.sha256:
-                    rows[name] = STATUS_CURRENT
+        key = (url, src.sha256, src.commit)
+        status = verdicts.get(key)
+        if status is None:
+            m = _codeload_pattern().match(url)
+            if m:
+                owner, repo, branch = m.group(1), m.group(2), _codeload_ref(m)
+                try:
+                    live = _live_commit_sha(owner, repo, branch)
+                except Exception as exc:
+                    logging.getLogger(__name__).warning(
+                        "cannot check %s (%s/%s@%s): %s", name, owner, repo, branch, exc
+                    )
+                    status = f"check failed ({exc.__class__.__name__})"
                 else:
-                    rows[name] = f"DRIFTED sha256 {src.sha256[:12]} -> {actual[:12]}"
-                    drifted.append(name)
-            except Exception as exc:
-                logging.getLogger(__name__).warning("cannot check %s (%s): %s", name, url, exc)
-                rows[name] = f"check failed ({exc.__class__.__name__})"
-            continue
-        rows[name] = STATUS_STATIC_ASSET
+                    if not src.commit:
+                        status = f"unpinned (live {live[:12]})"
+                    elif live == src.commit:
+                        status = STATUS_CURRENT
+                    else:
+                        status = f"DRIFTED {src.commit[:12]} -> {live[:12]}"
+            elif _is_moving_release_url(url):
+                try:
+                    with tempfile.TemporaryDirectory() as td:
+                        path = Path(td) / "src.bin"
+                        _download_pinned_url(url, path, timeout=60)
+                        actual = sha256_file(path)
+                    status = (
+                        STATUS_CURRENT
+                        if actual == src.sha256
+                        else f"DRIFTED sha256 {src.sha256[:12]} -> {actual[:12]}"
+                    )
+                except Exception as exc:
+                    logging.getLogger(__name__).warning("cannot check %s (%s): %s", name, url, exc)
+                    status = f"check failed ({exc.__class__.__name__})"
+            else:
+                status = STATUS_STATIC_ASSET
+            verdicts[key] = status
+        rows[name] = status
+        if status.startswith("DRIFTED"):
+            drifted.append(name)
     if json_output:
         json_print({"toolchains": rows, "drifted": drifted})
         return
@@ -1045,13 +1055,13 @@ def update_cmd(
 ) -> None:
     """Report the pin a toolchain source would take from its current upstream.
 
-    Downloads the current source and reports the old -> new pin (sha256 + commit).  The pins are recompile-toolchains': set the new one in its sources.json and regenerate there, then vendor the released toolchains.json into rebrew (the rebrew repo's docs/TOOLCHAIN.md); `rebrew toolchain vendor`, `build` and `smoke --print-goldens` then rebuild the tree, the image and the smoke golden.
+    Downloads the current source and reports the old -> new pin (sha256 + commit).  The pins are recompile-toolchains': set the new one in its sources.json and regenerate there, then vendor the released toolchains.json into rebrew (the rebrew repo's docs/TOOLCHAIN.md); `rebrew toolchain vendor`, `build` and `smoke --print-goldens` then rebuild the tree, the image and the smoke golden.  Any profile in the vendored manifest resolves, image-only ones included.
     """
     import tempfile
 
-    from rebrew.compiler.toolchain_data import pinned_sources
+    from rebrew.compiler.toolchain_data import manifest_sources
 
-    sources = pinned_sources()
+    sources = manifest_sources()
     src = sources.get(name)
     if src is None:
         msg = f"no pinned source for toolchain {name!r} (known: {sorted(sources)})"

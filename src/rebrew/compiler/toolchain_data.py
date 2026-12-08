@@ -104,6 +104,28 @@ def toolchains_manifest() -> dict[str, Any]:
 
 
 @lru_cache(maxsize=1)
+def manifest_sources() -> Mapping[str, ToolchainSource]:
+    """The pinned source of every profile in the vendored manifest.
+
+    Unlike :func:`pinned_sources` (the host-vendored subset in
+    ``SOURCE_LAYOUTS``), this covers every image profile too, so supply-chain
+    drift checks (``rebrew toolchain check-updates`` / ``update``) verify the
+    pins of the images actually built, not only the host trees.  ``layout``
+    and ``host_dir`` stay empty: image builds unpack in the
+    recompile-toolchains Dockerfile, not on the host.
+    """
+    sources: dict[str, ToolchainSource] = {}
+    for entry in toolchains_manifest()["toolchains"]:
+        pin = entry["source"]
+        sources[entry["id"]] = ToolchainSource(
+            url=pin["url"],
+            sha256=pin["sha256"],
+            commit=pin.get("commit") or "",
+        )
+    return MappingProxyType(sources)
+
+
+@lru_cache(maxsize=1)
 def pinned_sources() -> Mapping[str, ToolchainSource]:
     """The pinned source of every profile in :data:`SOURCE_LAYOUTS`.
 
