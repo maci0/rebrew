@@ -169,6 +169,7 @@ def clear_parse_caches() -> None:
         "function_trees_memo",
         "comments_literals_mask_memo",
         "function_definitions_memo",
+        "extern_function_names_memo",
         "extern_definition_memo",
         "extern_variable_memo",
         "msvc_mask_memo",
@@ -1459,11 +1460,24 @@ def function_definition_bounded(node: Any) -> bool:
 
 def find_function_name_in_node(declarator: Any, source_bytes: bytes) -> str | None:
     """Walk a declarator to find the function name identifier."""
+    if declarator.type == "function_declarator" and declarator.child_count == 2:
+        first = declarator.child(0)
+        second = declarator.child(1)
+        if (
+            first is not None
+            and second is not None
+            and first.type == "identifier"
+            and second.type == "parameter_list"
+        ):
+            return node_text(first, source_bytes)
 
-    def step(declarator: Any) -> Generator[Any, str | None, str | None]:
-        if declarator.type == "function_declarator":
+    stack = [declarator]
+    while stack:
+        node = stack.pop()
+        kind = node.type
+        if kind == "function_declarator":
             # Recovery can put an export macro in the name field and the real name in ERROR.
-            children = [c for c in declarator.children if c.type != "comment"]
+            children = [c for c in node.children if c.type != "comment"]
             if (
                 len(children) >= 3
                 and children[0].type in ("identifier", "pointer_declarator")
@@ -1473,38 +1487,32 @@ def find_function_name_in_node(declarator: Any, source_bytes: bytes) -> str | No
                 recovered = [c for c in children[1].children if c.type != "comment"]
                 if len(recovered) == 1 and recovered[0].type == "identifier":
                     return node_text(recovered[0], source_bytes)
-            for child in declarator.children:
-                if child.type in ("identifier", "type_identifier", "field_identifier"):
-                    return node_text(child, source_bytes)
-                # Parenthesised declarator: int (*name)(...)
-                if child.type == "parenthesized_declarator":
-                    name = yield child
-                    if name:
-                        return name
-        elif declarator.type in ("pointer_declarator", "parenthesized_declarator"):
+            for child in reversed(node.children):
+                ckind = child.type
+                if ckind in (
+                    "identifier",
+                    "type_identifier",
+                    "field_identifier",
+                    "parenthesized_declarator",
+                ):
+                    stack.append(child)
+        elif kind in ("pointer_declarator", "parenthesized_declarator"):
             # The name lives in the nested function_declarator; look for it FIRST
             # so Borland convention keywords that tree-sitter marks as ERROR
             # (e.g. ``void far *pascal f(...)`` — ``far``/``pascal`` are not C89
             # keywords) are not mistaken for the name.
-            for child in declarator.children:
+            children = node.children
+            for child in reversed(children):
+                if child.type != "function_declarator":
+                    stack.append(child)
+            for child in reversed(children):
                 if child.type == "function_declarator":
-                    name = yield child
-                    if name:
-                        return name
-            for child in declarator.children:
-                name = yield child
-                if name:
-                    return name
-        elif declarator.type in ("identifier", "type_identifier", "field_identifier"):
-            return node_text(declarator, source_bytes)
+                    stack.append(child)
+        elif kind in ("identifier", "type_identifier", "field_identifier"):
+            return node_text(node, source_bytes)
         else:
-            for child in declarator.children:
-                name = yield child
-                if name:
-                    return name
-        return None
-
-    return walk_tree(declarator, step)
+            stack.extend(reversed(node.children))
+    return None
 
 
 def find_declarator_name(declarator: Any, source_bytes: bytes) -> str | None:
@@ -1919,21 +1927,23 @@ def find_c_function_definitions(source: str) -> list[tuple[str, int]]:
     # source's, then the name's: a set's order differed between processes.
     starts: dict[tuple[str, int], int] = {}
 
-    def walk(node: Any) -> Generator[Any]:
-        if node.type == "function_definition":
-            # The declarator field only: an unknown macro before the name
-            # (``int ZEXPORT deflate(...)``) is an ERROR identifier child.
-            declarator = node.child_by_field_name("declarator")
-            name = find_function_name_in_node(declarator, src_bytes) if declarator else None
-            if name:
-                key = (name, node.start_point[0] + 1)
-                starts[key] = min(starts.get(key, node.start_byte), node.start_byte)
-        else:
-            yield from node.children
-
-    for tree, _raw, _regions in trees:
-        src_bytes = _raw
-        walk_tree(tree.root_node, walk)
+    for tree, src_bytes, _regions in trees:
+        pending = [tree.root_node]
+        while pending:
+            node = pending.pop()
+            if node.type == "function_definition":
+                # The declarator field only: an unknown macro before the name
+                # (``int ZEXPORT deflate(...)``) is an ERROR identifier child.
+                declarator = node.child_by_field_name("declarator")
+                name = find_function_name_in_node(declarator, src_bytes) if declarator else None
+                if name:
+                    key = (name, node.start_point[0] + 1)
+                    start_byte = node.start_byte
+                    prev = starts.get(key)
+                    if prev is None or start_byte < prev:
+                        starts[key] = start_byte
+            else:
+                pending.extend(reversed(node.named_children))
     found = sorted(starts, key=lambda key: (key[1], starts[key], key[0]))
     store_source_value("function_definitions_memo", source, tuple(found))
     return found
@@ -1958,8 +1968,11 @@ def function_definition_spans(source: str) -> list[tuple[str, int, int]]:
 
 def find_extern_function_names(source: str) -> list[str]:
     """Find function names from ``extern`` function declarations."""
-    if not source or not source.strip():
+    if not source or "extern" not in source or not source.strip():
         return []
+    cached = recall_source_value("extern_function_names_memo", source)
+    if cached is not None:
+        return list(cached)
     try:
         # Same-length blanking: without asm this is the text _function_trees
         # already parsed, so the tree comes from the parse memo. strip_cc's
@@ -1970,6 +1983,7 @@ def find_extern_function_names(source: str) -> list[str]:
         )
         text = strip_cc(source) if joins_lines else _mask_cc(source)
         if "extern" not in text:
+            store_source_value("extern_function_names_memo", source, ())
             return []
         tree, src_bytes = parse_c_source(text)
     except ImportError:
@@ -2002,6 +2016,7 @@ def find_extern_function_names(source: str) -> list[str]:
                 if name:
                     results.append(name)
                 break
+    store_source_value("extern_function_names_memo", source, tuple(results))
     return results
 
 
@@ -2190,11 +2205,41 @@ def _variable_tree(source: str) -> tuple[Any, bytes]:
         parsed = parse_c_source(source)
         _store_variable_tree(source, parsed)
         return parsed
+    if "_asm" not in source:
+        # Only calling conventions to mask: when no match sits on a preprocessor
+        # directive or continuation line, blanking conventions directly in
+        # parser_bytes keeps comments/strings same-length (raw stays untouched)
+        # and hits parse_memo when _function_trees already parsed _mask_cc(source).
+        raw = source.encode("utf-8", errors="surrogateescape")
+        matches = list(_CONVENTION_WORD_RE.finditer(raw))
+        on_preproc = False
+        for match in matches:
+            line_start = raw.rfind(b"\n", 0, match.start()) + 1
+            if raw[line_start : match.start()].lstrip(b" \t").startswith(b"#"):
+                on_preproc = True
+                break
+            if (line_start >= 2 and raw[line_start - 2 : line_start - 1] == b"\\") or (
+                line_start >= 3 and raw[line_start - 3 : line_start - 1] == b"\\\r"
+            ):
+                on_preproc = True
+                break
+        if not on_preproc:
+            if matches:
+                blanked = bytearray(raw)
+                for match in matches:
+                    span_start, span_end = match.span()
+                    blanked[span_start:span_end] = b" " * (span_end - span_start)
+                parser_bytes = bytes(blanked)
+            else:
+                parser_bytes = raw
+            tree, _ = parse_c_source(parser_bytes)
+            parsed = (tree, raw)
+            _store_variable_tree(source, parsed)
+            return parsed
+        tree, raw = parse_c_source(source)
+        return _mask_variable_tree(source, raw, _convention_token_spans(tree, raw), [])
     tree, raw = parse_c_source(source)
     edits: list[tuple[int, int, bytes]] = []
-    if "_asm" not in source:
-        # Only calling conventions to mask: no token list needed.
-        return _mask_variable_tree(source, raw, _convention_token_spans(tree, raw), edits)
     tokens: list[tuple[str, int, int, int, str]] = []
     cursor = tree.walk()
     opaque = _OPAQUE_TOKENS

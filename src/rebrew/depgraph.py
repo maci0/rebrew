@@ -292,6 +292,9 @@ def build_graph(
 
         function_entries = load_metadata(metadata_dir, deepcopy=False)
 
+    from rebrew.c_syntax.parser import find_c_function_definitions, find_variable_roles
+    from rebrew.utils import read_source_text
+
     for cfile in iter_sources(reversed_dir, cfg):
         rel_name = rel_display_path(cfile, reversed_dir)
         # Read file once; read_source_text already caches recently-read file
@@ -300,13 +303,10 @@ def build_graph(
         # every source's text until build_graph returned, which for a large
         # reversed tree duplicates the process cache and peaks at ~2x the tree.
         try:
-            from rebrew.utils import read_source_text
-
             text = read_source_text(cfile)[0]
         except OSError as exc:
             log.warning("skipping unreadable source %s: %s", cfile, exc)
             continue
-        from rebrew.c_syntax.parser import find_c_function_definitions, find_variable_roles
 
         lines_by_name = dict(find_c_function_definitions(text))
         externs = _extract_callees(cfile, text)
@@ -318,6 +318,7 @@ def build_graph(
             target_name=target,
             metadata_dir=metadata_dir,
             project_root=project_root,
+            with_prototypes=False,
             function_entries=function_entries,
         ):
             if entry.is_data:
@@ -336,8 +337,11 @@ def build_graph(
             _register_spellings(name_lookup, label, key)
             line = lines_by_name.get(entry.name)
             if line is not None:
-                uses = global_uses | function_uses.get(line, set())
-                callees = [name for name in externs if name in uses]
+                fn_uses = function_uses.get(line)
+                if fn_uses:
+                    callees = [name for name in externs if name in global_uses or name in fn_uses]
+                else:
+                    callees = [name for name in externs if name in global_uses]
             else:
                 callees = externs
             file_callers.append((key, callees))
@@ -354,10 +358,11 @@ def build_graph(
     )
     from rebrew.source.discovery import iter_library_headers
 
+    min_va = min_valid_va_for(cfg)
     for header in iter_library_headers(reversed_dir, cfg):
         header_rel = rel_display_path(header, reversed_dir)
         for entry in library_bindings_for_file(header, metadata_dir=metadata_dir):
-            if entry.va < min_valid_va_for(cfg):
+            if entry.va < min_va:
                 continue
             key = _func_key(entry, header.stem)
             label = _func_label(entry, header.stem)
@@ -372,7 +377,7 @@ def build_graph(
 
     if metadata_dir is not None:
         for entry in library_inventory_bindings(metadata_dir, reversed_dir):
-            if entry.va < min_valid_va_for(cfg):
+            if entry.va < min_va:
                 continue
             key = _func_key(entry, Path(entry.filepath).stem or "library")
             if key in nodes:
