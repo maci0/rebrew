@@ -216,6 +216,7 @@ _MISSING_GROUPS: tuple[tuple[str, str, str], ...] = (
     ("angr", "'prove' extra (angr)", "SKIPPED-prove: prove tests not run"),
     ("declib", "'binsync' extra (declib)", "SKIPPED-binsync: binsync tests not run"),
     ("resembl", "'similarity' group (resembl)", "SKIPPED-similarity: similarity tests not run"),
+    ("m2c", "'m2c' group (m2c)", "SKIPPED-m2c: m2c end-to-end test not run"),
 )
 
 
@@ -325,6 +326,11 @@ _GATED_FILES: dict[str, frozenset[str]] = {
         }
     ),
     "resembl": frozenset({"test_scoring", "test_verify_extended"}),
+    # ``test_m2c_end_to_end`` skipif-gates on the m2c group, which no gate
+    # installed: it skipped in every run, CI included, with only its ``-rs``
+    # reason naming it. The CI test job syncs the group now; a bare run
+    # without it names the skip here instead.
+    "m2c": frozenset({"test_decompiler"}),
 }
 
 

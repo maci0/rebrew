@@ -152,7 +152,10 @@ jobs:
           bash tools/ci_apt_install.sh default-jdk build-essential
           bash tools/ci_install_rust.sh
       - name: Install dependencies
-        run: bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
+        # --group m2c: test_m2c_end_to_end skipif-gates on it and no gate
+        # installed the group, so the real-subprocess decompiler path ran
+        # nowhere while the job stayed green.
+        run: bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c
       - name: Install native test prerequisites
         # apt mirrors flake under load; the helper retries update and install
         # (same posture as the resembl clone) instead of failing the job.

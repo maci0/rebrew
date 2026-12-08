@@ -20,7 +20,7 @@ outage.
 
 | Job | Dependency install |
 | --- | --- |
-| Lint and test | `uv sync --locked --all-extras --group similarity`, with a dedicated uv cache for the all-extras build |
+| Lint and test | `uv sync --locked --all-extras --group similarity` (test job also `--group m2c`, for `test_m2c_end_to_end`), with a dedicated uv cache for the all-extras build |
 | Platforms, pre-commit and CLI contract | `uv sync --locked`, with the sibling checkout present for resolution |
 | Package | `make smoke-wheel` uses `uv sync --frozen --no-dev --no-default-groups --no-install-project` in `.venv-pkg`, then installs the wheel with `--no-deps`. This job skips the sibling clone. |
 

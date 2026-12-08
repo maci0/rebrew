@@ -2904,6 +2904,22 @@ class TestCiPins:
             f"Makefile BUN_VERSION={m.group(1)} != CI bun-version={ci_bun.group(1)}"
         )
 
+    def test_m2c_end_to_end_runs_in_ci_test_job(self) -> None:
+        """``test_m2c_end_to_end`` skipif-gates on the m2c group; CI must install it.
+
+        Without ``--group m2c`` the one real-subprocess m2c test skipped in
+        every gate while the job stayed green (its ``-rs`` reason was the
+        only naming). The plugin's ``SKIPPED-m2c`` line covers bare runs;
+        this pins the CI half so dropping the flag fails here instead.
+        """
+        import yaml
+
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
+        sync = next(step for step in job["steps"] if "ci_uv_sync.sh" in step.get("run", ""))
+        assert "--group m2c" in sync["run"], (
+            "CI test job must sync --group m2c or test_m2c_end_to_end runs nowhere"
+        )
+
     def test_rust_pin_aligned_across_makefile_ci_and_toolchain_file(self) -> None:
         """Rust version must match in Makefile, CI helper, and rust-toolchain.toml.
 
