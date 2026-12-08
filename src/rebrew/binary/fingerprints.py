@@ -342,10 +342,21 @@ def _shannon_entropy(data: bytes) -> float:
                     _NP_MOD = None
                 _NP_BINCOUNT_CHECKED = True
         if _NP_MOD is not None:
-            counts = _NP_MOD.bincount(_NP_MOD.frombuffer(data, dtype=_NP_MOD.uint8), minlength=256)
+            np = _NP_MOD
+            if total <= _CHUNK_SIZE:
+                counts = np.bincount(np.frombuffer(data, dtype=np.uint8), minlength=256)
+            else:
+                # Chunk to 1 MiB: np.bincount casts uint8 -> intp (8x size),
+                # so chunking stays in L2 cache and keeps temp RAM O(1).
+                counts = np.zeros(256, dtype=np.int64)
+                for off in range(0, total, _CHUNK_SIZE):
+                    n = min(_CHUNK_SIZE, total - off)
+                    counts += np.bincount(
+                        np.frombuffer(data, dtype=np.uint8, count=n, offset=off), minlength=256
+                    )
             nonzero = counts[counts > 0]
             probs = nonzero / float(total)
-            return float(-_NP_MOD.sum(probs * _NP_MOD.log2(probs)))
+            return float(-np.sum(probs * np.log2(probs)))
         counts = [data.count(b) for b in range(256)]
     entropy = 0.0
     for count in counts:
