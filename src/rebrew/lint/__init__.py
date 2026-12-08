@@ -387,6 +387,8 @@ def main(
     warning_count = 0
     all_results: list[LintResult] = []
 
+    from rebrew.c_syntax.parser import clear_parse_caches
+
     display_buf: list[str] = []
     for cfile in c_files:
         total += 1
@@ -409,6 +411,10 @@ def main(
         )
         if result.headers is not None:
             result.lines = []
+        if total & 31 == 0:
+            # Each file is linted once; clearing per-thread tree-sitter memos
+            # every 32 files keeps every intra-file hit while capping C-heap RSS.
+            clear_parse_caches()
         all_results.append(result)
         if result.passed:
             passed += 1
