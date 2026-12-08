@@ -257,7 +257,9 @@ import signal
 from rebrew.ops import OpsServer, WorkerConfig
 
 config = WorkerConfig(filestore=filestore, workspace=workspace)
-server = OpsServer(("127.0.0.1", 0), config, token, 4, ops=ENGINE_OPS, answer=engine_dispatcher)
+server = OpsServer(
+    ("127.0.0.1", 0), config, token, 4, ops={"engine.example"}, answer=engine_dispatcher
+)
 signal.signal(signal.SIGTERM, lambda _signum, _frame: server.request_stop())
 try:
     server.serve_forever()

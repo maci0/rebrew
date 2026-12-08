@@ -9,7 +9,7 @@ transports:
 
 ``rebrew ops call <op>`` reads the request on stdin and writes the reply on
 stdout.  A refusal writes ``{"error", "detail", "status"}`` on stdout and exits
-``EXIT_ERROR``.
+2 (``EXIT_ERROR``).
 
 ``rebrew ops serve --port N`` answers ``POST /<op>`` with the request as the
 body and the same JSON reply. A refusal uses its HTTP ``status``. Every

@@ -26,8 +26,9 @@ Creates the git envelope upstream BinSync's `Client` requires. rebrew writes
 BinSync-format files, but upstream resolves the state root from a git repo
 whose `binsync/__root__` branch root commit carries `.gitignore` (`.git/*`)
 and `binary_hash` (the target binary's MD5), plus a `binsync/<user>` branch
-created from that root. Without it, `_get_or_init_binsync_repo` raises "not a
-BinSync repo".
+created from that root. Without it, `is_binsync_repo` in
+`rebrew.binsync.repo` is false and rebrew treats the directory as a plain
+(unversioned) state tree.
 
 ```bash
 rebrew binsync init ./binsync_state
