@@ -514,8 +514,10 @@ def _change(
                     )
     old_name = str(current.get("name") or "")
     references = []
-    sources = discovered_sources if discovered_sources is not None else list(
-        iter_sources(cfg.reversed_dir, cfg)
+    sources = (
+        discovered_sources
+        if discovered_sources is not None
+        else list(iter_sources(cfg.reversed_dir, cfg))
     )
     # A file bound only to another target declares that target's function; the
     # same placeholder name there is not this binding's caller. Only the
