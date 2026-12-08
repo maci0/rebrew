@@ -59,8 +59,12 @@ _LIEF_LOGGING_LOCK = threading.Lock()
 # extent walk runs per function over whole sections in long-lived worker
 # pools; a per-thread cache elides repeated constructor calls (each
 # ``cs_open`` is a native handle closed only by GC) without handle races.
-# Bounded by distinct (arch, mode) pairs — a handful per thread.
+# This is the one shared table behind :func:`capstone_handle`: the binary,
+# scoring and format layers each kept a table of their own, so a thread
+# paid one native construction per layer and the tables evicted
+# independently.  Bounded oldest-first; a victim is rebuilt on demand.
 _extent_disassemblers = threading.local()
+_CAPSTONE_HANDLE_MAX = 16
 
 
 def __getattr__(name: str) -> Any:
@@ -1249,22 +1253,32 @@ def function_extent_from_disasm(
     return function_extent_from_bytes(info, data, va, with_kind=with_kind)
 
 
-def capstone_handle(cs_arch: int, cs_mode: int, *, detail: bool = False) -> Any:
-    """Return a cached thread-local ``capstone.Cs`` instance for ``(cs_arch, cs_mode, detail)``."""
+def capstone_handle(
+    cs_arch: int, cs_mode: int, *, detail: bool = False, skipdata: bool = False
+) -> Any:
+    """Return a cached thread-local ``capstone.Cs`` instance.
+
+    Keyed on ``(cs_arch, cs_mode, detail, skipdata)``: ``skipdata`` is part
+    of the key because it is a property of the handle, not of one ``disasm``
+    call — a caller that flips it on a shared handle changes every other
+    caller reusing that entry.  One table serves every layer
+    (``binary.analysis`` re-exports this; ``matcher.scoring.get_cs``
+    delegates), so a thread constructs each distinct handle once.
+    """
     import capstone
 
     cache = getattr(_extent_disassemblers, "cache", None)
     if cache is None:
         cache = {}
         _extent_disassemblers.cache = cache
-    key = (cs_arch, cs_mode, detail)
+    key = (cs_arch, cs_mode, detail, skipdata)
     md = cache.get(key)
     if md is None:
         md = capstone.Cs(cs_arch, cs_mode)
-        if detail:
-            md.detail = True
+        md.detail = detail
+        md.skipdata = skipdata
         cache[key] = md
-        while len(cache) > 16:
+        while len(cache) > _CAPSTONE_HANDLE_MAX:
             cache.pop(next(iter(cache)))
     return md
 

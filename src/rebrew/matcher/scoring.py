@@ -59,31 +59,16 @@ _FLAG_SENSITIVE_MNEMONIC = 0.8
 # Capstone ``Cs`` objects wrap a libcapstone handle whose internal state is
 # mutated on every ``disasm`` call, so a single instance cannot be shared
 # across threads safely.  ``score_candidate`` runs concurrently in
-# ``flag_sweep`` / ``BinaryMatchingGA`` worker pools; per-thread caching keeps
-# the construction-elision win without inviting handle-level races.  Other
-# per-function disassembly sites (``rebrew.compare.similar.disasm_signature``) build a
-# handle per function too and share this cache.
-_cs_tls = threading.local()
-
-
+# ``flag_sweep`` / ``BinaryMatchingGA`` worker pools; the shared per-thread
+# table in ``rebrew.formats.binary_loader.capstone_handle`` keeps the
+# construction-elision win without a second table per layer (and its
+# unbounded growth: this cache previously had no eviction bound).  Other
+# per-function disassembly sites share that table too.
 def get_cs(cs_arch: int, cs_mode: int, *, detail: bool = False) -> capstone.Cs:
-    """Return a per-thread cached Capstone disassembler instance.
+    """Return a per-thread cached Capstone disassembler instance."""
+    from rebrew.formats.binary_loader import capstone_handle
 
-    Each thread keeps its own dict keyed by (arch, mode, detail) so that
-    repeated calls in the GA scoring hot path skip the ``capstone.Cs``
-    constructor without sharing a mutable handle across workers.
-    """
-    cache: dict[tuple[int, int, bool], capstone.Cs] | None = getattr(_cs_tls, "cache", None)
-    if cache is None:
-        cache = {}
-        _cs_tls.cache = cache
-    key = (cs_arch, cs_mode, detail)
-    md = cache.get(key)
-    if md is None:
-        md = capstone.Cs(cs_arch, cs_mode)
-        md.detail = detail
-        cache[key] = md
-    return md
+    return capstone_handle(cs_arch, cs_mode, detail=detail)
 
 
 # ---------------------------------------------------------------------------

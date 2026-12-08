@@ -37,6 +37,7 @@ lazy import capstone
 lazy from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import (
     capstone_config_for,
+    capstone_handle as capstone_handle,
     iat_slot_vas,
     va_to_file_offset,
 )
@@ -258,40 +259,9 @@ def capstone_for(info: BinaryInfo | None = None, *, detail: bool = True) -> Any:
     return md
 
 
-_cs_handle_tls = threading.local()
-
-
-def capstone_handle(
-    cs_arch: int, cs_mode: int, *, detail: bool = False, skipdata: bool = False
-) -> Any:
-    """A cached capstone handle for an explicit ``(cs_arch, cs_mode)``.
-
-    ``detail`` off is the hot path: mnemonics, operands and bytes only, no
-    operand/detail decoding.  ``skipdata`` keeps an undecodable byte as a
-    ``.byte`` pseudo-instruction instead of ending the scan; it is part of
-    the key because it is a property of the handle, not of one ``disasm``
-    call, and a caller that flips it on a shared handle changes every other
-    caller reusing that entry.  Cached per thread for the same reason
-    :func:`capstone_for` is: a ``Cs`` mutates its libcapstone handle on every
-    ``disasm``, so one instance cannot be shared across threads.
-    """
-    from capstone import Cs
-
-    cache = getattr(_cs_handle_tls, "cache", None)
-    if cache is None:
-        cache = {}
-        _cs_handle_tls.cache = cache
-    key = (cs_arch, cs_mode, detail, skipdata)
-    md = cache.get(key)
-    if md is None:
-        md = Cs(cs_arch, cs_mode)
-        md.detail = detail
-        md.skipdata = skipdata
-        cache[key] = md
-        while len(cache) > _CAPSTONE_TLS_MAX:
-            cache.pop(next(iter(cache)))
-    return md
-
+# ``capstone_handle`` is re-exported from ``rebrew.formats.binary_loader``:
+# one per-thread table serves every layer, so each distinct handle is
+# constructed once per thread instead of once per layer (see the owner).
 
 _X86_PAD_BYTES = frozenset({0xCC, 0x90})
 

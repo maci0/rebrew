@@ -81,15 +81,16 @@ class TestCapstoneThreadCaches:
         import capstone
 
         import rebrew.binary.analysis as analysis
+        import rebrew.formats.binary_loader as loader
 
-        monkeypatch.setattr(analysis, "_CAPSTONE_TLS_MAX", 4)
+        monkeypatch.setattr(loader, "_CAPSTONE_HANDLE_MAX", 4)
         x86 = capstone.CS_ARCH_X86
         modes = [capstone.CS_MODE_32, capstone.CS_MODE_64]
         combos = [(detail, skipdata) for detail in (False, True) for skipdata in (False, True)]
         for detail, skipdata in combos:
             for mode in modes:
                 analysis.capstone_handle(x86, mode, detail=detail, skipdata=skipdata)
-        cache = analysis._cs_handle_tls.cache
+        cache = loader._extent_disassemblers.cache
         assert len(cache) <= 4
         # The newest request survives and is still returned by identity.
         newest = analysis.capstone_handle(x86, capstone.CS_MODE_64, detail=True, skipdata=True)

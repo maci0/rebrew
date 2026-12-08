@@ -2424,7 +2424,13 @@ def encode_source_text(text: str, encoding: str) -> bytes:
 
 
 def file_bytes_equal(path: Path, data: bytes) -> bool:
-    """Chunked ``path.read_bytes() == data`` without pinning a second full copy."""
+    """``path.read_bytes() == data``; streamed past one chunk so a large
+    file never pins a second full copy.  At source/header sizes (the
+    measured caller population) one ``read_bytes`` beats the chunk loop
+    ~1.5x — the loop's per-chunk slicing of *data* copies what it compares.
+    """
+    if len(data) <= 1024 * 1024:
+        return path.read_bytes() == data
     offset = 0
     with path.open("rb") as stream:
         while True:
