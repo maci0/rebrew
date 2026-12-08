@@ -1410,21 +1410,16 @@ BACKUP_RECEIPT_STALE_SECONDS = 7 * 24 * 60 * 60
 
 
 def _now_ns() -> int:
-    """Wall-clock nanoseconds, pinned when ``SOURCE_DATE_EPOCH`` is set.
+    """The shared pinned clock (``replication._now_ns``), imported lazily.
 
-    Writer-only: :func:`backup_receipt_age` stays on the real wall clock,
-    so a pinned-epoch receipt reads as old (honest: the backup was not
-    taken just now) rather than fresh.  The
-    :func:`rebrew.metadata.replication._now_ns` precedent."""
+    ``replication`` imports this module at top level, so the import cannot
+    move to module scope here without a cycle.  Writer-only:
+    :func:`backup_receipt_age` stays on the real wall clock, so a
+    pinned-epoch receipt reads as old rather than fresh.
+    """
+    from rebrew.metadata.replication import _now_ns as _shared_now_ns
 
-    from rebrew.config import source_date_epoch
-
-    epoch = source_date_epoch()
-    if epoch is not None:
-        # Cap at int64 max like replication._now_ns: a year-9999 epoch
-        # in ns overflows the receipt's JSON consumers' float age.
-        return min(int(epoch) * 1_000_000_000, 2**63 - 1)
-    return time.time_ns()
+    return _shared_now_ns()
 
 
 def _record_backup_receipt(root: Path, *, backend: str, files: int) -> None:

@@ -66,4 +66,44 @@ def load_run_one_input(stem: str) -> Callable[[bytes], None]:
     return load_harness(stem).run_one_input  # type: ignore[no-any-return]
 
 
+def mutated_strategy(
+    seeds: Any,
+    span_limit: int,
+    *,
+    prefix: bytes = b"",
+    max_patches: int = 10,
+) -> Any:
+    """A seed with drawn byte patches in the first *span_limit* bytes.
+
+    Seeds are ``Path`` objects (read after the draw, so an empty corpus
+    fails at draw time) or ready ``bytes``.  An equally likely truncation
+    follows the patches.  *prefix* is prepended to the result; callers
+    whose harness takes a selector byte draw it themselves when the byte
+    must stay random (see ``test_fuzz_binary_strings``).
+    """
+    from hypothesis import strategies as st
+
+    @st.composite
+    def _mutated(draw: Any) -> bytes:
+        seed = draw(st.sampled_from(seeds))
+        data = bytearray(seed.read_bytes() if isinstance(seed, Path) else seed)
+        span = min(span_limit, len(data))
+        patches = draw(
+            st.lists(
+                st.tuples(
+                    st.integers(min_value=0, max_value=span - 1),
+                    st.binary(min_size=1, max_size=4),
+                ),
+                max_size=max_patches,
+            )
+        )
+        for offset, chunk in patches:
+            data[offset : offset + len(chunk)] = chunk
+        if draw(st.booleans()):
+            data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
+        return prefix + bytes(data)
+
+    return _mutated
+
+
 atheris = _atheris

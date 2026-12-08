@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from fuzz_harness import mutated_strategy
 from hypothesis import event, given, settings
 from hypothesis import strategies as st
 
@@ -25,24 +26,9 @@ _PE_SEED = (_FIXTURES / "mini_pe.exe").read_bytes()
 _NE_SEED = (_FIXTURES / "mini_ne.exe").read_bytes()
 
 
-@st.composite
-def _mutated_image(draw: st.DrawFn, seed: bytes) -> bytes:
-    """A committed fixture image with drawn byte patches and a truncation."""
-    data = bytearray(seed)
-    span = min(0x600, len(data))
-    patches = draw(
-        st.lists(
-            st.tuples(
-                st.integers(min_value=0, max_value=span - 1), st.binary(min_size=1, max_size=4)
-            ),
-            max_size=10,
-        )
-    )
-    for offset, chunk in patches:
-        data[offset : offset + len(chunk)] = chunk
-    if draw(st.booleans()):
-        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
-    return bytes(data)
+def _mutated_image(seed: bytes) -> st.SearchStrategy[bytes]:
+    result: st.SearchStrategy[bytes] = mutated_strategy([seed], 0x600)()
+    return result
 
 
 def _assert_import_shape(records: list[dict[str, object]]) -> None:

@@ -13,6 +13,7 @@ import json
 import tempfile
 from pathlib import Path
 
+from fuzz_harness import mutated_strategy
 from hypothesis import event, example, given, settings
 from hypothesis import strategies as st
 
@@ -28,24 +29,7 @@ _HEADER_SPAN = 0x400
 _IDENTITY_KEYS = {"format", "arch", "bits", "image_base", "entry_point", "size"}
 
 
-@st.composite
-def _mutated_image(draw: st.DrawFn) -> bytes:
-    """A fixture image with drawn byte patches and an optional truncation."""
-    data = bytearray(_SEEDS[draw(st.sampled_from(sorted(_SEEDS)))])
-    span = min(_HEADER_SPAN, len(data))
-    patches = draw(
-        st.lists(
-            st.tuples(
-                st.integers(min_value=0, max_value=span - 1), st.binary(min_size=1, max_size=4)
-            ),
-            max_size=8,
-        )
-    )
-    for offset, chunk in patches:
-        data[offset : offset + len(chunk)] = chunk
-    if draw(st.booleans()):
-        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
-    return bytes(data)
+_mutated_image = mutated_strategy(list(_SEEDS.values()), _HEADER_SPAN, max_patches=8)
 
 
 def _run(blob: bytes) -> dict[str, object] | None:

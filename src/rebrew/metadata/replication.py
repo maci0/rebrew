@@ -376,7 +376,9 @@ def _now_ns() -> int:
     integer went straight to ``time.time_ns()``, so a seeded replay under
     one epoch still differed in every journal record.  Callers fence with
     ``max(_now_ns(), prior + 1)``, so a pinned epoch keeps per-record
-    monotonicity without inventing a new clock.
+    monotonicity without inventing a new clock.  Backup receipts in
+    ``sqlite`` use it too; the receipt-age reader stays on the real wall
+    clock, so a pinned receipt honestly reads old rather than fresh.
     """
     from rebrew.config import source_date_epoch
 

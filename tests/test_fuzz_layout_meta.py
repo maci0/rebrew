@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fuzz_harness import load_run_one_input
+from fuzz_harness import load_run_one_input, mutated_strategy
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -31,26 +31,12 @@ _MUTATE_SPAN = 8192
 
 @st.composite
 def _mutated_images(draw: st.DrawFn) -> bytes:
-    """A seed image with drawn patches and an optional truncation."""
-    seed = draw(st.sampled_from(_SEEDS)).read_bytes()
-    data = bytearray(seed)
-    span = min(_MUTATE_SPAN, len(data))
-    patches = draw(
-        st.lists(
-            st.tuples(
-                st.integers(min_value=0, max_value=span - 1), st.binary(min_size=1, max_size=4)
-            ),
-            max_size=10,
-        )
-    )
-    for offset, chunk in patches:
-        data[offset : offset + len(chunk)] = chunk
-    if draw(st.booleans()):
-        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
+    """A seed image with drawn patches and an optional ``P`` selector."""
+    data = draw(mutated_strategy(_SEEDS, _MUTATE_SPAN)())
     # Half the draws take the package selector; the rest the bare image.
     if draw(st.booleans()):
-        return b"P" + bytes(data)
-    return bytes(data)
+        return b"P" + data
+    return data
 
 
 @settings(max_examples=50, deadline=None)

@@ -21,11 +21,9 @@ from __future__ import annotations
 lazy import argparse
 lazy import hashlib
 lazy import json
-lazy import math
 lazy import os
 lazy import platform
 lazy import random
-lazy import statistics
 lazy import sys
 lazy import time
 lazy from collections.abc import Callable
@@ -40,7 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from tools.bench_hotpaths import CLOCK as CLOCK
 from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
-from tools.bench_hotpaths import _cpu_total_ns, _cpu_wall_paired, _GcFrozen
+from tools.bench_hotpaths import measure as _measure
 
 __all__ = [
     "BUILD_MODE",
@@ -134,48 +132,14 @@ def measure(
     reset: Callable[[], None] | None = None,
     repeat: int = REPEAT,
 ) -> dict[str, Any]:
-    """Run *fn* once untimed, then *repeat* timed runs; keep CPU and wall samples.
-
-    *reset* runs untimed before each sample, for workloads measured cold.
-
-    Cyclic gc is frozen across the warm-up and timed samples (see
-    ``tools.bench_hotpaths._GcFrozen``) and restored afterwards.
-    """
-    with _GcFrozen():
-        fn()
-        cpu: list[float] = []
-        wall: list[float] = []
-        for _ in range(repeat):
-            if reset is not None:
-                reset()
-            w0 = time.perf_counter_ns()
-            c0 = _cpu_total_ns()
-            fn()
-            cpu.append((_cpu_total_ns() - c0) / 1e9)
-            wall.append((time.perf_counter_ns() - w0) / 1e9)
-    # A zero/non-finite median means the workload did no work or the clock
-    # failed; a ratio over it reads as infinite. Refuse, as bench_hotpaths does.
-    cpu_median = statistics.median(cpu)
-    wall_median = statistics.median(wall)
-    if (
-        not math.isfinite(cpu_median)
-        or cpu_median <= 0
-        or not math.isfinite(wall_median)
-        or wall_median <= 0
-        or not all(math.isfinite(s) and s > 0 for s in cpu)
-        or not all(math.isfinite(s) and s > 0 for s in wall)
-        or not _cpu_wall_paired(cpu, wall)
-    ):
-        raise RuntimeError(
-            f"non-positive or non-finite timed median (cpu={cpu_median!r}, wall={wall_median!r}); "
-            "refusing to report a rate"
-        )
+    """``bench_hotpaths.measure`` under this workload's ``cpu_median_seconds`` keys."""
+    timed = _measure(fn, repeat=repeat, reset=reset)
     return {
         "cache_state": cache_state,
-        "cpu_median_seconds": cpu_median,
-        "wall_median_seconds": wall_median,
-        "cpu_samples": cpu,
-        "wall_samples": wall,
+        "cpu_median_seconds": timed["cpu_seconds"],
+        "wall_median_seconds": timed["wall_seconds"],
+        "cpu_samples": timed["cpu_samples"],
+        "wall_samples": timed["wall_samples"],
     }
 
 

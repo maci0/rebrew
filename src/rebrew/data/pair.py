@@ -141,7 +141,7 @@ def _containing(
         return None
     start = starts[i]
     row = rows[start]
-    return (start, row) if va < start + max(try_parse_int(row.get("size")) or 1, 1) else None
+    return (start, row) if va < start + _extent_size(row) else None
 
 
 def _extent_size(row: dict[str, Any]) -> int:

@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fuzz_harness import load_run_one_input
+from fuzz_harness import load_run_one_input, mutated_strategy
 from fuzz_seeds import run_seed_corpus
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -49,25 +49,7 @@ _TYPE_TOKENS = st.sampled_from(
 )
 
 
-@st.composite
-def _mutated_images(draw: st.DrawFn) -> bytes:
-    """A seed image (selector byte 0) with drawn patches and truncation."""
-    seed = draw(st.sampled_from(_SEEDS)).read_bytes()
-    data = bytearray(seed)
-    span = min(_MUTATE_SPAN, len(data))
-    patches = draw(
-        st.lists(
-            st.tuples(
-                st.integers(min_value=0, max_value=span - 1), st.binary(min_size=1, max_size=4)
-            ),
-            max_size=10,
-        )
-    )
-    for offset, chunk in patches:
-        data[offset : offset + len(chunk)] = chunk
-    if draw(st.booleans()):
-        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
-    return b"\x00" + bytes(data)
+_mutated_images = mutated_strategy(_SEEDS, _MUTATE_SPAN, prefix=b"\x00")
 
 
 @st.composite

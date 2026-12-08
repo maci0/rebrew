@@ -24,6 +24,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from bin_util import make_pe
+from fuzz_harness import mutated_strategy
 from hypothesis import assume, event, given, settings
 from hypothesis import strategies as st
 
@@ -52,24 +53,7 @@ _MAX_FIELD_BITS = 64
 _ROUND_TRIP_FIELDS = PATCHABLE - {"checksum"}
 
 
-@st.composite
-def _mutated_image(draw: st.DrawFn) -> bytes:
-    """The PE fixture with drawn byte patches and an optional truncation."""
-    data = bytearray(_SEED)
-    span = min(_MUTATE_SPAN, len(data))
-    patches = draw(
-        st.lists(
-            st.tuples(
-                st.integers(min_value=0, max_value=span - 1), st.binary(min_size=1, max_size=4)
-            ),
-            max_size=10,
-        )
-    )
-    for offset, chunk in patches:
-        data[offset : offset + len(chunk)] = chunk
-    if draw(st.booleans()):
-        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
-    return bytes(data)
+_mutated_image = mutated_strategy([_SEED], _MUTATE_SPAN)
 
 
 def _field_mask(data: bytes, label: str) -> int | None:

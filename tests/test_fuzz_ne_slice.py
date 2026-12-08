@@ -14,7 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fuzz_harness import load_run_one_input
+from fuzz_harness import load_run_one_input, mutated_strategy
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -28,24 +28,7 @@ _SEED = (Path(__file__).parent / "fixtures" / "mini_ne.exe").read_bytes()
 _MUTATE_SPAN = 512
 
 
-@st.composite
-def _mutated_images(draw: st.DrawFn) -> bytes:
-    """The seed image with drawn patches and an optional truncation."""
-    data = bytearray(_SEED)
-    span = min(_MUTATE_SPAN, len(data))
-    patches = draw(
-        st.lists(
-            st.tuples(
-                st.integers(min_value=0, max_value=span - 1), st.binary(min_size=1, max_size=4)
-            ),
-            max_size=10,
-        )
-    )
-    for offset, chunk in patches:
-        data[offset : offset + len(chunk)] = chunk
-    if draw(st.booleans()):
-        data = data[: draw(st.integers(min_value=0, max_value=len(data)))]
-    return bytes(data)
+_mutated_images = mutated_strategy([_SEED], _MUTATE_SPAN)
 
 
 @settings(max_examples=50, deadline=None)
