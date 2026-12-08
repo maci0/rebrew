@@ -13,7 +13,7 @@ import importlib.util
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Sequence
 
 _HERE = Path(__file__).resolve().parent
 _ROOT = _HERE.parent
@@ -24,6 +24,7 @@ for _rel in ("src", "tests"):
 
 if TYPE_CHECKING:  # avoid importing atheris in the ordinary pytest run
     import atheris as _atheris  # type: ignore[import-untyped]
+    from hypothesis.strategies import SearchStrategy
 else:
     try:
         import atheris as _atheris  # type: ignore[import-untyped]
@@ -208,12 +209,12 @@ def load_run_one_input(stem: str) -> Callable[[bytes], None]:
 
 
 def mutated_strategy(
-    seeds: Any,
+    seeds: Sequence[Path | bytes],
     span_limit: int,
     *,
     prefix: bytes = b"",
     max_patches: int = 10,
-) -> Any:
+) -> Callable[[], SearchStrategy[bytes]]:
     """A seed with drawn byte patches in the first *span_limit* bytes.
 
     Seeds are ``Path`` objects (read after the draw, so an empty corpus
@@ -225,7 +226,7 @@ def mutated_strategy(
     from hypothesis import strategies as st
 
     @st.composite
-    def _mutated(draw: Any) -> bytes:
+    def _mutated(draw: st.DrawFn) -> bytes:
         seed = draw(st.sampled_from(seeds))
         data = bytearray(seed.read_bytes() if isinstance(seed, Path) else seed)
         span = min(span_limit, len(data))
