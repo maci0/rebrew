@@ -9,7 +9,6 @@ lazy from rebrew.function_providers import (
     compiled_source_binder_context,
     resolve_compiled_source_location,
 )
-lazy from rebrew.metadata.bindings import SourceBinding, iter_source_bindings
 lazy from rebrew.metadata.functions import identity_file, load_metadata
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import preset_module_key, resolved_path
@@ -40,24 +39,31 @@ def collect_target_sources(
     # paths. Retain every module's bindings
     # before deciding a body is an unannotated helper shared by all targets.
     retired_sources: set[Path] | None = None
-    library_entries: dict[Path, list[SourceBinding]] = {}
     # ``metadata_dir`` probes the ancestors for the store on every access, and
     # the loop below visits every source in the tree.
     metadata_dir = cfg.metadata_dir
-    project_root = getattr(cfg, "root", None)
     # One read for the whole tree: read_source_bindings otherwise re-resolves
     # and re-fingerprints the store once per source below.
     function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
+    from rebrew.metadata.data import load_data_metadata
+
+    data_entries = load_data_metadata(metadata_dir, deepcopy=False)
+    discovered = list(sources) if sources is not None else list(iter_sources(cfg.reversed_dir, cfg))
+    discovered_resolved: set[Path] = set()
+    if sources is None:
+        # iter_sources already proved every yielded path is an existing file.
+        discovered_resolved = {resolved_path(p) for p in discovered}
     compiled_suffixes = frozenset({".c", ".cpp", ".cc", ".cxx"})
     compiled_kinds = frozenset({"FUNCTION", "LIBRARY"})
     binder_root, binder_meta_base, binder_rev_dir, real_parents, base_facts = (
         compiled_source_binder_context(cfg, metadata_dir=metadata_dir)
     )
-    # Cache (is_library, stored) -> (resolved_source, rel_filepath): thousands
-    # of functions share the same translation units, so resolving and statting
-    # once per unique file avoids tens of thousands of realpath/lstat calls.
-    resolved_cache: dict[tuple[bool, str], tuple[Path, str]] = {}
-    for (module, va), row in function_entries.items():
+    # Cache (is_library, stored) -> resolved_source and track only module keys
+    # per path: collect_target_sources only inspects module membership, so
+    # allocating tens of thousands of SourceBinding objects is pure overhead.
+    resolved_cache: dict[tuple[bool, str], Path] = {}
+    compiled_modules: dict[Path, set[str]] = {}
+    for (module, _va), row in function_entries.items():
         kind = row.get("kind")
         if kind not in compiled_kinds:
             continue
@@ -68,9 +74,9 @@ def collect_target_sources(
         if dot < 0 or stored[dot:].lower() not in compiled_suffixes:
             continue
         cache_key = (kind == "LIBRARY", stored)
-        cached_loc = resolved_cache.get(cache_key)
-        if cached_loc is None:
-            source, rel_filepath = resolve_compiled_source_location(
+        source = resolved_cache.get(cache_key)
+        if source is None:
+            source, _rel_filepath = resolve_compiled_source_location(
                 stored,
                 str(kind),
                 root=binder_root,
@@ -79,45 +85,46 @@ def collect_target_sources(
                 real_parents=real_parents,
                 base_facts=base_facts,
             )
-            if not source.is_file():
+            if source not in discovered_resolved and not source.is_file():
                 raise ValueError(f"compiled source is missing: {source}")
-            resolved_cache[cache_key] = (source, rel_filepath)
+            resolved_cache[cache_key] = source
+        mod_key = preset_module_key(module)
+        mods = compiled_modules.get(source)
+        if mods is None:
+            compiled_modules[source] = {mod_key}
         else:
-            source, rel_filepath = cached_loc
-        bound = SourceBinding(
-            module=module,
-            va=va,
-            kind=str(kind),
-            filepath=rel_filepath,
-            symbol=str(row.get("symbol") or ""),
-            status=str(row.get("status") or "STUB"),
-        )
-        library_entries.setdefault(source, []).append(bound)
+            mods.add(mod_key)
+
+    data_modules_by_rel: dict[str, set[str]] = {}
+    for (module, _va), row in data_entries.items():
+        stored = row.get("file") or ""
+        if not stored:
+            continue
+        rel_key = stored if isinstance(stored, str) else str(stored)
+        mod_key = preset_module_key(module)
+        dmods = data_modules_by_rel.get(rel_key)
+        if dmods is None:
+            data_modules_by_rel[rel_key] = {mod_key}
+        else:
+            dmods.add(mod_key)
+
     # One store read for the whole tree: probing it per unbound source made the
     # walk stat and glob the metadata collection once per file. Loaded only
     # when a source has no annotation, so a fully bound tree pays nothing.
     support_modules: dict[str, set[str]] | None = None
     metadata_root = resolved_path(metadata_dir)
-    discovered = sources if sources is not None else iter_sources(cfg.reversed_dir, cfg)
-    source_files = sorted(set(discovered) | set(library_entries), key=os.fspath)
+    source_files = sorted(set(discovered) | set(compiled_modules), key=os.fspath)
     target_key = preset_module_key(target_module_name)
-    # Batch-resolve all source bindings via inventory_only=True (reuses function
-    # and data file indexes in memory; only parses files absent from both stores).
-    bindings_by_src: dict[Path, list[SourceBinding]] = dict(
-        iter_source_bindings(
-            source_files,
-            metadata_dir=metadata_dir,
-            project_root=project_root,
-            inventory_only=True,
-            function_entries=function_entries,
-            include_evidence=False,
-        )
-    )
     for src in source_files:
-        resolved = src if src in library_entries else resolved_path(src)
-        anns = list(bindings_by_src.get(src, ()))
-        anns.extend(library_entries.get(resolved, ()))
-        if not anns:
+        resolved = src if src in compiled_modules else resolved_path(src)
+        mods = compiled_modules.get(resolved)
+        dmods: set[str] | None = None
+        if data_modules_by_rel:
+            relative = identity_file(resolved, metadata_root)
+            dmods = data_modules_by_rel.get(relative)
+        else:
+            relative = ""
+        if not mods and not dmods:
             # An anchor that resolved to no live row still names a module: a
             # leftover of another target's claim must not join this build as a
             # shared helper, or it drags that target's unbound callees in.
@@ -125,10 +132,14 @@ def collect_target_sources(
 
             raw = parse_address_anchors(_read(src), syntax=getattr(cfg, "address_comments", None))
             modules_named = {preset_module_key(a.module) for a in raw}
-            if modules_named and target_key not in modules_named:
-                foreign.append(resolved)
+            if modules_named:
+                if target_key in modules_named:
+                    own.append(resolved)
+                else:
+                    foreign.append(resolved)
                 continue
-            relative = identity_file(resolved, metadata_root)
+            if not relative:
+                relative = identity_file(resolved, metadata_root)
             if support_modules is None:
                 support_modules = {}
                 for record in load_source_files(metadata_dir):
@@ -149,8 +160,8 @@ def collect_target_sources(
             else:
                 foreign.append(resolved)
             continue
-        if any(preset_module_key(a.module) == target_key for a in anns):
+        if (mods and target_key in mods) or (dmods and target_key in dmods):
             own.append(resolved)
         else:
             foreign.append(resolved)
-    return sorted(own), sorted(foreign)
+    return sorted(own, key=os.fspath), sorted(foreign, key=os.fspath)

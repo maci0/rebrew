@@ -483,7 +483,13 @@ def inside_annotated_vas(
     probes = [f.va for f in funcs if f.va not in existing]
     if not probes:
         return set()
-    if len(spans) >= 4096 and len(probes) >= 1024:
+    import sys
+
+    if (
+        len(spans) >= 4096
+        and len(probes) >= 1024
+        and ("numpy" in sys.modules or len(spans) >= 100_000)
+    ):
         try:
             import itertools
 

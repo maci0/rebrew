@@ -994,7 +994,10 @@ def _indexed_function_rows(
     index: dict[str, list[tuple[str, int, dict[str, Any]]]],
 ) -> list[tuple[str, int, dict[str, Any]]]:
     rel = _relative_posix(filepath, metadata_dir)
-    project_rel = rel if project_root == metadata_dir else _relative_posix(filepath, project_root)
+    if project_root == metadata_dir:
+        rows = index.get(rel)
+        return list(rows) if rows else []
+    project_rel = _relative_posix(filepath, project_root)
     non_library = [row for row in index.get(rel, ()) if row[2].get("kind") != "LIBRARY"]
     seen = {(row[0], row[1]) for row in non_library}
     library = [

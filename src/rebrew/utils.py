@@ -777,7 +777,9 @@ def clip_spans_batch(starts: list[int], vas: list[int], sizes: list[int]) -> lis
     n = len(vas)
     if n == 0:
         return []
-    if n >= _MERGED_SPAN_NP_THRESHOLD and starts:
+    import sys
+
+    if starts and (n >= 100_000 or (n >= _MERGED_SPAN_NP_THRESHOLD and "numpy" in sys.modules)):
         with _MERGED_SPAN_NP_LOCK:
             if not _MERGED_SPAN_NP_CHECKED:
                 try:

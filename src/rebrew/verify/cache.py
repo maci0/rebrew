@@ -357,7 +357,11 @@ def _write_verify_json(
         "document": document,
     }
     try:
-        atomic_write_text(path, json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+        import msgspec
+
+        from rebrew.utils import atomic_write_bytes
+
+        atomic_write_bytes(path, msgspec.json.encode(payload), durable=False)
     except (OSError, TypeError, ValueError) as exc:
         # Best-effort: the TOML path still works.  A persistent failure
         # silently reverts to the slow TOML parse on every read.
