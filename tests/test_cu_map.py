@@ -494,6 +494,23 @@ class TestClusterToDict:
         assert d["functions"][0]["gap_after"] == "padding"
         assert d["functions"][1]["gap_after"] is None
 
+    @pytest.mark.parametrize("bad_size", [12.9, float("inf"), float("nan"), True])
+    def test_non_integral_size_reads_unknown_not_truncated(self, bad_size: Any) -> None:
+        """``int(12.9)`` truncated to 12 and ``int(inf)`` raised; both are
+        unknown sizes (0), feeding gap math only integral extents."""
+        registry = {0x1000: {**_make_entry(0x1000, 42, "MyFunc"), "canonical_size": bad_size}}
+        cluster = TUCluster(
+            cluster_id=0,
+            functions=[0x1000],
+            gap_classes=[],
+            confidence=0.80,
+            evidence=[],
+        )
+
+        d = cluster_to_dict(cluster, registry)
+        assert d["functions"][0]["size"] == 0
+        assert d["va_end"] == "0x00001000"
+
     def test_function_fields(self) -> None:
         registry = {0x1000: _make_entry(0x1000, 42, "MyFunc")}
         cluster = TUCluster(

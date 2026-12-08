@@ -29,6 +29,17 @@ lazy from rebrew.catalog import (
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import capstone_config_for, extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
+lazy from rebrew.utils import try_parse_int
+
+
+def _canonical_size(entry: Any) -> int:
+    """Registry size without truncating casts.
+
+    ``int(12.9)`` truncates, ``int(inf)`` raises, ``int(True)`` is 1:
+    feed gap/overlap math only integral sizes, else 0 (unknown).
+    """
+    return try_parse_int(entry.get("canonical_size", 0)) or 0
+
 
 # ---------------------------------------------------------------------------
 # Data types
@@ -177,7 +188,7 @@ def scan_call_targets(
     call_map: dict[int, set[int]] = {}
 
     for va, entry in registry.items():
-        size = int(entry.get("canonical_size", 0))
+        size = _canonical_size(entry)
         if size <= 0:
             continue
         code = extract_bytes_at_va(info, va, size, trim_padding=False)
@@ -267,7 +278,7 @@ def cluster_functions(
     for va, entry in sorted(registry.items()):
         if entry.get("is_thunk"):
             continue
-        size = int(entry.get("canonical_size", 0))
+        size = _canonical_size(entry)
         if size <= 0:
             continue
         if va < text_va or va >= text_end:
@@ -288,7 +299,7 @@ def cluster_functions(
     for i in range(1, len(eligible)):
         prev_va, prev_entry = eligible[i - 1]
         curr_va, curr_entry = eligible[i]
-        prev_size = int(prev_entry.get("canonical_size", 0))
+        prev_size = _canonical_size(prev_entry)
         gap_start = prev_va + prev_size
         gap_len = curr_va - gap_start
 
@@ -364,7 +375,7 @@ def cluster_to_dict(
     for idx, va in enumerate(cluster.functions):
         entry = registry.get(va, {})
         name = entry.get("list_name") or ""
-        size = int(entry.get("canonical_size", 0))
+        size = _canonical_size(entry)
         # gap_after: gap class for the gap after this function, None for last
         gap_after: str | None = None
         if idx < len(cluster.gap_classes):
@@ -381,7 +392,7 @@ def cluster_to_dict(
     va_start = cluster.functions[0]
     va_end = cluster.functions[-1]
     last_entry = registry.get(va_end, {})
-    last_size = int(last_entry.get("canonical_size", 0))
+    last_size = _canonical_size(last_entry)
     va_end_actual = va_end + last_size
 
     return {

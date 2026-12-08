@@ -2486,6 +2486,43 @@ class TestFlagSweepJsonShape:
         assert data["results"][1]["exact"] is False
         assert "exact" in data["results"][0]
 
+    def test_failed_compile_score_is_null_not_inf(self, tmp_path: Path, monkeypatch, capsys) -> None:
+        """Failed compiles carry the inf sentinel; per-item scores must emit
+        null like ``best_score``, not crash ``json_print`` (allow_nan=False)."""
+        import json
+
+        from rebrew.matching.sweep import run_single_flag_sweep
+
+        monkeypatch.setattr(
+            "rebrew.matching.sweep.flag_sweep",
+            lambda *a, **k: [(float("inf"), "/O2")],
+        )
+        monkeypatch.setattr(
+            "rebrew.matcher.compiler.build_candidate_obj_only",
+            lambda *a, **k: SimpleNamespace(ok=False, obj_bytes=b"", reloc_offsets=None),
+        )
+        p = SimpleNamespace(
+            seed_src="int f(void){return 0;}",
+            target_bytes=b"\xc3",
+            va_int=0x401000,
+            cl="cl",
+            inc="",
+            cflags="/O2",
+            symbol="_f",
+            seed_c=tmp_path / "src" / "fn.c",
+            msvc_env={},
+            cc=None,
+            cfg=SimpleNamespace(compile_timeout=60),
+        )
+        import typer
+
+        with pytest.raises(typer.Exit):
+            run_single_flag_sweep(p, "quick", 1, True)
+        data = json.loads(capsys.readouterr().out)
+        assert data["best_score"] is None
+        assert data["results"][0]["score"] is None
+        assert data["results"][0]["exact"] is False
+
 
 class TestSweepsCheckBindings:
     """The toolchain and flag sweeps claim a match only where the comparison ``rebrew test``

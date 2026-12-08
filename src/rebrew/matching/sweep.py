@@ -465,7 +465,11 @@ def run_single_flag_sweep(
 
     if json_output:
         sweep_items = [
-            {"score": round(s, 2), "flags": f, "exact": s < EXACT_SCORE_THRESHOLD}
+            {
+                "score": round(s, 2) if math.isfinite(s) else None,
+                "flags": f,
+                "exact": s < EXACT_SCORE_THRESHOLD,
+            }
             for s, f in results[:20]
         ]
         payload: dict[str, Any] = {

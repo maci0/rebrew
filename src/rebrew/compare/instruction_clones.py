@@ -64,6 +64,7 @@ from rebrew.binary.analysis import (
     disasm_insns,
     normalized_operands,
 )
+lazy from rebrew.utils import try_parse_int
 
 #: Shortest common instruction run reported by sub-function matching.  A run
 #: of fewer instructions is noise: a shared prologue of two or three
@@ -341,7 +342,7 @@ def function_unit(
         entry = _registry(cfg).get(va)
         if entry is None:
             return None
-        size = int(entry.get("canonical_size", 0))
+        size = try_parse_int(entry.get("canonical_size", 0)) or 0
         name = name or str(entry.get("list_name") or "")
     cs_arch, cs_mode = _cs_pair(cfg)
     return _unit_for(cfg, va, size, name, cs_arch, cs_mode)
@@ -367,7 +368,7 @@ def load_function_units(
     for va, entry in sorted(registry.items()):
         if entry.get("is_thunk"):
             continue
-        size = int(entry.get("canonical_size", 0))
+        size = try_parse_int(entry.get("canonical_size", 0)) or 0
         if size <= 0:
             continue
         if len(eligible) >= limit:

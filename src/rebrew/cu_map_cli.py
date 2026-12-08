@@ -11,7 +11,7 @@ from rebrew.cli import TargetOption, console, error_exit, json_print, require_co
 from rebrew.cu_map import cluster_target, cluster_to_dict
 lazy from rebrew.catalog import cached_function_list
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, try_parse_int
 
 app = typer.Typer(
     help="Cluster target binary functions into inferred translation units.",
@@ -56,7 +56,7 @@ def report_cu_map(cfg: ProjectConfig, *, json_output: bool) -> None:
         for va, entry in sorted(registry.items()):
             if va not in clustered_vas:
                 reason = "thunk" if entry.get("is_thunk") else "unknown size"
-                if int(entry.get("canonical_size", 0)) > 0 and not entry.get("is_thunk"):
+                if (try_parse_int(entry.get("canonical_size", 0)) or 0) > 0 and not entry.get("is_thunk"):
                     reason = "outside .text"
                 unclustered.append({"va": f"0x{va:08X}", "reason": reason})
 
