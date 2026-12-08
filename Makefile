@@ -1011,6 +1011,7 @@ c-optimized-check:
 	    LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
 	    cc -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
 	    -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
+	    -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. \
 	    -fno-ident -Wdate-time -Wl,--build-id=none -s -std=c11 \
 	    src/rebrew/compiler/unshare_runner.c -o "$$tmp/runner" \
 	    $$(pkg-config --cflags --libs json-c); \
