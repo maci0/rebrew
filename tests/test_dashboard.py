@@ -846,6 +846,10 @@ changed_at = "2026-01-02T00:00:00Z"
         assert by_va["history"][0][1] == "func_a"
         assert dash.history("server_dll", q="nope")["total"] == 0
         assert dash.history("server_dll")["total"] == 2
+        # The visible Old/New status columns are searchable too: a reader who
+        # sees EXACT in the table and types it must not get "match this search".
+        assert dash.history("server_dll", q="EXACT")["total"] == 1
+        assert dash.history("server_dll", q="stub")["total"] == 1
 
     def test_rows_come_back_in_va_order_not_document_order(self, tmp_path: Path) -> None:
         """A hand-edited document's row order is not a fact.
@@ -1077,10 +1081,12 @@ class TestHandle:
         assert 'role="group" aria-label="Coverage filters"' in body
         assert 'role="group" aria-label="Function coverage metrics"' in body
         assert 'id="boot-status" role="status"' in body
-        # Failed targets offer the same inline Reload as the other empty states,
-        # with the target/error text escaped before it reaches innerHTML.
+        # Failed targets offer the same inline Reload as the other empty states.
+        # boot-status is filled via textContent, so target/error go in raw
+        # (esc() there would double-encode &, <, > in path-bearing errors).
         assert "empty-r-boot" in body
-        assert "esc(target)" in body and "esc(error)" in body
+        assert "esc(target)" not in body and "esc(error)" not in body
+        assert '<label for="hq">Search name, address, or status</label>' in body
         assert "try another query" in body
         # Without JS the shell must not sit on "Loading coverage…" forever.
         assert "<noscript><style>#boot-status { display: none; }</style></noscript>" in body
@@ -2929,7 +2935,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11941), ("gzip", None)],
+        [("zstd", 11946), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

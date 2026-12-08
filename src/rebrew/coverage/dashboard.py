@@ -1023,7 +1023,13 @@ class Dashboard:
                 row
                 for row in all_rows
                 if _folded_match(
-                    needle, wanted_va, va := _history_va(row), folded_names.get(va, "")
+                    needle,
+                    wanted_va,
+                    va := _history_va(row),
+                    folded_names.get(va, ""),
+                    _fold(_history_text(row.get("old_status")))
+                    + " "
+                    + _fold(_history_text(row.get("new_status"))),
                 )
             )
         else:

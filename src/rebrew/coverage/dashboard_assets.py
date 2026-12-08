@@ -979,8 +979,8 @@ async function init() {
   if (boot.failures) {
     // Same sibling-action Reload as the other empty states; the status line
     // itself stays plain text (no focusable control inside the live region),
-    // and esc() keeps a target or error carrying markup as text.
-    $("boot-status").textContent = Object.entries(boot.failures).map(([target, error]) => esc(target) + ": " + esc(error)).join("; ")
+    // and textContent keeps a target or error carrying markup as text.
+    $("boot-status").textContent = Object.entries(boot.failures).map(([target, error]) => target + ": " + error).join("; ")
       + ". Fix the coverage inputs, then Reload.";
     $("boot-action").innerHTML = "<button type='button' id='empty-r-boot' class='link-button'>Reload</button>.";
     $("boot-status").hidden = false;
@@ -1345,7 +1345,7 @@ __STATUS_FORCED__
 <input id="gq" type="search" size="24" placeholder="e.g. g_flag or 0x401000" autocomplete="off">
 </div>
 <div id="filter-hq" hidden>
-<label for="hq">Search name or address</label>
+<label for="hq">Search name, address, or status</label>
 <input id="hq" type="search" size="24" placeholder="e.g. WinMain or 0x401000" autocomplete="off">
 </div>
 </div>
