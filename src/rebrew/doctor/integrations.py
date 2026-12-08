@@ -528,7 +528,6 @@ def check_crt_linkage(cfg: ProjectConfig) -> CheckResult:
 
 def inventory_spans(cfg: Any) -> list[tuple[int, int]]:
     """``(va, size)`` rows from the target inventory, or none when it is absent."""
-    import json
 
     from rebrew.config import inventory_path_for
 
@@ -542,7 +541,9 @@ def inventory_spans(cfg: Any) -> list[tuple[int, int]]:
     if not path.is_file():
         return []
     try:
-        rows = json.loads(read_json_text(path))
+        import msgspec
+
+        rows = msgspec.json.decode(read_json_text(path))
     except (OSError, ValueError) as exc:
         # Present-but-unreadable inventory: spans unknown, not empty.
         # Log so doctor's gap analysis is visibly degraded, not clean.

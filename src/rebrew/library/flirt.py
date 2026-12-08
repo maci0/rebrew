@@ -14,6 +14,8 @@ lazy from collections.abc import Mapping
 lazy from hashlib import sha256
 lazy from typing import Any
 
+lazy import msgspec
+
 try:
     import flirt
 except ImportError:  # core dep, but a source build can be skipped; degrade, don't crash
@@ -310,7 +312,7 @@ def _installed_copies(dest: Path) -> dict[str, dict[str, Any]]:
     if not ledger.is_file():
         return {}
     try:
-        installed = json.loads(read_json_text(ledger))
+        installed = msgspec.json.decode(read_json_text(ledger))
     except ValueError as exc:
         raise ConfigError(f"signature install record {ledger} cannot be read: {exc}") from None
     if not isinstance(installed, dict) or any(
@@ -707,7 +709,7 @@ def _read_sig_index(base: Path) -> dict[str, Any] | None:
     if not candidate.is_file():
         return None
     try:
-        data = json.loads(read_json_text(candidate))
+        data = msgspec.json.decode(read_json_text(candidate))
     except (OSError, ValueError) as exc:
         raise ConfigError(f"signature index {candidate} cannot be read: {exc}") from None
     version = data.get("schema_version") if isinstance(data, dict) else None

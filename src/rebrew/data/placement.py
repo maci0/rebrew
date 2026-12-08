@@ -7,7 +7,6 @@ DIR32 operands can locate private data. No reference addresses enter that step.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-lazy import json
 lazy from collections import defaultdict
 lazy from collections.abc import Callable
 lazy from pathlib import Path, PureWindowsPath
@@ -153,7 +152,9 @@ def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dic
 
     commands = map_path.parent / "compile_commands.json"
     if commands.is_file():
-        entries = json.loads(read_json_text(commands))
+        import msgspec
+
+        entries = msgspec.json.decode(read_json_text(commands))
         if not isinstance(entries, list):
             raise ValueError(f"{commands}: compile commands must be an array")
         for command in entries:

@@ -230,7 +230,9 @@ def rebrew_coverage_paths(root: Path, target: str) -> set[str]:
                 raw = commands_path.read_bytes()
                 if len(raw) > 1024 * 1024:
                     raise CoverageInputError("compile commands exceed the input bound")
-                commands = json.loads(raw)
+                import msgspec
+
+                commands = msgspec.json.decode(raw)
                 if type(commands) is not list:
                     raise CoverageInputError("invalid compile commands")
                 for command in commands:

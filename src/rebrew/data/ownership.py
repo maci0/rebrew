@@ -13,8 +13,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 lazy import hashlib
 lazy import io
-lazy import json
 lazy from pathlib import Path, PureWindowsPath
+
+lazy import msgspec
 
 lazy from rebrew.formats.binary_loader import decode_binary_name
 lazy from rebrew.utils import detect_source_encoding, fold_ident
@@ -171,7 +172,7 @@ def ownership_inputs(cfg: ProjectConfig) -> set[Path]:
             from rebrew.utils import read_json_text
 
             try:
-                rows = json.loads(read_json_text(commands))
+                rows = msgspec.json.decode(read_json_text(commands))
             except OSError, ValueError:
                 # The ownership scanner reports malformed compile commands.
                 log.warning("malformed compile_commands.json at %s (sources omitted)", commands)
@@ -369,7 +370,7 @@ def enrich_library_owners(
         from rebrew.utils import read_json_text
 
         try:
-            commands = json.loads(read_json_text(compilation_db))
+            commands = msgspec.json.decode(read_json_text(compilation_db))
             for command in commands:
                 source = Path(command["file"])
                 if not source.is_absolute():

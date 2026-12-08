@@ -56,6 +56,7 @@ lazy import uuid
 lazy from typing import Any
 
 import typer
+lazy import msgspec
 
 from rebrew.cli import (
     EXIT_ERROR,
@@ -617,7 +618,7 @@ def vendored_objects(
     an entry with no ``/Fo`` output.
     """
     try:
-        entries = json.loads(read_json_text(compile_commands))
+        entries = msgspec.json.decode(read_json_text(compile_commands))
     except FileNotFoundError:
         return []
     except (OSError, ValueError) as exc:
@@ -957,7 +958,7 @@ def _stock_image_id(runtime: str, image: str) -> str | None:
 
 def _stock_digests(cache_path: Path) -> dict[str, str]:
     try:
-        data = json.loads(read_json_text(cache_path))
+        data = msgspec.json.decode(read_json_text(cache_path))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:

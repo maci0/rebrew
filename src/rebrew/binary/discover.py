@@ -1310,7 +1310,9 @@ def main(
             destination.parent.mkdir(parents=True, exist_ok=True)
             with file_lock(destination.with_suffix(destination.suffix + ".lock")):
                 if destination.exists():
-                    previous = json.loads(read_json_text(destination))
+                    import msgspec
+
+                    previous = msgspec.json.decode(read_json_text(destination))
                     if not isinstance(previous, list) or any(
                         not isinstance(row, dict) for row in previous
                     ):

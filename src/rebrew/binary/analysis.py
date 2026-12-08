@@ -281,9 +281,9 @@ def x86_multibyte_nop_len(raw: bytes | bytearray, i: int) -> int:
 
     md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
     chunk = bytes(raw[i : min(n, i + 15)])
-    for insn in md.disasm(chunk, 0, count=1):
-        if insn.mnemonic in ("nop", "prefetchw", "prefetch"):
-            return int(insn.size)
+    for _addr, insn_size, mnem, _op_str in md.disasm_lite(chunk, 0, count=1):
+        if mnem in ("nop", "prefetchw", "prefetch"):
+            return int(insn_size)
         return 0
     return 0
 

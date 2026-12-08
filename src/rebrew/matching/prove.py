@@ -808,20 +808,18 @@ def _find_call_sites(blob: bytes) -> list[int]:
     """
     try:
         from capstone import CS_ARCH_X86, CS_MODE_32
-        from capstone.x86 import X86_INS_CALL, X86_OP_IMM
     except ImportError:
         return []
-    md = capstone_handle(CS_ARCH_X86, CS_MODE_32, detail=True)
+    md = capstone_handle(CS_ARCH_X86, CS_MODE_32, detail=False)
+    blob_len = len(blob)
     sites: list[int] = []
-    for insn in md.disasm(blob, 0):
-        if insn.id != X86_INS_CALL or len(insn.operands) != 1:
+    for addr, size, mnem, _op_str in md.disasm_lite(blob, 0):
+        if mnem != "call" or size != 5 or blob[addr] != 0xE8:
             continue
-        op = insn.operands[0]
-        if op.type != X86_OP_IMM or not insn.bytes or insn.bytes[0] != 0xE8:
-            continue
-        target = op.imm & 0xFFFFFFFF
-        if not (0 <= target < len(blob)):
-            sites.append(insn.address)
+        disp = int.from_bytes(blob[addr + 1 : addr + 5], "little", signed=True)
+        target = (addr + 5 + disp) & 0xFFFFFFFF
+        if not (0 <= target < blob_len):
+            sites.append(addr)
     return sites
 
 
