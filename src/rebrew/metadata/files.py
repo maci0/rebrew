@@ -150,8 +150,21 @@ def metadata_digest(path: Path) -> str | None:
         return None
     if paths == (path,):
         return sha256_file(path)
-    content = metadata_bytes(path)
-    return hashlib.sha256(content).hexdigest() if content is not None else None
+    # Same byte stream as metadata_bytes(), folded into the hash one
+    # fragment at a time: a sharded store's joined copy pins every
+    # fragment in memory again just to answer a digest question.
+    digest = hashlib.sha256()
+    digest.update(b"rebrew metadata collection\0")
+    for member in paths:
+        name = member.relative_to(path.parent).as_posix().encode("utf-8", errors="surrogateescape")
+        content = member.read_bytes()
+        digest.update(str(len(name)).encode())
+        digest.update(b":")
+        digest.update(name)
+        digest.update(str(len(content)).encode())
+        digest.update(b":")
+        digest.update(content)
+    return digest.hexdigest()
 
 
 def _set_record(doc: Any, keys: tuple[str, ...], value: Any) -> None:

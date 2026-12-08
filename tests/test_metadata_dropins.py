@@ -20,6 +20,7 @@ from rebrew.metadata.data import (
     set_data_field,
 )
 from rebrew.metadata.files import (
+    metadata_bytes,
     metadata_digest,
     metadata_fingerprint,
     metadata_paths,
@@ -325,6 +326,17 @@ class TestDropinIntegration:
         assert sharded != original
         shard.rename(shard.with_name("renamed.toml"))
         assert metadata_digest(path) != sharded
+
+    def test_store_digest_matches_the_joined_snapshot_bytes(self, tmp_path: Path) -> None:
+        """The streamed sharded digest is the hash of metadata_bytes(), unchanged."""
+        import hashlib
+
+        save_metadata(tmp_path, {("S", 1): {"size": 4}})
+        _dropin(tmp_path, "functions")
+        path = tmp_path / "rebrew-functions.toml"
+        snapshot = metadata_bytes(path)
+        assert snapshot is not None
+        assert metadata_digest(path) == hashlib.sha256(snapshot).hexdigest()
 
     @pytest.mark.parametrize("store", ["functions", "data"])
     def test_bulk_save_preserves_short_key_ownership(self, tmp_path: Path, store: str) -> None:
