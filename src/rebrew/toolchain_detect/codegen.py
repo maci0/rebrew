@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import sys
+import threading
 from pathlib import Path
 from typing import Any, cast
 lazy import bisect
@@ -28,8 +29,13 @@ logger = logging.getLogger(__name__)
 
 #: Bounded memo for ``is_16bit_target`` header reads, keyed by
 #: ``(path, mtime_ns, ctime_ns, size)``; a rebuilt binary re-reads.
+#: ``suggest_profile`` runs on ops worker threads, so the get and the
+#: check-clear-store sequence are one critical section each: unlocked,
+#: two workers can both see full, clear the other's entries, and lose
+#: stores (free-threaded builds also race the dict itself).
 _IS16_CACHE_MAX = 64
 _is16_cache: dict[tuple[str, int, int, int], bool] = {}
+_is16_cache_lock = threading.Lock()
 
 #: Printable-ASCII runs used by ``scan_strings`` (module-level so the
 #: pattern compiles once, not per call site).
@@ -598,7 +604,8 @@ def is_16bit_target(info: ToolchainInfo, binary: Path | None) -> bool:
     try:
         stat = binary.stat()
         cache_key = (str(binary), stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
-        hit = _is16_cache.get(cache_key)
+        with _is16_cache_lock:
+            hit = _is16_cache.get(cache_key)
         if hit is not None:
             return hit
     except OSError:
@@ -624,9 +631,10 @@ def is_16bit_target(info: ToolchainInfo, binary: Path | None) -> bool:
         logger.warning("cannot read %s, 16-bit detection skipped: %s", binary, exc)
         return False
     if cache_key is not None:
-        if len(_is16_cache) >= _IS16_CACHE_MAX:
-            _is16_cache.clear()
-        _is16_cache[cache_key] = result
+        with _is16_cache_lock:
+            if len(_is16_cache) >= _IS16_CACHE_MAX:
+                _is16_cache.clear()
+            _is16_cache[cache_key] = result
     return result
 
 
