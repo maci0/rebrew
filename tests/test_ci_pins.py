@@ -2061,9 +2061,7 @@ class TestCiPins:
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
         step = next(step for step in job["steps"] if step["name"] == "C sanitizer check")
         assert "make c-sanitizer-check" in step["run"]
-        install = next(
-            step for step in job["steps"] if step["name"] == "Install C gate host tools"
-        )
+        install = next(step for step in job["steps"] if step["name"] == "Install C gate host tools")
         assert "pkg-config libjson-c-dev" in install["run"]
         assert job["steps"].index(install) < job["steps"].index(step)
         assert "c-sanitizer-check" in _makefile_prereqs("all")
@@ -3788,6 +3786,37 @@ unshare() {
         assert f"--managed-python --python {pin}" in step["run"], step["run"]
         assert "--no-default-groups --group dev" in step["run"], step["run"]
 
+    def test_precommit_hook_uv_runs_use_the_dev_group(self) -> None:
+        """Hook ``uv run`` lines resolve like the Makefile day-to-day gates.
+
+        Every Makefile gate that spawns a dev-group binary spells
+        ``--no-default-groups --group dev`` so a clone without the sibling
+        ``../resembl`` checkout (or without ``make setup`` yet) runs
+        ``make lint``/``make check`` tools instead of dying inside uv
+        resolving the full lock. The pre-commit hooks spelled a bare
+        ``uv run`` (default groups), so a direct ``pre-commit run`` /
+        installed hook synced a different dependency set than
+        ``make lint`` on the same tree and failed on the missing
+        sibling where the Makefile gate passed; the CI pre-commit job
+        skips the ruff hooks and always clones the sibling, so only
+        local runs saw it. Pin every hook ``uv run`` to the dev group.
+        """
+        import yaml
+
+        config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+        entries = [
+            (hook["id"], hook["entry"])
+            for repo in config["repos"]
+            for hook in repo.get("hooks", [])
+            if "uv run" in hook.get("entry", "")
+        ]
+        assert entries, "no uv entries scanned in .pre-commit-config.yaml"
+        for hook_id, entry in entries:
+            assert entry.count("uv run") == entry.count("--no-default-groups --group dev"), (
+                hook_id,
+                entry,
+            )
+
     def test_mypy_preflights_the_prove_extra(self) -> None:
         """Without the extra every angr reference is Any: 39 phantom mypy errors, no cause."""
         assert "ensure-extras" in _makefile_prereqs("mypy")
@@ -3843,7 +3872,7 @@ unshare() {
         # long `env -u` list, which test_python_gate_entries_pin_standard_mode
         # counts per `uv run`.
         assert re.search(
-            r"RELOCATABLE uv run --frozen --managed-python\s*\n\s*--python 3\.15\.2 python tools/validate_skill_commands\.py",
+            r"RELOCATABLE uv run --frozen --managed-python\s*\n\s*--python 3\.15\.2 --no-default-groups --group dev python tools/validate_skill_commands\.py",
             hook,
         )
         config = yaml.safe_load(text)
@@ -4503,9 +4532,7 @@ unshare() {
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
         step = next(step for step in job["steps"] if step["name"] == "C optimized check")
         assert "make c-optimized-check" in step["run"]
-        install = next(
-            step for step in job["steps"] if step["name"] == "Install C gate host tools"
-        )
+        install = next(step for step in job["steps"] if step["name"] == "Install C gate host tools")
         assert "pkg-config libjson-c-dev" in install["run"]
         assert job["steps"].index(install) < job["steps"].index(step)
         if not (
@@ -4840,7 +4867,9 @@ class TestCiAptInstall:
         # clang-tidy and the compile-mode prerequisites ride mid-line.
         for pkg in ("clang-tidy", "pkg-config", "libjson-c-dev"):
             assert "bash tools/ci_apt_install.sh clang-format clang-tidy" in ci, pkg
-            assert pkg in ci.split("bash tools/ci_apt_install.sh clang-format", 1)[1].splitlines()[0]
+            assert (
+                pkg in ci.split("bash tools/ci_apt_install.sh clang-format", 1)[1].splitlines()[0]
+            )
         sync = SYNC_YML.read_text(encoding="utf-8")
         assert "bash tools/ci_apt_install.sh jq" in sync
 
