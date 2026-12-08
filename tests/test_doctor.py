@@ -1243,6 +1243,23 @@ class TestBackupReadiness:
         assert result.status == WARN, result.message
         assert "day(s) old" in result.message
 
+    def test_unreadable_config_warns_instead_of_raising(self, tmp_path: Path, monkeypatch) -> None:
+        # A config that becomes unreadable after load must surface as a
+        # doctor WARN naming the failure, not crash the whole report or
+        # silently read as "nothing uncarried".
+        cfg = self._cfg(tmp_path)
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+
+        def _boom(_path):
+            raise OSError("config vanished")
+
+        import rebrew.metadata.sqlite as sqlite_mod
+
+        monkeypatch.setattr(sqlite_mod, "_read_project_config", _boom)
+        result = check_backup_readiness(cfg)
+        assert result.status == WARN, result.message
+        assert "cannot be verified" in result.message
+
 
 class TestCheckBinsyncState:
     """The BinSync field-sync relay health check."""

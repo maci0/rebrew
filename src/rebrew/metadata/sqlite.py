@@ -2391,15 +2391,19 @@ def _configured_binary_relpaths(root: Path) -> list[Path]:
         raw = _read_project_config(config)
     except (ValueError, OSError) as exc:
         # Present-but-unreadable: the bundle cannot prove it carries the
-        # configured binary. Log it (doctor/drill callers must not read
-        # this as "no binary configured"); required backup paths already
-        # raise in _config_relpaths before this decides completeness.
+        # configured binary. Log it, then raise (same doctrine as
+        # ``_config_relpaths(required=True)``): returning ``[]`` would
+        # read as "no binary configured" to probe callers (doctor, the
+        # drill's missing-binary check) and pass an incomplete bundle.
+        # ``_warn_uncarried_backup_references`` catches for its
+        # never-fail warning path; backup already raised earlier via
+        # ``_refuse_pgsql_config``/``required=True``.
         logger.warning(
             "%s: cannot read configured target binaries (completeness unknown): %s",
             config,
             exc,
         )
-        return []
+        raise MetadataStorageError(f"{config}: cannot read configured binaries: {exc}") from exc
     targets = raw.get("targets")
     if not isinstance(targets, dict):
         return []
@@ -2437,13 +2441,14 @@ def _ga_output_dirs(root: Path) -> tuple[Path, ...]:
             raw = _read_project_config(config)
         except (ValueError, OSError) as exc:
             # Config present but unreadable: GA dirs unknown, not absent.
-            # Returning () silently drops checkpoints from the bundle
-            # inventory; log so the gap is visible (required relpaths
-            # raise separately on the backup path).
+            # Returning ``()`` silently drops checkpoints from the bundle
+            # inventory. Log, then raise so the backup source walk fails
+            # loudly instead of publishing without GA runs; doctor
+            # catches the raise as a WARN.
             logger.warning(
                 "%s: cannot read GA output_dir (checkpoints may be missed): %s", config, exc
             )
-            return ()
+            raise MetadataStorageError(f"{config}: cannot read GA output dir: {exc}") from exc
     project = raw.get("project") if isinstance(raw, dict) else None
     entry = project.get("output_dir") if isinstance(project, dict) else None
     if not isinstance(entry, str) or not entry.strip():
@@ -2476,10 +2481,15 @@ def uncarried_backup_references(
     try:
         raw = _read_project_config(config)
     except (ValueError, OSError) as exc:
+        # A present-but-unreadable config cannot prove nothing is
+        # uncarried: reporting "none" would tell doctor/backup callers
+        # the bundle is complete when its binaries may be outside it.
+        # Log, then raise; ``_warn_uncarried_backup_references`` catches
+        # it to keep its never-fail warning contract.
         logger.warning(
             "%s: cannot read backup references (uncarried paths unknown): %s", config, exc
         )
-        return (), (), ()
+        raise MetadataStorageError(f"{config}: cannot read backup references: {exc}") from exc
     # An absolute/parent-relative [project].output_dir puts GA checkpoints
     # outside the bundle; name it (third tuple) only when a ga_runs tree
     # actually exists there. Default ``output`` is carried.
@@ -2523,7 +2533,14 @@ def _warn_uncarried_backup_references(root: Path) -> None:
     backup time, as doctor does, so the operator sees it before the
     tree is lost.
     """
-    binaries, sync_dirs, ga_dirs = uncarried_backup_references(root)
+    try:
+        binaries, sync_dirs, ga_dirs = uncarried_backup_references(root)
+    except MetadataStorageError as exc:
+        # Never fail (see docstring): the warning above already logged
+        # the unreadable config; backup's required paths raise before
+        # publishing, so this catch only keeps the warning path alive.
+        logger.warning("%s: uncarried backup references unknown", exc)
+        return
     for path in binaries:
         logger.warning(
             "%s: configured target binary is not carried by this backup bundle "
@@ -3390,6 +3407,10 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
     # verify cache and Ghidra state on SQLite restore.
     config = _backup_root / _PROJECT_CONFIG_NAME if Path(_PROJECT_CONFIG_NAME) in verified else None
     if config is not None:
+        # Validate the bundle config before interpreting it (as the
+        # TOML restore and the drill do): a corrupt config must fail
+        # as ``corrupt backup``, not as a missing-binary warning/raise.
+        _validate_extra(config)
         # Same naming as the TOML restore: warn, do not silently install
         # a tree missing its configured binary (the drill refuses it).
         for rel in _missing_configured_binaries(_backup_root, verified):

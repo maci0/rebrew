@@ -60,6 +60,10 @@ def resolve_pkg_hook[T](attr: str, local_val: T, default_val: T) -> T:
 # ---------------------------------------------------------------------------
 
 
+class _BackupConfigUnreadable(Exception):
+    """The project config cannot be read while probing backup coverage."""
+
+
 @dataclass
 class CheckResult:
     """Result of a single diagnostic check."""
@@ -1313,9 +1317,22 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             if snapshot_dir.is_dir()
             else ""
         )
-        from rebrew.metadata.sqlite import uncarried_backup_references
+        from rebrew.metadata.sqlite import (
+            MetadataStorageError,
+            uncarried_backup_references,
+        )
 
-        skipped_binaries, skipped_sync, skipped_ga = uncarried_backup_references(Path(cfg.root))
+        try:
+            skipped_binaries, skipped_sync, skipped_ga = uncarried_backup_references(
+                Path(cfg.root)
+            )
+        except MetadataStorageError as exc:
+            return CheckResult(
+                name="Backup readiness",
+                status=WARN,
+                message=f"Project config unreadable; backup coverage cannot be verified: {exc}",
+                fix="Fix rebrew-project.toml, then re-run doctor.",
+            )
         skipped_note = " ".join(
             [
                 *(
@@ -1350,11 +1367,27 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
     root = Path(cfg.root)
     from rebrew.metadata.sqlite import (
         BACKUP_RECEIPT_STALE_SECONDS,
+        MetadataStorageError,
         backup_receipt_age,
         extra_durable_sources,
         toml_store_trees,
         uncarried_backup_references,
     )
+    try:
+        skipped_binaries, skipped_sync, skipped_ga = uncarried_backup_references(root)
+    except MetadataStorageError as exc:
+        return CheckResult(
+            name="Backup readiness",
+            status=WARN,
+            message=f"Project config unreadable; backup coverage cannot be verified: {exc}",
+            fix="Fix rebrew-project.toml, then re-run doctor.",
+        )
+
+    def _extras_count() -> int:
+        try:
+            return len(extra_durable_sources(root))
+        except MetadataStorageError as exc:
+            raise _BackupConfigUnreadable(exc) from exc
 
     # A backup that was never taken — or whose job quietly stopped —
     # must not read as ready. The in-tree receipt (written only after a
@@ -1383,7 +1416,8 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         else:
             receipt_note = f" Last backup recorded {_age / 3600:.1f} hour(s) ago."
 
-    skipped_binaries, skipped_sync, skipped_ga = uncarried_backup_references(root)
+    # ``skipped_*`` already probed above (it raises on an unreadable
+    # config, handled there); reuse those values here.
     skipped_note = " ".join(
         [
             *(
@@ -1414,7 +1448,15 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
                 message=f"Metadata database not found: {database}",
                 fix="Create it with `rebrew metadata migrate sqlite`.",
             )
-        extras = len(extra_durable_sources(root))
+        try:
+            extras = _extras_count()
+        except _BackupConfigUnreadable as exc:
+            return CheckResult(
+                name="Backup readiness",
+                status=WARN,
+                message=f"Project config unreadable; backup coverage cannot be verified: {exc.__cause__}",
+                fix="Fix rebrew-project.toml, then re-run doctor.",
+            )
         binsync_note, binary_note, fix_suffix, has_fix = _backup_notes(
             cfg, root, skipped_binaries, skipped_sync, "SQLite"
         )
@@ -1452,7 +1494,15 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             + (f" {skipped_note}" if skipped_note else ""),
             fix="Create them with `rebrew intake` or restore an existing backup.",
         )
-    extras = len(extra_durable_sources(root))
+    try:
+        extras = _extras_count()
+    except _BackupConfigUnreadable as exc:
+        return CheckResult(
+            name="Backup readiness",
+            status=WARN,
+            message=f"Project config unreadable; backup coverage cannot be verified: {exc.__cause__}",
+            fix="Fix rebrew-project.toml, then re-run doctor.",
+        )
     fix_parts = [fix_suffix]
     if skipped_note:
         fix_parts.insert(

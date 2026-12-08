@@ -882,13 +882,23 @@ def _run_in_session(
         log.warning("warm session request is %d bytes; running in a fresh sandbox", len(message))
         return None
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
+        # Bound the connect itself: settimeout() below only covers the
+        # answer wait, so a wedged backlog on a live-but-stalled listener
+        # would otherwise hang the compile indefinitely before any timeout.
+        connection.settimeout(request.timeout + _SESSION_ANSWER_GRACE_S)
         try:
             with _short_path(address) as path:
                 connection.connect(path)
         except FileNotFoundError, ConnectionRefusedError:
             log.warning("%s=%s does not answer; running in a fresh sandbox", SESSIONS_ENV, address)
             return None
-        connection.settimeout(request.timeout + _SESSION_ANSWER_GRACE_S)
+        except TimeoutError as exc:
+            raise UnshareError(
+                f"warm session server {address} did not accept a connection within "
+                f"{request.timeout + _SESSION_ANSWER_GRACE_S}s"
+            ) from exc
+        except OSError as exc:
+            raise UnshareError(f"warm session server {address} failed: {exc}") from exc
         with (
             _memfd_file("rebrew-stdout") as out,
             _memfd_file("rebrew-stderr") as err,

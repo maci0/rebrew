@@ -2080,6 +2080,41 @@ class TestAnswerReceiveTimeout:
         assert not thread.is_alive()
         assert b"wedged" in answer
 
+    def test_connect_timeout_is_bounded(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A wedged connect must fail fast with context, not hang or fall back."""
+        import socket as _socket
+
+        calls: list[float | None] = []
+
+        class _WedgedSocket:
+            def __enter__(self) -> _WedgedSocket:
+                return self
+
+            def __exit__(self, *args: Any) -> None:
+                return None
+
+            def settimeout(self, value: float | None) -> None:
+                calls.append(value)
+
+            def connect(self, _path: Any) -> None:
+                raise TimeoutError("listener backlog wedged")
+
+            def sendall(self, _data: bytes) -> None:
+                raise AssertionError("unreachable")
+
+        monkeypatch.setattr(_socket, "socket", lambda *a, **k: _WedgedSocket())
+        request = unshare._SessionRequest(
+            unshare._SessionKey("sha256:" + "0" * 64, ("session",), "/tmp", (), ()),
+            None,
+            (),
+            "/tmp",
+            7,
+        )
+        with pytest.raises(unshare.UnshareError, match="did not accept"):
+            unshare._run_in_session("/tmp/fake.sock", request)
+        # settimeout ran before connect, so the connect itself is bounded.
+        assert calls and calls[0] is not None and calls[0] > 7
+
 
 class TestMemfdFile:
     @pytest.mark.skipif(not hasattr(os, "memfd_create"), reason="memfd_create unavailable")
