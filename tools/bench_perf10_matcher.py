@@ -35,6 +35,11 @@ lazy from collections.abc import Callable
 lazy from pathlib import Path
 lazy from typing import Any
 
+# ``from tools.bench_hotpaths import ...`` below needs the repo root on
+# sys.path when this file runs as ``python tools/<name>.py`` (the documented
+# invocation); pytest and ``python -m`` already put it there.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 # One BLAS thread: process_time sums every thread's CPU, and spinning workers
 # on a loaded host inflate it.  Set before numpy is first imported.
 for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
@@ -61,7 +66,10 @@ MUTATION_FRACTION = (0.01, 0.2)  # share of a function's instructions edited per
 X86_ADDR_BASE = 0x10000000
 
 EXPECTED_DIGEST = {
-    "binary_similarity_aggregate": "b68d79de9a0c597c090defc2a001ced3d30cbec5ea6049585723069739ba3cb6",
+    # Re-pinned 2026-12-08: low-list scores now floor (``floor_pct``) instead
+    # of rounding (e8659e4e8) — a semantics change, not drift. Cross-checked
+    # against the independent ``_reference_score`` in ``verify`` below.
+    "binary_similarity_aggregate": "ddfbb8f7187426474c80d9ebf0ac9fa65e79f37b02467ff61f44c50e937b0fa2",
     # The shipped scorer aligns mnemonics by LCS. Both versions agree on every byte score.
     "score_candidate_heuristic": "dbbe8dfab4cdf8d2bc26634100097a6cc1219553f9e4f52ca64aa26e25019719",
 }

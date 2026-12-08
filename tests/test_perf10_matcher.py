@@ -246,6 +246,19 @@ class TestMatcherBenchmarkWindow:
                 }
             )
 
+    def test_pinned_digests_match_real_workloads(self) -> None:
+        # The pinned digests are the no-op proof for the timed kernels. The
+        # suite otherwise stubs EXPECTED_DIGEST to "", so a semantics change
+        # (or a stale pin) left the runner crashing on assert with no test
+        # noticing: every real invocation failed before timing anything.
+        for build in matcher_bench.WORKLOADS:
+            wl = build()
+            result = wl["run"]()
+            wl["verify"](result)
+            assert (
+                matcher_bench._canonical_digest(result) == matcher_bench.EXPECTED_DIGEST[wl["name"]]
+            ), wl["name"]
+
     def test_changed_timed_result_still_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = {"n": 0}
 

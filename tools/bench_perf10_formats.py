@@ -36,6 +36,11 @@ lazy import time
 lazy from collections.abc import Callable
 lazy from typing import Any
 
+# ``from tools.bench_hotpaths import ...`` below needs the repo root on
+# sys.path when this file runs as ``python tools/<name>.py`` (the documented
+# invocation); pytest and ``python -m`` already put it there.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _SEED = 20261029
 _SAMPLES = 9

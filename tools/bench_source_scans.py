@@ -21,6 +21,10 @@ lazy from dataclasses import asdict, is_dataclass
 lazy from pathlib import Path
 lazy from typing import Any
 
+# ``from tools.bench_hotpaths import ...`` below needs the repo root on
+# sys.path when this file runs as ``python tools/<name>.py`` (the documented
+# invocation); pytest and ``python -m`` already put it there.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 lazy from tools.bench_hotpaths import measure
 
 # One BLAS thread: ``process_time_ns`` sums every thread, so a spinning
