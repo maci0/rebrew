@@ -79,6 +79,19 @@ def _memo_pair_keys(key: str, entry: tuple[int, int, int, int, frozenset[str]]) 
         _PAIR_KEYS_MEMO[key] = entry
 
 
+def _saturate_fitness(value: float) -> float:
+    """float(value) saturated to +/-float max on overflow or non-finite."""
+    try:
+        fitness = float(value)
+    except OverflowError:
+        return sys.float_info.max if value >= 0 else -sys.float_info.max
+    if math.isnan(fitness):
+        return sys.float_info.max
+    if math.isinf(fitness):
+        return math.copysign(sys.float_info.max, fitness)
+    return fitness
+
+
 def _pair_fingerprint(src: str, obj_bytes: bytes, cflags: str, symbol: str) -> str:
     """Stable content key for one training pair (excludes score)."""
     h = hashlib.sha256()
@@ -900,20 +913,7 @@ class BinaryMatchingGA:
             # A corrupt cached fitness (NaN sorts first and wins best.c;
             # a huge int raises OverflowError in float()) saturates to
             # the worst score instead of poisoning selection.
-            try:
-                fitness = float(snapshot_fitness)
-            except OverflowError:
-                fitness = (
-                    sys.float_info.max
-                    if snapshot_fitness >= 0
-                    else -sys.float_info.max
-                )
-            if not math.isfinite(fitness):
-                fitness = (
-                    sys.float_info.max
-                    if fitness > 0 or math.isnan(fitness)
-                    else -sys.float_info.max
-                )
+            fitness = _saturate_fitness(snapshot_fitness)
             with self._memo_lock:
                 self._lru_put(self._fitness_memo, src_hash, fitness)
             return fitness
@@ -926,16 +926,7 @@ class BinaryMatchingGA:
             with self._result_lock:
                 peer_fitness = res.fitness
             if res.ok and peer_fitness is not None:
-                try:
-                    peer_value = float(peer_fitness)
-                except OverflowError:
-                    peer_value = sys.float_info.max if peer_fitness >= 0 else -sys.float_info.max
-                if not math.isfinite(peer_value):
-                    peer_value = (
-                        sys.float_info.max
-                        if peer_value > 0 or math.isnan(peer_value)
-                        else -sys.float_info.max
-                    )
+                peer_value = _saturate_fitness(peer_fitness)
                 with self._memo_lock:
                     self._lru_put(self._fitness_memo, src_hash, peer_value)
                 return peer_value

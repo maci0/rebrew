@@ -163,11 +163,11 @@ class TestReportCli:
         assert "max-width:40rem" in index  # narrow-viewport reflow (1.4.10)
         # The dashboard's narrow-viewport card rule, verbatim: one card per row
         # pushed a seven-card summary seven rows down a phone before the table.
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
 
         rule = ".card{min-width:0;flex:1 1 6rem;padding:.4rem .6rem}"
         assert rule in index
-        assert rule in _INDEX_HTML
+        assert rule in INDEX_HTML
         assert "content-visibility:auto" in index  # defer rendering off-screen rows
         # Skip-link target lands clear of the viewport edge (WCAG 2.4.11).
         assert "html{scroll-padding-block-start:1rem}" in index
@@ -1423,7 +1423,7 @@ class TestChromeTokens:
         readable beside its token on the narrow viewport both surfaces
         already reflow for.
         """
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
         from rebrew.coverage.dashboard_assets import VIEWS_JS_WIRE
         from rebrew.coverage.report import _stylesheet
 
@@ -1432,18 +1432,18 @@ class TestChromeTokens:
         assert ".legend dl{grid-template-columns:1fr" in report_narrow
         # Dashboard: the open-contents rules ride the lazy chunk with the
         # meanings; the cold shell keeps only the closed chrome.
-        assert ".legend dl{" not in _INDEX_HTML
+        assert ".legend dl{" not in INDEX_HTML
         assert ".legend dl{display:grid" in VIEWS_JS_WIRE
         assert "@media (max-width:40rem){.legend dl{grid-template-columns:1fr" in VIEWS_JS_WIRE
 
     def test_tokens_resolve_in_the_report_css(self) -> None:
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
         from rebrew.coverage.report import _stylesheet
         from rebrew.theme import TOKENS
 
-        for shell in (_stylesheet(), _INDEX_HTML):
+        for shell in (_stylesheet(), INDEX_HTML):
             assert "var(--rb-" not in shell
-        both = _stylesheet() + _INDEX_HTML
+        both = _stylesheet() + INDEX_HTML
         for value in TOKENS.values():
             # The served copy is squeezed, so a multi-part token (the font
             # stacks) renders without the spaces after its commas.
@@ -1459,13 +1459,13 @@ class TestChromeTokens:
         """
         import re
 
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
         from rebrew.coverage.report import _stylesheet
         from rebrew.status_style import STATUS_HEX
         from rebrew.theme import TOKENS
 
         allowed = set(TOKENS.values()) | set(STATUS_HEX.values())
-        for name, shell in (("report", _stylesheet()), ("dashboard", _INDEX_HTML)):
+        for name, shell in (("report", _stylesheet()), ("dashboard", INDEX_HTML)):
             literals = set(re.findall(r"#[0-9a-fA-F]{3,8}\b", shell)) | set(
                 re.findall(r"font-size:([0-9][0-9a-z.]*)", shell)
             )
@@ -1478,7 +1478,7 @@ class TestChromeTokens:
         whitespace or a stray quote would paint the cell with a mark it does
         not name. The dashboard validates its token the same way.
         """
-        from rebrew.coverage.dashboard import _APP_JS_WIRE
+        from rebrew.coverage.dashboard import APP_JS_WIRE
         from rebrew.coverage.report import _function_rows_html
 
         def row(status: str) -> dict[str, object]:
@@ -1497,7 +1497,7 @@ class TestChromeTokens:
         assert "class='st'" in unknown
         assert "s-FOO" not in unknown
         # The served client keeps the same rule for the dashboard tables.
-        assert "/^[A-Z][A-Z0-9_]*$/" in _APP_JS_WIRE
+        assert "/^[A-Z][A-Z0-9_]*$/" in APP_JS_WIRE
 
 
 def _strings_page() -> str:

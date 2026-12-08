@@ -157,43 +157,6 @@ lazy from rebrew.workspace.status import COVERAGE_DB_STATUSES
 
 log = logging.getLogger(__name__)
 
-_APP_JS_BYTES = APP_JS_BYTES
-_APP_JS_ETAG = APP_JS_ETAG
-_APP_JS_VERSION = APP_JS_VERSION
-_APP_JS_WIRE = APP_JS_WIRE
-_BOOT_GUARD_HASH = BOOT_GUARD_HASH
-_CACHE_IMMUTABLE = CACHE_IMMUTABLE
-_CACHE_REVALIDATE = CACHE_REVALIDATE
-_FAVICON_ETAG = FAVICON_ETAG
-_FAVICON_SVG = FAVICON_SVG
-_FAVICON_SVG_BYTES = FAVICON_SVG_BYTES
-_FAVICON_VERSION = FAVICON_VERSION
-_SOCIAL_ETAG = SOCIAL_ETAG
-_SOCIAL_SVG = SOCIAL_SVG
-_SOCIAL_SVG_BYTES = SOCIAL_SVG_BYTES
-_SOCIAL_VERSION = SOCIAL_VERSION
-_INDEX_ETAG = INDEX_ETAG
-_INDEX_HTML = INDEX_HTML
-_INDEX_HTML_BYTES = INDEX_HTML_BYTES
-_VIEWS_JS_BYTES = VIEWS_JS_BYTES
-_VIEWS_JS_ETAG = VIEWS_JS_ETAG
-_VIEWS_JS_VERSION = VIEWS_JS_VERSION
-_VIEWS_JS_WIRE = VIEWS_JS_WIRE
-_app_js_br = app_js_br
-_app_js_gzip = app_js_gzip
-_app_js_zstd = app_js_zstd
-_index_html_br = index_html_br
-_index_html_gzip = index_html_gzip
-_index_html_zstd = index_html_zstd
-_views_js_br = views_js_br
-_views_js_gzip = views_js_gzip
-_views_js_zstd = views_js_zstd
-_favicon_br = favicon_br
-_favicon_gzip = favicon_gzip
-_favicon_zstd = favicon_zstd
-_social_br = social_br
-_social_gzip = social_gzip
-_social_zstd = social_zstd
 _REQUEST_ID_VALUE = 0
 _DEFAULT_LIMIT = 100
 _MAX_LIMIT = 5000
@@ -213,7 +176,6 @@ _BROTLI_LEVEL = 5
 #: Zstandard compression effort for dynamic JSON responses.
 _ZSTD_LEVEL = 5
 _BOOTSTRAP_WIRE_BUDGET_BYTES = 1024
-_WireEncoding = WireEncoding
 #: Handle longer paging values by sign and limit without converting them to integers.
 _PAGING_DIGIT_LIMIT = 64
 _ACTIVE_CONNECTIONS = 0
@@ -439,7 +401,7 @@ _ENTRY_WIRE_BUDGET_BYTES = _INITCWND_BYTES - _ENTRY_HEADER_RESERVE_BYTES
 # Preference when several encodings share the same positive q-value: zstd
 # (fastest decompress), then br (universal in browsers that lack zstd, e.g.
 # Safari, where it beats gzip by ~14% on the entry flight), then gzip.
-_ENCODING_PREFERENCE: tuple[_WireEncoding, ...] = ("zstd", "br", "gzip")
+_ENCODING_PREFERENCE: tuple[WireEncoding, ...] = ("zstd", "br", "gzip")
 #: Filename shape :mod:`rebrew.coverage.toml` writes and reads: one document per
 #: target.  Repeated here because the ETag and the freshness probe stat the
 #: documents themselves, and a second spelling of the glob would name a
@@ -1161,15 +1123,15 @@ class Dashboard:
         """
         parsed = urlparse(path)
         if parsed.path == "/":
-            return _INDEX_ETAG
+            return INDEX_ETAG
         if parsed.path == "/app.js":
-            return _APP_JS_ETAG
+            return APP_JS_ETAG
         if parsed.path == "/views.js":
-            return _VIEWS_JS_ETAG
+            return VIEWS_JS_ETAG
         if parsed.path == _FAVICON_PATH:
-            return _FAVICON_ETAG
+            return FAVICON_ETAG
         if parsed.path == _SOCIAL_PATH:
-            return _SOCIAL_ETAG
+            return SOCIAL_ETAG
         scope = _query_scope(f"{parsed.path}?{parsed.query}" if parsed.query else "")
         if self.portable:
             stamp = _coverage_etag(self.source)
@@ -1200,15 +1162,15 @@ class Dashboard:
                 405, "method_not_allowed", "method not allowed (read-only; GET, HEAD only)"
             )
         if parsed.path == "/":
-            return 200, "text/html; charset=utf-8", _INDEX_HTML
+            return 200, "text/html; charset=utf-8", INDEX_HTML
         if parsed.path == "/app.js":
-            return 200, "application/javascript; charset=utf-8", _APP_JS_WIRE
+            return 200, "application/javascript; charset=utf-8", APP_JS_WIRE
         if parsed.path == "/views.js":
-            return 200, "application/javascript; charset=utf-8", _VIEWS_JS_WIRE
+            return 200, "application/javascript; charset=utf-8", VIEWS_JS_WIRE
         if parsed.path == _FAVICON_PATH:
-            return 200, "image/svg+xml", _FAVICON_SVG
+            return 200, "image/svg+xml", FAVICON_SVG
         if parsed.path == _SOCIAL_PATH:
-            return 200, "image/svg+xml", _SOCIAL_SVG
+            return 200, "image/svg+xml", SOCIAL_SVG
         if parsed.path == "/api/bootstrap":
             return self._json(200, self._bootstrap_payload())
         if parsed.path == "/api/health":
@@ -1543,10 +1505,10 @@ def _identity_refused(accept_encoding: str) -> bool:
     return accepted.get("*", 1.0) <= 0
 
 
-def _negotiate_encoding(accept_encoding: str) -> _WireEncoding | None:
+def _negotiate_encoding(accept_encoding: str) -> WireEncoding | None:
     """Pick ``zstd``, ``br`` or ``gzip`` by q-value; zstd wins ties."""
     accepted = _parse_accept_encoding(accept_encoding)
-    best: _WireEncoding | None = None
+    best: WireEncoding | None = None
     best_q = 0.0
     for coding in _ENCODING_PREFERENCE:
         weight = _encoding_q(accepted, coding)
@@ -1559,7 +1521,7 @@ def _negotiate_encoding(accept_encoding: str) -> _WireEncoding | None:
     return best
 
 
-def _compress(body: bytes, encoding: _WireEncoding) -> bytes:
+def _compress(body: bytes, encoding: WireEncoding) -> bytes:
     """Compress *body* at the per-request effort for *encoding*.
 
     Gzip ``mtime=0`` like every other compressor here: the ETag is the
@@ -1587,10 +1549,10 @@ def _compress(body: bytes, encoding: _WireEncoding) -> bytes:
 #: dead weight, and a rebuild is a new hash.  The hash is the key, so a
 #: changed body can never be served under its predecessor's blob.
 _BOOTSTRAP_BLOB_LOCK = threading.Lock()
-_BOOTSTRAP_BLOBS: dict[tuple[str, _WireEncoding], bytes] = {}
+_BOOTSTRAP_BLOBS: dict[tuple[str, WireEncoding], bytes] = {}
 
 
-def _precompress_cached(body: bytes, encoding: _WireEncoding) -> bytes | None:
+def _precompress_cached(body: bytes, encoding: WireEncoding) -> bytes | None:
     """Max-effort *encoding* of *body*, cached by content hash (see above)."""
     key_hash = hashlib.sha256(body).hexdigest()
     with _BOOTSTRAP_BLOB_LOCK:
@@ -1609,7 +1571,7 @@ def _precompress_cached(body: bytes, encoding: _WireEncoding) -> bytes | None:
 
 def _maybe_compress(
     body: bytes, accept_encoding: str, *, cold_start: bool = False
-) -> tuple[bytes, _WireEncoding | None]:
+) -> tuple[bytes, WireEncoding | None]:
     """Return ``(body, encoding)``; compress only when it shrinks the wire bytes.
 
     *cold_start* picks the max-effort levels for the preloaded bootstrap body;
@@ -1636,7 +1598,7 @@ def _precompressed_static(
     br_blob: Callable[[], bytes],
     gzip_blob: Callable[[], bytes],
     raw: bytes,
-) -> tuple[bytes, _WireEncoding | None]:
+) -> tuple[bytes, WireEncoding | None]:
     """Serve a lazily cached precompressed blob for the negotiated encoding.
 
     A blob that did not shrink is stored as the raw body, so the per-request
@@ -1676,15 +1638,15 @@ def _success_cache_control(path: str, query: dict[str, list[str]]) -> str:
     # Each hashed URL pins bytes that cannot change under it, so a stale
     # mark or client is a new URL, not a revalidation.  An unhashed request
     # for the same path revalidates, which is what a hand-typed URL gets.
-    if path == "/app.js" and _opt_query(query, "v") == _APP_JS_VERSION:
-        return _CACHE_IMMUTABLE
-    if path == "/views.js" and _opt_query(query, "v") == _VIEWS_JS_VERSION:
-        return _CACHE_IMMUTABLE
-    if path == _FAVICON_PATH and _opt_query(query, "v") == _FAVICON_VERSION:
-        return _CACHE_IMMUTABLE
-    if path == _SOCIAL_PATH and _opt_query(query, "v") == _SOCIAL_VERSION:
-        return _CACHE_IMMUTABLE
-    return _CACHE_REVALIDATE
+    if path == "/app.js" and _opt_query(query, "v") == APP_JS_VERSION:
+        return CACHE_IMMUTABLE
+    if path == "/views.js" and _opt_query(query, "v") == VIEWS_JS_VERSION:
+        return CACHE_IMMUTABLE
+    if path == _FAVICON_PATH and _opt_query(query, "v") == FAVICON_VERSION:
+        return CACHE_IMMUTABLE
+    if path == _SOCIAL_PATH and _opt_query(query, "v") == SOCIAL_VERSION:
+        return CACHE_IMMUTABLE
+    return CACHE_REVALIDATE
 
 
 #: Browser hardening on every response, including the 403 and the 503, which
@@ -1694,7 +1656,7 @@ def _success_cache_control(path: str, query: dict[str, list[str]]) -> str:
 #: confines JSON fetching to same-origin; ``img-src 'self' data:`` allows the
 #: same-origin /favicon.svg mark, which stops a /favicon.ico 404 per load.
 _CSP = (
-    f"default-src 'none'; script-src 'self' '{_BOOT_GUARD_HASH}'; "
+    f"default-src 'none'; script-src 'self' '{BOOT_GUARD_HASH}'; "
     "style-src 'unsafe-inline'; "
     "connect-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'"
 )
@@ -2087,51 +2049,51 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_not_modified(etag, _success_cache_control(parsed.path, query))
             return
 
-        encoding: _WireEncoding | None = None
+        encoding: WireEncoding | None = None
         if status == 200:
             # Shell HTML and the static clients are immutable for a given
             # process: serve the lazily cached zstd/br/gzip blobs instead of
             # recompressing every request.
             accept = self.headers.get("Accept-Encoding", "")
-            if body is _INDEX_HTML:
+            if body is INDEX_HTML:
                 body_bytes, encoding = _precompressed_static(
                     accept,
-                    zstd_blob=_index_html_zstd,
-                    br_blob=_index_html_br,
-                    gzip_blob=_index_html_gzip,
-                    raw=_INDEX_HTML_BYTES,
+                    zstd_blob=index_html_zstd,
+                    br_blob=index_html_br,
+                    gzip_blob=index_html_gzip,
+                    raw=INDEX_HTML_BYTES,
                 )
-            elif body is _APP_JS_WIRE:
+            elif body is APP_JS_WIRE:
                 body_bytes, encoding = _precompressed_static(
                     accept,
-                    zstd_blob=_app_js_zstd,
-                    br_blob=_app_js_br,
-                    gzip_blob=_app_js_gzip,
-                    raw=_APP_JS_BYTES,
+                    zstd_blob=app_js_zstd,
+                    br_blob=app_js_br,
+                    gzip_blob=app_js_gzip,
+                    raw=APP_JS_BYTES,
                 )
-            elif body is _VIEWS_JS_WIRE:
+            elif body is VIEWS_JS_WIRE:
                 body_bytes, encoding = _precompressed_static(
                     accept,
-                    zstd_blob=_views_js_zstd,
-                    br_blob=_views_js_br,
-                    gzip_blob=_views_js_gzip,
-                    raw=_VIEWS_JS_BYTES,
+                    zstd_blob=views_js_zstd,
+                    br_blob=views_js_br,
+                    gzip_blob=views_js_gzip,
+                    raw=VIEWS_JS_BYTES,
                 )
-            elif body is _FAVICON_SVG:
+            elif body is FAVICON_SVG:
                 body_bytes, encoding = _precompressed_static(
                     accept,
-                    zstd_blob=_favicon_zstd,
-                    br_blob=_favicon_br,
-                    gzip_blob=_favicon_gzip,
-                    raw=_FAVICON_SVG_BYTES,
+                    zstd_blob=favicon_zstd,
+                    br_blob=favicon_br,
+                    gzip_blob=favicon_gzip,
+                    raw=FAVICON_SVG_BYTES,
                 )
-            elif body is _SOCIAL_SVG:
+            elif body is SOCIAL_SVG:
                 body_bytes, encoding = _precompressed_static(
                     accept,
-                    zstd_blob=_social_zstd,
-                    br_blob=_social_br,
-                    gzip_blob=_social_gzip,
-                    raw=_SOCIAL_SVG_BYTES,
+                    zstd_blob=social_zstd,
+                    br_blob=social_br,
+                    gzip_blob=social_gzip,
+                    raw=SOCIAL_SVG_BYTES,
                 )
             else:
                 body_bytes, encoding = _maybe_compress(
@@ -2955,21 +2917,21 @@ def main(
     # before the view can paint.  Favicon and share card ride along so their
     # first (and only, immutable) fetch is never the cold one either.
     for warm in (
-        _index_html_zstd,
-        _index_html_br,
-        _index_html_gzip,
-        _app_js_zstd,
-        _app_js_br,
-        _app_js_gzip,
-        _views_js_zstd,
-        _views_js_br,
-        _views_js_gzip,
-        _favicon_zstd,
-        _favicon_br,
-        _favicon_gzip,
-        _social_zstd,
-        _social_br,
-        _social_gzip,
+        index_html_zstd,
+        index_html_br,
+        index_html_gzip,
+        app_js_zstd,
+        app_js_br,
+        app_js_gzip,
+        views_js_zstd,
+        views_js_br,
+        views_js_gzip,
+        favicon_zstd,
+        favicon_br,
+        favicon_gzip,
+        social_zstd,
+        social_br,
+        social_gzip,
     ):
         warm()
     _Handler.dashboard = Dashboard(

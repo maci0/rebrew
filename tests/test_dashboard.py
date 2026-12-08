@@ -33,14 +33,14 @@ from typer.testing import CliRunner
 
 from rebrew.coverage import dashboard as dashboard_module
 from rebrew.coverage.dashboard import (
-    _APP_JS_VERSION,
-    _APP_JS_WIRE,
     _BOOTSTRAP_FUNCTION_LIMIT,
     _DEFAULT_LIMIT,
-    _FAVICON_VERSION,
-    _SOCIAL_VERSION,
-    _VIEWS_JS_VERSION,
-    _VIEWS_JS_WIRE,
+    APP_JS_VERSION,
+    APP_JS_WIRE,
+    FAVICON_VERSION,
+    SOCIAL_VERSION,
+    VIEWS_JS_VERSION,
+    VIEWS_JS_WIRE,
     Dashboard,
     _DashboardServer,
     _files_display,
@@ -145,7 +145,7 @@ def _run_script(script: str, *, core_only: bool = False, **env: str) -> None:
     environ.update(env)
     result = subprocess.run(
         [bun, str(Path(__file__).with_name(script))],
-        input=_APP_JS_WIRE if core_only else _VIEWS_JS_WIRE + "\n" + _APP_JS_WIRE,
+        input=APP_JS_WIRE if core_only else VIEWS_JS_WIRE + "\n" + APP_JS_WIRE,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -1053,10 +1053,9 @@ class TestHandle:
         _, _, views_js = dashboard.handle("GET", VIEWS_JS_URL, {})
         body = html + js + views_js
         assert (
-            f'<script src="/app.js?v={_APP_JS_VERSION}" defer fetchpriority="high"></script>'
-            in html
+            f'<script src="/app.js?v={APP_JS_VERSION}" defer fetchpriority="high"></script>' in html
         )
-        assert f'rel="preload" href="/app.js?v={_APP_JS_VERSION}" as="script"' in html
+        assert f'rel="preload" href="/app.js?v={APP_JS_VERSION}" as="script"' in html
         # The lazy chunk is not on the cold flight at all: no modulepreload,
         # so a Functions-only visit downloads only the entry assets plus the
         # preloaded bootstrap. It is fetched on first intent (lazy-tab
@@ -1296,7 +1295,7 @@ class TestHandle:
         status, content_type, body = dashboard.handle("GET", "/app.js", {})
         assert status == 200
         assert "javascript" in content_type
-        assert body is _APP_JS_WIRE
+        assert body is APP_JS_WIRE
         assert 'get("/api/bootstrap")' in body
         # Comments stay in the source, not on the wire: a full-line comment
         # is dropped whole, and a comment after code is cut at the marker.
@@ -1324,7 +1323,7 @@ class TestHandle:
 
     def test_boot_guard_is_inline_and_runs_after_the_client(self, dashboard: Dashboard) -> None:
         """The guard is inline but still ordered after the deferred client."""
-        from rebrew.coverage.dashboard import _BOOT_GUARD_HASH
+        from rebrew.coverage.dashboard import BOOT_GUARD_HASH
 
         _, _, html = dashboard.handle("GET", "/", {})
         assert f'<script src="{APP_JS_URL}" defer fetchpriority="high"></script>' in html
@@ -1349,7 +1348,7 @@ class TestHandle:
         assert "location.reload()" in BOOT_GUARD_JS
         # Inline, but the policy still names only this script, not
         # 'unsafe-inline'.
-        assert _BOOT_GUARD_HASH.startswith("sha256-")
+        assert BOOT_GUARD_HASH.startswith("sha256-")
         assert "onerror" not in html
 
     def test_csp_hash_covers_the_served_inline_guard(self, dashboard: Dashboard) -> None:
@@ -1361,18 +1360,18 @@ class TestHandle:
         from unittest.mock import Mock
 
         from rebrew.coverage.dashboard import (
-            _BOOT_GUARD_HASH,
-            _INDEX_HTML,
+            BOOT_GUARD_HASH,
+            INDEX_HTML,
             _Handler,
             allowed_hosts_for,
         )
 
-        match = re.search(r"<script>(.*?)</script>", _INDEX_HTML, re.S)
+        match = re.search(r"<script>(.*?)</script>", INDEX_HTML, re.S)
         assert match is not None
         served = (
             "sha256-" + base64.b64encode(hashlib.sha256(match.group(1).encode()).digest()).decode()
         )
-        assert served == _BOOT_GUARD_HASH
+        assert served == BOOT_GUARD_HASH
 
         handler = _Handler.__new__(_Handler)
         handler.headers = {"Host": "127.0.0.1:8000"}
@@ -1387,7 +1386,7 @@ class TestHandle:
         csp = dict(call.args for call in handler.send_header.call_args_list)[
             "Content-Security-Policy"
         ]
-        assert f"script-src 'self' '{_BOOT_GUARD_HASH}'" in csp
+        assert f"script-src 'self' '{BOOT_GUARD_HASH}'" in csp
         assert "unsafe-inline" not in csp.split("style-src")[0]
 
     def test_api_bootstrap(self, dashboard: Dashboard) -> None:
@@ -2213,12 +2212,12 @@ class TestCli:
             return _warm
 
         for name in (
-            "_index_html_zstd",
-            "_index_html_br",
-            "_index_html_gzip",
-            "_app_js_zstd",
-            "_app_js_br",
-            "_app_js_gzip",
+            "index_html_zstd",
+            "index_html_br",
+            "index_html_gzip",
+            "app_js_zstd",
+            "app_js_br",
+            "app_js_gzip",
         ):
             monkeypatch.setattr(dashboard_module, name, _spy(name))
         monkeypatch.setattr(
@@ -2232,12 +2231,12 @@ class TestCli:
         result = CliRunner().invoke(app, ["--snapshots", str(tmp_path / "db"), "--port", "0"])
         assert result.exit_code == 0, result.output
         assert warmed == [
-            "_index_html_zstd",
-            "_index_html_br",
-            "_index_html_gzip",
-            "_app_js_zstd",
-            "_app_js_br",
-            "_app_js_gzip",
+            "index_html_zstd",
+            "index_html_br",
+            "index_html_gzip",
+            "app_js_zstd",
+            "app_js_br",
+            "app_js_gzip",
         ]
 
     def test_invalid_telemetry_closes_the_bound_listener(
@@ -2869,13 +2868,13 @@ class TestEncodingNegotiation:
         from unittest.mock import Mock
 
         from rebrew.coverage.dashboard import (
-            _INDEX_HTML_BYTES,
+            INDEX_HTML_BYTES,
             _Handler,
-            _index_html_zstd,
             allowed_hosts_for,
+            index_html_zstd,
         )
 
-        assert _index_html_zstd()
+        assert index_html_zstd()
         handler = _Handler.__new__(_Handler)
         handler.headers = {
             "Host": "127.0.0.1:8000",
@@ -2892,9 +2891,9 @@ class TestEncodingNegotiation:
         headers = dict(call.args for call in handler.send_header.call_args_list)
         body = handler.wfile.getvalue()
         assert headers["Content-Encoding"] == "zstd"
-        assert body == _index_html_zstd()
-        assert zstd_decompress(body) == _INDEX_HTML_BYTES
-        assert len(body) < len(_INDEX_HTML_BYTES)
+        assert body == index_html_zstd()
+        assert zstd_decompress(body) == INDEX_HTML_BYTES
+        assert len(body) < len(INDEX_HTML_BYTES)
 
     def test_boot_guard_rides_the_precompressed_shell(self, dashboard: Dashboard) -> None:
         """The inline guard costs no second request, only shell bytes."""
@@ -3064,13 +3063,13 @@ class TestEncodingNegotiation:
         wire = 0
         for path in ENTRY_PATHS:
             is_index = path == "/"
-            raw = dashboard_module._INDEX_HTML_BYTES if is_index else dashboard_module._APP_JS_BYTES
+            raw = dashboard_module.INDEX_HTML_BYTES if is_index else dashboard_module.APP_JS_BYTES
             zstd_blob = (
-                dashboard_module._index_html_zstd if is_index else dashboard_module._app_js_zstd
+                dashboard_module.index_html_zstd if is_index else dashboard_module.app_js_zstd
             )
-            br_blob = dashboard_module._index_html_br if is_index else dashboard_module._app_js_br
+            br_blob = dashboard_module.index_html_br if is_index else dashboard_module.app_js_br
             gzip_blob = (
-                dashboard_module._index_html_gzip if is_index else dashboard_module._app_js_gzip
+                dashboard_module.index_html_gzip if is_index else dashboard_module.app_js_gzip
             )
             body, encoding = _precompressed_static(
                 accept, zstd_blob=zstd_blob, br_blob=br_blob, gzip_blob=gzip_blob, raw=raw
@@ -3097,9 +3096,9 @@ class TestEncodingNegotiation:
         that gates interactivity, and a compatibility branch there is the same
         cost.
         """
-        from rebrew.coverage.dashboard import _APP_JS_WIRE, _INDEX_HTML
+        from rebrew.coverage.dashboard import APP_JS_WIRE, INDEX_HTML
 
-        for asset in (_INDEX_HTML, _APP_JS_WIRE):
+        for asset in (INDEX_HTML, APP_JS_WIRE):
             assert "-webkit-overflow-scrolling" not in asset
 
     def test_va_cells_do_not_wrap_mid_address(self) -> None:
@@ -3114,12 +3113,12 @@ class TestEncodingNegotiation:
         squeeze lands: ``0x00401000`` breaks across two lines and the row's key
         is no longer scannable.
         """
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
 
-        assert "td.va{white-space:nowrap}" in _INDEX_HTML
+        assert "td.va{white-space:nowrap}" in INDEX_HTML
         # It is inert on `th`, which is nowrap, so it shares the rule with `td`.
-        assert "th,td{" in _INDEX_HTML
-        assert "overflow-wrap:anywhere}" in _INDEX_HTML
+        assert "th,td{" in INDEX_HTML
+        assert "overflow-wrap:anywhere}" in INDEX_HTML
 
     def test_hidden_wins_over_every_author_display_rule(self) -> None:
         """``hidden`` must hide, on every element the client toggles it on.
@@ -3128,11 +3127,11 @@ class TestEncodingNegotiation:
         Its ``[hidden]`` rule needs ``!important`` to override that more
         specific selector and keep hidden controls out of the tab order.
         """
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
 
-        assert "[hidden]{display:none !important}" in _INDEX_HTML
+        assert "[hidden]{display:none !important}" in INDEX_HTML
         # Keep the shared reset important so it beats normal author display rules.
-        assert not re.search(r"\[hidden\]\s*\{\s*display:\s*none;\s*\}", _INDEX_HTML)
+        assert not re.search(r"\[hidden\]\s*\{\s*display:\s*none;\s*\}", INDEX_HTML)
 
     def test_selected_card_and_tab_do_not_resize(self) -> None:
         """Selecting a card or a tab must not re-lay out the row around it.
@@ -3141,9 +3140,9 @@ class TestEncodingNegotiation:
         box, which shifts every card and tab after the selected one and, on a
         wrapped tab strip, moves the control the reader is aiming at.
         """
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
 
-        active = _INDEX_HTML.split("button.card.active")[1].split("}")[0]
+        active = INDEX_HTML.split("button.card.active")[1].split("}")[0]
         assert "box-shadow:0 0 0 2px" in active
         assert "border-width" not in active
 
@@ -3157,13 +3156,13 @@ class TestEncodingNegotiation:
         interactive role uses. Both rules read the shared tokens, so the
         shell and the report cannot drift apart on them.
         """
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
         from rebrew.theme import TOKENS
 
-        assert ":root{color-scheme:light}" in _INDEX_HTML
-        assert "scroll-behavior" not in _INDEX_HTML  # UA default is auto
+        assert ":root{color-scheme:light}" in INDEX_HTML
+        assert "scroll-behavior" not in INDEX_HTML  # UA default is auto
         assert f"::selection{{background:{TOKENS['accent']};color:{TOKENS['surface']}}}" in (
-            _INDEX_HTML
+            INDEX_HTML
         )
 
     def test_busy_veil_is_viewport_pinned_not_centred_in_the_table(self) -> None:
@@ -3175,9 +3174,9 @@ class TestEncodingNegotiation:
         load: the click reads as dead.  A fixed pill at the viewport corner is
         visible from wherever the load was triggered.
         """
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
 
-        veil = _INDEX_HTML.split('.table-scroll[aria-busy="true"]::after{')[1].split("}")[0]
+        veil = INDEX_HTML.split('.table-scroll[aria-busy="true"]::after{')[1].split("}")[0]
         assert "position:fixed" in veil
         assert "inset:auto 1rem 1rem auto" in veil
         assert "position:absolute" not in veil
@@ -3190,23 +3189,23 @@ class TestEncodingNegotiation:
         region scrolls in place.  The sticky title band keeps orientation
         while that region scrolls.
         """
-        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard import INDEX_HTML
 
-        assert ".table-scroll{max-height:60vh;overflow-y:auto}" in _INDEX_HTML
-        assert "h1{position:sticky;top:0;z-index:1}" in _INDEX_HTML
+        assert ".table-scroll{max-height:60vh;overflow-y:auto}" in INDEX_HTML
+        assert "h1{position:sticky;top:0;z-index:1}" in INDEX_HTML
         # The sticky band is about 3.5rem tall (1.5rem padding + title line):
         # focusing a control below it must scroll it clear (WCAG 2.4.11).
-        assert "html{scroll-padding-top:5rem;scroll-padding-bottom:5rem}" in _INDEX_HTML
+        assert "html{scroll-padding-top:5rem;scroll-padding-bottom:5rem}" in INDEX_HTML
         # Inside the capped region the page padding does not apply: rows
         # scrolled to the region top sit under the sticky title band, so
         # the region needs the same clearance for keyboard focus.
-        assert ".table-scroll{scroll-padding-top:6rem}" in _INDEX_HTML
+        assert ".table-scroll{scroll-padding-top:6rem}" in INDEX_HTML
         # The capped region scrolls its rows under the header: without a
         # sticky header row the column names scroll away with the first
         # rows, and on Sections (15 columns) the reader loses which count
         # is which mid-table.  The header carries an opaque ground, so
         # rows pass under it without showing through.
-        header = _INDEX_HTML.split("th{")[1].split("}")[0]
+        header = INDEX_HTML.split("th{")[1].split("}")[0]
         assert "position:sticky;top:0" in header, header
 
     def test_page_hint_never_renders_an_absent_tip(self) -> None:
@@ -3216,9 +3215,9 @@ class TestEncodingNegotiation:
         unpaged and passes neither ``tip`` nor ``tipCapped``, so the count has
         to stand alone rather than end in a stray ``undefined``.
         """
-        from rebrew.coverage.dashboard import _APP_JS_WIRE
+        from rebrew.coverage.dashboard import APP_JS_WIRE
 
-        assert "hint.textContent=tail?msg" in _APP_JS_WIRE
+        assert "hint.textContent=tail?msg" in APP_JS_WIRE
 
     def test_history_rows_are_positional_only(self) -> None:
         """``historyRowHtml`` takes the ``cols`` array, not the old object row.
@@ -3228,10 +3227,10 @@ class TestEncodingNegotiation:
         renderer used to unpack is a branch no response can reach, and it ships
         on the cold path.
         """
-        from rebrew.coverage.dashboard import _VIEWS_JS_WIRE
+        from rebrew.coverage.dashboard import VIEWS_JS_WIRE
 
-        assert "historyRowHtml=(r) =>" in _VIEWS_JS_WIRE
-        assert "Array.isArray(h)" not in _VIEWS_JS_WIRE
+        assert "historyRowHtml=(r) =>" in VIEWS_JS_WIRE
+        assert "Array.isArray(h)" not in VIEWS_JS_WIRE
 
     def test_bootstrap_json_compresses_at_max_effort(self) -> None:
         """The preloaded cold-start body pays max effort, later routes do not.
@@ -3591,7 +3590,7 @@ class TestHostValidation:
         """HTML/JSON over Accept-Encoding: gzip shrink on the wire; ETag enables 304."""
         import gzip
 
-        from rebrew.coverage.dashboard import _INDEX_ETAG, _Handler, allowed_hosts_for
+        from rebrew.coverage.dashboard import INDEX_ETAG, _Handler, allowed_hosts_for
 
         handler = _Handler.__new__(_Handler)
         handler.headers = {
@@ -3617,7 +3616,7 @@ class TestHostValidation:
         handler._respond("GET")
         assert [v for k, v in sent if k == "status"] == [200]
         assert ("Content-Encoding", "gzip") in sent
-        assert ("ETag", _INDEX_ETAG) in sent
+        assert ("ETag", INDEX_ETAG) in sent
         assert ("Vary", "Accept-Encoding") in sent
         assert ("Cache-Control", "private, no-cache") in sent
         raw = b"".join(written)
@@ -3630,7 +3629,7 @@ class TestHostValidation:
         written.clear()
         handler.headers = {
             "Host": "127.0.0.1:8000",
-            "If-None-Match": _INDEX_ETAG,
+            "If-None-Match": INDEX_ETAG,
         }
         handler._respond("GET")
         assert [v for k, v in sent if k == "status"] == [304]
@@ -3639,13 +3638,13 @@ class TestHostValidation:
     @pytest.mark.parametrize(
         ("path", "cache_control"),
         [
-            (f"/app.js?v={_APP_JS_VERSION}", "private, max-age=31536000, immutable"),
+            (f"/app.js?v={APP_JS_VERSION}", "private, max-age=31536000, immutable"),
             ("/app.js?v=stale", "private, no-cache"),
             ("/app.js", "private, no-cache"),
-            (f"/favicon.svg?v={_FAVICON_VERSION}", "private, max-age=31536000, immutable"),
+            (f"/favicon.svg?v={FAVICON_VERSION}", "private, max-age=31536000, immutable"),
             ("/favicon.svg?v=stale", "private, no-cache"),
             ("/favicon.svg", "private, no-cache"),
-            (f"/og.svg?v={_SOCIAL_VERSION}", "private, max-age=31536000, immutable"),
+            (f"/og.svg?v={SOCIAL_VERSION}", "private, max-age=31536000, immutable"),
             ("/og.svg?v=stale", "private, no-cache"),
             ("/og.svg", "private, no-cache"),
             ("/", "private, no-cache"),
@@ -3692,7 +3691,7 @@ class TestHostValidation:
         revalidating on every load."""
         _, _, html = dashboard.handle("GET", "/", {})
         assert (
-            f'<link rel="icon" href="/favicon.svg?v={_FAVICON_VERSION}" type="image/svg+xml"'
+            f'<link rel="icon" href="/favicon.svg?v={FAVICON_VERSION}" type="image/svg+xml"'
             ' sizes="any" fetchpriority="low">' in html
         )
         assert "data:image/svg+xml" not in html
@@ -3730,16 +3729,16 @@ class TestHostValidation:
 
     def test_social_card_hash_matches_the_served_bytes(self, dashboard: Dashboard) -> None:
         """The version in the hashed URL is the hash of the body behind it."""
-        from rebrew.coverage.dashboard import _SOCIAL_SVG_BYTES
+        from rebrew.coverage.dashboard import SOCIAL_SVG_BYTES
 
-        assert hashlib.sha256(_SOCIAL_SVG_BYTES).hexdigest()[:16] == _SOCIAL_VERSION
+        assert hashlib.sha256(SOCIAL_SVG_BYTES).hexdigest()[:16] == SOCIAL_VERSION
 
     def test_favicon_hash_matches_the_served_bytes(self, dashboard: Dashboard) -> None:
         """The version in the icon URL is the hash of the body behind it, so
         a changed mark is a changed URL and the immutable header stays true."""
-        from rebrew.coverage.dashboard import _FAVICON_SVG_BYTES
+        from rebrew.coverage.dashboard import FAVICON_SVG_BYTES
 
-        assert hashlib.sha256(_FAVICON_SVG_BYTES).hexdigest()[:16] == _FAVICON_VERSION
+        assert hashlib.sha256(FAVICON_SVG_BYTES).hexdigest()[:16] == FAVICON_VERSION
 
     def test_handler_304_skips_the_route_query(self, dashboard: Dashboard) -> None:
         """A matching If-None-Match on a JSON route answers 304 without querying."""
@@ -4007,8 +4006,8 @@ class TestHostValidation:
         assert 'get("/api/bootstrap")' in js
         assert 'rel="preload" href="/api/bootstrap" as="fetch" crossorigin' in html
         assert 'fetchpriority="high"' in html
-        assert f'rel="preload" href="/app.js?v={_APP_JS_VERSION}" as="script"' in html
-        assert f'src="/app.js?v={_APP_JS_VERSION}" defer fetchpriority="high"' in html
+        assert f'rel="preload" href="/app.js?v={APP_JS_VERSION}" as="script"' in html
+        assert f'src="/app.js?v={APP_JS_VERSION}" defer fetchpriority="high"' in html
         # preload crossorigin=anonymous uses credentials "same-origin"; any other
         # fetch credentials mode misses the preload and downloads bootstrap twice.
         assert "await fetch(path,{signal})" in js
@@ -4030,16 +4029,16 @@ class TestHostValidation:
     @pytest.mark.parametrize(
         ("path", "accept", "encoding", "prefix", "raw_attr"),
         [
-            ("/", "gzip", "gzip", "_index_html", "_INDEX_HTML_BYTES"),
-            ("/", "gzip,zstd", "zstd", "_index_html", "_INDEX_HTML_BYTES"),
-            ("/", "br", "br", "_index_html", "_INDEX_HTML_BYTES"),
-            ("/app.js", "zstd;q=0.1,gzip;q=0.9", "gzip", "_app_js", "_APP_JS_BYTES"),
-            ("/app.js", "zstd", "zstd", "_app_js", "_APP_JS_BYTES"),
-            ("/app.js", "identity", None, "_app_js", "_APP_JS_BYTES"),
-            ("/favicon.svg", "gzip", "gzip", "_favicon", "_FAVICON_SVG_BYTES"),
-            ("/favicon.svg", "identity", None, "_favicon", "_FAVICON_SVG_BYTES"),
-            ("/og.svg", "br", "br", "_social", "_SOCIAL_SVG_BYTES"),
-            ("/og.svg", "zstd", "zstd", "_social", "_SOCIAL_SVG_BYTES"),
+            ("/", "gzip", "gzip", "index_html", "INDEX_HTML_BYTES"),
+            ("/", "gzip,zstd", "zstd", "index_html", "INDEX_HTML_BYTES"),
+            ("/", "br", "br", "index_html", "INDEX_HTML_BYTES"),
+            ("/app.js", "zstd;q=0.1,gzip;q=0.9", "gzip", "app_js", "APP_JS_BYTES"),
+            ("/app.js", "zstd", "zstd", "app_js", "APP_JS_BYTES"),
+            ("/app.js", "identity", None, "app_js", "APP_JS_BYTES"),
+            ("/favicon.svg", "gzip", "gzip", "favicon", "FAVICON_SVG_BYTES"),
+            ("/favicon.svg", "identity", None, "favicon", "FAVICON_SVG_BYTES"),
+            ("/og.svg", "br", "br", "social", "SOCIAL_SVG_BYTES"),
+            ("/og.svg", "zstd", "zstd", "social", "SOCIAL_SVG_BYTES"),
         ],
     )
     def test_handler_serves_precompressed_static(
@@ -6182,20 +6181,20 @@ class TestOpenApiSpec:
         gains a hashed URL without a spec entry fails here.
         """
         from rebrew.coverage.dashboard import (
-            _APP_JS_VERSION,
-            _CACHE_IMMUTABLE,
-            _SOCIAL_VERSION,
+            APP_JS_VERSION,
+            CACHE_IMMUTABLE,
+            SOCIAL_VERSION,
             _success_cache_control,
         )
 
         spec = _spec()
         for path, version in (
-            ("/app.js", _APP_JS_VERSION),
-            ("/views.js", _VIEWS_JS_VERSION),
-            ("/favicon.svg", _FAVICON_VERSION),
-            ("/og.svg", _SOCIAL_VERSION),
+            ("/app.js", APP_JS_VERSION),
+            ("/views.js", VIEWS_JS_VERSION),
+            ("/favicon.svg", FAVICON_VERSION),
+            ("/og.svg", SOCIAL_VERSION),
         ):
-            assert _success_cache_control(path, {"v": [version]}) == _CACHE_IMMUTABLE, path
+            assert _success_cache_control(path, {"v": [version]}) == CACHE_IMMUTABLE, path
             for method in ("get", "head"):
                 parameters = spec["paths"][path][method]["parameters"]
                 assert [p["$ref"].rsplit("/", 1)[-1] for p in parameters] == ["CacheBuster"], (
@@ -6874,16 +6873,16 @@ class TestHumanReadableContract:
         parameter, and a page that names ``/app.js`` alone reads as a favicon
         that revalidates on every load.
         """
-        from rebrew.coverage.dashboard import _CACHE_IMMUTABLE, _success_cache_control
+        from rebrew.coverage.dashboard import CACHE_IMMUTABLE, _success_cache_control
 
         sentence = _sentence_containing(_coverage_note_block(), "`Cache-Control` is")
         for path, version in (
-            ("/app.js", _APP_JS_VERSION),
-            ("/views.js", _VIEWS_JS_VERSION),
-            ("/favicon.svg", _FAVICON_VERSION),
-            ("/og.svg", _SOCIAL_VERSION),
+            ("/app.js", APP_JS_VERSION),
+            ("/views.js", VIEWS_JS_VERSION),
+            ("/favicon.svg", FAVICON_VERSION),
+            ("/og.svg", SOCIAL_VERSION),
         ):
-            assert _success_cache_control(path, {"v": [version]}) == _CACHE_IMMUTABLE, path
+            assert _success_cache_control(path, {"v": [version]}) == CACHE_IMMUTABLE, path
             assert path in sentence, path
 
     def test_bootstrap_null_case_is_the_empty_directory(self, empty_dashboard: Dashboard) -> None:
