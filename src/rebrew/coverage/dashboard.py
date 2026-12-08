@@ -662,9 +662,8 @@ def _folded_history_names(snapshot: CoverageSnapshot) -> Mapping[int, str]:
 def _folded_history_status(snapshot: CoverageSnapshot) -> tuple[str, ...]:
     """Folded ``"old new"`` status text per history row, built once per snapshot.
 
-    The history search matches against the same joined string the query
-    loop used to refold per request; caching it per snapshot matches the
-    function/global folds above.
+    The history search matches against this joined string; caching it per
+    snapshot matches the function/global folds above.
     """
     return _cached_fold(
         _FOLDED_HISTORY_STATUS,

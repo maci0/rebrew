@@ -43,8 +43,8 @@ def config_warn(msg: str) -> None:
 # These live here because config is the layer every other module is allowed to
 # import.  Each constant is *used* by a higher layer (``rebrew.metadata.functions``,
 # ``rebrew.compiler.toolchain``, ``rebrew.skills``) but is part of the project layout
-# and environment this module describes, so a reader that needed it used to
-# import the higher module and closed an import cycle.
+# and environment this module describes, so a reader that needs one does
+# not import a higher module and close an import cycle.
 # ---------------------------------------------------------------------------
 
 METADATA_FILENAME = "rebrew-functions.toml"
@@ -447,8 +447,7 @@ class LinkConfig:
     Mirrors the ``[link]`` section of ``rebrew-project.toml``.  ``rebrew
     build round-trip --fix-headers`` patches the reasm copy with these values, and
     the round-trip report's ``header_parity`` compares them against the
-    original binary so header mismatches are visible (previously only .text
-    bytes were checked).
+    original binary so header mismatches are visible alongside .text bytes.
     """
 
     file_align: int | None = None

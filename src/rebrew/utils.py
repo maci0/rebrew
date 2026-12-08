@@ -1986,8 +1986,8 @@ def read_source_bytes_text(path: Path) -> tuple[bytes, str, str]:
     :func:`read_source_text`.  Publishes the same memo entry
     ``read_source_text`` would (unless racily clean), so a following
     ``read_source_text``/``read_source_bindings`` reuses it instead of
-    re-reading.  Callers only use it where they previously paid a second
-    ``read_bytes`` plus a lossy re-decode of the same file.
+    re-reading.  Callers use it where a second ``read_bytes`` plus a lossy
+    re-decode of the same file would otherwise be needed.
     """
     raw = path.read_bytes()
     encoding = detect_source_encoding(raw)

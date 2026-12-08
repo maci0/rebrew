@@ -560,14 +560,15 @@ The configured execution backend and its profile restrictions still apply.
 `rebrew toolchain` (see [CLI.md](CLI.md)) manages compiler toolchains
 through a uniform abstraction (`rebrew.compiler.toolchain`), modeled on Godbolt's
 Compiler Explorer convention: **one container image per toolchain-version**,
-with the compiler behind a wrapper inside the image. **Every shipped toolchain
-is image-backed**: its image supplies Wine, DOSBox or a native Linux compiler.
-Docker is the default local backend; select Podman or, for supported 32-bit
-MSVC/Wine profiles, [experimental unshare](#experimental-unshare-backend)
-through `execution_backend`. There is no host Wine/wibo/DOSBox fallback; a
-missing image is a hard error (run `rebrew toolchain build <name>` or
-`rebrew toolchain pull <name>`). A plugin toolchain registered without an image
-executes its vendored binary directly; no PATH lookup is used. The image build source (Dockerfiles,
+with the compiler behind a wrapper inside the image. All 346 shipped
+toolchains are image-backed: each image supplies Wine, DOSBox, or a native
+Linux compiler (see `rebrew toolchain list`). Docker is the default local
+backend; select Podman or, for supported 32-bit MSVC/Wine profiles,
+[experimental unshare](#experimental-unshare-backend) through
+`execution_backend`. There is no host Wine/wibo/DOSBox fallback for shipped
+profiles; a missing image is a hard error (run `rebrew toolchain build <name>`
+or `rebrew toolchain pull <name>`). A plugin toolchain registered without an
+image executes its vendored binary directly; no PATH lookup is used. The image build source (Dockerfiles,
 wrappers, the shared `base`) lives in the standalone **recompile-toolchains**
 checkout: the sibling repo (overridable via `REBREW_TOOLCHAINS_DIR`),
 and `rebrew toolchain build` and `rebrew toolchain vendor` read it from there.

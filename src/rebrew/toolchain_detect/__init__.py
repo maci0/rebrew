@@ -39,7 +39,7 @@ Families:
 - ``watcom`` — Watcom C/C++ (watcom-win32 9.x–11.0, Open Watcom).  Evidence:
   underscore-prefixed ``_TEXT``/``_DATA``/``_BSS`` sections and Watcom runtime
   strings.  Byte-matching: ``watcom-2.0-win32`` (wcc386) and ``watcom-2.0-win16`` (wcc, 16-bit
-  DOS) profiles exist; ``rebrew doctor`` no longer flags these as blockers.
+  DOS) profiles exist; both are detected profiles, not doctor blockers.
 
 Usage:
 

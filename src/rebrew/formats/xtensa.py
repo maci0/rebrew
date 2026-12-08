@@ -1,7 +1,7 @@
 """Little-endian Xtensa ELF32 RELA decoding and exact operand relocation.
 
-LIEF owns the ELF layout and symbols but currently loses Xtensa relocation
-kinds. Read only the standard RELA entries from its section contents.
+LIEF owns the ELF layout and symbols but loses Xtensa relocation kinds,
+so only the standard RELA entries are read from its section contents.
 """
 
 from __future__ import annotations

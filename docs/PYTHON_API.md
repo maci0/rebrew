@@ -172,7 +172,7 @@ The compiler itself can still be refused with `compiler_not_installed`.
 
 `upload_scratch` itself needs only `post`; its protocol also declares `get`
 for `verify_compiler`.
-Build its `data` and `files` mappings with `build_scratch_payload`.
+Build its `data` and `files` mappings with `rebrew.decompme.build_scratch_payload`.
 Invalid mappings fail validation before a request. Connect-stage errors
 and HTTP 408, 425, 429, or 503 may retry. Read timeouts and HTTP 500,
 502, or 504 are final because the first request may have created a scratch.

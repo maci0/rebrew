@@ -11,7 +11,7 @@ This runs that idea over every declaration in a function, one at a time,
 keeping only moves that improve the score.  It complements the GA's random
 ``mut_toggle_volatile`` (``rebrew match run``): this is the exhaustive,
 deterministic, one-variable-at-a-time sweep for when the GA stalls on an
-allocator wall. The candidate set is :data:`QUALIFIERS` (currently only
+allocator wall. The candidate set is :data:`QUALIFIERS` (only
 ``volatile``); declarations already qualified are skipped.
 
 Generalized from guild-rebrew's ``scripts/qualsweep.py`` (MSVC6/x86-32

@@ -134,10 +134,10 @@ def historical_source_paths(
 ) -> set[Path]:
     """Resolved retired paths for a whole store, validated once per row with history.
 
-    A batch caller used to call :func:`historical_source_files` per row per
-    source file — O(files x history rows) validations plus one
-    ``Path.resolve()`` per event.  This builds the set the batch already
-    passed around one row at a time, without changing its contents.
+    Batch callers build this set once instead of calling
+    :func:`historical_source_files` per row per source file, which would
+    repeat O(files x history rows) validations and one ``Path.resolve()``
+    per event. The contents match the per-file calls.
     """
     paths: set[Path] = set()
     for row in entries.values():
@@ -152,8 +152,8 @@ def historical_source_paths(
 #: live key (same shape as ``DATA_SECTION_NAMES`` in lint).  The index
 #: holds ``previous`` claims as resolved ``(path, name)`` pairs plus each
 #: row's current ``(path, name)``, so one pass serves every file in a
-#: batch; the per-name predicate used to re-validate every row's history
-#: and re-resolve every retired path on each call.  Capped like the
+#: batch, so the per-name predicate validates each row's history and
+#: resolves each retired path once.  Capped like the
 #: sibling memos: past the cap both dicts clear, so a long-lived process
 #: over many stores does not pin them forever.
 _RetiredIndex = tuple[

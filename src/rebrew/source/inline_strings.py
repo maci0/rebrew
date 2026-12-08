@@ -263,8 +263,8 @@ def _literal_rows_by_name(
 ) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
     """Visible ``literal`` data rows keyed by name, loaded once per run.
 
-    The per-file caller used to reload the whole data store and rebuild this
-    index for every source file; a whole-tree pass shares one snapshot.
+    A whole-tree pass loads this once and shares one snapshot across
+    files instead of reloading the data store per file.
     """
     by_name: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     for (row_module, va), row in load_data_metadata(metadata_dir, deepcopy=False).items():
@@ -1363,8 +1363,7 @@ def main(
     g_cache: dict[tuple[int, int | None], bytes | None] = {}
     g_inlined: dict[str, int] = {}
     g_skipped: dict[str, str] = {}
-    # One data-store snapshot for the whole pass: the per-file path used to
-    # reload and re-index the store for every target file.
+    # One data-store snapshot for the whole pass, shared across target files.
     g_rows = _literal_rows_by_name(cfg.metadata_dir, cfg)
     for f in targets:
         res = inline_g_literal_uses(
