@@ -346,7 +346,7 @@ profile = "msvc-7.0"
 | `execution_backend` | `string` | `"docker"` | Local compiler execution with `docker`, `podman`, or experimental `unshare`, `edera`, or `sbx`. Explicit project and target values override `REBREW_CONTAINER_RUNTIME`, which defaults to Docker. See [compile backends](TOOLCHAIN.md#compile-backends) for runtime prerequisites. |
 | `runner` | `string` | `""` | Win32 PE runner (`wine`, `wibo`, `zine`, or empty; `REBREW_RUNNER` accepts the same three names). Auto-detected from `command` if not set explicitly. Under docker-only execution the runner is empty for image-backed profiles; `rebrew init --install-wibo` writes `tools/wibo` only for native (non-image) profiles: it is ignored for docker-backed ones. A relative runner path resolves against the project root and needs a `command` without the runner prefix |
 | `recompile_url` | `string` | `""` | Base URL of the recompile compile service (e.g. `http://localhost:8000`). When set (or `REBREW_RECOMPILE_URL`), every compile routes through `POST /api/v1/compile` instead of local docker images: the same pinned images, with optional assembly output |
-| `recompile_emit_assembly` | `bool` | `false` | Request assembly output on remote compiles. Off by default; when on, every remote compile sends it (`rebrew match run --collect-pairs` is unrelated). Current Recompile treats training consent separately. A non-boolean value is refused by `rebrew cfg set` and warned about by the loader |
+| `recompile_emit_assembly` | `bool` | `false` | Request assembly output on remote compiles. Off by default; when on, every remote compile sends it (`rebrew match run --collect-pairs` is unrelated). Current Recompile treats training consent separately. A non-boolean value is refused by `rebrew cfg set` and raises `ConfigError` at load |
 | `recompile_retries` | `integer` | `2` | Number of ordinary retry attempts, clamped to 20. Capacity waits have a separate deadline. |
 | `recompile_concurrency` | `integer` | `2` | Maximum remote compiles in flight per process (minimum 1). |
 | `timeout` | `integer` | `60` | Compile subprocess timeout in seconds |
@@ -505,8 +505,8 @@ endpoint produces a warning and disables seeding. See
 
 Optional style rules consumed by `rebrew lint` (W024–W027).  The three style enums
 default to `none`. `max_line_length` defaults to 200 and `0` disables W027.
-The loader warns about unknown keys and enum values. Unknown enum values
-fall back to `none`.
+The loader warns about unknown keys. An unknown enum value raises
+`ConfigError` at load.
 
 ```toml
 [project.lint]
@@ -843,15 +843,17 @@ The config loader fail-fasts on missing/invalid structure:
 - A `defines` entry that is not `NAME` or `NAME=value` (no whitespace).
 - A `[link]` integer outside `0..0xFFFFFFFF`, or `stack_commit` greater than
   `stack_reserve` when both are set.
+- A non-boolean value for a boolean key (`recompile_emit_assembly`,
+  `check_known_bindings`, `link.tsaware`), a non-string `[link]` version
+  (`linker_version = 6.0` unquoted), or a `[project.lint]` enum value outside
+  its known set.
 
 It emits warnings (and applies safe defaults) if:
 - Unrecognized keys are found in top-level, project, global compiler, target,
   per-target compiler, `[llm]`, `[cache]`, `[link]`, or `[project.lint]` tables (likely typos).
 - `[llm].api_key` is set in the TOML (prefer `REBREW_LLM_API_KEY`) or is set
   without an endpoint.
-- `[project.lint]` enum fields are not in their known set (falls back to `none`).
-- String/bool fields have non-string/non-bool types (e.g. `recompile_emit_assembly = "false"`
-  would otherwise become `True` via Python `bool()`). A bool in a `[link]`
+- String fields have non-string types. A bool in a `[link]`
   integer field (`stack_reserve = true`) is ignored the same way: `True` is
   an `int` in Python and would otherwise become `1`.
 - The target binary is missing: `image_base`/`text_va` auto-detection is skipped
