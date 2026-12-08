@@ -179,8 +179,15 @@ class TestIdempotentReapply:
     )
     @settings(max_examples=300)
     def test_a_verdict_is_a_typed_bool(self, error: str, tool: str) -> None:
+        """Never raises, always a real bool -- and a marker-less error is
+        never idempotent, so this cannot pass on an always-True verdict
+        (which would swallow real Ghidra failures as no-op re-applies)."""
         op = {"tool": tool, "args": {}} if tool else None
-        assert isinstance(is_idempotent_success(op, error), bool)
+        verdict = is_idempotent_success(op, error)
+        assert isinstance(verdict, bool)
+        text = error.lower()
+        if "already exists" not in text and "duplicate" not in text and "already has" not in text:
+            assert verdict is False, (tool, error)
 
     @given(
         error=st.one_of(
@@ -246,7 +253,18 @@ class TestIdempotentReapply:
         assert not is_idempotent_success(None, error)
         assert not is_idempotent_success({"tool": "", "args": {}}, error)
         assert not is_idempotent_success({"args": {}}, error)
-        assert isinstance(is_idempotent_success({"tool": tool, "args": {}}, error), bool)
+        # With an op present the marker alone still earns nothing: the text
+        # must also name this op or its address (see the sibling contract
+        # test), so a verdict here is pinned, not merely typed.
+        verdict = is_idempotent_success({"tool": tool, "args": {}}, error)
+        assert isinstance(verdict, bool)
+        if verdict:
+            text = error.lower()
+            assert any(
+                noun in text
+                for noun in (tool, tool.replace("-", " "), tool.rsplit("-", maxsplit=1)[-1])
+                if noun
+            ), (tool, error)
 
 
 class TestModelConstructors:

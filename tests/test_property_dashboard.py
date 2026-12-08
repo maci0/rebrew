@@ -381,7 +381,33 @@ class TestConditionalRequests:
         matched = _if_none_match(header, etag)
         assert isinstance(matched, bool)
         if header.strip() == "*":
+            # ``*`` matches any current representation, whatever the tag.
             assert matched
+            return
+        if not header.strip():
+            # An absent/blank header short-circuits to no-match, even for an
+            # empty etag whose token would otherwise compare equal.
+            assert matched is False
+            return
+        if not etag:
+            # Only an explicitly listed empty token (``","`` splits to two)
+            # equals an empty etag; a listed value never does.
+            assert matched == ("" in [part.strip() for part in header.split(",")])
+            return
+        # Value-based, token-exact: a match requires a comma token equal to
+        # the etag, or equal once a leading ``W/`` is stripped from either
+        # side (RFC 9110 weak comparison).  Pinning the equivalence -- not
+        # just ``isinstance(bool)`` -- catches an always-True/always-False
+        # helper and a substring (non-token) match, either of which would
+        # 304 a stale body or re-send a fresh one on every revalidation.
+        tokens = [part.strip() for part in header.split(",")]
+        expected = any(
+            token == etag
+            or (token.startswith("W/") and token[2:] == etag)
+            or (etag.startswith("W/") and etag[2:] == token)
+            for token in tokens
+        )
+        assert matched == expected, (header, etag)
 
     @given(etag=st.text(alphabet='W/"abc012-.,', min_size=1, max_size=40))
     @settings(max_examples=200)
