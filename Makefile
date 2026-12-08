@@ -977,6 +977,11 @@ c-unoptimized-check:
 # off because the usage path exits without freeing and the shipped helper
 # runs to exit(125) on its error paths by design. Warns and skips without
 # gcc/pkg-config/json-c, like the other native gates; CI installs them.
+# The flags mirror the shipped helper in compiler/unshare.py (fortify,
+# stack protector, PIE, full RELRO, noexecstack, CET) plus the same
+# reproducibility knobs (-fno-ident, -Wdate-time, --build-id=none), so the
+# sanitizer run exercises the shipped hardening posture, not a -O1-only
+# build next to it; -O1 stays because fortify needs optimization.
 c-sanitizer-check:
 	@set -eu; \
 	if command -v gcc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
@@ -987,6 +992,9 @@ c-sanitizer-check:
 	    -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
 	    LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
 	    gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 \
+	    -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
+	    -Wl,-z,relro,-z,now -Wl,-z,noexecstack -fcf-protection \
+	    -fno-ident -Wdate-time -Wl,--build-id=none \
 	    -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. \
 	    src/rebrew/compiler/unshare_runner.c -o "$$tmp/runner" \
 	    $$(pkg-config --cflags --libs json-c); \

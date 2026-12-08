@@ -81,6 +81,14 @@ runs:
       with:
         version: ${{ inputs.uv-version }}
         enable-cache: true
+        # setup-uv's cache key covers uv.lock and pyproject.toml but not the
+        # Rust toolchain: python-flirt compiles from its sdist with cargo
+        # during `uv sync`, so a RUST_VERSION bump (tools/ci_install_rust.sh,
+        # rust-toolchain.toml, Makefile) must miss the cache or the old
+        # flirt build is restored under the new pin. Fold the pin files in.
+        cache-credential-key: >-
+          ${{ inputs.cache-suffix }}-rust-${{ hashFiles('tools/ci_install_rust.sh',
+          'rust-toolchain.toml') }}
         cache-suffix: ${{ inputs.cache-suffix }}
         # Also cache the managed CPython itself (cache-python, off by default).
         # The interpreter is pinned to an exact patch, so the cached install is

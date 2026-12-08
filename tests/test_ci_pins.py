@@ -147,6 +147,27 @@ class TestCiPins:
                 f"{path.name}: uv is pinned in {UV_ENV_ACTION.name}; a workflow copy drifts"
             )
 
+    def test_uv_cache_key_covers_the_rust_pin(self) -> None:
+        """``python-flirt`` compiles from its sdist with cargo during sync.
+
+        setup-uv's cache key covers uv.lock/pyproject.toml but not the Rust
+        toolchain, so bumping RUST_VERSION (tools/ci_install_rust.sh,
+        rust-toolchain.toml, Makefile) would restore the previous flirt
+        build from cache under the new pin. The composite action folds the
+        pin files into ``cache-credential-key``; the suffix split between
+        dependency sets must survive.
+        """
+        import yaml
+
+        steps = yaml.safe_load(UV_ENV_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+        step = next(s for s in steps if str(s.get("uses", "")).startswith("astral-sh/setup-uv@"))
+        with_ = step["with"]
+        assert with_["cache-suffix"] == "${{ inputs.cache-suffix }}"
+        credential = with_["cache-credential-key"]
+        assert credential.startswith("${{ inputs.cache-suffix }}")
+        assert "tools/ci_install_rust.sh" in credential
+        assert "rust-toolchain.toml" in credential
+
     def test_python_version_pinned_once(self) -> None:
         """`.python-version` is the pin site; the composite action mirrors it.
 
@@ -1688,6 +1709,24 @@ class TestCiPins:
         assert "-fsanitize=address,undefined" in recipe
         assert "-fno-sanitize-recover=all" in recipe
         assert "unshare_runner.c" in recipe
+        # The shipped helper (compiler/unshare.py) builds with fortify,
+        # stack protector, PIE, full RELRO, noexecstack, and CET; the
+        # sanitizer build must carry the same posture or it exercises a
+        # differently-hardened binary than the one that ships. The
+        # reproducibility knobs match for the same reason.
+        for knob in (
+            "-fstack-protector-strong",
+            "-D_FORTIFY_SOURCE=2",
+            "-fPIE",
+            "-pie",
+            "-Wl,-z,relro,-z,now",
+            "-Wl,-z,noexecstack",
+            "-fcf-protection",
+            "-fno-ident",
+            "-Wdate-time",
+            "-Wl,--build-id=none",
+        ):
+            assert knob in recipe, knob
         # Same compiler-search neutralization as the sibling C gates:
         # left unset, GCC_EXEC_PREFIX breaks cc1 and a shadow header on
         # CPATH would be the one the sanitizer run exercised, so the
