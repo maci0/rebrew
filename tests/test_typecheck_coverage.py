@@ -249,6 +249,9 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_lib_presence.py",
         "test_reloc_diff.py",
         "test_status_history.py",
+        "test_data_status.py",
+        "test_flag_search_op.py",
+        "test_source_cflags.py",
     }
 )
 

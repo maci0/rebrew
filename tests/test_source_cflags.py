@@ -41,7 +41,8 @@ class TestClearCflags:
                     app, ["source", "clear-cflags", "0x401000", *options, "--json"]
                 )
                 assert result.exit_code == 0, result.output
-                return json.loads(result.stdout)
+                parsed: dict[str, Any] = json.loads(result.stdout)
+                return parsed
 
             assert invoke("--dry-run")["previous_cflags"] == "/G6"
             assert (path.read_bytes(), path.stat()) == snapshot

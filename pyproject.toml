@@ -744,6 +744,9 @@ files = [
     "tests/test_lib_presence.py",
     "tests/test_reloc_diff.py",
     "tests/test_status_history.py",
+    "tests/test_data_status.py",
+    "tests/test_flag_search_op.py",
+    "tests/test_source_cflags.py",
 ]
 exclude = ["venv", ".venv"]
 # tools/gen_fixtures.py imports the COFF builders from tests/bin_util.py at
