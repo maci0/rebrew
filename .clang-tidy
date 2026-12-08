@@ -66,6 +66,10 @@
 # google-*, llvm-*, android-*, abseil-*, fuchsia-* and mpi-*/objc-*/openmp-*
 # verified zero-finding (2026-12): the misc tail and otherwise-unlisted
 # families are now on so a future defect there fails the gate.
+# cert-*-cpp (except cert-dcl51-cpp, which fires on _GNU_SOURCE like
+# cert-dcl37-c) and the cppcoreguidelines/hicpp/readability C++ tail
+# likewise verified zero-finding here (2026-12): the shipped file is C,
+# so they never fire today, but a future shipped C++ source must pass.
 # darwin-*, zircon-temporary-objects, boost-use-to-string and
 # concurrency-thread-canceltype-asynchronous likewise verified
 # zero-finding (2026-12) and stay enabled; concurrency-mt-unsafe (strerror
@@ -219,7 +223,56 @@ Checks: >
   darwin-*,
   zircon-temporary-objects,
   boost-use-to-string,
-  concurrency-thread-canceltype-asynchronous
+  concurrency-thread-canceltype-asynchronous,
+  cert-*-cpp,-cert-dcl51-cpp,
+  cppcoreguidelines-avoid-capturing-lambda-coroutines,
+  cppcoreguidelines-avoid-const-or-ref-data-members,
+  cppcoreguidelines-avoid-reference-coroutine-parameters,
+  cppcoreguidelines-c-copy-assignment-signature,
+  cppcoreguidelines-explicit-virtual-functions,
+  cppcoreguidelines-interfaces-global-init,
+  cppcoreguidelines-misleading-capture-default-by-value,
+  cppcoreguidelines-missing-std-forward,
+  cppcoreguidelines-noexcept-destructor,
+  cppcoreguidelines-noexcept-move-operations,
+  cppcoreguidelines-noexcept-swap,
+  cppcoreguidelines-non-private-member-variables-in-classes,
+  cppcoreguidelines-no-suspend-with-lock,
+  cppcoreguidelines-prefer-member-initializer,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-rvalue-reference-param-not-moved,
+  cppcoreguidelines-slicing,
+  cppcoreguidelines-special-member-functions,
+  cppcoreguidelines-use-default-member-init,
+  cppcoreguidelines-virtual-class-destructor,
+  hicpp-exception-baseclass,
+  hicpp-invalid-access-moved,
+  hicpp-member-init,
+  hicpp-move-const-arg,
+  hicpp-new-delete-operators,
+  hicpp-noexcept-move,
+  hicpp-special-member-functions,
+  hicpp-undelegated-constructor,
+  hicpp-use-auto,
+  hicpp-use-emplace,
+  hicpp-use-equals-default,
+  hicpp-use-equals-delete,
+  hicpp-use-noexcept,
+  hicpp-use-nullptr,
+  hicpp-use-override,
+  readability-container-data-pointer,
+  readability-container-size-empty,
+  readability-convert-member-functions-to-static,
+  readability-make-member-function-const,
+  readability-redundant-access-specifiers,
+  readability-redundant-member-init,
+  readability-redundant-smartptr-get,
+  readability-redundant-string-cstr,
+  readability-redundant-string-init,
+  readability-reference-to-constructed-temporary,
+  readability-static-accessed-through-instance,
+  readability-static-definition-in-anonymous-namespace,
+  readability-uniqueptr-delete-release
 WarningsAsErrors: '*'
 # The gate derives its file set from `find src -name '*.c'` (Makefile), so a
 # second shipped .c must be analysed too: filter on the src/ tree, not on
