@@ -516,16 +516,26 @@ class TestCfgSimilarity:
         assert same["overall"] == 100.0
         assert other["overall"] < same["overall"]
 
-    def test_one_swap_in_million_block_is_not_perfect(self) -> None:
+    def test_one_swap_in_million_block_is_not_perfect(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         # True cosine of a one-instruction swap in a million-instruction
         # block is 1 - 5e-13; an absolute 1e-12 snap floored it to a perfect
         # 100.0. The few-ulp snap keeps the imperfect 99.9.
-        block = b"\x90" * 1_000_000
-        swapped = b"\x90" * 999_999 + b"\x31\xc0"
-        r = cfg_similarity(block, swapped)
+        import rebrew.binary.cfg_ged as cfg_ged
+
+        cfgs = {
+            b"block": {"blocks": [(0, 1_000_000, ["nop"] * 1_000_000)], "edges": []},
+            b"swapped": {
+                "blocks": [(0, 1_000_001, ["nop"] * 999_999 + ["xor"])],
+                "edges": [],
+            },
+        }
+        monkeypatch.setattr(cfg_ged, "build_cfg", lambda code, *_a, **_kw: cfgs[code])
+        r = cfg_similarity(b"block", b"swapped")
         assert r["node_sim"] == 99.9
         assert r["overall"] == 99.9
-        assert cfg_similarity(block, block)["node_sim"] == 100.0
+        assert cfg_similarity(b"block", b"block")["node_sim"] == 100.0
 
     def test_loop_vs_straight_low(self) -> None:
         r = cfg_similarity(LOOP, STRAIGHT, 0x1000)

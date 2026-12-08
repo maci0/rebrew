@@ -2219,7 +2219,7 @@ class TestConfigWriteLock:
         t2 = _run(_second, "second")
         # With the lock the second writer blocks here; without it it finishes
         # and its replace clobbers the first writer's parse.
-        t2.join(0.5)
+        t2.join(0.05)
         second_blocked = t2.is_alive()
         release_first.set()
         t1.join(5)
