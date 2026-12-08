@@ -10,11 +10,13 @@
 # Exit 1 if update/install exhausts MAX_ATTEMPTS or a required capability stays unavailable.
 # Bare names resolve through APT_PINS (noble, ubuntu-24.04) so a mirror update
 # cannot silently move the host toolchain; `pkg=version` overrides the pin.
-# A pin names one package; `default-jdk` is a metapackage whose payload
-# (openjdk-21) floats under a fixed metapackage version, so its APT_PINS row
-# expands (APT_PINS_EXTRA) to the payload packages at exact versions and
-# APT_PINS_VERIFIED names the payload dpkg-query must confirm. Every other
-# pin's payload is the named package itself.
+# Several pins are metapackages whose payload floats under a fixed version
+# (`default-jdk`, `build-essential`, `clang`, `clang-format`, `clang-tidy`,
+# `pkg-config`, `cmake`, `binutils`, `jq`, `libjson-c-dev`): their
+# APT_PINS_EXTRA rows expand to the payload packages at exact versions and
+# APT_PINS_VERIFIED names the payload dpkg-query must confirm, so the named
+# tool -- cc/gcc/clang, cmake-data, the clang-18 payloads -- cannot drift
+# between runs while the pin row reads unchanged.
 set -euo pipefail
 shopt -s inherit_errexit
 declare -A APT_PINS=(
@@ -25,14 +27,38 @@ declare -A APT_PINS=(
   [ant]=1.10.14-1 [cmake]=3.28.3-1build7 [binutils]=2.42-4ubuntu2.11
   [openssl]=3.0.13-0ubuntu3.18
 )
-# openjdk-21-jdk depends on openjdk-21-jdk-headless and openjdk-21-jre at the
-# same version, so pinning those three pins the payload; the metapackage
-# itself also installs at its pin. Bump payload and metapackage together.
+# Metapackage pins: the named package at its APT_PINS pin plus these exact
+# payload versions, one install of the same request. openjdk-21-jdk depends
+# on its headless/JRE payloads at the same version; build-essential pulls
+# gcc/g++ (themselves metapackages over gcc-13/g++-13) and libc6-dev for the
+# python-flirt and unshare builds; clang/clang-format/clang-tidy are
+# metapackages over the clang-*-18 payloads; pkg-config is a wrapper over
+# pkgconf; cmake needs its version-locked cmake-data; binutils pulls its
+# arch payload; jq and libjson-c-dev pull same-version libraries.
+# Bump payload and metapackage together.
 declare -A APT_PINS_EXTRA=(
   [default-jdk]="openjdk-21-jdk=21.0.13.1+2-1~24.04.1 openjdk-21-jdk-headless=21.0.13.1+2-1~24.04.1 openjdk-21-jre=21.0.13.1+2-1~24.04.1"
+  [build-essential]="gcc-13=13.3.0-6ubuntu2~24.04.1 g++-13=13.3.0-6ubuntu2~24.04.1 libc6-dev=2.39-0ubuntu8.12"
+  [clang]="clang-18=1:18.1.3-1ubuntu1"
+  [clang-format]="clang-format-18=1:18.1.3-1ubuntu1"
+  [clang-tidy]="clang-tidy-18=1:18.1.3-1ubuntu1"
+  [pkg-config]="pkgconf=1.8.1-2build1"
+  [cmake]="cmake-data=3.28.3-1build7"
+  [binutils]="binutils-x86-64-linux-gnu=2.42-4ubuntu2.11"
+  [jq]="libjq1=1.7.1-3ubuntu0.24.04.3"
+  [libjson-c-dev]="libjson-c5=0.17-1build1"
 )
 declare -A APT_PINS_VERIFIED=(
   [default-jdk]="openjdk-21-jdk"
+  [build-essential]="gcc-13"
+  [clang]="clang-18"
+  [clang-format]="clang-format-18"
+  [clang-tidy]="clang-tidy-18"
+  [pkg-config]="pkgconf"
+  [cmake]="cmake-data"
+  [binutils]="binutils-x86-64-linux-gnu"
+  [jq]="libjq1"
+  [libjson-c-dev]="libjson-c5"
 )
 pinned() {
   local n="${1%%=*}"

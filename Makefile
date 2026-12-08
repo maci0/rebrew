@@ -76,6 +76,10 @@ RUST_VERSION ?= 1.99.1
 # Keep in step with the sdist's pin; a flirt bump that moves it must move
 # this line too (tests/test_packaging.py pins both to the same value).
 MATURIN_VERSION ?= 1.15.0
+# rustup binary pin for the same install (tools/ci_install_rust.sh). The
+# helper only installs the pinned toolchain channel; rustup itself floats
+# with the runner image, so drift only warns there, like the uv/bun checks.
+RUSTUP_VERSION ?= 1.29.3
 
 # tests/test_ci_pins.py checks this version against the CI installer and the
 # schema in biome.json. Both CI and make biome use tools/ci_install_biome.sh.
@@ -576,6 +580,13 @@ warn-clang:
 	if ! command -v clang >/dev/null 2>&1; then \
 	  echo "SKIPPED-clang: clang not on PATH (multi-arch fixture assemblies skip; tests/test_multi_arch_p0.py, tests/test_drop_dead_casts.py)"; \
 	  echo "Install it before running the full suite: apt install clang / pacman -S clang / dnf install clang"; \
+	else \
+	  clang_out=$$(clang --version 2>/dev/null | head -n 1); \
+	  case "$$clang_out" in \
+	    *"Ubuntu clang version 18."*) ;; \
+	    "") ;; \
+	    *) echo "WARNING: $$clang_out differs from the CI clang-18 payload (tools/ci_apt_install.sh); fixture assemblies may differ — align via 'make setup' or CI's pinned noble packages." ;; \
+	  esac; \
 	fi
 
 # The generated-toolchain tests run a real cmake build and the objdump
@@ -615,6 +626,13 @@ warn-clang-format:
 	  echo "SKIPPED-clang-format: clang-format not on PATH (C format check skipped; CI installs it)"; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install clang-format / pacman -S clang-format / dnf install clang-format"; \
+	else \
+	  cf_out=$$(clang-format --version 2>/dev/null | head -n 1); \
+	  case "$$cf_out" in \
+	    *"Ubuntu clang-format version 18."*) ;; \
+	    "") ;; \
+	    *) echo "WARNING: $$cf_out differs from the CI clang-format-18 payload (tools/ci_apt_install.sh); C formatting may differ — align via 'make setup' or CI's pinned noble packages." ;; \
+	  esac; \
 	fi ;; \
 	esac
 
@@ -632,6 +650,13 @@ warn-clang-tidy:
 	  echo "SKIPPED-clang-tidy: clang-tidy not on PATH (C analysis check skipped; CI installs it)"; \
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install clang-tidy / pacman -S clang-tidy / dnf install clang-tools-extra"; \
+	else \
+	  ct_out=$$(clang-tidy --version 2>/dev/null | sed -n 's/.*LLVM version //p' | head -n 1); \
+	  case "$$ct_out" in \
+	    18.*) ;; \
+	    "") ;; \
+	    *) echo "WARNING: clang-tidy $$ct_out differs from the CI clang-tidy-18 payload (tools/ci_apt_install.sh); C analysis may differ — align via 'make setup' or CI's pinned noble packages." ;; \
+	  esac; \
 	fi ;; \
 	esac
 
@@ -644,6 +669,13 @@ warn-gcc:
 	  echo "SKIPPED-gcc: gcc not on PATH (C sanitizer check skipped; CI installs it)"; \
 	  echo "CI installs it (build-essential), so a clean 'make check' here can still fail after push:"; \
 	  echo "  apt install gcc / pacman -S gcc / dnf install gcc"; \
+	else \
+	  gcc_out=$$(gcc --version 2>/dev/null | head -n 1); \
+	  case "$$gcc_out" in \
+	    *"13."*) ;; \
+	    "") ;; \
+	    *) echo "WARNING: $$gcc_out differs from the CI gcc-13 payload (tools/ci_apt_install.sh); sanitizer findings may differ — align via 'make setup' or CI's pinned noble packages." ;; \
+	  esac; \
 	fi
 
 # The OMF-to-COFF tests skip without objconv (vendored tools/objconv/objconv
@@ -734,6 +766,13 @@ warn-java:
 	if ! command -v java >/dev/null 2>&1; then \
 	  echo "WARNING: java not on PATH; 'make vnu' needs a JDK to run the W3C validator (the HTML tests skip without vnu)."; \
 	  echo "Install a JDK before running make vnu: e.g. apt install default-jdk / pacman -S jdk-openjdk / dnf install java-latest-openjdk"; \
+	else \
+	  java_out=$$(java -version 2>&1 | head -n 1); \
+	  case "$$java_out" in \
+	    *'"21.'*) ;; \
+	    "") ;; \
+	    *) echo "WARNING: $$java_out differs from the CI openjdk-21 payload (tools/ci_apt_install.sh); 'make vnu' validator behaviour may differ — align via 'make setup' or CI's pinned noble packages." ;; \
+	  esac; \
 	fi
 
 # Install the pinned W3C validator into the local cache and print the PATH

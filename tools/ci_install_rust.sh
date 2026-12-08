@@ -36,8 +36,26 @@ RETRY_BASE_DELAY_SECONDS=5
 if ! command -v rustup >/dev/null 2>&1; then
   echo "ERROR: rustup not on PATH, so Rust ${RUST_VERSION} cannot be installed" >&2
   echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04)." >&2
+  echo "Install rustup (https://www.rust-lang.org/tools/install), then re-run." >&2
   exit 1
 fi
+
+# rustup itself floats with the runner image, so its version is the last
+# unpinned link in this install: a runner-image bump can resolve the pin
+# differently. Record it like the buildinfo `rustup=` line does, and warn
+# (never refuse) when it differs from the Makefile's RUSTUP_VERSION, so a
+# newer rustup that still installs the pin does not block the build --
+# the verdict line at the end names it again beside the pin so a bump
+# reads in every log. The pin number lives in the Makefile beside
+# RUST_VERSION; this helper reads the installed version only.
+rustup_out="$(rustup --version 2>/dev/null | head -n 1 || true)"
+rustup_ver="${rustup_out#rustup }"
+rustup_ver="${rustup_ver%% *}"
+case "${rustup_ver}" in
+  1.29.3) ;;
+  "") ;;
+  *) echo "WARNING: rustup ${rustup_ver} differs from pin RUSTUP_VERSION=1.29.3 (Makefile RUSTUP_VERSION); toolchain install usually still works; upgrade when you can." >&2 ;;
+esac
 
 attempt=0
 while [[ ${attempt} -lt ${MAX_ATTEMPTS} ]]; do

@@ -3638,6 +3638,14 @@ class TestCiPins:
         # verdict line for an image bump to be visible in the log.
         assert "rustup --version" in helper
         assert "${rustup_out}" in helper
+        # The rustup binary's pin is named (RUSTUP_VERSION, Makefile) so a
+        # drifted install warns beside the pin instead of reading as the
+        # same install; the helper hard-fails nothing on it (a newer
+        # rustup still installs the pinned channel).
+        m_up = re.search(r"(?m)^RUSTUP_VERSION\s*\?=\s*(\S+)\s*$", text)
+        assert m_up is not None, "RUSTUP_VERSION missing from Makefile"
+        assert f"RUSTUP_VERSION={m_up.group(1)}" in helper
+        assert "WARNING: rustup" in helper
 
     def test_biome_pin_aligned_across_makefile_ci_and_schema(self) -> None:
         """Biome version must match in Makefile, CI helper, and biome.json.
@@ -3964,6 +3972,34 @@ unshare() {
         assert "warn-java" in _makefile_prereqs("vnu")
         assert "warn-java" in _makefile_prereqs("setup")
         assert "warn-java" in text.split("for check in", 1)[1].split("do \\", 1)[0]
+        # Presence alone is not the pin: a drifted JDK runs the pinned
+        # vnu jar with different behaviour while every read stays green,
+        # so warn-java names the CI openjdk-21 payload like warn-clang.
+        recipe = text.split("\nwarn-java:\n", 1)[1].split("\n\n", 1)[0]
+        assert "java -version" in recipe
+        assert "openjdk-21" in recipe
+        assert "WARNING:" in recipe
+
+    def test_clang_family_warns_on_version_drift(self) -> None:
+        """warn-clang/-format/-tidy name the CI payload, not just presence.
+
+        CI installs clang/clang-format/clang-tidy at pinned noble
+        versions; locally the warn targets checked only that the binary
+        existed, so a drifted clang (different assembly, formatting or
+        analysis verdicts) read as the same coverage while CI ran the
+        pin. Each warns on a version line off the CI payload.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for target, needle in (
+            ("warn-clang", "Ubuntu clang version 18."),
+            ("warn-clang-format", "Ubuntu clang-format version 18."),
+            ("warn-clang-tidy", "LLVM version"),
+            ("warn-gcc", "13."),
+        ):
+            recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
+            assert needle in recipe, target
+            assert "WARNING:" in recipe, target
+            assert "tools/ci_apt_install.sh" in recipe, target
 
     def test_pr_check_installs_the_built_wheel(self) -> None:
         """The wheel smoke install is a CI gate; pr-check has to run it locally.
@@ -5730,6 +5766,46 @@ class TestCiAptInstall:
         assert "APT_PINS_EXTRA" in text
         assert "pinned_specs" in text
 
+    def test_every_metapackage_pin_covers_its_payload(self) -> None:
+        """Every metapackage pin names its payload packages.
+
+        ``build-essential``, ``clang``, ``clang-format``, ``clang-tidy``,
+        ``pkg-config``, ``cmake``, ``binutils``, ``jq`` and
+        ``libjson-c-dev`` resolve their payloads (``gcc-13``, ``clang-18``,
+        ``cmake-data``, ``pkgconf`` …) at whatever noble-updates is
+        current, so a compiler or helper bump moved the build with every
+        pin green -- the same drift the default-jdk payload pin closed.
+        Each row must expand (APT_PINS_EXTRA) and verify
+        (APT_PINS_VERIFIED) at exact versions.
+        """
+        text = self.HELPER.read_text(encoding="utf-8")
+        for payload in (
+            "gcc-13=13.3.0-6ubuntu2~24.04.1",
+            "g++-13=13.3.0-6ubuntu2~24.04.1",
+            "libc6-dev=2.39-0ubuntu8.12",
+            "clang-18=1:18.1.3-1ubuntu1",
+            "clang-format-18=1:18.1.3-1ubuntu1",
+            "clang-tidy-18=1:18.1.3-1ubuntu1",
+            "pkgconf=1.8.1-2build1",
+            "cmake-data=3.28.3-1build7",
+            "binutils-x86-64-linux-gnu=2.42-4ubuntu2.11",
+            "libjq1=1.7.1-3ubuntu0.24.04.3",
+            "libjson-c5=0.17-1build1",
+        ):
+            assert payload in text, payload
+        for verified in (
+            '[build-essential]="gcc-13"',
+            '[clang]="clang-18"',
+            '[clang-format]="clang-format-18"',
+            '[clang-tidy]="clang-tidy-18"',
+            '[pkg-config]="pkgconf"',
+            '[cmake]="cmake-data"',
+            '[binutils]="binutils-x86-64-linux-gnu"',
+            '[jq]="libjq1"',
+            '[libjson-c-dev]="libjson-c5"',
+        ):
+            assert verified in text, verified
+
     def test_helper_names_a_missing_privilege_or_package_manager(self) -> None:
         """A host without apt-get (or sudo, when not root) fails every retry
         identically, so the loop burns its backoff and exits naming a dead
@@ -5945,16 +6021,22 @@ class TestCiAptInstall:
                 "default-jdk": "2:1.21-75+exp1",
             }
             dpkg = bindir / "dpkg-query"
-            # default-jdk is a metapackage: the helper also verifies the
-            # openjdk-21-jdk payload row at its pinned version, so the stub
-            # answers per-package (metapackage pin for other packages).
-            if package == "default-jdk":
+            # Metapackages (default-jdk, build-essential, libjson-c-dev):
+            # the helper also verifies the payload row at its pinned
+            # version, so the stub answers per-package.
+            payloads = {
+                "default-jdk": ("openjdk-21-jdk", "21.0.13.1+2-1~24.04.1"),
+                "build-essential": ("gcc-13", "13.3.0-6ubuntu2~24.04.1"),
+                "libjson-c-dev": ("libjson-c5", "0.17-1build1"),
+            }
+            if package in payloads:
+                payload_pkg, payload_ver = payloads[package]
                 dpkg.write_text(
                     "#!/bin/sh\n"
                     'for a in "$@"; do last="$a"; done\n'
                     'case "$last" in\n'
-                    "  openjdk-21-jdk) printf '21.0.13.1+2-1~24.04.1\\n' ;;\n"
-                    "  *) printf '2:1.21-75+exp1\\n' ;;\n"
+                    f"  {payload_pkg}) printf '{payload_ver}\\n' ;;\n"
+                    f"  *) printf '{pins[package]}\\n' ;;\n"
                     "esac\n",
                     encoding="utf-8",
                 )
