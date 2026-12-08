@@ -1902,10 +1902,18 @@ class TestConcurrentRegistryRefresh:
             with dc._BACKEND_REFRESH_LOCK:
                 probed = reader.submit(_probe)
                 # ``started`` proves the reader was scheduled (a plain sleep
-                # would pass vacuously if it had not run yet, lock or not);
-                # the thread must then park on the refresh lock.
+                # would pass vacuously if it had not run yet, lock or not).
+                # ``started`` is set before the probe takes the refresh lock,
+                # so a done-check after 50ms still passes vacuously if the
+                # reader was descheduled between the two statements and the
+                # lock regression shipped.  Poll until the future settles or
+                # the deadline expires: under a correct lock the future can
+                # never complete here, so expiry — not a fixed sleep — is
+                # the proof, and a lock-free reader completes promptly.
                 assert started.wait(timeout=5.0)
-                time.sleep(0.05)
+                deadline = time.monotonic() + 5.0
+                while not probed.done() and time.monotonic() < deadline:
+                    time.sleep(0.01)
                 assert not probed.done(), "auto probe read a half-published refresh"
                 observed.append("blocked")
             # The lock is released before the pool joins: the reader thread

@@ -2680,7 +2680,16 @@ def test_coverage_etag_tolerates_undecodable_filename(tmp_path: Path) -> None:
 
     weird = os.fsdecode(b"coverage-bad\xff.toml")
     (tmp_path / weird).write_bytes(b"x")
-    assert len(_coverage_etag(tmp_path)) == 16
+    etag = _coverage_etag(tmp_path)
+    # Length alone passes on a constant tag and on a tag that silently
+    # skipped the undecodable name: pin hex shape, stability on an
+    # unchanged tree, and sensitivity to the file's own stat tuple.
+    assert len(etag) == 16
+    int(etag, 16)
+    assert etag == _coverage_etag(tmp_path)
+    assert etag != _coverage_etag(tmp_path / "absent")
+    (tmp_path / weird).write_bytes(b"second write, different size")
+    assert _coverage_etag(tmp_path) != etag
 
 
 class TestEncodingNegotiation:

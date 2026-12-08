@@ -279,6 +279,8 @@ def test_replay_rechecks_inputs_after_staging(
     project: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project.invoke()
+    stale = project.output.read_bytes()
+    assert project.cache.count == 1
     restore = cmake_cache.atomic_write_bytes
 
     def changed(output, data):
@@ -286,8 +288,23 @@ def test_replay_rechecks_inputs_after_staging(
         _replace_same_stat(project.header, b"VALUE 1", b"VALUE 2")
 
     monkeypatch.setattr(cmake_cache, "atomic_write_bytes", changed)
-    project.invoke()
+    assert project.invoke() == 0
+    # Call count alone also passes if the replayed (stale-object) bytes
+    # are the ones restored after a redundant recompile: the output must
+    # be regenerated from the changed header and the cache republished.
     assert len(project.state.calls) == 2
+    expected = b"obj:" + hashlib.sha256(
+        project.source.read_bytes() + project.header.read_bytes()
+    ).digest()
+    assert project.output.read_bytes() == expected
+    assert project.cache.count == 1
+    assert project.invoke() == 0
+    assert project.output.read_bytes() == expected
+    # The recompile republished under the pre-change key, so the next
+    # invoke misses again and recompiles to the same correct bytes —
+    # pinning 3 calls (not a cache hit) keeps a stale-restore regression
+    # from passing on call count alone.
+    assert len(project.state.calls) == 3
 
 
 @pytest.mark.parametrize("existing", [False, True])
@@ -391,9 +408,17 @@ def test_corrupted_record_degrades_to_compile(
     project: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project.invoke()
+    stale = project.output.read_bytes()
+    expected = b"obj:" + hashlib.sha256(
+        project.source.read_bytes() + project.header.read_bytes()
+    ).digest()
+    assert stale == expected
     monkeypatch.setattr(project.cache, "get", lambda _: b'{"object":"bad"}')
-    project.invoke()
+    assert project.invoke() == 0
+    # Call count alone passes if the corrupt record's object is restored
+    # instead of recompiling: the output must be freshly compiled bytes.
     assert len(project.state.calls) == 2
+    assert project.output.read_bytes() == expected
 
 
 def test_same_object_bytes_receive_fresh_mtime(project: Any) -> None:
