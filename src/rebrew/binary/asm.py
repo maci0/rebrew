@@ -1977,25 +1977,46 @@ def batch_extract_nasm(
     verify_exit = 0
     files: list[str] = []
 
+    # One binary load for the batch: per-entry extract_raw_bytes re-resolved
+    # and re-stat'd the same target (and re-hashed it while racy-fresh) once
+    # per function.  Bytes are still sliced per entry below, so only one
+    # function is in memory at a time.
+    from rebrew.formats import binary_loader
+
+    binary_info = None
+    try:
+        binary_info = binary_loader.load_binary(cfg.target_binary)
+    except OSError, KeyError, ValueError:
+        binary_info = None
+
     for i, entry in enumerate(entries, 1):
         va = entry["va"]
         size = entry["size"]
         symbol = entry["symbol"] or f"func_{va:08x}"
         stem = entry["filepath"].name
 
-        try:
-            from rebrew.formats.binary_loader import extract_raw_bytes
-
-            code = extract_raw_bytes(cfg.target_binary, va, size)
+        if binary_info is None:
+            # A patched extract_raw_bytes (tests) bypasses the load entirely.
+            try:
+                code = binary_loader.extract_raw_bytes(cfg.target_binary, va, size)
+            except (OSError, KeyError, ValueError) as e:
+                skipped += 1
+                console.print(
+                    f"  \\[{i}/{total}] {untrusted_ident(stem)}: [yellow]SKIP[/] "
+                    f"(extraction error: {e})"
+                )
+                continue
             if code is None:
-                raise ValueError("VA not in any section")
-        except (OSError, KeyError, ValueError) as e:
-            skipped += 1
-            console.print(
-                f"  \\[{i}/{total}] {untrusted_ident(stem)}: [yellow]SKIP[/] "
-                f"(extraction error: {e})"
+                skipped += 1
+                console.print(
+                    f"  \\[{i}/{total}] {untrusted_ident(stem)}: [yellow]SKIP[/] "
+                    f"(extraction error: VA not in any section)"
+                )
+                continue
+        else:
+            code = (
+                binary_loader.extract_bytes_at_va(binary_info, va, size, trim_padding=False) or b""
             )
-            continue
 
         ext = ".c" if inline_c else ".asm"
         out_file = out_dir / f"{stem}.{va:08x}{ext}"
@@ -2005,7 +2026,10 @@ def batch_extract_nasm(
             continue
 
         nasm_src, stats = disassemble_to_nasm(
-            code, va, symbol, functools.partial(extract_raw_bytes, cfg.target_binary)
+            code,
+            va,
+            symbol,
+            functools.partial(binary_loader.extract_raw_bytes, cfg.target_binary),
         )
         # Multi-function sources share a file stem — include the VA or the
         # second function's output would silently overwrite the first's.

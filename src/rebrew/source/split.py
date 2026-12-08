@@ -716,15 +716,22 @@ def _already_split_all(
         # A whole-file split writes beside the source (only --va extraction
         # defaults to the ``<stem>_<ext>`` subdirectory).
         dest_dir = source_path.parent.resolve()
+    # One label index over the store, built once: scanning every entry per
+    # function (and rebuilding row_labels per entry) made a rerun over F
+    # functions in an E-row store O(F x E).  Unlike _rows_by_label, rows are
+    # NOT filtered by their stored file here: the check below validates the
+    # retargeted output file per row.
+    by_label: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
+    for (module, row_va), entry in entries.items():
+        if target_module_name and preset_module_key(module) != target_module_name:
+            continue
+        if str(entry.get("kind") or "FUNCTION") not in FUNCTION_KINDS:
+            continue
+        for label in row_labels(entry):
+            by_label.setdefault(label, []).append((module, row_va, entry))
     files: list[dict[str, Any]] = []
     for span in functions:
-        matched = [
-            (module, row_va, entry)
-            for (module, row_va), entry in entries.items()
-            if (not target_module_name or preset_module_key(module) == target_module_name)
-            and str(entry.get("kind") or "FUNCTION") in FUNCTION_KINDS
-            and span.name in row_labels(entry)
-        ]
+        matched = by_label.get(span.name, [])
         if len(matched) != 1:
             return None
         _module, row_va, entry = matched[0]
