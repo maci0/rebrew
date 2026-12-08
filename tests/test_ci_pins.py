@@ -425,6 +425,30 @@ class TestCiPins:
         assert steps[install]["env"]["PYTHON_VERSION"] == "${{ inputs.python-version }}"
         assert 'uv python install "$PYTHON_VERSION"' in steps[install]["run"]
 
+    def test_uv_env_names_uv_cache_results(self) -> None:
+        """setup-uv hit/miss must read in the step log, not only in outputs.
+
+        The vnu, biome and pre-commit caches each gained a report step
+        for this; the uv and managed-CPython caches in the shared
+        action — the largest caches in every job — named nothing, so a
+        drifted key (lock, Rust pin, suffix) read as a warm restore
+        while every job re-downloaded. The setup step carries an id
+        and the next step names CACHE-HIT-/CACHE-MISS- for both caches
+        from its ``cache-hit``/``python-cache-hit`` outputs.
+        """
+        import yaml
+
+        steps = yaml.safe_load(UV_ENV_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+        setup = next(
+            step for step in steps if str(step.get("uses", "")).startswith("astral-sh/setup-uv@")
+        )
+        assert setup.get("id") == "setup-uv"
+        report = steps[steps.index(setup) + 1]
+        assert "steps.setup-uv.outputs.cache-hit" in report["env"]["CACHE_HIT"]
+        assert "steps.setup-uv.outputs.python-cache-hit" in report["env"]["PYTHON_CACHE_HIT"]
+        for token in ("CACHE-HIT-uv:", "CACHE-MISS-uv:", "CACHE-HIT-python:", "CACHE-MISS-python:"):
+            assert token in report["run"], token
+
     def test_token_permissions_read_only(self) -> None:
         """GITHUB_TOKEN stays contents:read; the Actions cache uses the runner token.
 

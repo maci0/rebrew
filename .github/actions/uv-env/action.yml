@@ -77,6 +77,7 @@ runs:
         echo "is never resolved)"
 
     - name: Set up uv
+      id: setup-uv
       uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         version: ${{ inputs.uv-version }}
@@ -96,6 +97,28 @@ runs:
         # workflows stops re-fetching it from the mirror on a cold cache.
         cache-python: true
         python-version: ${{ inputs.python-version }}
+
+    # setup-uv reports hit/miss only as step outputs, which no step log
+    # names: a cache key that stopped matching would read as a warm
+    # restore while every job re-downloaded. Name both caches here, in
+    # the shared action, so every job's log carries the verdict.
+    - name: Report uv cache result
+      shell: bash
+      env:
+        CACHE_HIT: ${{ steps.setup-uv.outputs.cache-hit }}
+        PYTHON_CACHE_HIT: ${{ steps.setup-uv.outputs.python-cache-hit }}
+      run: |
+        set -euo pipefail
+        if [ "$CACHE_HIT" = "true" ]; then
+          echo "CACHE-HIT-uv: restored uv cache (exact key); sync reuses downloaded and source-built artifacts"
+        else
+          echo "CACHE-MISS-uv: no exact uv cache entry; sync downloads and rebuilds source artifacts"
+        fi
+        if [ "$PYTHON_CACHE_HIT" = "true" ]; then
+          echo "CACHE-HIT-python: restored managed CPython (exact key); pinned-python install below is a no-op check"
+        else
+          echo "CACHE-MISS-python: no exact managed-CPython cache entry; pinned-python install below downloads it"
+        fi
 
     # setup-uv only sets UV_PYTHON: the interpreter comes from the
     # cache-python restore or uv's on-demand download. On a cold cache key the
