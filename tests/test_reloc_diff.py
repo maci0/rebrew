@@ -7,6 +7,7 @@ the base relocation table, so the command reads the same tables a linker writes.
 from __future__ import annotations
 
 import struct
+from typing import Any
 lazy from pathlib import Path
 
 import lief
@@ -75,7 +76,7 @@ def _project(tmp_path: Path, *, link_map: bool = True) -> Path:
     return tmp_path
 
 
-def _run(args: list[str]) -> tuple[int, dict]:
+def _run(args: list[str]) -> tuple[int, Any]:
     result = CliRunner().invoke(app, ["binary", "relocs", *args, "--json"])
     return result.exit_code, cli_payload(result)
 

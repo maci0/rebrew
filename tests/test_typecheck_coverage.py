@@ -242,6 +242,13 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_pe_layout_cache.py",
         "test_rename_batch.py",
         "test_rename_targets.py",
+        "test_binary_fixtures.py",
+        "test_cli_round2_runtime.py",
+        "test_data_scan.py",
+        "test_decompme_concurrent.py",
+        "test_lib_presence.py",
+        "test_reloc_diff.py",
+        "test_status_history.py",
     }
 )
 

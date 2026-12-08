@@ -14,7 +14,7 @@ from pathlib import Path
 
 import lief
 
-from rebrew.compare.coff_reloc import smart_reloc_compare
+from rebrew.compare.coff_reloc import CoffRelocRecord, smart_reloc_compare
 from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 from rebrew.library.gen_flirt_pat import (
     _MAX_RELOC_SPAN,
@@ -24,7 +24,6 @@ from rebrew.library.gen_flirt_pat import (
     parse_coff_obj,
 )
 from rebrew.matcher.parsers import (
-    CoffRelocRecord,
     list_obj_symbols,
     parse_obj_relocs_full,
     parse_obj_symbol_and_relocs,

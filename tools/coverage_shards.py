@@ -475,7 +475,7 @@ def main() -> int:
                             process, shard_wait_timeout(shard_deadline, time.monotonic())
                         )
                     except subprocess.TimeoutExpired:  # pragma: no cover - stand-in path
-                        rc = kill_timed_out(index, process)  # type: ignore[arg-type]
+                        rc = kill_timed_out(index, process)
                     finish(index, log, rc, t0)
                     pending.remove(entry)
                     progressed = True
@@ -492,7 +492,7 @@ def main() -> int:
                 if time.monotonic() >= shard_deadline:
                     for entry in list(pending):
                         index, log, process, t0 = entry
-                        finish(index, log, kill_timed_out(index, process), t0)  # type: ignore[arg-type]
+                        finish(index, log, kill_timed_out(index, process), t0)
                         pending.remove(entry)
                 else:
                     time.sleep(0.1)

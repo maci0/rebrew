@@ -138,7 +138,7 @@ def test_memoized_workloads_clear_parse_caches_themselves(tmp_path: Path, case: 
 
     run = scans.workload(case, tmp_path)
     orig = parser_mod.clear_parse_caches
-    parser_mod.clear_parse_caches = counting_clear  # type: ignore[assignment]
+    parser_mod.clear_parse_caches = counting_clear
     try:
         run()
         run()

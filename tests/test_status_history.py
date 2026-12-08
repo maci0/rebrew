@@ -1,6 +1,7 @@
 """Status history survives dashboard restarts and explicit snapshot retirement."""
 
 from datetime import UTC, datetime
+from typing import Any
 lazy from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ from rebrew.metadata.functions import (
 )
 
 
-def _event(va: int = 0x401000) -> dict:
+def _event(va: int = 0x401000) -> dict[str, Any]:
     return {
         "va": va,
         "old_status": "STUB",

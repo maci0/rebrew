@@ -1,12 +1,13 @@
 """Concurrent decompme upload dedup."""
 
 import threading
+from typing import Any
 lazy from pathlib import Path
 
 import rebrew.decompme as decompme
 
 
-def _payload() -> dict:
+def _payload() -> dict[str, Any]:
     return {
         "data": {
             "compiler": "msvc6.0",

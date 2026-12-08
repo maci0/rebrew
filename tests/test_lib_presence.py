@@ -7,7 +7,7 @@ lazy from pathlib import Path
 import pytest
 from bin_util import make_coff_obj, make_pe
 from cli_json import cli_payload
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 _BODY = b"\x55\x8b\xec\x83\xec\x10\x8b\x45\x08\x85\xc0\x74\x0d\x8b\x4d\x0c\x89\x08" + b"\xc3" * 40
 
@@ -32,7 +32,7 @@ def _object(tmp_path: Path, body: bytes) -> Path:
     return obj
 
 
-def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, object_path: Path, *args: str):
+def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, object_path: Path, *args: str) -> Result:
     from rebrew.library.presence import app
 
     monkeypatch.chdir(tmp_path)
