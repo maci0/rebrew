@@ -576,6 +576,9 @@ def withdrawn_profile_reason(profile: str) -> str | None:
     return spec.withdrawn or None if spec is not None else None
 
 
+_profile_defaults_cache: tuple[object, dict[str, dict[str, str]]] | None = None
+
+
 def profile_defaults() -> dict[str, dict[str, str]]:
     """Defaults for every known profile: :data:`COMPILER_DEFAULTS` merged
     with registry-derived entries.
@@ -586,9 +589,19 @@ def profile_defaults() -> dict[str, dict[str, str]]:
     ``toolchain list`` name is accepted by ``init``/``cfg target set-compiler``.
     The binary is detection-corrected at write time when it is in place, so
     the synthesized format/arch only matter for empty projects.
+
+    The merge runs once per toolchain-registry generation (keyed by the
+    registry mapping's identity): 346 specs were re-synthesized on every
+    lookup, and wizard/init paths call this several times per command.
+    Callers that mutate the result would poison later callers, so each
+    call returns fresh inner dicts.
     """
+    global _profile_defaults_cache
     from rebrew.compiler.toolchain import TOOLCHAINS
 
+    cached = _profile_defaults_cache
+    if cached is not None and cached[0] is TOOLCHAINS:
+        return {name: dict(entry) for name, entry in cached[1].items()}
     merged = dict(COMPILER_DEFAULTS)
     for name, spec in TOOLCHAINS.items():
         if name in merged:
@@ -605,7 +618,8 @@ def profile_defaults() -> dict[str, dict[str, str]]:
             "arch": "x86_16" if spec.bits == 16 else "x86_32",
             "lang": "C99" if posix else "C89",
         }
-    return merged
+    _profile_defaults_cache = (TOOLCHAINS, merged)
+    return {name: dict(entry) for name, entry in merged.items()}
 
 
 def profile_hint(answer: str) -> str:

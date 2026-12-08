@@ -331,6 +331,7 @@ def interleave_guarded(
         raise ValueError("guarded interleave requires identical nonempty target participation")
     pieces: dict[str, Any] = {}
     guards: dict[str, tuple[str, str]] = {}
+    prior_row_sets: dict[str, set[Any]] = {}
     for layout in layouts:
         if layout.stores:
             raise ValueError("guarded interleave cannot move file-scope storage")
@@ -339,16 +340,19 @@ def interleave_guarded(
                 raise ValueError(f"{piece.name}: guarded interleave requires an active binding")
             if piece.name in pieces:
                 prior = pieces[piece.name]
+                prior_row_set = prior_row_sets[piece.name]
                 if (
                     not shared
                     or prior.norm != piece.norm
                     or guards[piece.name] != wrappers[layout.rel]
                 ):
                     raise ValueError(f"{piece.name}: duplicate or differently guarded definitions")
-                prior.rows.extend(row for row in piece.rows if row not in prior.rows)
+                prior.rows.extend(row for row in piece.rows if row not in prior_row_set)
+                prior_row_set.update(piece.rows)
             else:
                 pieces[piece.name] = piece
                 guards[piece.name] = wrappers[layout.rel]
+                prior_row_sets[piece.name] = set(piece.rows)
     graph: dict[str, set[str]] = {name: set() for name in pieces}
     modules: dict[str, list[tuple[int, str]]] = {}
     for name, piece in pieces.items():

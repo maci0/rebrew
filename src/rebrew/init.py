@@ -166,10 +166,11 @@ def warn_profile_mismatch(profile: str, binary_format: str, arch: str) -> None:
     registry-merged defaults so newly added 16-bit profiles (borland-3.1,
     watcom-2.0-win16, ...) are covered automatically instead of a hardcoded list.
     """
-    profile_arch = profile_defaults().get(profile, {}).get("arch", "")
+    defaults = profile_defaults()
+    profile_arch = defaults.get(profile, {}).get("arch", "")
     if not profile_arch:
         return
-    _bitness_16 = {name for name, cfg in profile_defaults().items() if cfg.get("arch") == "x86_16"}
+    _bitness_16 = {name for name, cfg in defaults.items() if cfg.get("arch") == "x86_16"}
     if arch == "x86_16" and profile not in _bitness_16:
         msg = (
             f"detected a 16-bit binary ({binary_format}/{arch}) but profile "
