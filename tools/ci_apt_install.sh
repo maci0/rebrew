@@ -16,6 +16,7 @@
 # APT_PINS_VERIFIED names the payload dpkg-query must confirm. Every other
 # pin's payload is the named package itself.
 set -euo pipefail
+shopt -s inherit_errexit
 declare -A APT_PINS=(
   [nasm]=2.16.01-1build1 [patch]=2.7.6-7build3 [build-essential]=12.10ubuntu1
   [pkg-config]=1.8.1-2build1 [libjson-c-dev]=0.17-1build1 [default-jdk]=2:1.21-75+exp1

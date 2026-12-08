@@ -113,6 +113,7 @@
 - **Fixed:** boolean-config and fsync documentation now match the code. `cfg set` refuses a non-boolean value for a guarded key at write time and the loader raises `ConfigError` at load (it does not warn and keep the default); `rebrew.utils._fsync_path` is promoted to `rebrew.utils.fsync_path` so cross-module references name a public symbol.
 - **Fixed:** the frozen `## [6.117.0]` entry for `rebrew.formats.binary_loader.extract_bytes_many` again reads `rebrew similar` as tagged in v6.118.0; the caller is `rebrew similarity function` today, and the correction is recorded here rather than by editing the released notes.
 - **Fixed:** `make mypy` passes again now that `tests/fuzz_harness.py` is strictly checked: `mutated_strategy` takes `Sequence[Path | bytes]` seeds and returns `Callable[[], SearchStrategy[bytes]]` instead of `Any`, so `tests/test_fuzz_binary_strings.py` and `tests/test_fuzz_layout_meta.py` no longer return `Any` from their `bytes` strategies; `apply_mutations`'s signature is reformatted with the locked ruff.
+- **Fixed:** `make check` passes shellcheck again: `tools/ci_apt_install.sh` sets `shopt -s inherit_errexit` like the other CI install scripts, clearing SC2311 for the `pinned` calls inside command substitutions.
 
 ## [6.118.0] - 2026-12-08
 
