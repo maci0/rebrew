@@ -181,7 +181,12 @@ password file keep credentials outside the committed project configuration.
 `project` is a required stable namespace: checkouts with the same database and
 project key share documents; different keys remain separate. The database must
 already exist. The database role needs access to `public.rebrew_metadata_documents`
-and permission to create it on the first write. Reads and previews create nothing.
+and permission to create it on the first write. Reads and previews persist nothing.
+The schema check also needs the database's `TEMPORARY` privilege (granted to
+`PUBLIC` by default) and a writable session: once per process it builds the table
+and its indexes in `pg_temp` from the same DDL, reads their catalog entries as the
+expected shape, and drops them in the same transaction. A read-only standby cannot
+run that check.
 
 For existing TOML or SQLite metadata, add `[metadata.pgsql]` while retaining the
 current `backend`, then run `rebrew metadata migrate pgsql --dry-run --json` and

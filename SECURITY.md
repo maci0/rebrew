@@ -466,30 +466,29 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
 These are checked behaviors, not guarantees beyond their stated scope.
 
 - **Config dump credential redaction.** `rebrew cfg show`/`cfg set` print `***` for credential-named keys incl. `[metadata.pgsql] dsn` (`_SECRET_KEY_SUFFIXES`/`_is_secret_key`/`_redact_secrets` in `src/rebrew/binary/cfg.py`, commit b00a4f6b1), so a DB password in the DSN authority cannot reach terminal/CI logs via a config dump.
-- **PostgreSQL schema validation.** `PgsqlStore._present` checks the exact
-  columns, primary key, and the CHECK constraints (`_PATH_CHECK` on
-  `path`, including the trailing `/.` and `/..` segments the v4 form
-  missed, `revision > 0`, `schema_version = 1`; the upgrade restores
-  missing `revision`/`schema_version` defaults (`SET DEFAULT 1`, commit
-  2ba35b679)). It caches successful
-  checks per connection and revalidates on a fresh connection. An advisory
-  lock serializes first-use DDL; an upgrade adds any missing
-  `revision > 0` / `schema_version = 1` CHECK `NOT VALID` and validates
-  it in the same transaction (a violating row rolls the upgrade back).
-  Queries have a 30-second statement timeout and diagnostics are redacted.
-  The `(project, path text_pattern_ops)` prefix index is likewise rebuilt
-  when the catalog shows it missing, invalid, or over the wrong
-  columns/opclasses (`_ensure_prefix_index` in
-  `src/rebrew/metadata/pgsql.py`), instead of trusting `IF NOT EXISTS` to
-  repair a same-name index. The `(project, (right(path, N)))` path-tail
-  expression indexes (`_TAIL_INDEXES` for N in 17/18/22, commit 5fcfe8002)
-  are rebuilt on the same terms: `_index_row_ok` pins the `project,`
-  column and `text_ops,` opclass lists and the `(project, (right(path, N)))`
-  definition shape, so a same-name index on `path` alone, on the expression
-  alone, or with the wrong opclass is dropped and recreated rather than
-  trusted (commit bcc254e73). They back `provisioned_documents_named` /
-  `named_documents_token`, so a pgsql-backed project's library lookups
-  memoize instead of re-walking the tree per lookup.
+- **PostgreSQL schema validation.** `PgsqlStore._present` requires the
+  columns (in order), the `revision`/`schema_version` defaults, the
+  `(project, path)` primary key and the validated CHECKs (`_PATH_CHECK` on
+  `path`, `revision > 0`, `schema_version = 1`) to equal what PostgreSQL
+  reports for a copy of the table built from the same DDL in `pg_temp` and
+  dropped in the same transaction (`_reference` in
+  `src/rebrew/metadata/pgsql.py`, once per process, DSN and server version),
+  so no expected text depends on how a server version deparses an
+  expression. It caches successful checks per connection and revalidates on
+  a fresh connection. An advisory lock serializes DDL; an upgrade restores
+  missing `SET DEFAULT 1` values, replaces the v4 path CHECK under the same
+  name, adds any missing CHECK `NOT VALID` and validates it in the same
+  transaction (a violating row rolls the upgrade back), and refuses a
+  same-name CHECK with any other expression. Queries have a 30-second
+  statement timeout and diagnostics are redacted. The prefix, root-partial
+  and `(project, (right(path, N)))` path-tail indexes (`_INDEXES`) are
+  compared with the reference copy's (validity, access method, each key's
+  definition and operator class, predicate) and a differing one is dropped
+  and recreated, instead of trusting `IF NOT EXISTS` to repair a same-name
+  index (`_ensure_prefix_index`). The global DDL lock is taken only when one
+  differs. They back `provisioned_documents_named` / `named_documents_token`,
+  so a pgsql-backed project's library lookups memoize instead of
+  re-walking the tree per lookup.
 - **Config load fails on stringy booleans and typo enums (8bb6dba2b).** `as_bool` (`src/rebrew/config/schema.py`), the `link.tsaware` check and `lint_enum` (`src/rebrew/config/project.py`) raise `ConfigError` at load instead of warning and running with the flag/rule silently off; an unquoted numeric `linker_version` likewise fails loud rather than warn-and-drop.
 - **Truncating casts on stored sizes refused (7e89ee975).** Bare `int()` truncated a float `size` and raised `OverflowError` on `inf` past the `TypeError`/`ValueError` catches; `try_parse_int` now backs the BinSync importer, symbolize and catalog-grid size reads. The metadata writer likewise refuses a negative (or bool) `blocker_delta` instead of persisting a `-5B diff` quick-win (commit 993cdc58a, `src/rebrew/metadata/functions.py`).
 - **SQLite schema v6 type guards.** The SQLite metadata schema carries

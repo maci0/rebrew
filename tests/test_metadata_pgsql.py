@@ -1,11 +1,13 @@
 """PostgreSQL metadata contract; integration cases use REBREW_TEST_PGSQL_DSN."""
 
+import contextlib
 import os
 from concurrent.futures import ProcessPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+lazy from collections.abc import Generator
 
 import pytest
 import tomlkit
@@ -20,13 +22,18 @@ from rebrew.metadata_transfer import migrate_metadata
 _DSN = os.environ.get("REBREW_TEST_PGSQL_DSN")
 
 
-def _project(root: Path, *, project: str | None = None, backend: str = "pgsql") -> Any:
+def _project(
+    root: Path, *, project: str | None = None, backend: str = "pgsql", dsn: str | None = None
+) -> Any:
     root.mkdir(parents=True, exist_ok=True)
     (root / "src").mkdir(exist_ok=True)
     doc = {
         "project": {"default_target": "game", "shared_dir": ""},
         "targets": {"game": {"binary": "game.exe", "reversed_dir": "src", "module": "GAME"}},
-        "metadata": {"backend": backend, "pgsql": {"dsn": _DSN, "project": project or uuid4().hex}},
+        "metadata": {
+            "backend": backend,
+            "pgsql": {"dsn": dsn or _DSN, "project": project or uuid4().hex},
+        },
     }
     (root / "rebrew-project.toml").write_text(tomlkit.dumps(doc))
     return load_config(root)
@@ -86,95 +93,16 @@ class TestPgsqlConfig:
         with pytest.raises(MetadataStorageError, match=r"rebrew\[pgsql\]"):
             pgsql._driver()
 
-    def test_schema_check_rejects_table_without_constraints(self) -> None:
+    def test_schema_absence_is_not_cached(self) -> None:
+        # A catalog read that fails is reported as unavailable by the caller;
+        # remembering it as "no table" would make the next call on this
+        # connection skip validation.
         from rebrew.metadata import pgsql
 
-        columns = [
-            ("project", "text", True),
-            ("path", "text", True),
-            ("content", "text", True),
-            ("revision", "bigint", True),
-            ("schema_version", "integer", True),
-        ]
+        class _Empty:
+            def fetchone(self) -> Any:
+                return (None,)
 
-        def make_connection(pk_columns: Any, check_defs: Any, defaults: Any = None) -> Any:
-            if defaults is None:
-                defaults = [("revision", "1"), ("schema_version", "1")]
-
-            class _Cursor:
-                def __init__(self, rows: Any) -> None:
-                    self._rows = rows
-
-                def fetchone(self) -> Any:
-                    r = self._rows
-                    return r[0]
-
-                def fetchall(self) -> Any:
-                    return self._rows
-
-            class _Connection:
-                def execute(self, sql: str, params: Any = None) -> Any:
-                    if sql.startswith("SELECT to_regclass"):
-                        return _Cursor([("public.rebrew_metadata_documents",)])
-                    if "unnest(i.indkey)" in sql:
-                        return _Cursor([(name,) for name in pk_columns])
-                    if "pg_attrdef" in sql:
-                        return _Cursor(defaults)
-                    if "pg_attribute" in sql:
-                        return _Cursor(columns)
-                    if "pg_constraint" in sql:
-                        return _Cursor([(defn,) for defn in check_defs])
-                    raise AssertionError(sql)
-
-            return _Connection()
-
-        store = pgsql.PgsqlStore.__new__(pgsql.PgsqlStore)
-        ok_pk = ["project", "path"]
-        ok_checks = [
-            "CHECK ((revision > 0))",
-            "CHECK ((schema_version = 1))",
-            f"CHECK ({pgsql._PATH_CHECK})",
-        ]
-        connection = make_connection(ok_pk, ok_checks)
-        assert store._present(connection) is True
-
-        # A validated schema is remembered on the connection; asking again
-        # must not re-run the catalog queries.
-        def _not_called(sql: str, params: Any = None) -> Any:
-            raise AssertionError(sql)
-
-        connection.execute = _not_called
-        assert store._present(connection) is True
-        for pk_columns, check_defs in (
-            ([], ok_checks),
-            (["content"], ok_checks),
-            # Rebrew requires the primary-key index columns in project, path order.
-            (["path", "project"], ok_checks),
-            (ok_pk, []),
-            (ok_pk, ["CHECK ((revision < 0))"]),
-            (ok_pk, ["CHECK ((schema_version = 1))"]),
-            (ok_pk, ok_checks + ["CHECK ((content > ''))"]),
-        ):
-            with pytest.raises(
-                MetadataStorageError, match="unsupported PostgreSQL metadata schema"
-            ):
-                store._present(make_connection(pk_columns, check_defs))
-        # ``write_text`` omits ``revision`` and relies on ``DEFAULT 1``; a
-        # table without it (or with a different default) must be rejected
-        # here rather than failing the first write.
-        for defaults in (
-            [("revision", None), ("schema_version", "1")],
-            [("revision", "2"), ("schema_version", "1")],
-            [("revision", "1"), ("schema_version", None)],
-        ):
-            with pytest.raises(
-                MetadataStorageError, match="unsupported PostgreSQL metadata schema"
-            ):
-                store._present(make_connection(ok_pk, ok_checks, defaults))
-
-        # Absence is not cached.  A catalog read that fails is reported as
-        # unavailable by the caller; remembering it as "no table" would make
-        # the next call on this connection skip validation.
         class _Flaky:
             def __init__(self) -> None:
                 self.calls = 0
@@ -182,350 +110,14 @@ class TestPgsqlConfig:
             def execute(self, sql: str, params: Any = None) -> Any:
                 self.calls += 1
                 if sql.startswith("SELECT to_regclass"):
-
-                    class _Empty:
-                        def fetchone(self) -> Any:
-                            return (None,)
-
                     return _Empty()
                 raise AssertionError(sql)
 
+        store = pgsql.PgsqlStore.__new__(pgsql.PgsqlStore)
         flaky = _Flaky()
         assert store._present(flaky) is False
         assert store._present(flaky) is False
         assert flaky.calls == 2
-
-    def test_schema_check_rejects_unvalidated_checks_and_invalid_pk(self) -> None:
-        # A CHECK added NOT VALID has the required definition text but was
-        # never validated against existing rows; a primary-key index left
-        # invalid by a failed build has the right columns but enforces no
-        # uniqueness.  Both must be rejected, so the store filters on
-        # convalidated / indisvalid and the empty result fails the match.
-        from rebrew.metadata import pgsql
-
-        columns = [
-            ("project", "text", True),
-            ("path", "text", True),
-            ("content", "text", True),
-            ("revision", "bigint", True),
-            ("schema_version", "integer", True),
-        ]
-        ok_checks = [
-            "CHECK ((revision > 0))",
-            "CHECK ((schema_version = 1))",
-            f"CHECK ({pgsql._PATH_CHECK})",
-        ]
-
-        class _Cursor:
-            def __init__(self, rows: Any) -> None:
-                self._rows = rows
-
-            def fetchone(self) -> Any:
-                return self._rows[0]
-
-            def fetchall(self) -> Any:
-                return self._rows
-
-        class _Connection:
-            def __init__(self, *, pk_rows: Any, check_rows: Any) -> None:
-                self._pk_rows = pk_rows
-                self._check_rows = check_rows
-
-            def execute(self, sql: str, params: Any = None) -> Any:
-                if sql.startswith("SELECT to_regclass"):
-                    return _Cursor([("public.rebrew_metadata_documents",)])
-                if "unnest(i.indkey)" in sql:
-                    # An invalid PK index contributes no rows once filtered.
-                    rows = self._pk_rows if "indisvalid" in sql else []
-                    return _Cursor([(name,) for name in rows])
-                if "pg_attrdef" in sql:
-                    return _Cursor([("revision", "1"), ("schema_version", "1")])
-                if "pg_attribute" in sql:
-                    return _Cursor(columns)
-                if "pg_constraint" in sql:
-                    # A NOT VALID check is excluded by the convalidated filter.
-                    rows = self._check_rows if "convalidated" in sql else ok_checks
-                    return _Cursor([(defn,) for defn in rows])
-                raise AssertionError(sql)
-
-        store = pgsql.PgsqlStore.__new__(pgsql.PgsqlStore)
-        with pytest.raises(MetadataStorageError, match="unsupported PostgreSQL metadata schema"):
-            # Invalid PK index: the indisvalid-filtered query returns no rows.
-            store._present_uncached(_Connection(pk_rows=[], check_rows=ok_checks))  # type: ignore[arg-type]
-        with pytest.raises(MetadataStorageError, match="unsupported PostgreSQL metadata schema"):
-            # NOT VALID checks: the convalidated-filtered query returns none.
-            store._present_uncached(_Connection(pk_rows=["project", "path"], check_rows=[]))  # type: ignore[arg-type]
-
-    def test_upgrade_schema_replaces_v4_path_check(self) -> None:
-        # A table carrying the v4 canonical-key CHECK (no trailing-segment
-        # tests) is rejected by ``_present`` and upgraded in place: the old
-        # constraint is dropped and the strengthened one added ``NOT VALID``
-        # under the same name, then validated — so no ``_v4``/``_v5`` pair
-        # competes, and a violating row makes validation fail and rolls the
-        # swap back.  The fake records the DDL; no server here.
-        from rebrew.metadata import pgsql
-
-        v4_checks = [
-            "CHECK ((revision > 0))",
-            "CHECK ((schema_version = 1))",
-            f"CHECK ({pgsql._V4_PATH_CHECK})",
-        ]
-
-        class _Cursor:
-            def __init__(self, rows: Any) -> None:
-                self._rows = rows
-
-            def fetchall(self) -> Any:
-                return self._rows
-
-            def fetchone(self) -> Any:
-                # No prefix-index catalog row: ``_ensure_prefix_index``
-                # creates it, which these CHECK-focused tests ignore.
-                return self._rows[0] if self._rows else None
-
-        seen: list[str] = []
-
-        class _Connection:
-            def execute(self, sql: str, params: Any = None) -> Any:
-                seen.append(sql)
-                if "pg_constraint" in sql:
-                    return _Cursor([(defn,) for defn in v4_checks])
-                return _Cursor([])
-
-        store = pgsql.PgsqlStore.__new__(pgsql.PgsqlStore)
-        store._upgrade_schema(_Connection())  # type: ignore[arg-type]
-        drop = [sql for sql in seen if "DROP CONSTRAINT" in sql]
-        add = [sql for sql in seen if "ADD CONSTRAINT" in sql]
-        assert len(drop) == 1 and pgsql._PATH_CHECK_NAME in drop[0]
-        assert len(add) == 1 and "NOT VALID" in add[0] and pgsql._PATH_CHECK in add[0]
-        assert any("VALIDATE CONSTRAINT" in sql for sql in seen)
-
-    def test_upgrade_schema_keeps_current_path_check(self) -> None:
-        # A table already carrying the current CHECK needs no swap: only
-        # validation runs (no-op), so a re-run of the upgrade is a no-op.
-        from rebrew.metadata import pgsql
-
-        current_checks = [
-            "CHECK ((revision > 0))",
-            "CHECK ((schema_version = 1))",
-            f"CHECK ({pgsql._PATH_CHECK})",
-        ]
-
-        class _Cursor:
-            def __init__(self, rows: Any) -> None:
-                self._rows = rows
-
-            def fetchall(self) -> Any:
-                return self._rows
-
-            def fetchone(self) -> Any:
-                # No prefix-index catalog row: ``_ensure_prefix_index``
-                # creates it, which these CHECK-focused tests ignore.
-                return self._rows[0] if self._rows else None
-
-        seen: list[str] = []
-
-        class _Connection:
-            def execute(self, sql: str, params: Any = None) -> Any:
-                seen.append(sql)
-                if "pg_constraint" in sql:
-                    return _Cursor([(defn,) for defn in current_checks])
-                return _Cursor([])
-
-        store = pgsql.PgsqlStore.__new__(pgsql.PgsqlStore)
-        store._upgrade_schema(_Connection())  # type: ignore[arg-type]
-        assert not [sql for sql in seen if "DROP CONSTRAINT" in sql or "ADD CONSTRAINT" in sql]
-        assert any("VALIDATE CONSTRAINT" in sql for sql in seen)
-
-    def test_upgrade_schema_adds_missing_revision_and_schema_checks(self) -> None:
-        # A pre-CHECK table (no revision/schema_version CHECKs) previously
-        # passed VALIDATE yet kept failing ``_present`` on the missing
-        # validated checks, so every transaction rolled back and no writer
-        # could repair it.  The upgrade must ADD both, NOT VALID then
-        # VALIDATE, alongside the path CHECK.
-        from rebrew.metadata import pgsql
-
-        present_checks = [f"CHECK ({pgsql._PATH_CHECK})"]
-
-        class _Cursor:
-            def __init__(self, rows: Any) -> None:
-                self._rows = rows
-
-            def fetchall(self) -> Any:
-                return self._rows
-
-            def fetchone(self) -> Any:
-                # No prefix-index catalog row: ``_ensure_prefix_index``
-                # creates it, which these CHECK-focused tests ignore.
-                return self._rows[0] if self._rows else None
-
-        seen: list[str] = []
-
-        class _Connection:
-            def execute(self, sql: str, params: Any = None) -> Any:
-                seen.append(sql)
-                if "pg_constraint" in sql:
-                    return _Cursor([(defn,) for defn in present_checks])
-                return _Cursor([])
-
-        store = pgsql.PgsqlStore.__new__(pgsql.PgsqlStore)
-        store._upgrade_schema(_Connection())  # type: ignore[arg-type]
-        adds = [sql for sql in seen if "ADD CONSTRAINT" in sql]
-        validates = [sql for sql in seen if "VALIDATE CONSTRAINT" in sql]
-        assert len(adds) == 2
-        assert all("NOT VALID" in sql for sql in adds)
-        assert any("revision > 0" in sql for sql in adds)
-        assert any("schema_version = 1" in sql for sql in adds)
-        assert len(validates) == 3
-        # ``_present`` also requires DEFAULT 1 on both columns; without
-        # SET DEFAULT a default-less table stays rejected after upgrade.
-        defaults = [sql for sql in seen if "SET DEFAULT" in sql]
-        assert len(defaults) == 2
-        assert any("revision SET DEFAULT 1" in sql for sql in defaults)
-        assert any("schema_version SET DEFAULT 1" in sql for sql in defaults)
-
-    def test_ensure_prefix_index_rebuilds_invalid_and_skips_valid(self) -> None:
-        # ``CREATE INDEX IF NOT EXISTS`` no-ops on an invalid same-name
-        # index (a failed build), leaving ``documents()`` scanning, and on
-        # a same-name index over the wrong columns/opclasses.  The repair
-        # must drop and recreate those, create a missing one, and leave a
-        # valid (project, path) text_pattern_ops index untouched.  The fake
-        # returns the catalog row ``_ensure_prefix_index`` keys on.
-        from rebrew.metadata import pgsql
-
-        tail_def = "CREATE INDEX x ON t (project, (right(path, %d)))"
-        valid = (True, "project,path", "text_ops,text_pattern_ops", None, "")
-        valid_root = (
-            True,
-            "project,path",
-            "text_ops,text_pattern_ops",
-            "position('/'::text IN path) = 0",
-            "",
-        )
-        bad = (False, "project,path", "text_ops,text_pattern_ops", None, "")
-        cases = (
-            # (prefix row, root row, tail_ok, drops, creates)
-            (valid, valid_root, True, 0, 0),
-            (bad, valid_root, True, 1, 1),
-            ((True, "path,project", "text_pattern_ops,text_ops", None, ""), valid_root, True, 1, 1),
-            ((True, "project,path", "text_ops,text_ops", None, ""), valid_root, True, 1, 1),
-            (None, valid_root, True, 0, 1),
-            # Root partial index: wrong predicate or a plain (unfiltered)
-            # index must be dropped and rebuilt with the predicate.
-            (valid, (True, "project,path", "text_ops,text_pattern_ops", None, ""), True, 1, 1),
-            (valid, None, True, 0, 1),
-            # Tail indexes: a definition without ``right(path, N)`` is rebuilt.
-            (valid, valid_root, False, 3, 3),
-        )
-        for prefix_row, root_row, tail_ok, drops, creates in cases:
-
-            class _Cursor:
-                def __init__(self, value: Any) -> None:
-                    self._value = value
-
-                def fetchone(self) -> Any:
-                    return self._value
-
-            seen: list[str] = []
-
-            class _Connection:
-                def execute(
-                    self,
-                    sql: str,
-                    params: Any = None,
-                    _seen: Any = seen,
-                    _prefix_row: Any = prefix_row,
-                    _root_row: Any = root_row,
-                    _tail_ok: Any = tail_ok,
-                ) -> Any:
-                    _seen.append(sql)
-                    if "pg_index" in sql:
-                        qualified = str(params[1]) if params else ""
-                        if "path_root" in qualified:
-                            return _Cursor(_root_row)
-                        if "path_tail" in qualified:
-                            definition = (
-                                tail_def % int(qualified.rsplit("tail", 1)[1])
-                                if _tail_ok
-                                else "CREATE INDEX x ON t (project, path)"
-                            )
-                            return _Cursor((True, "project,", "text_ops,", None, definition))
-                        return _Cursor(_prefix_row)
-                    return _Cursor(None)
-
-            pgsql._ensure_prefix_index(_Connection())  # type: ignore[arg-type]
-            assert len([sql for sql in seen if "DROP INDEX" in sql]) == drops, (
-                prefix_row,
-                root_row,
-            )
-            assert len([sql for sql in seen if sql.startswith("CREATE INDEX")]) == creates, (
-                prefix_row,
-                root_row,
-            )
-
-    def test_ensure_prefix_index_rebuilds_wrong_shape_tail_indexes(self) -> None:
-        # A same-name tail index that merely mentions ``right(path, N)``
-        # -- on ``path`` instead of ``project``, with the wrong opclass,
-        # or as the only key -- cannot serve the ``project = %s AND
-        # right(path, N) = %s`` lookup, so it must be rebuilt like the
-        # invalid and wrong-column plain indexes above.
-        from rebrew.metadata import pgsql
-
-        valid = (True, "project,path", "text_ops,text_pattern_ops", None, "")
-        valid_root = (
-            True,
-            "project,path",
-            "text_ops,text_pattern_ops",
-            "position('/'::text IN path) = 0",
-            "",
-        )
-        modes = (
-            # (columns, opclasses, definition template, drops, creates)
-            ("project,", "text_ops,", "CREATE INDEX x ON t (project, (right(path, %d)))", 0, 0),
-            ("path,", "text_ops,", "CREATE INDEX x ON t (path, (right(path, %d)))", 3, 3),
-            (
-                "project,",
-                "text_pattern_ops,",
-                "CREATE INDEX x ON t (project, (right(path, %d)))",
-                3,
-                3,
-            ),
-            (",", ",", "CREATE INDEX x ON t ((right(path, %d)))", 3, 3),
-        )
-        for columns, opclasses, template, drops, creates in modes:
-            seen: list[str] = []
-
-            class _Cursor:
-                def __init__(self, value: Any) -> None:
-                    self._value = value
-
-                def fetchone(self) -> Any:
-                    return self._value
-
-            class _Connection:
-                def execute(
-                    self,
-                    sql: str,
-                    params: Any = None,
-                    _seen: Any = seen,
-                    _columns: str = columns,
-                    _opclasses: str = opclasses,
-                    _template: str = template,
-                ) -> Any:
-                    _seen.append(sql)
-                    if "pg_index" in sql:
-                        qualified = str(params[1]) if params else ""
-                        if "path_root" in qualified:
-                            return _Cursor(valid_root)
-                        if "path_tail" in qualified:
-                            length = int(qualified.rsplit("tail", 1)[1])
-                            return _Cursor((True, _columns, _opclasses, None, _template % length))
-                        return _Cursor(valid)
-                    return _Cursor(None)
-
-            pgsql._ensure_prefix_index(_Connection())  # type: ignore[arg-type]
-            assert len([sql for sql in seen if "DROP INDEX" in sql]) == drops, template
-            assert len([sql for sql in seen if sql.startswith("CREATE INDEX")]) == creates, template
 
     def test_fresh_transaction_creates_root_index(self, tmp_path: Path) -> None:
         # A first-use transaction (no table yet) must create every index
@@ -976,15 +568,15 @@ class TestPgsqlStore:
 
         cfg = _replicated_project(tmp_path, uuid4().hex)
         update_field(tmp_path, 0x1000, "NOTE", "before", "GAME")
-        original = PgsqlStore.write
+        original = PgsqlStore.write_text
 
-        def fail(self: PgsqlStore, doc: dict[str, Any], description: str) -> None:
+        def fail(self: PgsqlStore, content: str) -> None:
             if self.path.name == "rebrew-functions.toml":
                 raise OSError("connection lost during publication")
-            original(self, doc, description)
+            original(self, content)
 
         with monkeypatch.context() as patch:
-            patch.setattr(PgsqlStore, "write", fail)
+            patch.setattr(PgsqlStore, "write_text", fail)
             update_field(tmp_path, 0x1000, "NOTE", "queued", "GAME")
         path = tmp_path / "rebrew-functions.toml"
         assert (
@@ -1032,17 +624,217 @@ class TestPgsqlStore:
         local = metadata_store(first / "rebrew-functions.toml", backend="toml")
         assert local.read("test")["GAME.0x00001000"]["note"] == "offline first"
 
-    def test_invalid_remote_path_is_rejected(self, tmp_path: Path) -> None:
+    def test_invalid_remote_path_is_refused_by_the_table(self, tmp_path: Path) -> None:
         import psycopg
 
         _project(tmp_path)
         store = _store(tmp_path)
         store.write({"format": 3}, "test")
-        with psycopg.connect(_DSN or "") as connection:
-            connection.execute(
-                "INSERT INTO public.rebrew_metadata_documents(project, path, content) "
-                "VALUES (%s, %s, %s)",
-                (store.project, "../escape.toml", "format = 3"),
+        for key in ("../escape.toml", "/abs.toml", "a//b.toml", ""):
+            with (
+                psycopg.connect(_DSN or "") as connection,
+                pytest.raises(psycopg.errors.CheckViolation),
+            ):
+                connection.execute(
+                    "INSERT INTO public.rebrew_metadata_documents(project, path, content) "
+                    "VALUES (%s, %s, %s)",
+                    (store.project, key, "format = 3"),
+                )
+        assert store.documents(recursive=True) == (store.path,)
+
+
+@contextlib.contextmanager
+def _fresh_database() -> Generator[str]:
+    """A new empty database on the test server, dropped afterwards."""
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+
+    name = f"rebrew_test_{uuid4().hex}"
+    with psycopg.connect(_DSN or "", autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{name}"')
+    try:
+        yield make_conninfo(_DSN or "", dbname=name)
+    finally:
+        with psycopg.connect(_DSN or "", autocommit=True) as admin:
+            admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
+
+
+def _sql(dsn: str, *statements: str) -> None:
+    import psycopg
+
+    with psycopg.connect(dsn) as connection:
+        for statement in statements:
+            connection.execute(statement)
+
+
+def _index_oids(dsn: str) -> dict[str, int]:
+    import psycopg
+
+    with psycopg.connect(dsn) as connection:
+        rows = connection.execute(
+            "SELECT c.relname, c.oid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+            "WHERE i.indrelid = to_regclass('public.rebrew_metadata_documents')"
+        ).fetchall()
+    return {str(name): int(oid) for name, oid in rows}
+
+
+def _global_ddl_lock_holders(dsn: str) -> int:
+    import psycopg
+
+    from rebrew.metadata import pgsql
+
+    with psycopg.connect(dsn) as connection:
+        row = connection.execute(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+            "AND classid = %s AND objid = %s AND granted",
+            (pgsql._DDL_LOCK >> 32, pgsql._DDL_LOCK & 0xFFFFFFFF),
+        ).fetchone()
+    return int(row[0]) if row else 0
+
+
+#: The table as releases up to 6.116.0 created it: unnamed column CHECKs
+#: (PostgreSQL names them ``<table>_<column>_check``) and the v4 path CHECK.
+_V4_TABLE_DDL = (
+    "CREATE TABLE public.rebrew_metadata_documents ("
+    "project TEXT NOT NULL, "
+    "path TEXT NOT NULL CHECK ({v4}), "
+    "content TEXT NOT NULL, "
+    "revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0), "
+    "schema_version INTEGER NOT NULL DEFAULT 1 CHECK (schema_version = 1), "
+    "PRIMARY KEY (project, path))"
+)
+
+
+@pytest.mark.skipif(not _DSN, reason="set REBREW_TEST_PGSQL_DSN for PostgreSQL integration")
+class TestPgsqlSchemaOnServer:
+    def test_create_reopen_upgrade_then_steady_transactions(self, tmp_path: Path) -> None:
+        import psycopg
+
+        from rebrew.metadata import pgsql
+
+        index_names = {name for name, _ddl in pgsql._INDEXES}
+        with _fresh_database() as dsn:
+            _project(tmp_path, dsn=dsn, project="game")
+            store = _store(tmp_path)
+            assert store.read("test") == {}
+            store.write({"format": 3, "note": "created"}, "test")
+            assert index_names <= set(_index_oids(dsn))
+            # A new store and connection read the created table back.
+            assert _store(tmp_path).read("test") == {"format": 3, "note": "created"}
+
+            # Replace it with the table and indexes an older release left:
+            # the v4 path CHECK, no default on revision, a tail index over
+            # the wrong key, and a root index without its predicate.
+            _sql(
+                dsn,
+                "DROP TABLE public.rebrew_metadata_documents",
+                _V4_TABLE_DDL.format(v4=pgsql._V4_PATH_CHECK),
+                "ALTER TABLE public.rebrew_metadata_documents ALTER COLUMN revision DROP DEFAULT",
+                "INSERT INTO public.rebrew_metadata_documents "
+                "(project, path, content, revision) "
+                "VALUES ('game', 'rebrew-functions.toml', 'format = 3', 4)",
+                "CREATE INDEX rebrew_metadata_documents_path_tail17 "
+                "ON public.rebrew_metadata_documents (path)",
+                "CREATE INDEX rebrew_metadata_documents_path_root "
+                "ON public.rebrew_metadata_documents (project, path text_pattern_ops)",
             )
-        with pytest.raises(MetadataStorageError, match="invalid.*path"):
-            store.documents(recursive=True)
+            with pytest.raises(MetadataStorageError, match="unsupported"):
+                _store(tmp_path).read("test")
+            _store(tmp_path).write({"format": 3, "note": "upgraded"}, "test")
+            assert _store(tmp_path).read("test") == {"format": 3, "note": "upgraded"}
+            assert _store(tmp_path).fingerprint()[0][1] == 5
+            with pytest.raises(psycopg.errors.CheckViolation, match="path_check"):
+                _sql(
+                    dsn,
+                    "INSERT INTO public.rebrew_metadata_documents (project, path, content) "
+                    "VALUES ('game', 'a//b', '')",
+                )
+
+            # Two more transactions: neither rebuilds an index nor takes the
+            # lock every project in the database shares.
+            before = _index_oids(dsn)
+            assert index_names <= set(before)
+            for note in ("second", "third"):
+                with store.transaction():
+                    assert _global_ddl_lock_holders(dsn) == 0
+                    store.write({"format": 3, "note": note}, "test")
+                assert _index_oids(dsn) == before
+            assert _store(tmp_path).read("test") == {"format": 3, "note": "third"}
+
+    @pytest.mark.parametrize(
+        "drift",
+        [
+            # A CHECK under the store's name with another definition.
+            (
+                "ALTER TABLE public.rebrew_metadata_documents "
+                "DROP CONSTRAINT rebrew_metadata_documents_revision_check",
+                "ALTER TABLE public.rebrew_metadata_documents "
+                "ADD CONSTRAINT rebrew_metadata_documents_revision_check CHECK (revision >= 0)",
+            ),
+            # An extra CHECK.
+            (
+                "ALTER TABLE public.rebrew_metadata_documents "
+                "ADD CONSTRAINT extra CHECK (content <> '')",
+            ),
+            # The primary key in the order ON CONFLICT (project, path) cannot infer.
+            (
+                "ALTER TABLE public.rebrew_metadata_documents "
+                "DROP CONSTRAINT rebrew_metadata_documents_pkey",
+                "ALTER TABLE public.rebrew_metadata_documents ADD PRIMARY KEY (path, project)",
+            ),
+            # A column the store does not write.
+            ("ALTER TABLE public.rebrew_metadata_documents ADD COLUMN extra TEXT",),
+        ],
+        ids=["changed-check", "extra-check", "primary-key-order", "extra-column"],
+    )
+    def test_drifted_table_is_refused_and_left_alone(
+        self, tmp_path: Path, drift: tuple[str, ...]
+    ) -> None:
+        with _fresh_database() as dsn:
+            _project(tmp_path, dsn=dsn, project="game")
+            _store(tmp_path).write({"format": 3}, "test")
+            _sql(dsn, *drift)
+            before = _index_oids(dsn)
+            with pytest.raises(MetadataStorageError, match="unsupported"):
+                _store(tmp_path).read("test")
+            with pytest.raises(MetadataStorageError, match="unsupported"):
+                _store(tmp_path).write({"format": 3, "note": "x"}, "test")
+            assert _index_oids(dsn) == before
+
+    def test_unvalidated_check_is_validated_by_the_next_writer(self, tmp_path: Path) -> None:
+        with _fresh_database() as dsn:
+            _project(tmp_path, dsn=dsn, project="game")
+            _store(tmp_path).write({"format": 3}, "test")
+            _sql(
+                dsn,
+                "ALTER TABLE public.rebrew_metadata_documents "
+                "DROP CONSTRAINT rebrew_metadata_documents_revision_check",
+                "ALTER TABLE public.rebrew_metadata_documents "
+                "ADD CONSTRAINT rebrew_metadata_documents_revision_check "
+                "CHECK (revision > 0) NOT VALID",
+            )
+            with pytest.raises(MetadataStorageError, match="unsupported"):
+                _store(tmp_path).read("test")
+            _store(tmp_path).write({"format": 3, "note": "x"}, "test")
+            assert _store(tmp_path).read("test") == {"format": 3, "note": "x"}
+
+    def test_wrong_index_is_rebuilt_and_correct_ones_kept(self, tmp_path: Path) -> None:
+        with _fresh_database() as dsn:
+            _project(tmp_path, dsn=dsn, project="game")
+            _store(tmp_path).write({"format": 3}, "test")
+            # Same name, default operator class: LIKE prefix ranges cannot use it.
+            _sql(
+                dsn,
+                "DROP INDEX public.rebrew_metadata_documents_path_prefix",
+                "CREATE INDEX rebrew_metadata_documents_path_prefix "
+                "ON public.rebrew_metadata_documents (project, path)",
+            )
+            before = _index_oids(dsn)
+            _store(tmp_path).write({"format": 3, "note": "x"}, "test")
+            after = _index_oids(dsn)
+            assert after.keys() == before.keys()
+            changed = {name for name in before if after[name] != before[name]}
+            assert changed == {"rebrew_metadata_documents_path_prefix"}
+            before = after
+            _store(tmp_path).write({"format": 3, "note": "y"}, "test")
+            assert _index_oids(dsn) == before
