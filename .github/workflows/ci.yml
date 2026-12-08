@@ -67,12 +67,15 @@ jobs:
         # reports phantom unused-ignore / Any-subclass errors).
         # --group similarity installs the sibling resembl path dep (not a
         # PyPI extra — see pyproject.toml [dependency-groups]).
+        shell: bash
         run: bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
       # Gates call the Makefile targets so local `make all` and CI run the
       # same command lines (the audit ignore list lives only there).
       - name: Ruff lint
+        shell: bash
         run: make lint
       - name: Ruff format check
+        shell: bash
         run: make format-check
       - name: Install C gate host tools
         # One apt round trip for every C gate below: the helper refreshes
@@ -98,16 +101,22 @@ jobs:
           gcc --version
           pkg-config --modversion json-c
       - name: C format check
+        shell: bash
         run: make clang-format-check
       - name: C analysis check
+        shell: bash
         run: make clang-tidy-check
       - name: C unoptimized check
+        shell: bash
         run: make c-unoptimized-check
       - name: C optimized check
+        shell: bash
         run: make c-optimized-check
       - name: C sanitizer check
+        shell: bash
         run: make c-sanitizer-check
       - name: Mypy type check
+        shell: bash
         run: make mypy
       - name: Dependency vulnerability audit
         # Blocking gate: `uv audit` exits 1 on known-vulnerable packages, so
@@ -116,6 +125,7 @@ jobs:
         # unfixed (--ignore-until-fixed in the Makefile): the cache
         # stores only compiled .obj bytes, never untrusted input, and a
         # fixed release flips this step red to force the upgrade.
+        shell: bash
         run: make audit
 
   test:
@@ -160,6 +170,7 @@ jobs:
         # --group m2c: test_m2c_end_to_end skipif-gates on it and no gate
         # installed the group, so the real-subprocess decompiler path ran
         # nowhere while the job stayed green.
+        shell: bash
         run: bash tools/ci_uv_sync.sh --locked --all-extras --group similarity --group m2c
       - name: Install native test prerequisites
         # apt mirrors flake under load; the helper retries update and install
@@ -451,6 +462,7 @@ jobs:
           COVERAGE_TIMINGS_DIR: >-
             ${{ hashFiles('.scratch/coverage-timings/junit-*.xml') != ''
             && '.scratch/coverage-timings' || '' }}
+        shell: bash
         run: make coverage
       - name: Upload per-test timings
         # coverage_shards.py writes build/coverage/junit-*.xml (per-test
@@ -483,9 +495,11 @@ jobs:
           retention-days: 14
       - name: Fixture freshness (checked-in fixtures match the generator)
         if: matrix.python-version == '3.15.2'
+        shell: bash
         run: make gen-fixtures-check
       - name: Idempotency sweep (read-only commands and the write commands, run twice)
         if: matrix.python-version == '3.15.2'
+        shell: bash
         run: make idempotency-check
 
   # Import every Rebrew module and check that `rebrew ops serve` answers on
@@ -540,6 +554,10 @@ jobs:
           export PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb
           export _TYPER_FORCE_DISABLE_TERMINAL=1
           unset PYTHONOPTIMIZE
+          unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH
+          unset GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH C_COMPILER_PATH
+          unset GCC_COMPARE_DEBUG GCC_COMPARE_DEBUG_SECOND CFLAGS CPPFLAGS
+          unset LDFLAGS CXXFLAGS CCACHE_DISABLE
           export BUILD_PATH_PREFIX_MAP="$PWD=."
           uv run --frozen --managed-python --python 3.15.2 --no-default-groups --group dev \
             python -m pytest tests/test_platforms.py -v -rP -rs \
@@ -578,6 +596,7 @@ jobs:
         # import checks, shellcheck, yamllint and Biome need no extras.
         # The lint job runs mypy with the prove extra. --locked still
         # checks that pyproject.toml and uv.lock agree.
+        shell: bash
         run: bash tools/ci_uv_sync.sh --locked
       - name: Cache pre-commit hook environments
         id: cache-pre-commit
@@ -775,11 +794,13 @@ jobs:
         # Use the contributor recipe to install the existing wheel in dist/
         # with runtime dependencies from uv.lock. The `require-dist` check
         # keeps this step from rebuilding the artifacts it inspects.
+        shell: bash
         run: make smoke-wheel
       - name: Verify the sdist ships what the wheel ships
         # Build a wheel from the sdist with the same pinned constraints and
         # compare its members and payloads with the source-tree wheel. This
         # catches runtime files lost through MANIFEST.in or normalization.
+        shell: bash
         run: make sdist-check
       - name: Generate CycloneDX SBOM from uv.lock
         # Offline inventory for consumers/scanners.  `make sbom` owns the
@@ -877,9 +898,11 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install package
+        shell: bash
         run: bash tools/ci_uv_sync.sh --locked
       - name: CLI contract (round-trip / verify flags)
         # The Makefile target owns the greps so local `make all` and CI agree.
+        shell: bash
         run: make cli-contract
       - name: Skills sync check
         # test_skills_sync.py runs in the test job's full suite, but its
@@ -889,6 +912,7 @@ jobs:
         # junit-clispec/platform records are uploaded under always().
         # Run the check here so the record exists and a growing or
         # skipped skills test stays visible in CI.
+        shell: bash
         run: make gen-skills-check
       - name: Upload per-test timings (cli-contract)
         # junit-clispec.xml is per-test times; without this upload it died

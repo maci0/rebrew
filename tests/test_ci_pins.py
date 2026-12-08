@@ -1850,7 +1850,9 @@ class TestCiPins:
         cpathed_ambient = (
             "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
             "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
-            "-u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
+            "-u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS "
+            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u PYTHONPATH -u PYTHONHOME "
+            "-u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
         )
         for target in ("test:", "test-one:", "coverage:"):
             recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
@@ -1893,9 +1895,15 @@ class TestCiPins:
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         ambient = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
+        cpath_ambient = (
+            "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
+            "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
+            "-u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS "
+            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u PYTHONPATH "
+            "-u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
+        )
         pinned = "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0"
         for target in (
-            "setup:",
             "add-dep:",
             "check:",
             "ensure-extras:",
@@ -1906,6 +1914,10 @@ class TestCiPins:
             assert ambient in recipe, target
             assert pinned in recipe, target
             assert "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1" in recipe, target
+        # `setup` compiles python-flirt: it also drops the compiler family.
+        recipe = text.split("\nsetup:", 1)[1].split("\n\n", 1)[0]
+        assert cpath_ambient in recipe, "setup:"
+        assert pinned in recipe, "setup:"
 
     def test_every_ambient_neutralization_drops_pythonoptimize(self) -> None:
         """No recipe may inherit an optimized interpreter posture.
@@ -1925,6 +1937,83 @@ class TestCiPins:
                 assert "-u PYTHONOPTIMIZE" in line, line.strip()
         build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         assert "PYTHONOPTIMIZE" in build.split("git status --porcelain")[0]
+
+    def test_compile_recipes_drop_ambient_compiler_flags(self) -> None:
+        """No compile recipe may inherit the caller's compiler flags.
+
+        The CPATH-family scrub dropped include/compiler-search paths, but
+        the flag variables (``CFLAGS``/``CPPFLAGS``/``LDFLAGS``/
+        ``CXXFLAGS``) and ``GCC_COMPARE_DEBUG*`` stayed live, so an
+        exported ``CFLAGS=-O0`` silently changed the object the shipped
+        ``c-*-check`` gates compiled (and, via test-spawned ``cc``, the
+        objects the full suite built) while the recipe named the shipped
+        flags.  Every ``env -u CPATH ...`` line and every compile/test
+        recipe's ``env -u PYTHONPATH ...`` line must carry the family,
+        and the buildinfo unset loop must name it too.
+        """
+        flags = (
+            "GCC_COMPARE_DEBUG",
+            "GCC_COMPARE_DEBUG_SECOND",
+            "CFLAGS",
+            "CPPFLAGS",
+            "LDFLAGS",
+            "CXXFLAGS",
+            "CCACHE_DISABLE",
+        )
+        text = MAKEFILE.read_text(encoding="utf-8")
+        # Join backslash continuations so a multi-line scrub reads as one
+        # logical line (the c-check scrubs wrap onto a second line).
+        logical = []
+        buf = ""
+        for line in text.splitlines():
+            buf += line
+            if line.endswith("\\"):
+                buf = buf[:-1]
+                continue
+            logical.append(buf)
+            buf = ""
+        for line in logical:
+            stripped = line.strip()
+            if stripped.startswith(("echo ", "#")):
+                continue
+            if "env -u CPATH" in line:
+                for name in flags:
+                    assert f"-u {name}" in line, (name, line.strip())
+        for target in ("test:", "test-one:", "coverage:", "platforms:", "setup:", "build:"):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            for name in flags:
+                assert f"-u {name}" in recipe, (target, name)
+        build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
+        head = build.split("git status --porcelain")[0]
+        for name in flags:
+            assert name in head, name
+        # The CI platforms step spells the scrub out (no `make` on
+        # Windows): it must drop the same family.
+        import yaml
+
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["platforms"]
+        step = next(step for step in job["steps"] if step["name"] == "Run the platform tests")
+        for name in (*flags, "CPATH"):
+            assert f" {name} " in step["run"] or f" {name}\n" in step["run"], name
+
+    def test_single_line_run_steps_pin_bash(self) -> None:
+        """Every single-line `run:` step names its shell.
+
+        A one-line `run: make ...` / `run: bash tools/...` inherits the
+        runner default: on windows-2025 that is pwsh, which cannot parse
+        the POSIX steps the block steps spell with `shell: bash`, so the
+        leg fails before its gate runs and reads as a platform failure.
+        Pin `shell: bash` on every single-line run in both workflows.
+        """
+        import yaml
+
+        for doc in (CI_YML, ROOT / ".github/workflows/toolchain-sync.yml"):
+            jobs = yaml.safe_load(doc.read_text(encoding="utf-8"))["jobs"]
+            for job_name, job in jobs.items():
+                for step in job.get("steps") or []:
+                    run = step.get("run")
+                    if run and "\n" not in run.strip():
+                        assert step.get("shell") == "bash", (doc.name, job_name, step.get("name"))
 
     def test_every_recipe_drops_ambient_uv_config(self) -> None:
         """No recipe may inherit the caller's uv configuration.
@@ -2103,6 +2192,8 @@ class TestCiPins:
         for knob in (
             "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH",
             "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH",
+            "-u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS "
+            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE",
             "-ffile-prefix-map=$(CURDIR)=.",
             "-fdebug-prefix-map=$(CURDIR)=.",
         ):
@@ -2155,7 +2246,9 @@ class TestCiPins:
         timing_ambient = (
             "env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH "
             "-u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH "
-            "-u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
+            "-u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS "
+            "-u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u PYTHONPATH -u PYTHONHOME "
+            "-u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
         )
         pinned = "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0"
         recipe = text.split("\nplatforms:", 1)[1].split("\n\n", 1)[0]
@@ -2185,6 +2278,10 @@ class TestCiPins:
             "SOURCE_DATE_EPOCH=",
             "BUILD_PATH_PREFIX_MAP=",
             "unset PYTHONOPTIMIZE",
+            "unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH\n",
+            "unset GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH C_COMPILER_PATH\n",
+            "unset GCC_COMPARE_DEBUG GCC_COMPARE_DEBUG_SECOND CFLAGS CPPFLAGS\n",
+            "unset LDFLAGS CXXFLAGS CCACHE_DISABLE",
         ):
             assert knob in step["run"], knob
 

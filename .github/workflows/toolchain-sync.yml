@@ -43,6 +43,7 @@ jobs:
         # --locked installs exactly the audited uv.lock versions and fails when
         # pyproject.toml has moved past it; a raw `pip install -e .` here would
         # resolve fresh from PyPI nightly, bypassing review.
+        shell: bash
         run: bash tools/ci_uv_sync.sh --locked
       - name: Install jq (drift result gate)
         # Install jq explicitly for the result gate. Use the same retrying helper
