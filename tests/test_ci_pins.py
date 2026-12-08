@@ -3106,6 +3106,25 @@ unshare() {
             f"make {target} runs uv without a preflight"
         )
 
+    def test_project_uv_targets_preflight_resembl(self) -> None:
+        """A project ``uv run`` without ``../resembl`` must name the clone fix.
+
+        ``ensure-resembl`` was gated only on ``setup``/``audit``, so a fresh
+        clone's first ``make lint`` or ``make test-one`` died inside uv
+        (path-dep resolution, leaving a half-created default-groups
+        ``.venv``) naming neither the sibling nor ``make clone-resembl``.
+        Artifact targets run ``--no-project``/``--no-sources`` and stay
+        sibling-free by construction.
+        """
+        sibling_free = {"build", "sbom", "sdist-check", "smoke-wheel", "verify-dist", "add-dep"}
+        for target in sorted(_makefile_uv_targets() - sibling_free):
+            assert "ensure-resembl" in _makefile_prereqs(target), (
+                f"make {target} runs project uv without ensure-resembl"
+            )
+        for target in sorted(sibling_free):
+            if target in _makefile_uv_targets():
+                assert "ensure-resembl" not in _makefile_prereqs(target), target
+
     def test_uv_pin_fails_on_version_drift(self) -> None:
         """warn-uv-version must exit 1 on a mismatch, not warn and ship.
 

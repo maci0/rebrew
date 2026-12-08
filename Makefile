@@ -797,7 +797,7 @@ doctor:
 # tests that compile C embed `__DATE__`/`__TIME__` expansions whose bytes
 # otherwise depend on the wall clock and the host timezone, so a bare run
 # here would cache different objects than CI's pinned run.
-test: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-uv ensure-test-extras
+test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-uv ensure-test-extras
 	mkdir -p build/coverage
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
@@ -810,7 +810,7 @@ test: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-u
 # a log line); the defaults precede $(FLAGS), so a FLAGS `--junitxml=` /
 # `--durations=` still wins (pytest keeps the last value).
 TEST_ONE_JUNITXML ?= build/coverage/junit-test-one.xml
-test-one: warn-nasm warn-bun warn-patch warn-unshare-build warn-clang ensure-uv warn-test-extras
+test-one: ensure-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang ensure-uv warn-test-extras
 	@if [ -z "$(T)" ]; then \
 	  echo "ERROR: make test-one needs a target (empty T would run the full suite)."; \
 	  echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
@@ -839,7 +839,7 @@ test-one: warn-nasm warn-bun warn-patch warn-unshare-build warn-clang ensure-uv 
 # shards by those times instead of byte size; unset (local) reads and
 # clears the previous run in build/coverage as before.
 COVERAGE_TIMINGS_DIR ?=
-coverage: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-uv ensure-test-extras
+coverage: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-uv ensure-test-extras
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen python tools/coverage_shards.py --fail-under $(COV_FLOOR) $(if $(COVERAGE_TIMINGS_DIR),--timings-dir $(COVERAGE_TIMINGS_DIR),)
@@ -849,7 +849,7 @@ coverage: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensu
 # explicit src/ tests/ tools/ list: a new top-level Python script would
 # otherwise be invisible to the CI gate while the local hook still flagged it.
 # Gitignored scratch trees are excluded in [tool.ruff] extend-exclude.
-lint: ensure-uv
+lint: ensure-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		uv run --frozen ruff check .
@@ -861,13 +861,13 @@ lint: ensure-uv
 # path, rather than listing src/ tests/ tools/, keeps the gate over every other
 # Python file, so a new top-level script is formatted and checked by the same
 # commands the local hook runs.
-format: ensure-uv
+format: ensure-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		uv run --frozen ruff format . --exclude docs
 
 # Verify formatting without mutating the source tree
-format-check: ensure-uv
+format-check: ensure-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		uv run --frozen ruff format --check . --exclude docs
@@ -970,7 +970,7 @@ c-sanitizer-check:
 
 # Run pre-commit checks on all files.  Match CI workflow env so Rich/typer
 # ANSI cannot split option names when GITHUB_ACTIONS/FORCE_COLOR is set.
-check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check c-sanitizer-check ensure-uv
+check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check c-sanitizer-check ensure-resembl ensure-uv
 	@set -eu; \
 	if [ "$${SKIP:-}" ]; then \
 	  echo "SKIPPED-hooks: $$SKIP (from SKIP env; hooks skipped by pre-commit)"; \
@@ -1019,7 +1019,7 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 # Same pinned POSIX/ambient env as `make test` (see test_test_targets_pin_*):
 # the help greps and the clispec bytes must not depend on the caller's
 # locale, timezone, hash seed, or PYTHONPATH/GIT_* shadow.
-cli-contract: ensure-uv
+cli-contract: ensure-resembl ensure-uv
 	mkdir -p build/coverage
 	@set -eu; \
 	export SOURCE_DATE_EPOCH="$(SOURCE_DATE_EPOCH)" TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1; \
@@ -1045,7 +1045,7 @@ cli-contract: ensure-uv
 # count reads as a full run), and `--durations` plus the kept
 # junit-platforms.xml record the per-test times instead of discarding them
 # with the log, as `make test` already does for the full suite.
-platforms: ensure-uv
+platforms: ensure-resembl ensure-uv
 	mkdir -p build/coverage
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 BUILD_PATH_PREFIX_MAP=$(CURDIR)=. NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
@@ -1487,7 +1487,7 @@ pr-check: all check platforms build sdist-check smoke-wheel build-repro verify-d
 # Same ambient-env neutralization as `build`/`sbom`: these generators write
 # checked-in bytes, so an ambient PYTHONPATH shadow or GIT_* redirect must
 # not change what lands (and PYTHONDONTWRITEBYTECODE keeps .pyc residue out).
-gen-fixtures: ensure-uv
+gen-fixtures: ensure-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		uv run --frozen python tools/gen_fixtures.py
@@ -1496,21 +1496,21 @@ gen-fixtures: ensure-uv
 # Same pinned env as gen-fixtures above: the generator runs under the same
 # locale/timezone/hash seed it regenerates with, so a drift verdict cannot
 # depend on the caller's shell.
-gen-fixtures-check: ensure-uv
+gen-fixtures-check: ensure-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		uv run --frozen python tools/gen_fixtures.py --check
 
 # Write the closed sets the code enforces as enums into the dispatch schema
 # (tests/test_ops.py fails when the checked-in schema differs).
-gen-dispatch-schema: ensure-uv
+gen-dispatch-schema: ensure-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		uv run --frozen python tools/gen_dispatch_schema.py
 
 # Fixture freshness: checked-in dispatch schema matches the generator
 # (tests/test_ops.py also gates it in the full suite).
-gen-dispatch-schema-check: ensure-uv
+gen-dispatch-schema-check: ensure-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		uv run --frozen python tools/gen_dispatch_schema.py --check
@@ -1518,7 +1518,7 @@ gen-dispatch-schema-check: ensure-uv
 # Regenerate rendered agent skills from src/rebrew/agent-skills/ (target bench).
 # tools/render_skills.py substitutes deterministically and names failing files.
 # The old `cp -r` + `sed -i` pipeline depended on GNU sed, find order, and every step succeeding.
-gen-skills: ensure-uv
+gen-skills: ensure-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		uv run --frozen python tools/render_skills.py
@@ -1527,7 +1527,7 @@ gen-skills: ensure-uv
 # `-rs` names every skip reason and `--durations` plus the kept
 # junit-skills.xml record per-test times, as `make test` already does;
 # without them a skipped skills test reads as a full run in the log alone.
-gen-skills-check: ensure-uv
+gen-skills-check: ensure-resembl ensure-uv
 	mkdir -p build/coverage
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
@@ -1550,7 +1550,7 @@ gen-skills-check: ensure-uv
 # it (sync_decomp_flags.py refuses an unset epoch rather than falling back
 # to the wall clock).
 FLAGS_REF ?= $(shell sed -n 's/^Commit: \([0-9a-f]\{7,40\}\)$$/\1/p' src/rebrew/flag_data.py | head -n 1)
-gen-flags: ensure-uv
+gen-flags: ensure-resembl ensure-uv
 	@if [ -z "$(FLAGS_REF)" ]; then \
 	  echo "ERROR: no FLAGS_REF and no Commit: stamp in src/rebrew/flag_data.py;" >&2; \
 	  echo "       pass FLAGS_REF=<decomp.me commit-or-tag> explicitly." >&2; \
@@ -1564,7 +1564,7 @@ gen-flags: ensure-uv
 # posture as gen-flags: it clones decomp.me, so it costs network.  The
 # comparison masks the `Synced:` date line, so running it on another day still
 # reports "current" when only the clock moved.
-gen-flags-check: ensure-uv
+gen-flags-check: ensure-resembl ensure-uv
 	@if [ -z "$(FLAGS_REF)" ]; then \
 	  echo "ERROR: no FLAGS_REF and no Commit: stamp in src/rebrew/flag_data.py;" >&2; \
 	  echo "       pass FLAGS_REF=<decomp.me commit-or-tag> explicitly." >&2; \
@@ -1577,19 +1577,19 @@ gen-flags-check: ensure-uv
 # Module-level import cycles (pre-commit import-cycles hook / CI pre-commit job).
 # Same pinned env as gen-fixtures: these tools read/write checked-in trees, so
 # ambient PYTHONPATH/GIT_* must not change verdicts or outputs.
-cycles-check: ensure-uv
+cycles-check: ensure-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	uv run --frozen python tools/detect_cycles.py
 
 # Import direction (pre-commit import-layering hook / CI pre-commit job).
-layering-check: ensure-uv
+layering-check: ensure-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	uv run --frozen python tools/check_layering.py
 
 # Idempotency sweep: run fixture commands twice (CI test job).
-idempotency-check: ensure-uv
+idempotency-check: ensure-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	uv run --frozen python tools/check_idempotency.py --fixture-dir .scratch/rebrew-idem
@@ -1597,7 +1597,7 @@ idempotency-check: ensure-uv
 # Type check (CI lint job). Same pinned env as gen-fixtures: mypy reads
 # ambient PYTHONPATH/GIT_* the same way the other tools do, so a hook-exported
 # GIT_DIR or a shadow module must not change the verdict CI reports.
-mypy: ensure-extras ensure-uv
+mypy: ensure-resembl ensure-extras ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	uv run --frozen mypy
@@ -1614,6 +1614,13 @@ mypy: ensure-extras ensure-uv
 # recipe), so the sibling is a hard requirement of this gate; the preflight
 # turns that into the named message and clone line.  CI always has the
 # checkout (the uv-env action clones it), so only local runs hit this.
+# Every project `uv run` target carries ensure-resembl for the same reason:
+# without it a fresh clone's first `make lint`/`make test-one` dies inside uv
+# (path-dep resolution, or a half-created default-groups .venv) naming
+# neither the sibling nor `make clone-resembl`/`make setup`.  The exceptions
+# are the `--no-project`/`--no-sources` artifact targets (build, sbom,
+# sdist-check, smoke-wheel, verify-dist) and `add-dep` (warn-uv-version):
+# they run sibling-free by construction.
 audit: ensure-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
@@ -1625,7 +1632,7 @@ audit: ensure-resembl ensure-uv
 # Empty [Unreleased] keeps every note in the release section. Run
 # `make release-check` before tagging. Keep it manual because ordinary CI
 # pushes retain the last released __version__.
-release-check: ensure-uv
+release-check: ensure-resembl ensure-uv
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 	uv run --frozen python tools/release_check.py
