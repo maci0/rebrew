@@ -2741,6 +2741,25 @@ class _Shadow(NamedTuple):
     shadows: set[str]
 
 
+_VARIABLE_ROLE_SKIP_KINDS: frozenset[str] = frozenset(
+    {
+        "number_literal",
+        "string_literal",
+        "char_literal",
+        "comment",
+        "primitive_type",
+        "type_identifier",
+        "field_identifier",
+        "statement_identifier",
+        "null",
+        "true",
+        "false",
+        "storage_class_specifier",
+        "type_qualifier",
+    }
+)
+
+
 def find_variable_roles(
     source: str,
     *,
@@ -2769,38 +2788,76 @@ def find_variable_roles(
     uses: set[str] = set()
     body_depth = 0
 
+    _skip_leaf_kinds = _VARIABLE_ROLE_SKIP_KINDS
+
     def walk(root: Any) -> None:
         nonlocal uses, body_depth
         # Entries run in source order: a node with its scope's shadows and whether it is at file
         # scope, the end of a function body, or a declarator's name turning local.
         stack: list[tuple[Any, set[str], bool] | _BodyEnd | _Shadow] = [(root, set(), True)]
+        stack_pop = stack.pop
+        stack_append = stack.append
+        uses_add = uses.add
         while stack:
-            item = stack.pop()
-            if isinstance(item, _BodyEnd):
-                body_depth -= 1
-                if function_uses is not None:
-                    function_uses.setdefault(item.line, set()).update(uses)
-                    item.previous_uses.update(uses)
-                    uses = item.previous_uses
-                continue
-            if isinstance(item, _Shadow):
-                item.shadows.add(item.name)
+            item = stack_pop()
+            if type(item) is not tuple:
+                if isinstance(item, _BodyEnd):
+                    body_depth -= 1
+                    if function_uses is not None:
+                        function_uses.setdefault(item.line, set()).update(uses)
+                        item.previous_uses.update(uses)
+                        uses = item.previous_uses
+                        uses_add = uses.add
+                else:
+                    item.shadows.add(item.name)
                 continue
             node, shadows, file_scope = item
             kind = node.type
-            if kind.startswith("preproc_"):
-                # Raw conditional branches can contain source facts; macro bodies
-                # are not C expression references and require preprocessing.
-                if kind in {"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"}:
-                    heads = (
-                        node.child_by_field_name("condition"),
-                        node.child_by_field_name("name"),
-                    )
-                    stack.extend(
-                        (child, shadows, file_scope)
-                        for child in reversed(node.named_children)
-                        if child not in heads
-                    )
+            if kind == "identifier":
+                name = node_text(node, src)
+                if name not in shadows:
+                    uses_add(name)
+                    if global_uses is not None and body_depth == 0:
+                        global_uses.add(name)
+                continue
+            if kind in _skip_leaf_kinds:
+                continue
+            if kind == "declaration":
+                named = node.named_children
+                has_extern = any(
+                    c.type == "storage_class_specifier" and node_text(c, src) == "extern"
+                    for c in named
+                )
+                imported = any(
+                    child.type == "ms_declspec_modifier" and "dllimport" in node_text(child, src)
+                    for child in named
+                )
+                steps: list[tuple[Any, set[str], bool] | _Shadow] = []
+                for declarator in node.children_by_field_name("declarator"):
+                    name = _variable_name(declarator, src)
+                    if not name or declares_function(declarator):
+                        continue
+                    value = declarator.child_by_field_name("value")
+                    if file_scope:
+                        is_definition = not imported and (not has_extern or value is not None)
+                        if variable_filter is not None and not variable_filter(name, is_definition):
+                            continue
+                        if is_definition:
+                            definitions.add(name)
+                        else:
+                            declarations.add(name)
+                    elif not has_extern:
+                        steps.append(_Shadow(name, shadows))
+                    if value is not None:
+                        steps.append((value, shadows, False))
+                for step in reversed(steps):
+                    stack_append(step)
+                continue
+            if kind in {"compound_statement", "for_statement"}:
+                if node.named_child_count:
+                    local = set(shadows)
+                    for child in reversed(node.named_children):
+                        stack_append((child, local, False))
                 continue
             if kind == "function_definition":
                 # ``start_point`` already carries the row, so the 1-based line is
@@ -2824,57 +2881,32 @@ def find_variable_roles(
                             name = _variable_name(part.child_by_field_name("declarator"), src)
                             if name:
                                 local.add(name)
-                        else:
+                        elif part.named_child_count:
                             parts.extend(part.named_children)
                 body = node.child_by_field_name("body")
                 if body is not None:
-                    stack.append(_BodyEnd(line, uses))
+                    stack_append(_BodyEnd(line, uses))
                     if function_uses is not None:
                         uses = set()
+                        uses_add = uses.add
                     body_depth += 1
-                    stack.append((body, local, False))
+                    stack_append((body, local, False))
                 continue
-            if kind in {"compound_statement", "for_statement"}:
-                local = set(shadows)
-                stack.extend((child, local, False) for child in reversed(node.named_children))
+            if kind.startswith("preproc_"):
+                # Raw conditional branches can contain source facts; macro bodies
+                # are not C expression references and require preprocessing.
+                if kind in {"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"}:
+                    heads = (
+                        node.child_by_field_name("condition"),
+                        node.child_by_field_name("name"),
+                    )
+                    for child in reversed(node.named_children):
+                        if child not in heads:
+                            stack_append((child, shadows, file_scope))
                 continue
-            if kind == "declaration":
-                has_extern = any(
-                    c.type == "storage_class_specifier" and node_text(c, src) == "extern"
-                    for c in node.named_children
-                )
-                imported = any(
-                    child.type == "ms_declspec_modifier" and "dllimport" in node_text(child, src)
-                    for child in node.named_children
-                )
-                steps: list[tuple[Any, set[str], bool] | _Shadow] = []
-                for declarator in node.children_by_field_name("declarator"):
-                    name = _variable_name(declarator, src)
-                    if not name or declares_function(declarator):
-                        continue
-                    value = declarator.child_by_field_name("value")
-                    if file_scope:
-                        is_definition = not imported and (not has_extern or value is not None)
-                        if variable_filter is not None and not variable_filter(name, is_definition):
-                            continue
-                        if is_definition:
-                            definitions.add(name)
-                        else:
-                            declarations.add(name)
-                    elif not has_extern:
-                        steps.append(_Shadow(name, shadows))
-                    if value is not None:
-                        steps.append((value, shadows, False))
-                stack.extend(reversed(steps))
-                continue
-            if kind == "identifier":
-                name = node_text(node, src)
-                if name not in shadows:
-                    uses.add(name)
-                    if global_uses is not None and body_depth == 0:
-                        global_uses.add(name)
-                continue
-            stack.extend((child, shadows, file_scope) for child in reversed(node.named_children))
+            if node.named_child_count:
+                for child in reversed(node.named_children):
+                    stack_append((child, shadows, file_scope))
 
     for variant_tree, _raw, _regions in _conditional_trees(tree, src):
         for node in variant_tree.root_node.named_children:

@@ -2,6 +2,7 @@
 
 import contextlib
 import threading
+from collections import OrderedDict
 from typing import TYPE_CHECKING
 lazy import hashlib
 lazy import tomllib
@@ -18,9 +19,14 @@ lazy from rebrew import __version__
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import project_transaction
 lazy from rebrew.metadata.sqlite import MetadataStorageError, MetadataUnavailableError
-lazy from rebrew.utils import load_tomllib, resolved_path
+lazy from rebrew.utils import clone_plain, load_tomllib, resolved_path
 
 _CONNECTIONS = threading.local()
+_PGSQL_PARSED_DOCS: OrderedDict[tuple[tuple[str, str], str, int, str], dict[str, Any]] = (
+    OrderedDict()
+)
+_PGSQL_PARSED_DOCS_MAX = 8
+_PGSQL_PARSED_LOCK = threading.Lock()
 _TABLE = "public.rebrew_metadata_documents"
 #: Canonical-key CHECK on ``path``: the writer emits
 #: ``Path.relative_to(root).as_posix()`` (nonempty, relative, no empty/``.``/
@@ -474,23 +480,61 @@ class PgsqlStore:
             return int(row[0]), str(row[2])
 
     def read(
-        self, description: str, *, validate: Any = None, roundtrip: bool = False
+        self,
+        description: str,
+        *,
+        validate: Any = None,
+        roundtrip: bool = False,
+        clone: bool = True,
     ) -> dict[str, Any]:
         """Read and validate without creating tables or rows."""
+        if not roundtrip:
+            cache_key: tuple[tuple[str, str], str, int, str] | None = None
+            # Only consult/populate the cross-call cache outside an active
+            # transaction so uncommitted writes are never served or cached.
+            if self.identity not in _connections():
+                meta = self._revision()
+                if meta is None:
+                    return {}
+                rev, sha = meta
+                cache_key = (self.identity, self.key, rev, sha)
+                with _PGSQL_PARSED_LOCK:
+                    hit = _PGSQL_PARSED_DOCS.get(cache_key)
+                    if hit is not None:
+                        _PGSQL_PARSED_DOCS.move_to_end(cache_key)
+                if hit is not None:
+                    doc = clone_plain(hit) if clone else hit
+                    if validate is not None:
+                        validate(doc)
+                    return doc
+            row = self._row()
+            if row is None:
+                return {}
+            try:
+                from rebrew.metadata import lazydoc
+
+                parsed = lazydoc.loads(row[0])
+            except (tomllib.TOMLDecodeError, ParseError) as exc:
+                raise MetadataStorageError(f"invalid {description} for {self.key}: {exc}") from exc
+            if cache_key is not None and row[1] == cache_key[2]:
+                with _PGSQL_PARSED_LOCK:
+                    _PGSQL_PARSED_DOCS[cache_key] = parsed
+                    _PGSQL_PARSED_DOCS.move_to_end(cache_key)
+                    while len(_PGSQL_PARSED_DOCS) > _PGSQL_PARSED_DOCS_MAX:
+                        _PGSQL_PARSED_DOCS.popitem(last=False)
+                doc = clone_plain(parsed) if clone else parsed
+            else:
+                doc = parsed
+            if validate is not None:
+                validate(doc)
+            return doc
         row = self._row()
         if row is None:
             return {}
         try:
-            if roundtrip:
-                return parse_roundtrip(row[0], validate)
-            from rebrew.metadata import lazydoc
-
-            doc = lazydoc.loads(row[0])
+            return parse_roundtrip(row[0], validate)
         except (tomllib.TOMLDecodeError, ParseError) as exc:
             raise MetadataStorageError(f"invalid {description} for {self.key}: {exc}") from exc
-        if validate is not None:
-            validate(doc)
-        return doc
 
     def write(self, doc: dict[str, Any], _description: str) -> None:
         """Replace a document, preserving its revision when content is unchanged."""
