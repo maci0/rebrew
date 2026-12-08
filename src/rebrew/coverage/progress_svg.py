@@ -47,8 +47,15 @@ _RADIUS = TOKENS["radius"][:-2]
 
 def _px(token: str) -> int:
     """A type token as SVG user units (1rem = 16px), so exported figures
-    step on the same scale as the HTML surfaces instead of near-miss sizes."""
-    return round(float(TOKENS[token][:-3]) * 16)
+    step on the same scale as the HTML surfaces instead of near-miss sizes.
+
+    Exact decimal arithmetic: ``round(float(x) * 16)`` banker's-rounds a
+    half-pixel token (``0.21875rem`` = 3.5px) down to 3, not the 4 the
+    HTML scale's half-up rendering gives.
+    """
+    from decimal import ROUND_HALF_UP, Decimal
+
+    return int((Decimal(TOKENS[token][:-3]) * 16).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 _HEADING = _px("size-heading")  # 19 (18.75): figure titles, bar percentages

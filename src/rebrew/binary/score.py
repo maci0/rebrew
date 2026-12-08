@@ -134,6 +134,20 @@ def _ratio(same: int, compared: int) -> float:
     return (same * 1_000_000 // compared) / 1_000_000
 
 
+def _pct_text(same: int, compared: int) -> str:
+    """Percent text floored to 2dp in integers, like :func:`_ratio`.
+
+    ``f"{ratio:.2%}"`` rounds 999999/1000000 to ``100.00%`` beside text
+    naming the one differing byte; floor the hundredths instead.
+    """
+    if not compared or same <= 0:
+        return "0.00%"
+    if same >= compared:
+        return "100.00%"
+    hundredths = same * 10_000 // compared
+    return f"{hundredths // 100}.{hundredths % 100:02d}%"
+
+
 def score(reference: bytes, built: bytes, reference_sections: dict[str, Any]) -> dict[str, Any]:
     """Same-offset matches overall and per reference section window."""
     sections: dict[str, dict[str, int]] = {}
@@ -212,7 +226,8 @@ def main(
         json_print({"reference": str(reference_path), "built": str(built), **result})
         return
     console.print(
-        f"same-offset bytes {result['same']:,} of {result['compared']:,} ({result['ratio']:.2%})"
+        f"same-offset bytes {result['same']:,} of {result['compared']:,} "
+        f"({_pct_text(result['same'], result['compared'])})"
     )
     for name, row in result["sections"].items():
         console.print(f"  {name:7} {row['same']:>9,} of {row['compared']:>9,}")

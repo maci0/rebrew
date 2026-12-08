@@ -433,6 +433,16 @@ class TestSecondarySuggestion:
         assert "STRUCTURAL" in label
         assert "Also:" not in suggestion
 
+    def test_share_floors_not_rounds_to_100(self) -> None:
+        # 199/200 floored is 99%; ``:.0f`` nearest read it as 100% with one
+        # byte still differing elsewhere. 101/200 (50.5%) floors to 50.
+        from rebrew.compare.near_analysis import _verdict
+
+        label, _ = _verdict({"match": 0, "structural": 199, "register": 1}, 200)
+        assert label == "STRUCTURAL (99% of delta)"
+        label, _ = _verdict({"match": 0, "structural": 101, "register": 99}, 200)
+        assert label == "STRUCTURAL (50% of delta)"
+
 
 class TestRelocVerdictHonesty:
     """A RELOC-dominant verdict must not claim "RELOC-level" when real

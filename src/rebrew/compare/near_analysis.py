@@ -327,9 +327,11 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
         ("register", "equivalent", "reloc", "structural", "encoding"),
         key=lambda k: counts.get(k, 0),
     )
-    share = counts[dominant] / non_match
+    # Exact floored share: ``:.0f`` rounds 199/200 to "100%" while one
+    # byte still differs elsewhere, and 1/200 to "0%" for the dominant byte.
+    share_pct = floor_pct(counts.get(dominant, 0), non_match, 0)
     suggestions = _VERDICT_SUGGESTIONS
-    label = f"{dominant.upper()} ({(share * 100):.0f}% of delta)"
+    label = f"{dominant.upper()} ({share_pct:.0f}% of delta)"
     suggestion = suggestions[dominant]
     # A RELOC-dominant verdict is only "RELOC-level" when there are NO real
     # bytes left over — the invalid-reloc sites surface as structural after

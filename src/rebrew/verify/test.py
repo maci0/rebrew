@@ -109,7 +109,10 @@ lazy from rebrew.utils import floor_pct, truncate_text, untrusted_ident
 log = logging.getLogger(__name__)
 
 # In multi-function output, show NEAR_MATCHING in bold yellow at this ratio.
-_NEAR_MATCHING_BOLD_THRESHOLD = 0.97
+# Exact fraction, cross-multiplied below: ``match_count / total`` in float
+# rounds a just-below-97% share (97*10**15-1 / 10**17) up onto 0.97.
+_NEAR_MATCHING_BOLD_NUM = 97
+_NEAR_MATCHING_BOLD_DEN = 100
 
 # Single-file `rebrew test` is one process per invocation. The name map and
 # each file's parse facts are remembered here and under the project `.rebrew`
@@ -2514,10 +2517,12 @@ def _test_multi(
                     )
             else:
                 color = STATUS_COLORS.get(new_status, "red")
-                if new_status == "NEAR_MATCHING" and total > 0:
-                    ratio = match_count / total
-                    if ratio >= _NEAR_MATCHING_BOLD_THRESHOLD:
-                        color = "bold yellow"
+                if (
+                    new_status == "NEAR_MATCHING"
+                    and total > 0
+                    and match_count * _NEAR_MATCHING_BOLD_DEN >= total * _NEAR_MATCHING_BOLD_NUM
+                ):
+                    color = "bold yellow"
                 console.print(
                     f"[{color}]{untrusted_ident(new_status)}[/{color}] "
                     f"{untrusted_ident(sym)} — {match_count}/{total}B"

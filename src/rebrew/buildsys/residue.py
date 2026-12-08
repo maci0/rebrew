@@ -310,9 +310,10 @@ def layout_map_gate_note(cover: tuple[int, int, int, int]) -> str | None:
     # share a hair below the floor must not round up to passing.
     if ok * MIN_LAYOUT_MAP_COVERAGE.denominator >= MIN_LAYOUT_MAP_COVERAGE.numerator * map_total:
         return None
-    frac = ok / map_total
+    # Floored to 2dp like other progress figures, not ``:.2f`` nearest.
+    coverage_pct = floor_pct(ok, map_total, 2)
     return (
-        f"WARNING: layout-map coverage {100 * frac:.2f}% below gate; "
+        f"WARNING: layout-map coverage {coverage_pct:.2f}% below gate; "
         "fixers rewrite by fixed offset — output is intermediate, not runnable."
     )
 

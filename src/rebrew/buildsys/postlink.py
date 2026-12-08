@@ -809,14 +809,20 @@ def check_text_alignment(built: bytes, meta: LayoutMetadata, info_b: BinaryInfo)
     # just-below-9/10 share up to the floor at huge map sizes.
     if ok * MIN_LAYOUT_MAP_COVERAGE.denominator >= MIN_LAYOUT_MAP_COVERAGE.numerator * total:
         return
-    coverage = ok / total
+    # Floored hundredth like every other progress figure: ``:.1f`` on the
+    # float share rounds 8/9 to 88.9% (exact 88.888...) in a gate message
+    # that elsewhere floors counts.
+    from rebrew.utils import floor_pct
+
+    coverage_pct = floor_pct(ok, total, 1)
+    minimum_pct = MIN_LAYOUT_MAP_COVERAGE.numerator * 100 // MIN_LAYOUT_MAP_COVERAGE.denominator
 
     text_b = _built_section(info_b, ".text")
     text_m = _meta_section(meta, ".text")
     raise ValueError(
         "built .text is not position-aligned with the reference — "
-        f"only {ok}/{total} layout-map entries validate ({100 * coverage:.1f}%, "
-        f"minimum {100 * MIN_LAYOUT_MAP_COVERAGE:.0f}%). "
+        f"only {ok}/{total} layout-map entries validate ({coverage_pct:.1f}%, "
+        f"minimum {minimum_pct:.0f}%). "
         f".text VirtualSize built 0x{text_b.size:x} vs reference 0x{text_m.vs:x}. "
         "The layout package patches by .text-relative offset, so every function "
         "must link at the reference's VA. Compare the built .text against the "
