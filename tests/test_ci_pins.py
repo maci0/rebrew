@@ -853,12 +853,15 @@ class TestCiPins:
         assert "--argjson current" in resolve["run"]
         # A missing gh/jq fails the step: jq is installed pinned above and
         # gh ships with the runner, so either going missing means the
-        # image changed. A failed API lookup still degrades (the
-        # ``|| true`` below); a missing binary must not silently
-        # degrade every run to size balancing with no red step.
+        # image changed. A failed API lookup still degrades to size
+        # balancing but must name the failure and its error; swallowing
+        # stderr behind ``|| true`` read a broken lookup as a first run.
         assert "gh not on PATH" in resolve["run"]
         assert "jq not on PATH" in resolve["run"]
         assert resolve["run"].index("gh not on PATH") < resolve["run"].index("gh api")
+        assert "SKIPPED-coverage-timings-lookup:" in resolve["run"]
+        assert "2>/dev/null || true" not in resolve["run"]
+        assert "lookup unavailable" not in resolve["run"]
         jq_install = next(
             step for step in steps if step["name"] == "Install jq (coverage-timings lookup)"
         )
@@ -2834,9 +2837,9 @@ class TestCiPins:
         CI relaxes AppArmor and probes `unshare --user --map-root-user true`
         before the suite; locally the same denial only became a skip inside
         test_unshare.py, so a green run hid that the namespace tests never
-        exercised the helper. The local probe warns by name (never
-        hard-fails, so Alpine/offline hosts without unshare stay runnable)
-        and names the sysctl fix docs/TOOLCHAIN.md documents.
+        exercised the helper. The probe now fails a denied run (``make
+        test-one`` stays soft via ``warn-unshare-build``) and names the
+        sysctl fix docs/TOOLCHAIN.md documents.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         recipe = text.split("ensure-unshare-build:\n", 1)[1].split(
@@ -2845,6 +2848,8 @@ class TestCiPins:
         assert "unshare --user --map-root-user true" in recipe
         assert "kernel.apparmor_restrict_unprivileged_userns" in recipe
         assert "SKIPPED-unshare:" in recipe
+        denied = recipe.split("SKIPPED-unshare:", 1)[1]
+        assert "exit 1" in denied.split("fi;")[0], "denied probe must fail, not warn green"
 
     @pytest.mark.parametrize(
         ("key_exists", "set_exit", "probe_exit", "expected"),
@@ -3317,6 +3322,7 @@ unshare() {
         assert "SKIPPED-clang-tidy:" in recipe
         assert "SKIPPED-c-unoptimized:" in recipe
         assert "SKIPPED-c-sanitizer:" in recipe
+        assert "SKIPPED-unshare:" in recipe
         assert "SKIPPED-pre-push: $$missing" in recipe
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]

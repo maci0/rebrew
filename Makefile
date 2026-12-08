@@ -339,8 +339,9 @@ warn-unshare-build:
 	fi
 
 # Runner tests require cc, pkg-config and json-c. Probe
-# `unshare --user --map-root-user true` when available. Denial warns because
-# the namespace tests will skip. CI probes after relaxing Ubuntu AppArmor.
+# `unshare --user --map-root-user true` when available. Denial fails:
+# the namespace tests would skip, so a green full-suite gate must not
+# read as having run them. CI probes after relaxing Ubuntu AppArmor.
 ensure-unshare-build:
 	@set -eu; \
 	if ! command -v cc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists json-c; then \
@@ -353,6 +354,8 @@ ensure-unshare-build:
 	    echo "SKIPPED-unshare: unshare --user --map-root-user failed (native namespace tests will skip)."; \
 	    echo "On Ubuntu 24.04+, check: sysctl kernel.apparmor_restrict_unprivileged_userns"; \
 	    echo "CI relaxes it with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 (disposable hosted runner only; see docs/TOOLCHAIN.md)."; \
+	    echo "ERROR: a green 'make test'/'make coverage' here did not run the native namespace tests; fix the probe above (or iterate with 'make test-one') before trusting that green." >&2; \
+	    exit 1; \
 	  fi; \
 	fi
 
@@ -1009,6 +1012,9 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	if ! command -v gcc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 \
 	    || ! pkg-config --exists json-c; then \
 	  echo "SKIPPED-c-sanitizer: gcc/pkg-config/json-c unavailable (sanitizer C check skipped; CI installs them)"; \
+	fi; \
+	if command -v unshare >/dev/null 2>&1 && ! unshare --user --map-root-user true >/dev/null 2>&1; then \
+	  echo "SKIPPED-unshare: unshare --user --map-root-user failed (native namespace tests will skip in 'make test'; CI relaxes AppArmor and probes it)"; \
 	fi
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \

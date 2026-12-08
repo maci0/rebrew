@@ -274,17 +274,25 @@ jobs:
             echo "ERROR: jq not on PATH (installed pinned above); cannot resolve the previous run" >&2
             exit 1
           fi
-          prev="$(gh api "repos/${GH_REPO}/actions/workflows/${WORKFLOW_NAME}/runs" \
+          lookup_error="$(mktemp)"
+          if prev="$(gh api "repos/${GH_REPO}/actions/workflows/${WORKFLOW_NAME}/runs" \
             -X GET -f "head_branch=${HEAD_BRANCH}" -f status=completed -f per_page=10 \
             --jq "[.workflow_runs[] | select(.id != \$current) | .id] | first // empty" \
             --argjson current "$CURRENT_RUN_ID" \
-            2>/dev/null || true)"
-          printf 'PREVIOUS_RUN_ID=%s\n' "${prev:-}" >> "$GITHUB_ENV"
-          if [ -n "${prev:-}" ]; then
-            echo "previous-run: $prev"
+            2>"$lookup_error")"; then
+            printf 'PREVIOUS_RUN_ID=%s\n' "${prev:-}" >> "$GITHUB_ENV"
+            if [ -n "${prev:-}" ]; then
+              echo "previous-run: $prev"
+            else
+              echo "previous-run: none found (first completed run on this branch)"
+            fi
           else
-            echo "previous-run: none found (first run, or lookup unavailable)"
+            echo "SKIPPED-coverage-timings-lookup: previous-run lookup failed; shards balanced by byte size alone" >&2
+            echo "lookup error:" >&2
+            cat "$lookup_error" >&2
+            printf 'PREVIOUS_RUN_ID=\n' >> "$GITHUB_ENV"
           fi
+          rm -f "$lookup_error"
       - name: Restore previous per-test timings
         # A fresh runner has no previous run beside build/coverage, so
         # coverage_shards.py would balance this run's shards by byte size
