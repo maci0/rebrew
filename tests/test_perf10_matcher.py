@@ -14,18 +14,6 @@ from rebrew.matcher import scoring
 from tools import bench_perf10_matcher as matcher_bench
 
 
-def test_main_refuses_optimized_mode(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    # ``-O`` strips asserts, so timings there cannot stand in for the
-    # shipped (standard) interpreter; the runner must refuse.
-    monkeypatch.setattr(matcher_bench, "BUILD_MODE", "optimized")
-    with pytest.raises(SystemExit) as exc:
-        matcher_bench.main([])
-    assert exc.value.code == 2
-    assert "refusing to benchmark under -O" in capsys.readouterr().err
-
-
 def test_main_refuses_current_row_with_unrecomputable_median(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

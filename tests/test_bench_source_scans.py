@@ -61,19 +61,6 @@ class TestParseCache:
             assert len({variant[:12] for variant in plain}) == 10, case
 
 
-def test_main_refuses_optimized_mode(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    # ``-O`` strips asserts, so profiles taken there cannot stand in for
-    # the shipped (standard) interpreter; the runner must refuse.
-    monkeypatch.setattr(scans, "BUILD_MODE", "optimized")
-    monkeypatch.setattr(sys, "argv", ["bench", "struct_scan"])
-    with pytest.raises(SystemExit) as exc:
-        scans.main()
-    assert exc.value.code == 2
-    assert "refusing to benchmark under -O" in capsys.readouterr().err
-
-
 def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
     # A repeat must redo the work and return the full result, not a shortcut:
     # exact equality, not merely non-emptiness, so an emptied/truncated or

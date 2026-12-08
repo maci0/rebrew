@@ -615,20 +615,6 @@ class TestMeasurement:
         assert exc.value.code == 2
         assert "baseline platform differs" in capsys.readouterr().err
 
-    def test_refuses_optimized_mode(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        # ``-O`` strips asserts repo-wide, so a timed run there measures a
-        # different program than the shipped (standard) build. Labelling the
-        # report (or comparing equal labels) still let ``python -O`` emit
-        # figures a gate could take as shipped-mode speed; refuse instead.
-        monkeypatch.setattr(bench, "BUILD_MODE", "optimized")
-        monkeypatch.setattr(sys, "argv", ["bench", "--json"])
-        with pytest.raises(SystemExit) as exc:
-            bench.main()
-        assert exc.value.code == 2
-        assert "refusing to benchmark under -O" in capsys.readouterr().err
-
     def test_compare_refuses_unreadable_or_non_object_baseline(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

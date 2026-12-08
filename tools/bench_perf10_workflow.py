@@ -40,6 +40,7 @@ from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 from tools.bench_hotpaths import measure as _measure
+from tools.bench_hotpaths import refuse_optimized_mode
 
 __all__ = [
     "BUILD_MODE",
@@ -525,11 +526,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args(argv)
-    if BUILD_MODE != "standard":
-        parser.error(
-            "refusing to benchmark under -O: asserts are stripped, so figures "
-            "cannot stand in for the shipped (standard) interpreter; re-run without -O"
-        )
+    refuse_optimized_mode(parser, BUILD_MODE)
     from tools.bench_hotpaths import compare_exit_code, compare_verdict_for_rows
 
     # ``compare_verdict``/``validate_compare_baseline`` come from bench_hotpaths:

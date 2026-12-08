@@ -37,6 +37,7 @@ from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 from tools.bench_hotpaths import _clear_parse_caches as _clear_parse_caches
 from tools.bench_hotpaths import measure as _measure
+from tools.bench_hotpaths import refuse_optimized_mode
 
 SEED = 20260629
 REPEAT = 9
@@ -301,11 +302,7 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="Output results as JSON")
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
-    if BUILD_MODE != "standard":
-        parser.error(
-            "refusing to benchmark under -O: asserts are stripped, so figures "
-            "cannot stand in for the shipped (standard) interpreter; re-run without -O"
-        )
+    refuse_optimized_mode(parser, BUILD_MODE)
     # ``compare_verdict``/``validate_compare_baseline`` come from bench_hotpaths:
     # hashing only this file would accept a baseline timed under a different
     # timed region or verdict rule as the same workload.

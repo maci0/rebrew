@@ -64,6 +64,18 @@ def _runner_fingerprint() -> str:
 #: shipped (standard) interpreter without saying so.
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 
+OPTIMIZED_REFUSAL = (
+    "refusing to benchmark under -O: asserts are stripped, so figures "
+    "cannot stand in for the shipped (standard) interpreter; re-run without -O"
+)
+
+
+def refuse_optimized_mode(parser: argparse.ArgumentParser, build_mode: str = BUILD_MODE) -> None:
+    """Refuse an ``-O`` run: its timings cannot stand in for the shipped build."""
+    if build_mode != "standard":
+        parser.error(OPTIMIZED_REFUSAL)
+
+
 #: Hash randomization as this process measured it. Set iteration order
 #: differs between processes under randomization, and several workloads
 #: time code whose cost follows that order; a baseline timed under a
@@ -2036,11 +2048,7 @@ def main() -> int:
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     parser.add_argument("--bench", action="append", choices=sorted(_BENCHES))
     args = parser.parse_args()
-    if BUILD_MODE != "standard":
-        parser.error(
-            "refusing to benchmark under -O: asserts are stripped, so figures "
-            "cannot stand in for the shipped (standard) interpreter; re-run without -O"
-        )
+    refuse_optimized_mode(parser, BUILD_MODE)
     if args.compare and args.bench:
         # A subset ``--compare`` verdicts only the named workloads and
         # exits 0 over regressions in every unselected one (reproduced:

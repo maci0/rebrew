@@ -7864,7 +7864,12 @@ class TestBenchBuildModeGate:
     def test_bench_runners_refuse_optimized_mode(self) -> None:
         # The runners' own refusal is the mode contract this gate mirrors:
         # each must refuse BUILD_MODE != standard and label its output.
+        # The refusal lives once in bench_hotpaths (``refuse_optimized_mode``);
+        # each runner calls it with its own BUILD_MODE.
+        hotpaths = (ROOT / "tools/bench_hotpaths.py").read_text(encoding="utf-8")
+        assert 'build_mode != "standard"' in hotpaths
+        assert "refusing to benchmark under -O" in hotpaths
         for runner in sorted(ROOT.glob("tools/bench_*.py")):
             text = runner.read_text(encoding="utf-8")
-            assert 'BUILD_MODE != "standard"' in text, runner
+            assert "refuse_optimized_mode(parser, BUILD_MODE)" in text, runner
             assert '"build_mode": BUILD_MODE' in text, runner

@@ -29,7 +29,7 @@ lazy from tools.bench_hotpaths import CLOCK as CLOCK
 lazy from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 lazy from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 lazy from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
-lazy from tools.bench_hotpaths import measure
+lazy from tools.bench_hotpaths import measure, refuse_optimized_mode
 
 # One BLAS thread: ``process_time_ns`` sums every thread, so a spinning
 # worker on a loaded host inflates the CPU figure. Forced here and printed
@@ -311,11 +311,7 @@ def main() -> int:
     parser.add_argument("case", choices=CASES)
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
-    if BUILD_MODE != "standard":
-        parser.error(
-            "refusing to benchmark under -O: asserts are stripped, so figures "
-            "cannot stand in for the shipped (standard) interpreter; re-run without -O"
-        )
+    refuse_optimized_mode(parser, BUILD_MODE)
     # ``measure``/``compare_verdict`` come from bench_hotpaths: hashing only
     # this file would accept a baseline timed under a different timed
     # region or verdict rule as the same workload.

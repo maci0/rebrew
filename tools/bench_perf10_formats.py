@@ -45,7 +45,7 @@ from tools.bench_hotpaths import CLOCK as CLOCK
 from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
-from tools.bench_hotpaths import _cpu_total_ns, _cpu_wall_paired, _GcFrozen
+from tools.bench_hotpaths import _cpu_total_ns, _cpu_wall_paired, _GcFrozen, refuse_optimized_mode
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _SEED = 20261029
@@ -374,11 +374,7 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="Machine-readable output")
     parser.add_argument("--compare", type=Path, help="Compare CPU medians with a saved report")
     args = parser.parse_args()
-    if BUILD_MODE != "standard":
-        parser.error(
-            "refusing to benchmark under -O: asserts are stripped, so figures "
-            "cannot stand in for the shipped (standard) interpreter; re-run without -O"
-        )
+    refuse_optimized_mode(parser, BUILD_MODE)
     from tools.bench_hotpaths import compare_exit_code, compare_verdict_for_rows
 
     # ``compare_verdict``/``validate_compare_baseline`` come from bench_hotpaths:
