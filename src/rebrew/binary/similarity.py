@@ -132,11 +132,22 @@ def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> 
     )
     vmap = {m: i for i, m in enumerate(vocab)}
 
+    dim = len(vocab)
+    max_safe_int = 1 << 1000  # well below float64 overflow (~1.8e308)
+
     def _hist_rows(sigs: list[dict[str, Any]]) -> np.ndarray:
-        rows = np.zeros((len(sigs), len(vocab)), dtype=float)
+        rows = np.zeros((len(sigs), dim), dtype=float)
         for i, s in enumerate(sigs):
             for m, c in s["histogram"].items():
-                rows[i, vmap[m]] = _clean_count(c)
+                if type(c) is int:
+                    if 0 < c < max_safe_int:
+                        rows[i, vmap[m]] = c
+                    elif c > 0:
+                        rows[i, vmap[m]] = _clean_count(c)
+                else:
+                    cleaned = _clean_count(c)
+                    if cleaned > 0.0:
+                        rows[i, vmap[m]] = cleaned
         return rows
 
     ha, hb = _hist_rows(sigs_a), _hist_rows(sigs_b)
@@ -155,11 +166,35 @@ def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> 
     cos: np.ndarray = ha @ hb.T
     counts = [
         (
-            np.array([_clean_count(s[key]) for s in sigs_a], dtype=float),
-            np.array([_clean_count(s[key]) for s in sigs_b], dtype=float),
+            np.array(
+                [
+                    float(v)
+                    if type(v := s[key]) is int and 0 < v < max_safe_int
+                    else _clean_count(v)
+                    for s in sigs_a
+                ],
+                dtype=float,
+            ),
+            np.array(
+                [
+                    float(v)
+                    if type(v := s[key]) is int and 0 < v < max_safe_int
+                    else _clean_count(v)
+                    for s in sigs_b
+                ],
+                dtype=float,
+            ),
         )
         for key in ("calls", "branches")
     ]
+    # Precompute unique right-hand count values once across all row blocks.
+    count_specs: list[tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]] = []
+    for left, right in counts:
+        if left.size * right.size >= _COUNT_TABLE_MIN_CELLS:
+            ub_val, ib_val = np.unique(right, return_inverse=True)
+            count_specs.append((left, right, ub_val, ib_val))
+        else:
+            count_specs.append((left, right, None, None))
     rows_per_block = max(1, _SCORE_BLOCK_CELLS // len(sigs_b))
     for start in range(0, len(sigs_a), rows_per_block):
         rows = slice(start, start + rows_per_block)
@@ -170,13 +205,19 @@ def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> 
         # Preserve operation order and rounding at the report's threshold edges.
         block *= 0.6
         block *= 100.0
-        for left, right in counts:
-            block += _count_agreement(left[rows], right)
+        for left, right, ub_opt, ib_opt in count_specs:
+            block += _count_agreement(left[rows], right, ub=ub_opt, ib=ib_opt)
         np.round(block, _SCORE_NOISE_DECIMALS, out=block)
     return cos
 
 
-def _count_agreement(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+def _count_agreement(
+    a: np.ndarray,
+    b: np.ndarray,
+    *,
+    ub: np.ndarray | None = None,
+    ib: np.ndarray | None = None,
+) -> np.ndarray:
     """The N×M ``0.2 * ratio * 100`` term of two count vectors.
 
     Counts repeat heavily (a handful of distinct call and branch counts per
@@ -188,10 +229,14 @@ def _count_agreement(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
     if a.size * b.size >= _COUNT_TABLE_MIN_CELLS:
         ua, ia = np.unique(a, return_inverse=True)
-        ub, ib = np.unique(b, return_inverse=True)
-        if ua.size * ub.size * _COUNT_TABLE_MIN_REUSE <= a.size * b.size:
-            table = 0.2 * _pair_ratio(ua[:, None], ub[None, :]) * 100.0
-            return table[ia[:, None], ib[None, :]]
+        if ub is None or ib is None:
+            ub_arr, ib_arr = np.unique(b, return_inverse=True)
+        else:
+            ub_arr, ib_arr = ub, ib
+        if ua.size * ub_arr.size * _COUNT_TABLE_MIN_REUSE <= a.size * b.size:
+            table: np.ndarray = 0.2 * _pair_ratio(ua[:, None], ub_arr[None, :]) * 100.0
+            gathered: np.ndarray = table[ia[:, None], ib_arr[None, :]]
+            return gathered
     return 0.2 * _pair_ratio(a[:, None], b[None, :]) * 100.0
 
 

@@ -583,9 +583,13 @@ def clone_plain(value: Any) -> Any:
     """
     kind = type(value)
     if kind is dict:
-        return {key: clone_plain(item) for key, item in value.items()}
+        scalars = _PLAIN_SCALARS
+        return {
+            key: item if type(item) in scalars else clone_plain(item) for key, item in value.items()
+        }
     if kind is list:
-        return [clone_plain(item) for item in value]
+        scalars = _PLAIN_SCALARS
+        return [item if type(item) in scalars else clone_plain(item) for item in value]
     if kind in _PLAIN_SCALARS or kind in _TOML_TIME_TYPES:
         return value
     return copy.deepcopy(value)
