@@ -283,6 +283,64 @@ def test_main_compare_refuses_other_build_mode(
     assert "same build mode" in capsys.readouterr().err
 
 
+def test_main_compare_exits_nonzero_on_planted_slowdown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Planted slowdown end to end: baseline tight at 1s, timed side
+    # doubled tight at 2s. ``--compare`` must exit 1; a runner wiring
+    # its verdict to exit 0 would pass a doubled median unseen.
+    import hashlib
+    import json as _json
+    import platform as _platform
+    import statistics as _st
+
+    tight_old = [0.9, 1.0, 1.1]
+    tight_new = [1.9, 2.0, 2.1]
+
+    def fake_measure(fn: Any, **kwargs: Any) -> dict[str, Any]:
+        fn()
+        reset = kwargs.get("reset")
+        for _ in range(kwargs.get("repeat", 9)):
+            if reset is not None:
+                reset()
+            fn()
+        return {
+            "cpu_seconds": 2.0,
+            "wall_seconds": 2.0,
+            "cpu_samples": tight_new,
+            "wall_samples": tight_new,
+        }
+
+    # Real output hash for the case, from one untimed run.
+    run = scans.workload("struct_scan", tmp_path)
+    output = hashlib.sha256(
+        _json.dumps(run(), sort_keys=True, default=scans._serialize).encode()
+    ).hexdigest()
+    fp = hashlib.sha256()
+    fp.update(Path(scans.__file__).read_bytes())
+    fp.update(Path(scans.__file__).with_name("bench_hotpaths.py").read_bytes())
+    baseline = {
+        "case": "struct_scan",
+        "build_mode": scans.BUILD_MODE,
+        "python": sys.version,
+        "platform": _platform.platform(),
+        "native_threads": 1,
+        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, regression veto)",
+        "output_sha256": output,
+        "runner_sha256": fp.hexdigest(),
+        "cpu_seconds": 1.0,
+        "wall_seconds": 1.0,
+        "cpu_samples": tight_old,
+        "wall_samples": tight_old,
+    }
+    report = tmp_path / "baseline.json"
+    report.write_text(_json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(scans, "measure", fake_measure)
+    monkeypatch.setattr("sys.argv", ["bench", "struct_scan", "--compare", str(report)])
+    assert scans.main() == 1
+    assert _st.median(tight_new) == 2.0
+
+
 def _measure_stub(fn: Any, **kwargs: Any) -> dict[str, Any]:
     fn()
     for _ in range(kwargs.get("repeat", 9)):

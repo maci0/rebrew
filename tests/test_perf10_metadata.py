@@ -48,6 +48,54 @@ def test_main_refuses_current_row_with_unrecomputable_median(
     assert "samples do not recompute its median" in capsys.readouterr().err
 
 
+def test_main_compare_exits_nonzero_on_planted_slowdown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Planted slowdown end to end: baseline tight at 1s, current row
+    # doubled tight at 2s. ``--compare`` must exit 1; a runner wiring
+    # its verdicts to exit 0 would pass a doubled median unseen.
+    import hashlib
+    import platform as _platform
+
+    tight_old = [0.9, 1.0, 1.1]
+    tight_new = [1.9, 2.0, 2.1]
+
+    def fake() -> dict[str, Any]:
+        return {
+            "cpu_seconds_median": 2.0,
+            "cpu_samples": tight_new,
+            "wall_seconds_median": 2.0,
+            "wall_samples": tight_new,
+            "output_sha256": "x",
+        }
+
+    monkeypatch.setattr(bench, "_BENCHES", {"metadata_cold_load_validate": fake})
+    own = Path(bench.__file__ or "")
+    fp = hashlib.sha256()
+    fp.update(own.read_bytes())
+    fp.update(own.with_name("bench_hotpaths.py").read_bytes())
+    baseline = {
+        "benchmark_sha256": fp.hexdigest(),
+        "build_mode": bench.BUILD_MODE,
+        "native_threads": 1,
+        "platform": _platform.platform(),
+        "python": sys.version,
+        "workloads": {
+            "metadata_cold_load_validate": {
+                "cpu_seconds_median": 1.0,
+                "cpu_samples": tight_old,
+                "wall_seconds_median": 1.0,
+                "wall_samples": tight_old,
+                "output_sha256": "x",
+            }
+        },
+    }
+    report = tmp_path / "baseline.json"
+    report.write_text(json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["bench", "--compare", str(report)])
+    assert bench.main() == 1
+
+
 def _project(root: Path, backend: str) -> None:
     route = (
         'read_backends = ["sqlite", "toml"]\nwrite_backends = ["sqlite", "toml"]\n'

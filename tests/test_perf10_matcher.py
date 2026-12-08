@@ -4,6 +4,7 @@ import difflib
 import itertools
 import random
 from typing import Any
+lazy from pathlib import Path
 
 import numpy as np
 import pytest
@@ -47,6 +48,60 @@ def test_main_refuses_current_row_with_unrecomputable_median(
         matcher_bench.main(["--json"])
     assert exc.value.code == 2
     assert "samples do not recompute its median" in capsys.readouterr().err
+
+
+def test_main_compare_exits_nonzero_on_planted_slowdown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Planted slowdown end to end: baseline tight at 1s, current row
+    # doubled tight at 2s. ``--compare`` must exit 1; a runner wiring
+    # its verdicts to exit 0 would pass a doubled median unseen.
+    import hashlib
+    import json as _json
+    import platform as _platform
+    import sys
+
+    tight_old = [900_000_000, 1_000_000_000, 1_100_000_000]
+    tight_new = [1_900_000_000, 2_000_000_000, 2_100_000_000]
+
+    def fake_measure(wl: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "cpu_ns": {"median": 2_000_000_000, "samples": tight_new},
+            "wall_ns": {"median": 2_000_000_000, "samples": tight_new},
+            "output_sha256": matcher_bench.EXPECTED_DIGEST[wl["name"]],
+        }
+
+    monkeypatch.setattr(
+        matcher_bench,
+        "WORKLOADS",
+        tuple((lambda n=n: {"name": n}) for n in matcher_bench.EXPECTED_DIGEST),
+    )
+    monkeypatch.setattr(matcher_bench, "_measure", fake_measure)
+    own = Path(matcher_bench.__file__ or "")
+    fp = hashlib.sha256()
+    fp.update(own.read_bytes())
+    fp.update(own.with_name("bench_hotpaths.py").read_bytes())
+
+    def _old(digest: str) -> dict[str, Any]:
+        return {
+            "cpu_ns": {"median": 1_000_000_000, "samples": tight_old},
+            "wall_ns": {"median": 1_000_000_000, "samples": tight_old},
+            "output_sha256": digest,
+        }
+
+    baseline = {
+        "benchmark_sha256": fp.hexdigest(),
+        "build_mode": matcher_bench.BUILD_MODE,
+        "native_threads": 1,
+        "platform": _platform.platform(),
+        "python": sys.version,
+        "workloads": {
+            wl_name: _old(digest) for wl_name, digest in matcher_bench.EXPECTED_DIGEST.items()
+        },
+    }
+    report = tmp_path / "baseline.json"
+    report.write_text(_json.dumps(baseline), encoding="utf-8")
+    assert matcher_bench.main(["--compare", str(report)]) == 1
 
 
 _Sig = dict[str, Any]
