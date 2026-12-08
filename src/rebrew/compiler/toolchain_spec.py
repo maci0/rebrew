@@ -146,7 +146,7 @@ class ToolchainSpec:
     # (e.g. "/opt/msvc6.0/VC98/Bin"); the CMake toolchain wrapper
     # (rebrew build driver cl --/link/lib) calls the tools there directly via `wine`, and
     # both it and the compile runner derive the Include/Lib dirs from it
-    # (rebrew.compiler.toolchain.image_msvc_env)
+    # (see toolchain.image_msvc_env)
     bits: int | None = None  # target code model: 8 / 16 / 32 / 64; None = unknown
     # (assumed 32-bit by detection's arch-alignment check).  A toolchain
     # registered with bits=16 is allowed on x86_16 DOS/NE targets instead of

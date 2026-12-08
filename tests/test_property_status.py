@@ -208,7 +208,7 @@ class TestVocabularyCoverage:
 
         missing = set(KNOWN_STATUSES) - set(STATUS_COLORS)
         assert not missing, f"statuses without display color: {missing}"
-        # UNKNOWN is stored (COVERAGE_DB_STATUSES) and painted in STATUS_HEX;
+        # The UNKNOWN status is stored in COVERAGE_DB_STATUSES and painted in STATUS_HEX;
         # terminal tables must not fall back to red for it.
         assert set(COVERAGE_DB_STATUSES) <= set(STATUS_COLORS)
         assert STATUS_COLORS["UNKNOWN"] != "red"

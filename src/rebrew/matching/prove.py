@@ -1072,7 +1072,7 @@ def prove_equivalence(
     #
     # Pair the original blob's direct external (E8) calls with compiled relocated calls only
     # when counts match. Both sides then have the same external calls in execution order. Route
-    # call #k on each side to the same stub so the logical call observes the same return value.
+    # call number k on each side to the same stub so the logical call observes the same return value.
     #
     # On a count mismatch, refuse proof as INCONCLUSIVE. The old fallback wrote compiled offsets
     # into the original blob and proved corrupted bytes. A REL32 displacement inside a push
@@ -1110,8 +1110,8 @@ def prove_equivalence(
                 arg_bytes = int(stdcall[1]) if stdcall else -1
                 if 0 <= arg_bytes <= _MAX_STDCALL_ARG_BYTES and arg_bytes % 4 == 0:
                     stub_arg_words[stub_addr] = arg_bytes // 4
-                # REL32: target = (offset + 4) + displacement
-                # => displacement = stub_addr - (offset + 4)  (mod 2^32)
+                # REL32 target equals offset+4 plus displacement; displacement equals
+                # stub_addr minus (offset+4), mod 2^32
                 disp = (stub_addr - (offset + 4)) & 0xFFFFFFFF
                 patched_comp[offset : offset + 4] = struct.pack("<I", disp)
                 if (

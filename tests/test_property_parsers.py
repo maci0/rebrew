@@ -426,7 +426,7 @@ def test_parse_va_invalid_rejects(raw: str) -> None:
 
 # ---------------------------------------------------------------------------
 # round_trip COFF .obj extraction helpers — structure-aware fuzz
-# (_extract_local_labels, _extract_string_symbols)
+# helpers: _extract_local_labels, _extract_string_symbols
 # ---------------------------------------------------------------------------
 
 

@@ -3407,8 +3407,8 @@ def pointer_cast_literals(source: str) -> list[PointerCastLiteral]:
 # Complete function-source validation
 # ---------------------------------------------------------------------------
 
-# Seeds must be self-contained; any preprocessor line (#include, #define,
-# pragma, #line, …) lets model output change the TU trust boundary.
+# Seeds must be self-contained; any preprocessor line (include, define,
+# pragma directives, #line directives, etc.) lets model output change the TU trust boundary.
 _PREPROC_RE = re.compile(r"^\s*#", re.MULTILINE)
 # Pragma operators (C99 ``_Pragma``, MSVC ``__pragma``) act like ``#pragma``
 # without a ``#`` line: an ``optimize``/``pack`` pragma fakes a byte match.

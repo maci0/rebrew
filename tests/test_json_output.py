@@ -24,7 +24,7 @@ from rebrew.verify.test import build_result_dict_from_compare
 from rebrew.verify.test import emit_test_batch as _run_all_batch
 
 # ---------------------------------------------------------------------------
-# diff_functions(as_dict=True)
+# diff_functions helper, as_dict form
 # ---------------------------------------------------------------------------
 
 

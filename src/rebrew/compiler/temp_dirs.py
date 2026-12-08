@@ -62,7 +62,7 @@ def on_ram_filesystem(path: Path) -> bool:
     best: tuple[int, str] | None = None
     for line in lines:
         fields = line.split(" ")
-        # "<id> <parent> <maj:min> <root> <mount point> ... - <fstype> ..."
+        # mountinfo fields: id, parent, maj:min, root, mount point, ... - fstype ...
         try:
             sep = fields.index("-")
             mount_point = fields[4]

@@ -493,7 +493,9 @@ class BinaryMatchingGA:
         # A private Random keeps parallel batches and other modules from
         # assigning seeds through a shared generator.
         self.rng_seed: int = (
-            rng_seed if rng_seed is not None else random.Random().getrandbits(_DRAWN_SEED_BITS)
+            rng_seed
+            if rng_seed is not None
+            else random.SystemRandom().getrandbits(_DRAWN_SEED_BITS)
         )
         self.compare_obj = compare_obj
         self.lib_dir = lib_dir
@@ -530,7 +532,7 @@ class BinaryMatchingGA:
         # re-hexing per candidate dominated --collect-pairs overhead.
         self._target_hex: str | None = None
 
-        self.rng = random.Random(self.rng_seed)
+        self.rng = random.Random(self.rng_seed)  # noqa: S311 -- seeded GA, replayable by design
         self.mutation_weights = mutation_weights or {}
         # One-shot flag: _save_checkpoint warns once per run on failure
         # (per-generation repetition would flood a long batch's log).

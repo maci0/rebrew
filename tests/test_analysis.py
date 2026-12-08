@@ -182,7 +182,7 @@ class TestScanReferences:
         assert by_from[0x00005].kind == "call"
         assert by_from[0x00005].to_va == 0x00008
         # les di, [0x1234] at 0x00008 → autodata segment 2, whose zero-based
-        # base is (2 - 1) << 16
+        # base is segment-1 shifted left 16
         assert by_from[0x00008].kind == "les_mem"
         assert by_from[0x00008].to_va == info.ne_segments[1].base_va | 0x1234
 
