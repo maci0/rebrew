@@ -12,9 +12,7 @@ import rebrew.compare.similar as similar_mod
 runner = CliRunner()
 
 
-def _patch(
-    monkeypatch: pytest.MonkeyPatch, results: list[dict[str, object]] | None = None
-) -> None:
+def _patch(monkeypatch: pytest.MonkeyPatch, results: list[dict[str, object]] | None = None) -> None:
     monkeypatch.setattr(
         similar_mod, "require_config", lambda target=None, json_mode=False: SimpleNamespace()
     )

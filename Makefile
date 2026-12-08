@@ -50,7 +50,10 @@ SHELL := /bin/sh
 # while CI clones this commit.
 RESEMBL_REF ?= v6.0.0
 RESEMBL_SHA ?= 453916018b58fd417a0ea89132c23376d389d9e3
-RESEMBL_DIR := $(abspath $(CURDIR)/../resembl)
+# Overridable (like RESEMBL_REF/SHA) so a checkout in another layout -- e.g.
+# a worktree whose sibling already exists at a shared path -- can point at
+# it without re-cloning; a relative override resolves against CURDIR.
+RESEMBL_DIR ?= $(abspath $(CURDIR)/../resembl)
 # Match the CI uv pin so local sync/audit behavior tracks CI.
 UV_VERSION ?= 0.13.10
 # Match the CI bun pin (tools/ci_install_bun.sh). Bun or
