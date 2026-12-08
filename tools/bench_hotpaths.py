@@ -174,8 +174,13 @@ def compare_verdict(
     # in stored reports; this guards the verdict itself for direct callers.
 
     def _clean(median: float, samples: list[float] | list[bool]) -> bool:
+        # List-only, as stored reports carry: a tuple (or other sequence)
+        # with a matching median otherwise read as a clean speedup while
+        # the wall-pair check below rejects the same shape, so the verdict
+        # depended on which clock figures happened to be present.
         return (
-            isinstance(median, int | float)
+            isinstance(samples, list)
+            and isinstance(median, int | float)
             and not isinstance(median, bool)
             and math.isfinite(median)
             and median > 0
@@ -698,6 +703,19 @@ def bench_catalog_grid() -> dict[str, Any]:
             # skipping the grid build passed the field checks above.
             assert all(stdout == payload_sink[1] for stdout in payload_sink), (
                 "catalog_grid timed run returned a different catalog"
+            )
+            # Byte-identical runs pin only to the first timed run: a canned
+            # minimal payload on every run (warm-up included) matched
+            # itself, and ``text_size > 0`` admitted any nonzero size, so a
+            # catalog skipping the grid build timed as a speedup. Pin the
+            # exact payload this fixture decides (2 inventory functions,
+            # 113-byte .text) on every run.
+            _expected_payload = (
+                '{"target":"SERVER","annotations":0,"unique_vas":0,"registry":2,'
+                '"identified_bytes":0,"text_size":113,"identified_pct":0.0}\n'
+            )
+            assert all(stdout == _expected_payload for stdout in payload_sink), (
+                "catalog_grid timed run returned a different catalog than the fixture decides"
             )
             for stdout in payload_sink:
                 doc = _json.loads(stdout)

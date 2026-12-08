@@ -797,6 +797,33 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="different catalog"):
             bench.bench_catalog_grid()
 
+    def test_catalog_grid_rejects_canned_payload_on_every_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A canned payload on every run (warm-up included) matched itself
+        # byte-identically and passed registry/text_size shape checks
+        # (text_size 1 > 0) while timing no catalog build. Pinning only
+        # to the first timed run left that open; the exact fixture
+        # payload is pinned on every run.
+        import typer.testing
+
+        orig_invoke = typer.testing.CliRunner.invoke
+
+        def fake(self: Any, *args: Any, **kwargs: Any) -> Any:
+            result = orig_invoke(self, *args, **kwargs)
+            canned = (
+                '{"target":"SERVER","annotations":0,"unique_vas":0,'
+                '"registry":2,"identified_bytes":0,"text_size":1,"identified_pct":0.0}\n'
+            )
+            encoded = canned.encode()
+            return type(result)(
+                self, encoded, b"", encoded, None, result.exit_code, result.exception
+            )
+
+        monkeypatch.setattr(typer.testing.CliRunner, "invoke", fake)
+        with pytest.raises(AssertionError, match="fixture decides"):
+            bench.bench_catalog_grid()
+
     def test_runner_fingerprint_binds_fixture_bytes(self) -> None:
         # Same runner hash over a changed fixture binary compared
         # different work as a speedup; fixture bytes decide the workload.
@@ -1292,6 +1319,11 @@ class TestCompareVerdict:
         assert bench.compare_verdict(True, [True, True, True], 1.0, tight) == "inconclusive"
         assert bench.compare_verdict(2.0, [0.0, 2.0, 2.1], 1.0, tight) == "inconclusive"
         assert bench.compare_verdict(2.0, [float("nan"), 2.0, 2.1], 1.0, tight) == "inconclusive"
+        # Non-list samples with a matching median read as a clean speedup
+        # when no wall figures were present to pair-check them; stored
+        # reports carry lists, so the verdict itself refuses the shape.
+        assert bench.compare_verdict(2.0, [2.0, 2.0, 2.1], 1.0, (0.9, 1.0, 1.1)) == "inconclusive"  # type: ignore[arg-type]
+        assert bench.compare_verdict(2.0, (1.9, 2.0, 2.1), 1.0, [0.9, 1.0, 1.1]) == "inconclusive"  # type: ignore[arg-type]
 
     def test_unverifiable_figures_are_inconclusive(self) -> None:
         # NaN/inf shifts compare false against every spread and read as
@@ -2093,7 +2125,12 @@ class TestDelegatedRunnerFingerprints:
             # One minimal row carrying its pinned output (an empty table
             # now refuses as a verdict-less run).
             _name, _exp = next(iter(mod.EXPECTED.items()))
-            _digest = _exp["digest"] if isinstance(_exp, dict) else mod._output_sha256(tuple(_exp))
+            if mod is bench_perf10_analysis:
+                _digest = mod.EXPECTED_DIGEST[_name]
+            elif isinstance(_exp, dict):
+                _digest = _exp["digest"]
+            else:
+                _digest = mod._output_sha256(tuple(_exp))
             mod.WORKLOADS[_name] = lambda _digest=_digest: {
                 "output_sha256": _digest,
                 "cpu_median_seconds": 0.001,

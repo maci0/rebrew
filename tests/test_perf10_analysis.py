@@ -26,7 +26,7 @@ def test_main_refuses_current_row_with_unrecomputable_median(
             "cpu_samples": [10.0, 10.0, 10.0],
             "wall_median_seconds": 0.01,
             "wall_samples": [10.0, 10.0, 10.0],
-            "output_sha256": bench._output_sha256(tuple(next(iter(bench.EXPECTED.values())))),
+            "output_sha256": bench.EXPECTED_DIGEST["depgraph_build"],
         }
 
     monkeypatch.setattr(bench, "WORKLOADS", {"depgraph_build": fake})
@@ -55,7 +55,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
 
     tight_old = [0.9, 1.0, 1.1]
     tight_new = [1.9, 2.0, 2.1]
-    output = bench._output_sha256(tuple(bench.EXPECTED["depgraph_build"]))
+    output = bench.EXPECTED_DIGEST["depgraph_build"]
 
     def fake() -> dict[str, Any]:
         return {
@@ -181,6 +181,37 @@ class TestBenchmarkInputs:
             dims["anonymous_vars"],
             dims["synthesized"],
         ) == bench.EXPECTED["struct_extract_recover"]
+
+    def test_depgraph_rejects_right_counts_wrong_edges(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Counts-only pins passed a graph build returning the right sizes
+        # over placeholder edges. The content digest must refuse it.
+        import rebrew.depgraph as depgraph_mod
+
+        orig = depgraph_mod.build_graph
+
+        def fake(root: Any, *args: Any, **kwargs: Any) -> Any:
+            nodes, edges, dispatch = orig(root, *args, **kwargs)
+            fake_nodes = {f"sym:fake{i}": node for i, node in enumerate(nodes.values())}
+            fake_edges = [(f"sym:fake{i}", f"sym:fake{i}") for i in range(len(edges))]
+            return fake_nodes, fake_edges, dispatch
+
+        monkeypatch.setattr(depgraph_mod, "build_graph", fake)
+        monkeypatch.setattr(bench, "measure", _once)
+        with pytest.raises(AssertionError):
+            bench.bench_depgraph_build()
+
+    def test_struct_rejects_right_counts_wrong_text(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Likewise: a synthesizer returning constant text keeps every
+        # count (rendered still increments per call) while doing no
+        # recovery work. The synthesized-text digest must refuse it.
+        import rebrew.c_syntax.struct_recover as recover_mod
+
+        monkeypatch.setattr(recover_mod, "synthesize_struct", lambda name, offsets: "struct {};\n")
+        monkeypatch.setattr(bench, "measure", _once)
+        with pytest.raises(AssertionError):
+            bench.bench_struct_extract_recover()
 
     def test_json_document(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
