@@ -52,7 +52,11 @@ def test_cli_run_collects_young_objects_less_often(monkeypatch: pytest.MonkeyPat
     seen: list[tuple[int, ...]] = []
     original = gc.get_threshold()
     monkeypatch.setattr(cli_main, "_STARTUP_GC_FROZEN", True)
-    monkeypatch.setattr(cli_main, "run_cli", lambda _app: seen.append(gc.get_threshold()))
+    monkeypatch.setattr(
+        cli_main,
+        "run_cli",
+        lambda _app, *, skip_metadata=False: seen.append(gc.get_threshold()),
+    )
     try:
         cli_main.main()
     finally:
