@@ -82,6 +82,8 @@ _EPILOG = (
 )
 
 
+_RSP_TOKEN_RE = re.compile(r'"[^"\r\n]*"|[^\s"]+')
+
 app = typer.Typer(
     help="Write a CMake toolchain file that drives a docker toolchain via rebrew.",
     rich_markup_mode="rich",
@@ -486,7 +488,7 @@ def _rewrite_response_files(
             value = copy_arg(value) if value.startswith("@") else _rewrite_args(mode, [value])[0]
             return '"' + value + '"' if quoted else value
 
-        content = re.sub(r'"[^"\r\n]*"|[^\s"]+', rewrite, content)
+        content = _RSP_TOKEN_RE.sub(rewrite, content)
         active.remove(source)
         dest = directory / (uuid.uuid4().hex + ".rsp")
         dest.write_text(content, encoding="utf-8", errors="surrogateescape", newline="")

@@ -259,8 +259,10 @@ def _token_spans(text: str, start: int, end: int) -> list[tuple[int, int, str]]:
 def _line_indent(text: str, pos: int) -> str:
     """Leading whitespace of the line containing *pos*."""
     line_start = text.rfind("\n", 0, pos) + 1
-    m = re.match(r"[ \t]*", text[line_start:])
-    return m.group(0) if m else ""
+    end = line_start
+    while end < len(text) and text[end] in " \t":
+        end += 1
+    return text[line_start:end]
 
 
 def _parse_block(

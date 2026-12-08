@@ -358,6 +358,9 @@ _DOLPHIN_PREFIXES = (
 )
 
 #: Sig-file stem (minus the _vcN suffix) → canonical module.
+_VC_SUFFIX_RE = re.compile(r"_vc\d+$")
+_ORDINAL_RE = re.compile(r"ordinal_(\d+)")
+
 _SIG_FILE_MODULES = {
     "msvcrt": "MSVCRT",
     "libcmt": "MSVCRT",
@@ -420,13 +423,11 @@ def _module_from_sig_file(filename: str, default: str) -> str:
     NFC name from config must attribute to the same module, and ``straße``
     must match ``STRASSE``.
     """
-    import re
-
     stem = fold_ident(Path(filename).stem)
-    stem = re.sub(r"_vc\d+$", "", stem)
+    stem = _VC_SUFFIX_RE.sub("", stem)
     if stem in _SIG_FILE_MODULES:
         return _SIG_FILE_MODULES[stem]
-    stem = re.sub(r"^lib", "", stem)
+    stem = stem[3:] if stem.startswith("lib") else stem
     if stem in _SIG_FILE_MODULES:
         return _SIG_FILE_MODULES[stem]
     return stem.upper() or default
@@ -718,7 +719,7 @@ def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
             continue
         name, dll = by_slot[slot]
         module = dll.rsplit(".", 1)[0].upper() if dll else infer_module(name, default_module)
-        ordinal = re.fullmatch(r"ordinal_(\d+)", name)
+        ordinal = _ORDINAL_RE.fullmatch(name)
         if ordinal:
             # An import by ordinal carries no name; the import library has one.
             name = ordinal_symbols.get((module, int(ordinal[1])), name)

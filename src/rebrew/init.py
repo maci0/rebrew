@@ -90,6 +90,8 @@ app = typer.Typer(
 
 
 _AGENTS_MD_TEMPLATE = Path(__file__).parent / "AGENTS.md.template"
+_NON_SLUG_RE = re.compile(r"[^a-z0-9_]+")
+_MSVC_PROFILE_RE = re.compile(r"msvc-(ppc-)?(\d+)\.")
 
 # Everything from this line to the end of AGENTS.md belongs to the project:
 # a refresh renders the template above it and keeps the rest verbatim.
@@ -629,7 +631,7 @@ def _binary_stem_target(binary_name: str) -> str | None:
     (``日本語.exe``) yields ``None`` so the caller keeps its own default
     rather than being offered a name that is not the binary's.
     """
-    stem = re.sub(r"[^a-z0-9_]+", "_", ascii_slug(Path(binary_name).stem)).strip("_")
+    stem = _NON_SLUG_RE.sub("_", ascii_slug(Path(binary_name).stem)).strip("_")
     return stem or None
 
 
@@ -1152,7 +1154,7 @@ def _render_agents_md(
     existing one), so a renamed profile or a template change reaches projects
     already on disk without hand-editing a generated file.
     """
-    msvc = re.match(r"msvc-(ppc-)?(\d+)\.", compiler_profile)
+    msvc = _MSVC_PROFILE_RE.match(compiler_profile)
     if compiler_profile == "delphi-1.0":
         constraints = DELPHI16_CONSTRAINTS
     elif msvc is not None:

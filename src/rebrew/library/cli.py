@@ -48,6 +48,8 @@ lazy from rebrew.metadata.storage import (
 )
 lazy from rebrew.workspace.config import walk_up_to_root
 
+_NON_IDENT_RE = re.compile(r"[^0-9A-Za-z_]+")
+
 app = typer.Typer(
     help="Identify libraries, compare code, and manage source providers and compiler settings.",
     rich_markup_mode="rich",
@@ -681,7 +683,7 @@ def _safe_library_name(symbol: str) -> str:
     have no C identifier form. The native symbol stays exact in ``symbol``; the
     display name keeps every alphanumeric run so the row stays a valid identity.
     """
-    name = re.sub(r"[^0-9A-Za-z_]+", "_", symbol).strip("_")
+    name = _NON_IDENT_RE.sub("_", symbol).strip("_")
     if not name:
         name = "library_symbol"
     if not (name[0].isalpha() or name[0] == "_"):

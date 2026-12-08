@@ -277,12 +277,17 @@ def _home_repl(match: re.Match[str]) -> str:
     return match.group(1) or match.group(2) or match.group(3) or match.group(4) or "[redacted-home]"
 
 
+_LOG_URL_HOME_RE = re.compile(r"/(?:home|Users)/[^/\s'\"\\]+")
+_LOG_URL_HOME_WIN_RE = re.compile(r"\\(?:home|Users)\\[^\\\s'\"]+")
+_LOG_ANY_URL_RE = re.compile(r"(?<=://)[^\s'\"<>]*")
+
+
 def _redact_home_in_url(match: re.Match[str] | str) -> str:
     url = match if isinstance(match, str) else match.group(0)
     # ``file:///home/<user>/...`` and ``https://h/home/<user>/...``: the
     # lookbehind path rules miss a home segment preceded by ``/``.
-    url = re.sub(r"/(?:home|Users)/[^/\s'\"\\]+", "", url)
-    return re.sub(r"\\(?:home|Users)\\[^\\\s'\"]+", "", url)
+    url = _LOG_URL_HOME_RE.sub("", url)
+    return _LOG_URL_HOME_WIN_RE.sub("", url)
 
 
 def redact_log_personal_data(text: str) -> str:
@@ -294,13 +299,19 @@ def redact_log_personal_data(text: str) -> str:
     survive verbatim. URLs keep scheme, host, and path; home paths keep the
     tail after the user-name component, or ``[redacted-home]`` alone.
     """
-    text = _LOG_URL_RE.sub(_bare_url, text)
-    text = _LOG_EMAIL_RE.sub("[redacted-email]", text)
-    text = _LOG_URL_RE.sub(lambda m: _redact_home_in_url(m.group(0)), text)
-    # Any non-http(s) URL-ish token (``file:///...``) keeps its home segment
-    # only through the same substitution.
-    text = re.sub(r"(?<=://)[^\s'\"<>]*", lambda m: _redact_home_in_url(m.group(0)), text)
-    return _LOG_HOME_PATH_RE.sub(_home_repl, text)
+    # Cheap guards: most log lines carry none of the markers, and the five
+    # regex scans below cost more than the rest of the formatting combined.
+    # Each guard names a literal every pattern it skips requires.
+    if "://" in text or "@" in text:
+        text = _LOG_URL_RE.sub(_bare_url, text)
+        text = _LOG_EMAIL_RE.sub("[redacted-email]", text)
+        text = _LOG_URL_RE.sub(lambda m: _redact_home_in_url(m.group(0)), text)
+        # Any non-http(s) URL-ish token (``file:///...``) keeps its home segment
+        # only through the same substitution.
+        text = _LOG_ANY_URL_RE.sub(lambda m: _redact_home_in_url(m.group(0)), text)
+    if "/" in text or "\\" in text or "~" in text:
+        text = _LOG_HOME_PATH_RE.sub(_home_repl, text)
+    return text
 
 
 def escape_log_text(text: str) -> str:

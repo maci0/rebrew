@@ -94,6 +94,7 @@ _COMPILE3_END_RE = re.compile(r"^[^\S\n]*(?:\d+[ \t]*\|[ \t]*)?S_", re.M)
 _FRONTEND_RE = re.compile(r"frontend\s*=\s*([^\n,]+)")
 _BACKEND_RE = re.compile(r"backend\s*=\s*([^\n,]+)")
 _FLAGS_RE = re.compile(r"flags\s*=\s*([^\n,]+)")
+_FLAGS_SPLIT_RE = re.compile(r"[|\s]+")
 
 
 def parse_compile3(text: str) -> tuple[str, str, list[str]]:
@@ -113,7 +114,7 @@ def parse_compile3(text: str) -> tuple[str, str, list[str]]:
         backend = bm.group(1).strip()
     fl = _FLAGS_RE.search(block)
     if fl and fl.group(1).strip().lower() not in ("none", ""):
-        flags = [tok for tok in re.split(r"[|\s]+", fl.group(1)) if tok]
+        flags = [tok for tok in _FLAGS_SPLIT_RE.split(fl.group(1)) if tok]
     return frontend, backend, flags
 
 

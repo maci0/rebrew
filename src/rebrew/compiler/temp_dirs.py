@@ -36,6 +36,11 @@ _MOUNTINFO = Path("/proc/self/mountinfo")
 #: RAM-backed filesystems DOSBox 0.74-3 cannot drive (see :mod:`rebrew.compiler.dosbox`).
 #: ``ramfs`` is tmpfs's non-size-limited twin and breaks it the same way.
 _RAM_FS_TYPES = frozenset({"tmpfs", "ramfs"})
+_OCTAL_ESCAPE_RE = re.compile(r"\\(\d{3})")
+
+
+def _octal_chr(match: re.Match[str]) -> str:
+    return chr(int(match.group(1), 8))
 
 
 def on_ram_filesystem(path: Path) -> bool:
@@ -65,7 +70,7 @@ def on_ram_filesystem(path: Path) -> bool:
         except IndexError, ValueError:
             continue
         # The kernel octal-escapes space, tab, newline and backslash.
-        mount_point = re.sub(r"\\(\d{3})", lambda m: chr(int(m.group(1), 8)), mount_point)
+        mount_point = _OCTAL_ESCAPE_RE.sub(_octal_chr, mount_point)
         if target != Path(mount_point) and not target.is_relative_to(mount_point):
             continue
         if best is None or len(mount_point) > best[0]:

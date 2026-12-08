@@ -1246,7 +1246,9 @@ def error_body(
     # personal-data redaction, but several exception texts name the staged
     # database or config by its worker path; without this the workspace
     # layout and scratch ids ride the refusal to any bearer caller.
-    detail = _ABSOLUTE_PATH_TEXT.sub(lambda match: re.split(r"[/\\]+", match.group(0))[-1], detail)
+    detail = _ABSOLUTE_PATH_TEXT.sub(
+        lambda match: match.group(0).replace("\\", "/").rsplit("/", 1)[-1], detail
+    )
     if remote_compile is None and op in COMPILING_OPS:
         remote_compile = dict.fromkeys(("count", "billed_undelivered", "unsettled", "wait_ms"), 0)
     return msgspec.json.encode(

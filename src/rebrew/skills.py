@@ -49,6 +49,8 @@ _stdout_console = make_stdout_console()
 _SKILLS_DIR = Path(__file__).parent / "agent-skills"
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
+_SAFE_SKILL_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_FIRST_SENTENCE_RE = re.compile(r"(?<=\. )")
 
 #: Warn once per distinct bad value when REBREW_SKILLS_DIR points at a
 #: missing dir (a typo'd env var otherwise silently yields packaged-only
@@ -114,7 +116,7 @@ def safe_skill_name(name: str) -> str:
     or its parent, so it is refused; a leading dot followed by other characters
     (``.evil``) is a valid in-directory component and is kept.
     """
-    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", unicodedata.normalize("NFC", name)).strip("-")
+    safe = _SAFE_SKILL_NAME_RE.sub("-", unicodedata.normalize("NFC", name)).strip("-")
     if not safe or safe.strip(".") == "":
         return ""
     return safe
@@ -134,7 +136,7 @@ def _scan_skills_dir(skills_dir: Path, origin: str = "packaged") -> list[dict[st
         name = fm.get("name") or unicodedata.normalize("NFC", skill_dir.name)
         description = fm.get("description", "")
         # First sentence, not first period: "rebrew init" triggers contain ".".
-        first = re.split(r"(?<=\. )", description, maxsplit=1)[0]
+        first = _FIRST_SENTENCE_RE.split(description, maxsplit=1)[0]
         first_line = first.strip() if description else ""
         skills.append(
             {

@@ -1014,6 +1014,56 @@ _IDEMPOTENT_OPS = frozenset(
 _OP_VERB_PREFIXES = ("create-", "set-", "parse-")
 
 
+def _op_spellings(name: str) -> frozenset[str]:
+    return frozenset({name, name.replace("-", " "), name.replace("-", "_")})
+
+
+def _op_nouns(name: str, *, segments: bool = False) -> frozenset[str]:
+    """Every way a server may name this op: the slug, its spaced/underscored
+    spellings, and the bare noun after a verb prefix
+    (``create-label`` -> ``label``, ``set-comment`` -> ``comment``).
+
+    With *segments*, also add each hyphen/underscore piece of the bare
+    noun (``parse-c-structure`` -> ``structure``) so THIS op can match
+    short server wordings.  Cross-op rejection must leave *segments*
+    off -- otherwise ``function`` shared by ``create-function`` and
+    ``set-function-prototype`` would false-reject a valid re-apply.
+    """
+    bare = name
+    for prefix in _OP_VERB_PREFIXES:
+        if name.startswith(prefix):
+            bare = name.removeprefix(prefix)
+            break
+    nouns = {
+        name,
+        bare,
+        name.replace("-", " "),
+        name.replace("-", "_"),
+        bare.replace("-", " "),
+        bare.replace("-", "_"),
+    }
+    if segments:
+        nouns.update(
+            part for part in bare.replace("-", " ").replace("_", " ").split() if len(part) > 2
+        )
+    return frozenset(nouns)
+
+
+#: Per-tool cross-op rejection sets, precomputed once: the spellings/nouns of
+#: every *other* idempotent op.  Rebuilding them per error cost ~7us and
+#: allocated a dozen sets on a path hit for every already-exists reply.
+_OTHER_OP_SPELLINGS: dict[str, frozenset[str]] = {}
+_OTHER_OP_NOUNS: dict[str, frozenset[str]] = {}
+for _op in _IDEMPOTENT_OPS:
+    _OTHER_OP_SPELLINGS[_op] = frozenset().union(
+        *(_op_spellings(o) for o in _IDEMPOTENT_OPS - {_op})
+    )
+    _OTHER_OP_NOUNS[_op] = frozenset().union(*(_op_nouns(o) for o in _IDEMPOTENT_OPS - {_op}))
+del _op
+_ALL_OTHER_OP_SPELLINGS: frozenset[str] = frozenset().union(*_OTHER_OP_SPELLINGS.values())
+_ALL_OTHER_OP_NOUNS: frozenset[str] = frozenset().union(*_OTHER_OP_NOUNS.values())
+
+
 def is_idempotent_success(op: dict[str, Any] | None, error_msg: str) -> bool:
     """True when *error_msg* is an idempotent re-apply of *op*, not a failure.
 
@@ -1046,48 +1096,17 @@ def is_idempotent_success(op: dict[str, Any] | None, error_msg: str) -> bool:
     if not text_addrs <= op_addrs:
         return False
 
-    def _op_spellings(name: str) -> set[str]:
-        return {name, name.replace("-", " "), name.replace("-", "_")}
-
-    def _op_nouns(name: str, *, segments: bool = False) -> set[str]:
-        """Every way a server may name this op: the slug, its spaced/underscored
-        spellings, and the bare noun after a verb prefix
-        (``create-label`` → ``label``, ``set-comment`` → ``comment``).
-
-        With *segments*, also add each hyphen/underscore piece of the bare
-        noun (``parse-c-structure`` → ``structure``) so THIS op can match
-        short server wordings.  Cross-op rejection must leave *segments*
-        off — otherwise ``function`` shared by ``create-function`` and
-        ``set-function-prototype`` would false-reject a valid re-apply.
-        """
-        bare = name
-        for prefix in _OP_VERB_PREFIXES:
-            if name.startswith(prefix):
-                bare = name.removeprefix(prefix)
-                break
-        nouns = {
-            name,
-            bare,
-            name.replace("-", " "),
-            name.replace("-", "_"),
-            bare.replace("-", " "),
-            bare.replace("-", "_"),
-        }
-        if segments:
-            for part in re.split(r"[-_]", bare):
-                if len(part) > 2:
-                    nouns.add(part)
-        return nouns
-
     # A different create-op named → the error is about something else.  Check
     # every spelling: a "create function ..." payload must not be accepted for
     # a create-label op just because only the hyphenated slug was matched.
-    other_spellings = set().union(*(_op_spellings(o) for o in _IDEMPOTENT_OPS - {tool}))
+    # Precomputed per tool at module load; tools outside _IDEMPOTENT_OPS
+    # share the union over every idempotent op.
+    other_spellings = _OTHER_OP_SPELLINGS.get(tool) or _ALL_OTHER_OP_SPELLINGS
     if any(s in text for s in other_spellings):
         return False
     # ...and the bare noun: the server may echo "function 0x1000 already
     # exists" for a create-label op, naming the other op without its slug.
-    other_nouns = set().union(*(_op_nouns(o) for o in _IDEMPOTENT_OPS - {tool}))
+    other_nouns = _OTHER_OP_NOUNS.get(tool) or _ALL_OTHER_OP_NOUNS
     if any(n in text for n in other_nouns if n):
         return False
 
