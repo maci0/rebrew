@@ -322,11 +322,8 @@ def _discover_eh_frame(binary: Path) -> list[tuple[int, int, str]]:
         pointer_size=info.pointer_size,
         big_endian=info.endian == "big",
     )
-    return [
-        (va, size, f"fcn.{va:08x}")
-        for va, size in sorted(set(extents))
-        if any(lo <= va < hi for lo, hi in code)
-    ]
+    in_code = _ranges_contains(code)
+    return [(va, size, f"fcn.{va:08x}") for va, size in sorted(set(extents)) if in_code(va)]
 
 
 def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
@@ -345,15 +342,25 @@ def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
         sections = [
             s for s in info.sections.values() if s.is_code and not s.name.startswith(".plt")
         ]
+        # Sorted (va, end) index: the per-symbol probe also needs the
+        # containing section, so walk back over the few sections whose
+        # start is <= va (prefix-max prunes sections ending before va).
+        ordered = sorted((s.va, s.va + s.size) for s in sections)
+        starts = [lo for lo, _hi in ordered]
         found: dict[int, tuple[int, str]] = {}
         for symbol in elf.symbols:
             va, size, name = int(symbol.value), int(symbol.size), decode_binary_name(symbol.name)
             if symbol.type != lief.ELF.Symbol.TYPE.FUNC or not symbol.shndx or not name:
                 continue
-            if not any(
-                s.va <= va < s.va + s.size and (not size or va + size <= s.va + s.size)
-                for s in sections
-            ):
+            at = bisect.bisect_right(starts, va) - 1
+            inside = False
+            while at >= 0 and ordered[at][1] > va:
+                lo, hi = ordered[at]
+                if lo <= va < hi and (not size or va + size <= hi):
+                    inside = True
+                    break
+                at -= 1
+            if not inside:
                 continue
             previous = found.get(va)
             if previous is None or (size > previous[0]):
@@ -414,6 +421,25 @@ def _extent_contains(extents: list[tuple[int, int]]) -> Callable[[int], bool]:
 
     def contains(va: int) -> bool:
         index = bisect.bisect_left(starts, va)
+        return index > 0 and prefix_max_end[index] > va
+
+    return contains
+
+
+def _ranges_contains(ranges: list[tuple[int, int]]) -> Callable[[int], bool]:
+    """Whether a VA falls in any ``[lo, hi)`` range; ranges need not be sorted.
+
+    One sort + prefix-max index serves every probe via binary search
+    instead of a linear ``any(...)`` scan per extent/symbol.
+    """
+    ordered = sorted(ranges)
+    starts = [lo for lo, _hi in ordered]
+    prefix_max_end = [0]
+    for _lo, hi in ordered:
+        prefix_max_end.append(max(prefix_max_end[-1], hi))
+
+    def contains(va: int) -> bool:
+        index = bisect.bisect_right(starts, va)
         return index > 0 and prefix_max_end[index] > va
 
     return contains
@@ -1145,19 +1171,27 @@ def _merge_discovered(
     ]
     if info is not None and getattr(info, "format", "") == "elf":
         plt = [(s.va, s.va + s.size) for s in info.sections.values() if s.name.startswith(".plt")]
-        funcs = [f for f in funcs if not any(lo <= f[0] < hi for lo, hi in plt)]
-        code = [s for s in info.sections.values() if s.is_code and not s.name.startswith(".plt")]
-        funcs = [
-            (
-                va,
-                min(
-                    size,
-                    next((s.va + s.size - va for s in code if s.va <= va < s.va + s.size), size),
-                ),
-                name,
-            )
-            for va, size, name in funcs
-        ]
+        in_plt = _ranges_contains(plt)
+        funcs = [f for f in funcs if not in_plt(f[0])]
+        code = sorted(
+            (s.va, s.va + s.size)
+            for s in info.sections.values()
+            if s.is_code and not s.name.startswith(".plt")
+        )
+        code_starts = [lo for lo, _hi in code]
+
+        def _clamped(va: int, size: int, name: str) -> tuple[int, int, str]:
+            at = bisect.bisect_right(code_starts, va) - 1
+            cap = size
+            while at >= 0 and code[at][1] > va:
+                lo, hi = code[at]
+                if lo <= va < hi:
+                    cap = min(size, hi - va)
+                    break
+                at -= 1
+            return (va, cap, name)
+
+        funcs = [_clamped(va, size, name) for va, size, name in funcs]
     funcs = [f for f in funcs if f[1] >= min_size or (f[0] in symbols and symbols[f[0]][0] > 0)]
 
     d.functions = funcs
