@@ -1,9 +1,10 @@
 """check_idempotency.py — verify re-execution safety across runs.
 
 Phase 1 (read-only sweep): runs a set of read-only ``rebrew`` commands twice
-and byte-compares their JSON output.  A difference means the tool has run-to-run
-nondeterminism (unstable dict ordering, timestamps in results, RNG leakage,
-...) which breaks scripting and CI diffs.
+and compares their exit codes and parsed JSON (``timestamp`` keys removed;
+key order and formatting do not affect the comparison).  Non-JSON output is
+compared verbatim.  A difference means run-to-run nondeterminism, which
+breaks scripting and CI diffs.
 
 Phase 2 (write sweep): runs each *mutating* command twice against its own
 fresh fixture project and compares the project tree after run 1 with the tree

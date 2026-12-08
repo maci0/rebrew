@@ -3179,7 +3179,7 @@ The same tool runs each of its 26 mutating commands (`source register`,
 `source document-unmatched`, `build link-stubs`, both `skeleton` forms, `coverage export`, `coverage import-history`, `export symbols`,
 `build cmake-toolchain`, `source fix`, `export context`, both `blocker set` forms, both
 `library set` forms, `coverage report`, the four `data` forms: `header`,
-`set --type`, `set --section`, `annotate`, `blocker clear`, and the five `cfg` forms that write
+`set --type`, `set --section`, `annotate`, plus `blocker clear`, and the five `cfg` forms that write
 `rebrew-project.toml`: `set`, `target set-compiler`, `module add`, `module set-cflags`,
 `target add`) twice against their own
 fresh fixture project and
