@@ -90,5 +90,7 @@ def test_arbitrary_bytes(data: bytes) -> None:  # type: ignore[misc]
 
 def test_seed_corpus_passes() -> None:
     """Every committed seed runs clean through the harness."""
+    assert _SEEDS, "binary_loader seed corpus must not be empty"
     for seed in _SEEDS:
+        assert seed.is_file(), f"binary_loader seed missing: {seed}"
         _drive(seed.read_bytes())

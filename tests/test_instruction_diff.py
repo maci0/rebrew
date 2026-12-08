@@ -330,12 +330,16 @@ class TestVerifyInstructionsOption:
         cli = CliRunner().invoke(
             umbrella, ["verify", "--no-cache", "--no-promote", "--instructions", "--json"]
         )
-        assert cli.exit_code in {0, 1}, cli.output
+        # One EXACT row + one NEAR_MATCHING row: verify must report mismatch (1),
+        # not success (0), which accepted either before.
+        assert cli.exit_code == 1, cli.output
         rows = {r["va"]: r for r in cli_payload(cli)["results"]}
+        assert rows["0x00401000"]["status"] == "EXACT"
+        assert rows["0x00401010"]["status"] == "NEAR_MATCHING"
         assert "instructions" not in rows["0x00401000"]
         diff = rows["0x00401010"]["instructions"]
         assert diff["rebuilt"][0]["mnemonic"] == "nop"
-        assert diff["rows"][0]["op"] in {"replace", "insert"}
+        assert diff["rows"][0] == {"op": "replace", "left": 0, "right": 0}
 
     def test_needs_json(self, tmp_path: Path, monkeypatch: Any) -> None:
         from typer.testing import CliRunner

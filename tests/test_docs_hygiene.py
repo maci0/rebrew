@@ -413,14 +413,18 @@ def test_skill_local_reference_paths_exist() -> None:
     must not use a local ``references/…`` backtick — name the sibling skill.
     """
     skills_dir = ROOT / "src" / "rebrew" / "agent-skills"
+    assert skills_dir.is_dir(), f"skills dir missing: {skills_dir}"
     missing: list[str] = []
+    checked = 0
     for skill_dir in sorted(p for p in skills_dir.iterdir() if p.is_dir()):
         for md in skill_dir.rglob("*.md"):
             text = md.read_text(encoding="utf-8")
             for match in re.finditer(r"`(references/[\w./-]+\.md)`", text):
+                checked += 1
                 rel = match.group(1)
                 if not (skill_dir / rel).is_file():
                     missing.append(f"{md.relative_to(ROOT)} -> {rel}")
+    assert checked > 0, "no local references/… pointers found — the walk or regex is broken"
     assert missing == [], "skill markdown points at missing local references:\n  " + "\n  ".join(
         missing
     )

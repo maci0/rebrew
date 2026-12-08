@@ -756,9 +756,11 @@ class TestScriptDispatch:
         from stmt_walk import iter_statements
 
         offenders = []
+        scanned = 0
         for path in sorted(PACKAGE_ROOT.rglob("*.py")):
             if "__pycache__" in path.parts:
                 continue
+            scanned += 1
             text = path.read_text(encoding="utf-8")
             if "load_config" not in text:
                 continue
@@ -768,6 +770,7 @@ class TestScriptDispatch:
                     names = [a.name for a in node.names if a.name == "load_config"]
                     if names:
                         offenders.append(f"{path.relative_to(ROOT)}")
+        assert scanned > 100, f"scanned only {scanned} modules — the walk is broken"
         assert not offenders, f"import load_config from rebrew.config, not rebrew.cli: {offenders}"
 
 

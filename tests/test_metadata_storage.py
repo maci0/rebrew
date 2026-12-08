@@ -1124,7 +1124,9 @@ class TestStorageBoundary:
     def test_domain_consumers_do_not_import_the_file_backend(self) -> None:
         root = Path(__file__).resolve().parents[1] / "src/rebrew"
         violations = []
+        scanned = 0
         for path in root.rglob("*.py"):
+            scanned += 1
             if path.relative_to(root).as_posix() in {
                 "metadata/files.py",
                 "metadata/storage.py",
@@ -1137,6 +1139,7 @@ class TestStorageBoundary:
             for node in ast.walk(ast.parse(source)):
                 if isinstance(node, ast.ImportFrom) and node.module == "rebrew.metadata.files":
                     violations.append(str(path.relative_to(root)))
+        assert scanned > 100, f"scanned only {scanned} modules — the walk is broken"
         assert violations == []
 
 

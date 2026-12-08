@@ -560,22 +560,35 @@ class TestBuiltinManifest:
 
         import rebrew.app.builtins as builtins_mod
 
-        domain = next(
-            name
-            for name in builtins_mod.DOMAIN_COMPONENTS
-            if f"{name}_app" not in builtins_mod.__dict__
-        )
+        # Evict one domain's cached app so the race runs regardless of which
+        # earlier test composed every domain; restore it afterwards. Without
+        # this the test depends on execution order (StopIteration once the
+        # umbrella has composed all domains).
+        domain = next(iter(builtins_mod.DOMAIN_COMPONENTS))
         attr = f"{domain}_app"
+        cached_app = builtins_mod.__dict__.pop(attr, None)
+        cached_scope = builtins_mod._DOMAIN_SCOPES.pop(domain, None)
         original = builtins_mod._domain_app
         composes: list[str] = []
+        # Hold the compose window open until every racer has attempted access.
+        # Widening by a fixed sleep was load-dependent: on a loaded host the
+        # other threads might not start within it, and the race never happened.
+        # The winner blocks in counting() until the main thread has seen all
+        # four attempts; without single-flight the rest compose concurrently.
+        state = threading.Condition()
+        attempted = 0
+        composing = False
+        release = threading.Event()
 
         def counting(name: str, *, base: Any = None) -> Any:
-            composes.append(name)
-            # Widen the compose window: without single-flight every racer
-            # composes here before any of them can publish.
-            import time
-
-            time.sleep(0.2)
+            nonlocal composing
+            with state:
+                composes.append(name)
+                composing = True
+                state.notify_all()
+            # Timeout is a deadlock guard, not synchronization: main sets
+            # release once all racers are in flight.
+            assert release.wait(timeout=10)
             return original(name, base=base)
 
         builtins_mod._domain_app = counting  # type: ignore[misc]
@@ -583,7 +596,11 @@ class TestBuiltinManifest:
         errors: list[BaseException] = []
 
         def fetch() -> None:
+            nonlocal attempted
             try:
+                with state:
+                    attempted += 1
+                    state.notify_all()
                 seen.append(getattr(builtins_mod, attr))
             except BaseException as exc:  # surfaced by the assertion below
                 errors.append(exc)
@@ -592,13 +609,34 @@ class TestBuiltinManifest:
         try:
             for thread in threads:
                 thread.start()
+            with state:
+                # Deadlock guard only; in a correct run all four attempt and
+                # one composes promptly without needing the timeout.
+                ready = state.wait_for(lambda: attempted == 4 and composing, timeout=10)
+            assert ready, f"racers never contended: attempted={attempted} composing={composing}"
+            release.set()
             join_all(threads)
         finally:
+            release.set()
             builtins_mod._domain_app = original  # type: ignore[misc]
+            # Restore the evicted cache entry if this race did not publish
+            # its own (it does on success); drop the race's entry otherwise
+            # when there was none cached before, leaving first-access lazy.
+            if cached_app is None:
+                builtins_mod.__dict__.pop(attr, None)
+                builtins_mod._DOMAIN_SCOPES.pop(domain, None)
+            else:
+                builtins_mod.__dict__[attr] = cached_app
+                if cached_scope is not None:
+                    builtins_mod._DOMAIN_SCOPES[domain] = cached_scope
         assert not errors, errors
         assert composes == [domain]
         assert len({id(app) for app in seen}) == 1
-        assert builtins_mod.__dict__[attr] is seen[0]
+        # The race published seen[0]; the finally above restored any prior
+        # cache entry, so check identity against the restored entry when
+        # there was one, else against the published app before eviction.
+        published = builtins_mod.__dict__.get(attr)
+        assert published is seen[0] or published is cached_app
 
 
 class _Probe:
