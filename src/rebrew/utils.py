@@ -776,8 +776,14 @@ def clip_spans_batch(starts: list[int], vas: list[int], sizes: list[int]) -> lis
                 has_next = idx < starts_arr.size
                 clipped = sizes_arr.copy()
                 if np.any(has_next):
+                    # An int64 gap wraps negative at opposite extremes
+                    # (I64MAX - I64MIN -> -1), which would clip a size to a
+                    # negative extent. The exact gap there exceeds every
+                    # int64 size, so it never binds: keep the size unclipped.
                     gaps = starts_arr[idx[has_next]] - vas_arr[has_next]
-                    clipped[has_next] = np.minimum(sizes_arr[has_next], gaps)
+                    clipped[has_next] = np.where(
+                        gaps < 0, sizes_arr[has_next], np.minimum(sizes_arr[has_next], gaps)
+                    )
                 return [int(x) for x in clipped.tolist()]
             except OverflowError, ValueError:
                 pass
@@ -856,7 +862,13 @@ def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | 
                 gap_idx = np.flatnonzero(starts[1:] > max_ends[:-1])
                 span_total = int(max_ends[-1]) - int(starts[0])
                 if gap_idx.size:
-                    gaps = int((starts[gap_idx + 1] - max_ends[gap_idx]).sum(dtype=np.int64))
+                    # Subtract in Python ints: an int64 gap between spans at
+                    # opposite int64 extremes wraps (I64MAX - I64MIN -> -1),
+                    # inflating the union past every real span.
+                    gaps = sum(
+                        int(s) - int(e)
+                        for s, e in zip(starts[gap_idx + 1], max_ends[gap_idx], strict=True)
+                    )
                     span_total -= gaps
                 return span_total
             except OverflowError, ValueError:

@@ -2507,6 +2507,19 @@ class TestMergedSpanBytes:
                 for section in (None, (0, 50000), (1000, 20000)):
                     assert merged_span_bytes(ranges, section) == _scalar(ranges, section)
 
+    def test_numpy_lane_int64_extremes_do_not_wrap(self) -> None:
+        """Gaps at opposite int64 extremes stay exact, never wrap negative.
+
+        The numpy lanes subtract in int64: ``I64MAX - I64MIN`` wraps to
+        ``-1``, which inflated the merged union and clipped sizes to
+        negative extents. The scalar lanes are exact Python ints.
+        """
+        i64_min, i64_max = -(1 << 63), (1 << 63) - 1
+        ranges = [(i64_min, i64_min + 10), (i64_max - 5, i64_max)] + [(10, 5)] * 4094
+        assert merged_span_bytes(ranges) == 15
+        assert merged_span_bytes(ranges, (i64_min, 20)) == 10
+        assert clip_spans_batch([i64_max] * 4096, [i64_min] * 4096, [5] * 4096) == [5] * 4096
+
 
 class TestSourceLines:
     def test_only_newline_ends_a_line(self) -> None:
