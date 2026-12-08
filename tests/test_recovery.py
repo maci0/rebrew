@@ -2260,9 +2260,7 @@ class TestRestoreSidecarDurability:
         restore_metadata_database(backup, restored)
         assert (restored / (DATABASE_FILENAME + ".before-restore")).is_file()
 
-    def test_toml_restore_clears_stale_verify_json_sidecar(
-        self, tmp_path: Path
-    ) -> None:
+    def test_toml_restore_clears_stale_verify_json_sidecar(self, tmp_path: Path) -> None:
         _project(tmp_path, backend="toml")
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         cache = tmp_path / ".rebrew" / "verify_cache.toml"

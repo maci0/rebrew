@@ -876,9 +876,7 @@ def _classify_ga_ceiling(
         # silently drops the ceiling documentation (no BLOCKER written),
         # indistinguishable from a run whose champion genuinely has no
         # classifiable ceiling at the default log level.
-        log.warning(
-            "ceiling classification failed for VA 0x%x: %s", va_int, exc, exc_info=True
-        )
+        log.warning("ceiling classification failed for VA 0x%x: %s", va_int, exc, exc_info=True)
         return None
 
 

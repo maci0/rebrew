@@ -233,7 +233,7 @@ help:
 		'  0. make doctor          # reports which of the steps below this host is missing' \
 		'  1. Linux x86_64 host (or WSL2 on Windows); native Windows/macOS use the CI platforms pytest only (no make).' \
 		'     Install uv $(UV_VERSION) exactly (CI pin; warn-uv-version rejects drift), Python per .python-version ($(PYTHON_PIN)), nasm + bun on PATH,' \
-		'     Rust toolchain (cargo + rustc; python-flirt sdist build for make setup),' \
+		'     Rust toolchain (cargo + rustc; python-flirt sdist build for make setup on non-wheel hosts — glibc 2.28+ Linux x86_64/aarch64 uses a prebuilt wheel),' \
 		'     Bash, GNU patch (vendor tests), cc, pkg-config, json-c headers (native runner tests), and clang (multi-arch fixtures).' \
 		'     Local shellcheck, yamllint, clang-format, clang-tidy, Biome, and Nu checks skip without those tools.' \
 		'     Run make biome and make vnu for the pinned validators and follow their PATH instructions.' \
@@ -374,21 +374,38 @@ ensure-patch:
 	  exit 1; \
 	fi
 
-# python-flirt ships sdist-only in uv.lock (a direct URL tarball with no
-# wheels), so `make setup` builds it from source and needs a Rust toolchain
-# (qualified with Rust $(RUST_VERSION) and maturin $(MATURIN_VERSION) —
-# CONTRIBUTING.md). Without cargo the build fails inside the maturin
-# invoke with an unactionable error, so gate it here.
-# Presence is hard; version drift only warns (like uv/bun), so a
-# newer toolchain that still builds the sdist does not block `make setup`.
+# python-flirt is wheel-first in pyproject.toml: qualified CPython 3.15
+# hosts (Linux x86_64/aarch64 with glibc 2.28+, macOS ARM64, Windows AMD64)
+# install a prebuilt wheel and need no Rust; every other host builds the
+# pinned sdist from source and needs a Rust toolchain (Rust
+# $(RUST_VERSION) + maturin $(MATURIN_VERSION) — CONTRIBUTING.md). Without
+# cargo the sdist build fails inside maturin with an unactionable error, so
+# gate it here only where the marker selects the sdist: `make setup` runs
+# on the Linux x86_64 bootstrap host, so the gate applies unless that host
+# is glibc 2.28+ (musl and older glibc select the manylinux wheel above and
+# reject it at install; README documents the pinned-sdist override for
+# those hosts, which still needs Rust). Version drift only warns (like
+# uv/bun), so a newer toolchain that still builds the sdist does not block
+# `make setup`.
 # A present-but-broken rustc (failing `--version`, empty parse) is hard too:
 # POSIX sh reports the pipeline status of awk, so without this check it
 # warned `rustc  differs` and `make setup` failed later inside maturin.
 ensure-rust:
 	@set -eu; \
+	case "$$(uname -s 2>/dev/null || echo unknown)-$$(uname -m 2>/dev/null || echo unknown)" in \
+	  Linux-x86_64|Linux-aarch64) \
+	    libc_ver=$$(getconf GNU_LIBC_VERSION 2>/dev/null || true); \
+	    if [ -n "$$libc_ver" ]; then \
+	      major=$$(printf '%s\n' "$$libc_ver" | awk '{print $$2}' | cut -d. -f1); \
+	      minor=$$(printf '%s\n' "$$libc_ver" | awk '{print $$2}' | cut -d. -f2); \
+	      if [ -n "$$major" ] && { [ "$$major" -gt 2 ] 2>/dev/null || { [ "$$major" -eq 2 ] 2>/dev/null && [ -n "$$minor" ] && [ "$$minor" -ge 28 ] 2>/dev/null; }; }; then \
+	        exit 0; \
+	      fi; \
+	    fi ;; \
+	esac; \
 	if ! command -v cargo >/dev/null 2>&1 || ! command -v rustc >/dev/null 2>&1; then \
 	  echo "ERROR: Rust toolchain (cargo + rustc) not on PATH. 'make setup' needs it to build python-flirt from source."; \
-	  echo "python-flirt ships sdist-only in uv.lock, so uv sync compiles it with maturin and needs cargo."; \
+	  echo "This host selects python-flirt's pinned sdist (no compatible prebuilt wheel): qualified CPython 3.15 hosts with glibc 2.28+ use a wheel and skip Rust."; \
 	  echo "Install Rust $(RUST_VERSION) + maturin $(MATURIN_VERSION), then re-run: e.g. rustup toolchain install $(RUST_VERSION) / pacman -S rust"; \
 	  exit 1; \
 	fi; \
@@ -713,7 +730,7 @@ doctor:
 	    ensure-bun) label="bun $(BUN_VERSION) or node on PATH (CI pin / fallback; dashboard interaction tests; optional for test-one)" ;; \
 	    ensure-unshare-build) label='cc, pkg-config and json-c (native runner tests)' ;; \
 	    ensure-patch) label='GNU patch on PATH (vendor tests / library vendor)' ;; \
-	    ensure-rust) label='Rust toolchain (cargo + rustc) on PATH (python-flirt sdist build for make setup)' ;; \
+	    ensure-rust) label='Rust toolchain (cargo + rustc) on PATH (python-flirt sdist build for make setup; skipped on wheel-qualified hosts)' ;; \
 	    warn-shellcheck) label='shellcheck on PATH (pre-commit shell hook)' ;; \
 	    warn-yamllint) label='yamllint on PATH (pre-commit YAML hook)' ;; \
 	    warn-biome) label='biome on PATH (pre-commit dashboard-JS hook)' ;; \

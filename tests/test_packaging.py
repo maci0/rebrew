@@ -791,7 +791,7 @@ class TestPackagingMetadata:
         )
 
     def test_maturin_pin_matches_flirt_sdist_build_system(self) -> None:
-        """``make setup`` builds python-flirt from its hash-pinned sdist.
+        """``make setup`` builds python-flirt from its hash-pinned sdist where no wheel matches.
 
         The sdist's ``[build-system]`` is the only pin ``uv sync`` sees: it
         builds in an isolated env with ``maturin==1.15.0`` exactly, while

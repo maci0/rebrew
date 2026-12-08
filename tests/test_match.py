@@ -2479,7 +2479,9 @@ class TestGaCeiling:
                 raise RuntimeError("compile cache exploded")
 
         with caplog.at_level(logging.WARNING, logger="rebrew.matching.run"):
-            assert _classify_ga_ceiling(_GA(), "int f(void){return 0;}", b"\x8b\xc3", 0x1000) is None
+            assert (
+                _classify_ga_ceiling(_GA(), "int f(void){return 0;}", b"\x8b\xc3", 0x1000) is None
+            )
         assert any("ceiling classification failed" in r.message for r in caplog.records)
 
     def test_compile_source_use_memo_false_rebuilds_stripped_entry(self, monkeypatch: Any) -> None:

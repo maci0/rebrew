@@ -2588,6 +2588,11 @@ class TestCiPins:
         assert "rustc --version | awk" not in recipe
         assert "rustc_out=$$(rustc --version" in recipe
         assert "does not run" in recipe
+        # Wheel-qualified Linux hosts (glibc 2.28+) install python-flirt's
+        # prebuilt wheel, so ensure-rust exits before the cargo check there;
+        # unqualified hosts still gate on a working rustc.
+        assert "GNU_LIBC_VERSION" in recipe
+        assert "Linux-x86_64|Linux-aarch64" in recipe
 
     def test_makefile_test_one_runs_without_nasm(self) -> None:
         """Single-file loop must not hard-fail on nasm; the nasm tests skip on their own."""
