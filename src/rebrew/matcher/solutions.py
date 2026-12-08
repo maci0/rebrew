@@ -768,9 +768,18 @@ def record_ga_run(
     if score is not None:
         # A non-finite score is stored as null: json.dumps would write a bare
         # Infinity, which is not valid JSON and breaks every later reader.
-        record["score"] = round(float(score), 2) if math.isfinite(score) else None
+        # ``isfinite``/``float`` raise OverflowError on a huge int past float
+        # range; that reads as non-finite here, not as a crash after the run.
+        try:
+            finite = (
+                isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(score)
+            )
+        except OverflowError:
+            finite = False
+        record["score"] = round(float(score), 2) if finite else None
     if generations:
-        record["generations"] = int(generations)
+        with contextlib.suppress(OverflowError, TypeError, ValueError):
+            record["generations"] = int(generations)
     if rng_seed is not None:
         record["rng_seed"] = rng_seed
     if matched:
