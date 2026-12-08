@@ -185,20 +185,21 @@ def pairing_candidates(
                 unit.append(fragment)
                 size += decoded.size
                 content += decoded.mnemonics
-                ranked = sorted(
-                    (
-                        (
-                            100
-                            * SequenceMatcher(
-                                None, content, donors[source].mnemonics, autojunk=False
-                            ).ratio(),
-                            source,
-                        )
-                        for source in source_vas
-                        if _size_within_band(size, donors[source].size)
-                    ),
-                    reverse=True,
-                )
+                # quick_ratio() is an upper bound on ratio() (multiset
+                # overlap only); donors below min_score even then cannot
+                # reach the ranked/competing thresholds, so skip the
+                # quadratic ratio() for them -- the same prune
+                # global_pair_candidates applies.
+                matcher = SequenceMatcher(None, (), content, autojunk=False)
+                scored: list[tuple[float, int]] = []
+                for source in source_vas:
+                    if not _size_within_band(size, donors[source].size):
+                        continue
+                    matcher.set_seq2(donors[source].mnemonics)
+                    if 100 * matcher.quick_ratio() < min_score:
+                        continue
+                    scored.append((100 * matcher.ratio(), source))
+                ranked = sorted(scored, reverse=True)
                 if not ranked or ranked[0][0] < min_score:
                     continue
                 best = ranked[0][0]

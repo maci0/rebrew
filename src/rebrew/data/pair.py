@@ -143,21 +143,63 @@ def _containing(
     return (start, row) if va < start + max(try_parse_int(row.get("size")) or 1, 1) else None
 
 
+def _extent_size(row: dict[str, Any]) -> int:
+    return max(try_parse_int(row.get("size")) or 1, 1)
+
+
+def _row_index(rows: dict[int, dict[str, Any]]) -> tuple[list[int], list[int]]:
+    """Sorted starts and prefix-max exclusive ends for *rows*."""
+    starts = sorted(rows)
+    prefix_max: list[int] = []
+    best = -1
+    for start in starts:
+        best = max(best, start + _extent_size(rows[start]))
+        prefix_max.append(best)
+    return starts, prefix_max
+
+
+def _overlaps_rows(
+    start: int,
+    size: int,
+    starts: list[int],
+    prefix_max: list[int],
+) -> bool:
+    """Whether ``[start, start+size)`` overlaps any indexed row, in ``O(log n)``.
+
+    A row overlaps iff its start is ``< start+size`` and its end is
+    ``> start``. Rows starting at/before *start*: the prefix-max end up to
+    the last such row exceeds *start* iff some earlier row spans it (a
+    spanning row can sit behind disjoint nearer rows). Rows starting
+    after *start*: the first one's start inside the extent suffices.
+    """
+    import bisect
+
+    at = bisect.bisect_right(starts, start) - 1
+    if at >= 0 and prefix_max[at] > start:
+        return True
+    return at + 1 < len(starts) and starts[at + 1] < start + size
+
+
 def _create(
     row: dict[str, Any],
     action: str,
     start: int,
     rows: dict[int, dict[str, Any]],
     section_for: Any,
+    index: tuple[list[int], list[int]] | None = None,
 ) -> dict[str, Any]:
     """Copy an identity only when the complete new extent fits unoccupied data."""
-    size = max(try_parse_int(row.get("size")) or 1, 1)
+    size = _extent_size(row)
     section = section_for(start)
     conflict = start < 0 or section is None or section_for(start + size - 1) != section
-    conflict |= any(
-        start < old + max(try_parse_int(existing.get("size")) or 1, 1) and old < start + size
-        for old, existing in rows.items()
-    )
+    if not conflict:
+        if index is None:
+            conflict = any(
+                start < old + _extent_size(existing) and old < start + size
+                for old, existing in rows.items()
+            )
+        else:
+            conflict = _overlaps_rows(start, size, *index)
     return {
         "action": "conflict" if conflict else action,
         "name": row["name"],
@@ -212,13 +254,20 @@ def plan_pairs(
     each target, sized from that width. Without evidence it stays ``unnamed``.
     """
     starts_a, starts_b = sorted(rows_a), sorted(rows_b)
+    index_a = _row_index(rows_a)
+    index_b = _row_index(rows_b)
+    # Group accesses once: rescanning *pairs* per unique pair was O(n^2)
+    # even when *name_unnamed* never read the group.
+    by_address: dict[tuple[int, int], list[OperandPair]] = {}
+    for q in pairs:
+        by_address.setdefault((q.a, q.b), []).append(q)
     out: list[dict[str, Any]] = []
     seen: set[tuple[int, int]] = set()
     for p in pairs:
         if (p.a, p.b) in seen:
             continue
         seen.add((p.a, p.b))
-        accesses = [q for q in pairs if (q.a, q.b) == (p.a, p.b)]
+        accesses = by_address[(p.a, p.b)]
         ha, hb = _containing(rows_a, starts_a, p.a), _containing(rows_b, starts_b, p.b)
         ha = ha if ha is not None and ha[1].get("name") else None
         hb = hb if hb is not None and hb[1].get("name") else None
@@ -235,18 +284,18 @@ def plan_pairs(
             )
         elif ha is not None:
             new_start = p.b - (p.a - ha[0])
-            rec.update(_create(ha[1], "create-b", new_start, rows_b, sections_b))
+            rec.update(_create(ha[1], "create-b", new_start, rows_b, sections_b, index_b))
             rec.update(a_row=f"0x{ha[0]:08x}", b_row=f"0x{new_start:08x}")
         elif hb is not None:
             new_start = p.a - (p.b - hb[0])
-            rec.update(_create(hb[1], "create-a", new_start, rows_a, sections_a))
+            rec.update(_create(hb[1], "create-a", new_start, rows_a, sections_a, index_a))
             rec.update(a_row=f"0x{new_start:08x}", b_row=f"0x{hb[0]:08x}")
         else:
             rec["action"] = "unnamed"
             row = _evidenced_row(f"g_{p.a:x}", accesses) if name_unnamed else None
             if row is not None:
-                created_a = _create(row, "create-a", p.a, rows_a, sections_a)
-                created_b = _create(row, "create-b", p.b, rows_b, sections_b)
+                created_a = _create(row, "create-a", p.a, rows_a, sections_a, index_a)
+                created_b = _create(row, "create-b", p.b, rows_b, sections_b, index_b)
                 fits = created_a["action"] != "conflict" and created_b["action"] != "conflict"
                 rec.update(
                     action="create-both" if fits else "conflict",

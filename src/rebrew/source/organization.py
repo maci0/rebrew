@@ -158,8 +158,9 @@ def review_organization(
             namespace.setdefault(item["name"], set()).update(item["sources"])
         for item in storage:
             namespace.setdefault(item["name"], set()).add(item["source"])
+        storage_names = {item["name"] for item in storage}
         for name, owners in namespace.items():
-            if len(owners) > 1 and (not shared or any(item["name"] == name for item in storage)):
+            if len(owners) > 1 and (not shared or name in storage_names):
                 problems.append(
                     {
                         "kind": "merged_ordinary_namespace_collision",

@@ -435,11 +435,13 @@ _NO_VA = 2**63
 def _norm_c(text: str) -> str:
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     lines = [line.rstrip() for line in normalized.split("\n")]
-    while lines and lines[0] == "":
-        lines.pop(0)
-    while lines and lines[-1] == "":
-        lines.pop()
-    return "\n".join(lines)
+    start = 0
+    while start < len(lines) and lines[start] == "":
+        start += 1
+    end = len(lines)
+    while end > start and lines[end - 1] == "":
+        end -= 1
+    return "\n".join(lines[start:end])
 
 
 @dataclass

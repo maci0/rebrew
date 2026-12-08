@@ -1187,8 +1187,11 @@ def c_type_size(ctype: str) -> int:
     # A bare trailing word with no type before it (`g_thing;`) is unknown.
     text = _ARRAY_SUFFIX_RE.sub("", ctype).strip().rstrip(";").strip()
     words = _C_IDENT_RE.findall(text)
-    while words and words[0] in _NON_TYPE_WORDS:
-        words.pop(0)
+    drop = 0
+    while drop < len(words) and words[drop] in _NON_TYPE_WORDS:
+        drop += 1
+    if drop:
+        del words[:drop]
     while words and words[-1] not in _TYPE_SIZES and " ".join(words[-2:]) not in _TYPE_PHRASES:
         words.pop()
     if not words:

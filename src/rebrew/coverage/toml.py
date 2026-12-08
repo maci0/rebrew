@@ -541,6 +541,21 @@ def _merge_history(
     for history_row in carried:
         carried_unique.setdefault(tuple(sorted(history_row.items())), history_row)
     carried_sorted = sorted(carried_unique.values(), key=_changed_at_instant)
+    # Index carried rows by triple with their instants parsed once: the
+    # replay scan below was O(fresh x carried) datetime parses, re-parsing
+    # every carried stamp per fresh delta.
+    carried_by_triple: dict[tuple[Any, Any, Any, Any], list[Any]] = {}
+    for history_row in carried_sorted:
+        sort_key = _changed_at_instant(history_row)
+        if sort_key[0] == 1:
+            continue
+        key = (
+            history_row.get("va"),
+            history_row.get("old_status"),
+            history_row.get("new_status"),
+            history_row.get("updated_by"),
+        )
+        carried_by_triple.setdefault(key, []).append(sort_key[1])
     # Exact-row dedup misses a retry stamped at its own instant.  Drop only
     # a fresh delta that repeats a carried triple inside the replay window
     # before it (mirrors metadata status history); carried rows themselves
@@ -548,29 +563,18 @@ def _merge_history(
     # genuine return to an earlier status after the window is a new event.
     for delta in fresh:
         triple = (delta["va"], delta["old_status"], delta["new_status"], delta["updated_by"])
-        replay = False
-        for history_row in carried_sorted:
-            sort_key = _changed_at_instant(history_row)
-            if sort_key[0] == 1:
-                continue
-            if (
-                history_row.get("va"),
-                history_row.get("old_status"),
-                history_row.get("new_status"),
-                history_row.get("updated_by"),
-            ) == triple and 0 <= (
-                now_instant - sort_key[1]
-            ).total_seconds() <= HISTORY_REPLAY_WINDOW_SECONDS:
-                replay = True
-                break
+        replay = any(
+            0 <= (now_instant - instant).total_seconds() <= HISTORY_REPLAY_WINDOW_SECONDS
+            for instant in carried_by_triple.get(triple, [])
+        )
         if not replay:
             carried.append(delta)
     seen: set[tuple[tuple[str, Any], ...]] = set()
     unique: list[dict[str, Any]] = []
     for history_row in carried:
-        key = tuple(sorted(history_row.items()))
-        if key not in seen:
-            seen.add(key)
+        row_key = tuple(sorted(history_row.items()))
+        if row_key not in seen:
+            seen.add(row_key)
             unique.append(history_row)
     unique.sort(key=_changed_at_instant)
     return unique[-HISTORY_RETENTION:]
