@@ -4530,6 +4530,10 @@ rebrew data layout fix-ownership --dry-run --json
 
 Adjust leading data padding using measured object placement.
 
+A TU whose source is newer than its object is not measured, so a rerun
+before the next build never applies the same delta twice. Each one is listed
+under `skipped` (`{"tu", "reason": "source newer than object"}`) and counted
+in the text line; it may still be off until you rebuild and rerun.
 
 ```bash
 rebrew data layout converge --dry-run --json

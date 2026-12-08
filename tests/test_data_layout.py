@@ -2237,10 +2237,81 @@ def test_converge_layout_rerun_without_rebuild_is_noop(
     after_first = f.read_text(encoding="utf-8")
     assert "unsigned char _dlead_a[32] = " in after_first
 
+    assert r1["skipped"] == []
+
     # Identical rerun (crash-retry / double-run before rebuilding): no-op.
     r2 = dl.converge_layout(tmp_path, tmp_path / "m.toml", orig, src, rounds=1, target="server.dll")
     assert r2["adjustments"] == []
+    assert r2["skipped"] == [{"tu": "src/a.c", "reason": "source newer than object"}]
     assert f.read_text(encoding="utf-8") == after_first
+
+
+def test_converge_cli_names_a_tu_whose_source_is_newer_than_its_object(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An edit after the build hides the TU from converge until a rebuild;
+    "0 pad adjustments" alone would read as converged."""
+    from types import SimpleNamespace
+
+    from cli_json import cli_payload
+    from typer.testing import CliRunner
+
+    from rebrew.data import layout as dl
+    from rebrew.data.cli import app
+
+    src = tmp_path / "src"
+    src.mkdir()
+    f = src / "a.c"
+    write_source(
+        f,
+        "// Header\n/* ADDRESS: SERVER 0x10027000 */\nint g_a = 1;\n",
+        encoding="utf-8",
+        metadata_fields={"SERVER.0x10027000": {"kind": "FUNCTION"}},
+    )
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "server.dll").write_bytes(b"MZ")
+    orig = tmp_path / "orig.dll"
+    orig.write_bytes(b"\x00" * 0x80)
+    obj = tmp_path / "a.obj"
+    obj.write_bytes(b"\x00")
+    _past = 1_000_000_000
+    os.utime(obj, (_past, _past))
+    os.utime(f, (_past + 2, _past + 2))
+    before = f.read_text(encoding="utf-8")
+    write_store_fixture(tmp_path / "rebrew-data.toml", "format = 2\n")
+    cfg = SimpleNamespace(
+        root=tmp_path,
+        target_name="server.dll",
+        target_binary=orig,
+        reversed_dir=src,
+        metadata_dir=tmp_path,
+        module="SERVER",
+        source_ext=".c",
+    )
+    monkeypatch.setattr("rebrew.data.cli.require_config", lambda **kw: cfg)
+    data_base = 0x10027000
+    monkeypatch.setattr(dl, "layout_geometry", lambda p, target=None: (data_base, 0x1000, 0x1000))
+    monkeypatch.setattr(dl, "data_raw_from_binary", lambda p: b"\xab" * 0x80)
+    monkeypatch.setattr(dl, "built_data_va", lambda d: data_base)
+    monkeypatch.setattr(dl, "link_objects", lambda root, target=None: [obj])
+    monkeypatch.setattr(dl, "_obj_to_source", lambda o, root, src_dir: f)
+    monkeypatch.setattr(dl, "data_symbols", lambda m, module=None: {"g_a": data_base + 0x20})
+    monkeypatch.setattr(dl, "obj_data_symbol_offsets", lambda o: (0x10, {"g_a": 0}))
+
+    result = CliRunner().invoke(app, ["layout", "converge", "--json"])
+    assert result.exit_code == 0, result.output
+    assert cli_payload(result) == {
+        "rounds": 1,
+        "adjustments": [],
+        "skipped": [{"tu": "src/a.c", "reason": "source newer than object"}],
+    }
+    text = CliRunner().invoke(app, ["layout", "converge"])
+    assert text.exit_code == 0, text.output
+    assert "1 TU(s) skipped (source newer than object; rebuild, then rerun)" in " ".join(
+        text.output.split()
+    )
+    assert f.read_text(encoding="utf-8") == before
 
 
 def test_converge_layout_shrinks_to_zero_removes_pad(

@@ -598,9 +598,15 @@ def execute_data(
         if json_output:
             json_print(conv_result)
         else:
+            skipped_tus = conv_result["skipped"]
+            skipped_note = (
+                f", {len(skipped_tus)} TU(s) skipped (source newer than object; rebuild, then rerun)"
+                if skipped_tus
+                else ""
+            )
             console.print(
                 f"[green]data layout converge:[/green] {len(conv_result['adjustments'])} pad adjustments "
-                f"over {conv_result['rounds']} round(s){' (dry run)' if dry_run else ''}"
+                f"over {conv_result['rounds']} round(s){skipped_note}{' (dry run)' if dry_run else ''}"
             )
         return
 

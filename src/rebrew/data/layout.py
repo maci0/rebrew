@@ -97,6 +97,8 @@ _ARRAY_SIZE_RE = re.compile(r"\[(\d+)\]")
 _NON_WORD_RE = re.compile(r"\W")
 _C_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|__int64")
 _PAD_INSERT_RE = re.compile(r"(\n)(?=\s*(?:extern|static|__declspec|(?://|/\*) ADDRESS:))")
+#: ``converge_layout`` reply reason for a TU it did not measure.
+_SKIP_SOURCE_NEWER = "source newer than object"
 
 
 #: How many offending paths a fix_ownership error or rollback-failure message
@@ -2177,9 +2179,10 @@ def converge_layout(
     hold a config should pass ``config.target_name``; the backstop read of
     ``rebrew-project.toml`` is only for direct (test/helper) callers.
 
-    Returns per-round pad adjustments. Raises :class:`ValueError` when
-    *rounds* is below 1 and :class:`FileNotFoundError` when the built binary
-    is missing.
+    Returns per-round pad adjustments, and under ``skipped`` each TU left
+    unmeasured because its source is newer than its object (it may still be
+    off until the next build). Raises :class:`ValueError` when *rounds* is
+    below 1 and :class:`FileNotFoundError` when the built binary is missing.
     """
     if rounds < 1:
         raise ValueError(f"rounds must be at least 1, got {rounds}")
@@ -2196,6 +2199,7 @@ def converge_layout(
         raise FileNotFoundError(f"build output not found: {dll} — build the project first")
 
     changes: list[dict[str, Any]] = []
+    skipped: dict[str, str] = {}
     # The build output does not change between rounds (see docstring), so its
     # .data VA is read once, not re-parsed per round.
     data_va = built_data_va(dll)
@@ -2242,6 +2246,7 @@ def converge_layout(
                 and obj_mtime_ns is not None
                 and src_mtime_ns > obj_mtime_ns
             ):
+                skipped.setdefault(f.relative_to(root).as_posix(), _SKIP_SOURCE_NEWER)
                 continue
             text, encoding = read_source_text(f)
             pad_info = _find_dlead_pad(text)
@@ -2284,4 +2289,12 @@ def converge_layout(
                     "pad": f"0x{new_size:x}",
                 }
             )
-    return {"rounds": rounds, "adjustments": changes}
+    # A TU this call adjusted is newer than its object in later rounds by design.
+    adjusted = {change["tu"] for change in changes}
+    return {
+        "rounds": rounds,
+        "adjustments": changes,
+        "skipped": [
+            {"tu": tu, "reason": reason} for tu, reason in skipped.items() if tu not in adjusted
+        ],
+    }
