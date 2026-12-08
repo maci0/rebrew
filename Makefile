@@ -1008,23 +1008,35 @@ test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-cla
 	    echo "Pass pytest options with FLAGS=..., e.g. FLAGS=\"-k single_value\"."; \
 	    exit 1 ;; \
 	esac; \
+	t_resolved=""; \
 	for t_only in $(T); do \
 	  t_path=$$(printf '%s' "$$t_only" | cut -d: -f1); \
+	  t_suffix=$$(printf '%s' "$$t_only" | sed 's/^[^:]*:://'); \
 	  case "$$t_path" in \
 	    -*|*/*|*.py) \
+	      if [ ! -e "$$t_path" ] && [ -e "tests/$$t_path" ]; then \
+	        t_path="tests/$$t_path"; \
+	      fi; \
 	      if [ ! -e "$$t_path" ]; then \
 	        echo "ERROR: make test-one T='$(T)' does not exist (checked '$$t_path')."; \
 	        echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
 	        echo "       make test-one T=tests/test_dashboard.py::TestSummaryRequests"; \
 	        echo "Find tests with: ls tests/test_*.py, or narrow with FLAGS=\"-k <expr>\"."; \
 	        exit 1; \
-	      fi ;; \
+	      fi; \
+	      case "$$t_only" in \
+	        *::*) t_item="$$t_path::$$t_suffix" ;; \
+	        *) t_item="$$t_path" ;; \
+	      esac; \
+	      t_resolved="$$t_resolved $$t_item" ;; \
+	    *) t_resolved="$$t_resolved $$t_only" ;; \
 	  esac; \
-	done
-	mkdir -p build/coverage
+	done; \
+	t_resolved=$$(printf '%s' "$$t_resolved" | sed 's/^ //'); \
+	mkdir -p build/coverage; \
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_CONFIG -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev pytest $(T) --durations=20 --junitxml=$(TEST_ONE_JUNITXML) -v -rs --tb=short $(FLAGS)
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev pytest $$t_resolved --durations=20 --junitxml=$(TEST_ONE_JUNITXML) -v -rs --tb=short $(FLAGS)
 
 # Coverage floor (AGENTS.md: ratchet up, never down).  slipcover ignores
 # [tool.slipcover] fail_under, so the floor is passed on the command line.

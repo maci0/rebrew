@@ -4400,7 +4400,7 @@ unshare() {
         assert '[ -z "$(T)" ]' in recipe
         assert "make test-one needs a target" in recipe
         assert "For the full suite use 'make test'." in recipe
-        assert recipe.index('[ -z "$(T)" ]') < recipe.index("pytest $(T)")
+        assert recipe.index('[ -z "$(T)" ]') < recipe.index("pytest $$t_resolved")
         # Bare `make test-one` must refuse the same way: a `T ?=` default
         # file made the documented no-argument refusal a silent run of a
         # file the caller never named (CONTRIBUTING.md promises it refuses).
@@ -4468,12 +4468,16 @@ unshare() {
         assert "-*)" in recipe
         assert "must be a path or nodeid, not a pytest option" in recipe
         assert "FLAGS=" in recipe
-        assert recipe.index('case "$(T)" in') < recipe.index("pytest $(T)")
+        assert recipe.index('case "$(T)" in') < recipe.index("pytest $$t_resolved")
         # A nonexistent path must fail before pytest with usage, not
         # pytest's bare "file or directory not found" collection error.
         assert "does not exist (checked" in recipe
         assert "ls tests/test_*.py" in recipe
-        assert recipe.index("does not exist (checked") < recipe.index("pytest $(T)")
+        assert recipe.index("does not exist (checked") < recipe.index("pytest $$t_resolved")
+        # A bare basename (``T=test_foo.py``) resolves under tests/, so the
+        # natural single-file spelling runs instead of refusing.
+        assert '[ -e "tests/$$t_path" ]' in recipe
+        assert 't_path="tests/$$t_path"' in recipe
 
     def test_all_warns_before_shipped_c_gates_skip(self) -> None:
         """``make all`` must name a missing shipped-C tool before its gate skips.
