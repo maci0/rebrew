@@ -466,6 +466,12 @@ def _evidence_nodes(tree: Tree) -> list[Node]:
     return nodes
 
 
+def _op_is(node: Any, data: bytes, target: bytes) -> bool:
+    """True when *node*'s ``operator`` field matches *target* bytes (no decode)."""
+    op = node.child_by_field_name("operator")
+    return op is not None and data[op.start_byte : op.end_byte] == target
+
+
 def parse_decomp_for_structs(
     text: str, max_offset: int = _MAX_MEMBER_OFFSET, *, cast_index: bool = True
 ) -> ParseResult:
@@ -485,8 +491,6 @@ def parse_decomp_for_structs(
     *cast_index* reads ``((T *)p)[N]`` accesses; :func:`rebrew.c_syntax.name_decomp.apply_known_names`
     turns it off because it applies its own pointer-width gate to that form.
     """
-    from rebrew.c_syntax.parser import node_operator
-
     tree, data = parse_c_source(mask_msvc_syntax(text))
     named: dict[str, StructEvidence] = {}
     anonymous: dict[str, StructEvidence] = {}
@@ -505,23 +509,33 @@ def parse_decomp_for_structs(
             var_types[var] = t
 
     nodes = _evidence_nodes(tree)
+    pass2_nodes: list[Any] = []
+    subscripts: list[Any] = []
 
-    # Pass 1: collect pointer declarations and pointer casts to establish var_types.
+    # Pass 1: collect pointer declarations and pointer casts to establish var_types,
+    # and bucket expression nodes for Pass 2 and Pass 3.
     for node in nodes:
-        if node.type in ("declaration", "parameter_declaration"):
+        kind = node.type
+        if kind in ("declaration", "parameter_declaration"):
             for base, var in _single_pointer_decl_vars(node, data):
                 _set_var_type(var, base)
                 if (elem := _declared_width(base)) is not None:
                     declared_widths[var] = elem
-        elif node.type == "cast_expression":
+        elif kind == "cast_expression":
             type_desc = node.child_by_field_name("type")
-            val = unwrap_parens(node.child_by_field_name("value"))
+            val = node.child_by_field_name("value")
+            if val is not None and val.type == "parenthesized_expression":
+                val = unwrap_parens(val)
             if type_desc is not None and val is not None and val.type == "identifier":
                 cast_info = _pointer_cast_pointee(type_desc, data)
                 if cast_info is not None and cast_info[1] == 1:
                     _set_var_type(node_text(val, data), cast_info[0])
+        elif kind in ("field_expression", "pointer_expression", "binary_expression"):
+            pass2_nodes.append(node)
+        elif kind == "subscript_expression":
+            subscripts.append(node)
 
-    bases_with_pointers = {t for t in var_types.values() if not _is_primitive_type(t)}
+    bases_with_pointers = sorted({t for t in var_types.values() if not _is_primitive_type(t)})
 
     def _bump(container: dict[str, StructEvidence], base: str, offset: int, width: int) -> None:
         if offset < 0 or offset >= max_offset:
@@ -529,8 +543,11 @@ def parse_decomp_for_structs(
         ent = container.get(base)
         if ent is None:
             ent = container[base] = StructEvidence()
-        slots = ent.offsets.setdefault(offset, {})
-        slots[width] = slots.get(width, 0) + 1
+        slots = ent.offsets.get(offset)
+        if slots is None:
+            ent.offsets[offset] = {width: 1}
+        else:
+            slots[width] = slots.get(width, 0) + 1
 
     def _record(var: str | None, offset: int, width: int) -> None:
         """Attribute one access: to a named base type, or an anonymous var."""
@@ -544,7 +561,7 @@ def parse_decomp_for_structs(
             return
         # Var-less access (e.g. after a cast) — attribute to every named
         # base type known in this function (best approximation).
-        for base in sorted(bases_with_pointers):
+        for base in bases_with_pointers:
             _bump(named, base, offset, width)
 
     # Track subscript_expression nodes already consumed by ``*(T *)&var[idx]``
@@ -552,12 +569,11 @@ def parse_decomp_for_structs(
     consumed_subscripts: set[tuple[int, int]] = set()
 
     # Pass 2: walk expressions to gather member offset / width evidence.
-    for node in nodes:
+    for node in pass2_nodes:
         kind = node.type
 
         if kind == "field_expression":
-            op = node.child_by_field_name("operator")
-            if op is None or node_text(op, data).strip() != "->":
+            if not _op_is(node, data, b"->"):
                 continue
             fld = node.child_by_field_name("field")
             if fld is None:
@@ -566,14 +582,18 @@ def parse_decomp_for_structs(
             if not m:
                 continue
             off = int(m.group(1), 16)
-            arg = unwrap_parens(node.child_by_field_name("argument"))
+            arg = node.child_by_field_name("argument")
+            if arg is not None and arg.type == "parenthesized_expression":
+                arg = unwrap_parens(arg)
             field_var: str | None = (
                 node_text(arg, data) if arg is not None and arg.type == "identifier" else None
             )
             _record(field_var, off, 4)
 
-        elif kind == "pointer_expression" and node_operator(node, data) == "*":
-            cast_node = unwrap_parens(node.child_by_field_name("argument"))
+        elif kind == "pointer_expression" and _op_is(node, data, b"*"):
+            cast_node = node.child_by_field_name("argument")
+            if cast_node is not None and cast_node.type == "parenthesized_expression":
+                cast_node = unwrap_parens(cast_node)
             if cast_node is None or cast_node.type != "cast_expression":
                 continue
             type_desc = cast_node.child_by_field_name("type")
@@ -585,21 +605,29 @@ def parse_decomp_for_structs(
             width = type_width(cast_info[0])
             if width is None:
                 continue
-            val = unwrap_parens(cast_node.child_by_field_name("value"))
+            val = cast_node.child_by_field_name("value")
+            if val is not None and val.type == "parenthesized_expression":
+                val = unwrap_parens(val)
             if val is None:
                 continue
 
             # ``*(T *)(var + N)`` / ``*(T *)(&var + N)``
-            if val.type == "binary_expression" and node_operator(val, data) == "+":
-                left = unwrap_parens(val.child_by_field_name("left"))
-                right = unwrap_parens(val.child_by_field_name("right"))
+            if val.type == "binary_expression" and _op_is(val, data, b"+"):
+                left = val.child_by_field_name("left")
+                if left is not None and left.type == "parenthesized_expression":
+                    left = unwrap_parens(left)
+                right = val.child_by_field_name("right")
+                if right is not None and right.type == "parenthesized_expression":
+                    right = unwrap_parens(right)
                 addressed = (
                     left is not None
                     and left.type == "pointer_expression"
-                    and node_operator(left, data) == "&"
+                    and _op_is(left, data, b"&")
                 )
                 if addressed and left is not None:
-                    left = unwrap_parens(left.child_by_field_name("argument"))
+                    left = left.child_by_field_name("argument")
+                    if left is not None and left.type == "parenthesized_expression":
+                        left = unwrap_parens(left)
                 if (
                     left is not None
                     and left.type == "identifier"
@@ -616,11 +644,17 @@ def parse_decomp_for_structs(
 
             # ``*(T *)&var[idx]`` / ``*(T *)var[idx]``
             sub = val
-            if sub.type == "pointer_expression" and node_operator(sub, data) == "&":
-                sub = unwrap_parens(sub.child_by_field_name("argument"))
+            if sub.type == "pointer_expression" and _op_is(sub, data, b"&"):
+                sub = sub.child_by_field_name("argument")
+                if sub is not None and sub.type == "parenthesized_expression":
+                    sub = unwrap_parens(sub)
             if sub is not None and sub.type == "subscript_expression":
-                sub_arg = unwrap_parens(sub.child_by_field_name("argument"))
-                sub_idx = unwrap_parens(sub.child_by_field_name("index"))
+                sub_arg = sub.child_by_field_name("argument")
+                if sub_arg is not None and sub_arg.type == "parenthesized_expression":
+                    sub_arg = unwrap_parens(sub_arg)
+                sub_idx = sub.child_by_field_name("index")
+                if sub_idx is not None and sub_idx.type == "parenthesized_expression":
+                    sub_idx = unwrap_parens(sub_idx)
                 if (
                     sub_arg is not None
                     and sub_arg.type == "identifier"
@@ -634,28 +668,38 @@ def parse_decomp_for_structs(
                     if elem is not None and index is not None:
                         _record(var, index * elem, width)
 
-        elif kind == "binary_expression" and node_operator(node, data) == "+":
+        elif kind == "binary_expression" and _op_is(node, data, b"+"):
             # ``*(T *)&p + 0x8`` — in C precedence, ``+`` binds outside ``*``.
-            left = unwrap_parens(node.child_by_field_name("left"))
-            right = unwrap_parens(node.child_by_field_name("right"))
+            left = node.child_by_field_name("left")
+            if left is not None and left.type == "parenthesized_expression":
+                left = unwrap_parens(left)
+            right = node.child_by_field_name("right")
+            if right is not None and right.type == "parenthesized_expression":
+                right = unwrap_parens(right)
             if (
                 left is not None
                 and left.type == "pointer_expression"
-                and node_operator(left, data) == "*"
+                and _op_is(left, data, b"*")
                 and right is not None
                 and right.type == "number_literal"
             ):
-                cast_node = unwrap_parens(left.child_by_field_name("argument"))
+                cast_node = left.child_by_field_name("argument")
+                if cast_node is not None and cast_node.type == "parenthesized_expression":
+                    cast_node = unwrap_parens(cast_node)
                 if cast_node is not None and cast_node.type == "cast_expression":
                     type_desc = cast_node.child_by_field_name("type")
-                    val = unwrap_parens(cast_node.child_by_field_name("value"))
+                    val = cast_node.child_by_field_name("value")
+                    if val is not None and val.type == "parenthesized_expression":
+                        val = unwrap_parens(val)
                     if (
                         type_desc is not None
                         and val is not None
                         and val.type == "pointer_expression"
-                        and node_operator(val, data) == "&"
+                        and _op_is(val, data, b"&")
                     ):
-                        inner_var = unwrap_parens(val.child_by_field_name("argument"))
+                        inner_var = val.child_by_field_name("argument")
+                        if inner_var is not None and inner_var.type == "parenthesized_expression":
+                            inner_var = unwrap_parens(inner_var)
                         cast_info = _pointer_cast_pointee(type_desc, data)
                         if (
                             inner_var is not None
@@ -667,13 +711,15 @@ def parse_decomp_for_structs(
                             if width is not None and parsed_off is not None:
                                 _record(node_text(inner_var, data), parsed_off, width)
 
-    for node in nodes:
-        if node.type != "subscript_expression":
-            continue
+    for node in subscripts:
         if (int(node.start_byte), int(node.end_byte)) in consumed_subscripts:
             continue
-        sub_arg = unwrap_parens(node.child_by_field_name("argument"))
-        sub_idx = unwrap_parens(node.child_by_field_name("index"))
+        sub_arg = node.child_by_field_name("argument")
+        if sub_arg is not None and sub_arg.type == "parenthesized_expression":
+            sub_arg = unwrap_parens(sub_arg)
+        sub_idx = node.child_by_field_name("index")
+        if sub_idx is not None and sub_idx.type == "parenthesized_expression":
+            sub_idx = unwrap_parens(sub_idx)
         if sub_arg is None or sub_idx is None or sub_idx.type != "number_literal":
             continue
         index = parse_member_index(node_text(sub_idx, data))
@@ -688,7 +734,9 @@ def parse_decomp_for_structs(
         # Cast-index ``((T *)var)[idx]``
         elif cast_index and sub_arg.type == "cast_expression":
             type_desc = sub_arg.child_by_field_name("type")
-            val = unwrap_parens(sub_arg.child_by_field_name("value"))
+            val = sub_arg.child_by_field_name("value")
+            if val is not None and val.type == "parenthesized_expression":
+                val = unwrap_parens(val)
             if type_desc is not None and val is not None and val.type == "identifier":
                 cast_info = _pointer_cast_pointee(type_desc, data)
                 if cast_info is not None:
