@@ -9222,7 +9222,7 @@ def test_slow_ops_request_warns_with_its_request_id(
     handler._request_started = time.perf_counter() - 1.0
     handler.path = "/ping"
     # ``_route`` reads ``self.server.ops``; no server means /unknown.
-    handler.server = None  # type: ignore[attr-defined]
+    handler.server = None  # type: ignore[assignment]
     with caplog.at_level(logging.WARNING, logger="rebrew.ops.http"):
         handler.log_request(200, 10)
     messages = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]

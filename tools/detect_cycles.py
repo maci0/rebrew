@@ -49,11 +49,10 @@ def _module_level_imports(stmts: list[ast.stmt]) -> list[ast.Import | ast.Import
 
 
 def _get_imports(filepath: str | Path, package_prefix: str) -> list[str]:
-    with open(filepath, "rb") as f:
-        try:
-            tree = ast.parse(f.read(), filename=str(filepath))
-        except Exception:
-            return []
+    try:
+        tree = ast.parse(Path(filepath).read_bytes(), filename=str(filepath))
+    except Exception:
+        return []
     imports: list[str] = []
     for node in _module_level_imports(tree.body):
         if isinstance(node, ast.Import):

@@ -13,7 +13,7 @@ import contextlib
 import json
 import os
 import shutil
-from typing import Any
+from typing import Any, TextIO
 lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
 
@@ -28,7 +28,7 @@ _DONE = "session-cache.json"
 
 
 @contextlib.contextmanager
-def _exclusive_lock(lock_fh: Any) -> Generator[None]:
+def _exclusive_lock(lock_fh: TextIO) -> Generator[None]:
     """Hold an exclusive lock portably: ``fcntl.flock`` or ``msvcrt.locking``."""
     if fcntl is not None:
         fcntl.flock(lock_fh, fcntl.LOCK_EX)

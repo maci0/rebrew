@@ -76,10 +76,12 @@ class TestPersistentIncludeClosures:
         """A non-UTF-8 closure path must not fail the command on memo write."""
         path = tmp_path / "closures.json"
         with cache.include_closure_cache(path):
-            entries, used = cache._INCLUDE_CLOSURE_DISK.get()  # type: ignore[union-attr]
+            disk = cache._INCLUDE_CLOSURE_DISK.get()
+            assert disk is not None
+            entries, used = disk
             entry = (("Caf\udce9.h",), False, (), (), ())
             entries["k"] = entry
-            used["k"] = entry  # type: ignore[assignment]
+            used["k"] = entry
         assert not path.exists()
 
     def test_unreadable_memo_warns(

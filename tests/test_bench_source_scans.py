@@ -112,24 +112,25 @@ def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
         again = run()
         assert again == first, case
 
-    def test_struct_scan_run_clears_parse_memo_itself(self, tmp_path: Path) -> None:
-        # Cold claim must travel with the workload: parse_c_source
-        # memoizes per source text, so a direct repeat call without the
-        # main() reset timed memo hits under the cold claim.
-        import rebrew.c_syntax.parser as parser_mod
 
-        run = scans.workload("struct_scan", tmp_path)
-        run()
-        memo = getattr(parser_mod._tls, "parse_memo", None)
-        assert memo, "first struct_scan run must fill the parse memo"
-        run()
-        memo_after = getattr(parser_mod._tls, "parse_memo", None)
-        # The second run clears first, then refills from its own parses:
-        # the memo holds exactly this run's variants, never accumulated
-        # entries from the first run's distinct warm-up state. Pin the
-        # observable contract instead: result is full and repeat-equal.
-        assert memo_after is not None
-        assert run() == run()
+def test_struct_scan_run_clears_parse_memo_itself(tmp_path: Path) -> None:
+    # Cold claim must travel with the workload: parse_c_source
+    # memoizes per source text, so a direct repeat call without the
+    # main() reset timed memo hits under the cold claim.
+    import rebrew.c_syntax.parser as parser_mod
+
+    run = scans.workload("struct_scan", tmp_path)
+    run()
+    memo = getattr(parser_mod._tls, "parse_memo", None)
+    assert memo, "first struct_scan run must fill the parse memo"
+    run()
+    memo_after = getattr(parser_mod._tls, "parse_memo", None)
+    # The second run clears first, then refills from its own parses:
+    # the memo holds exactly this run's variants, never accumulated
+    # entries from the first run's distinct warm-up state. Pin the
+    # observable contract instead: result is full and repeat-equal.
+    assert memo_after is not None
+    assert run() == run()
 
 
 class TestMainSink:

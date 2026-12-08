@@ -126,7 +126,7 @@ def _report(capture: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
     assert (entry["kind"], entry["role"]) == ("file", "analysis")
     raw = base64.b64decode(entry["data"], validate=True)
     assert len(raw) == entry["size"] and hashlib.sha256(raw).hexdigest() == entry["digest"]
-    artifact = json.loads(raw)
+    artifact: dict[str, Any] = json.loads(raw)
     assert (
         raw
         == json.dumps(artifact, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()

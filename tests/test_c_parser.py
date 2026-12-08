@@ -139,7 +139,7 @@ class TestExtractFunctionNameAndProto:
 
 
 class TestExtractFunctionNameFromLine:
-    @pytest.mark.parametrize("line", ["(\ud800", "(\udd00"])
+    @pytest.mark.parametrize("line", ["(\ud800", "f(\udd00"])
     def test_unencodable_line_returns_none(self, line: str) -> None:
         assert extract_function_name_from_line(line) is None
 

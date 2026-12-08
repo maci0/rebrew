@@ -735,7 +735,11 @@ def _run_simulation(
                 f"address concretization omitted possible {event.address_concretization_action} targets"
             )
 
-    state.inspect.b("address_concretization", when=angr.BP_AFTER, action=_check_address_coverage)
+    state.inspect.b(
+        angr.state_plugins.inspect.EventType.ADDRESS_CONCRETIZATION,
+        when=angr.BP_AFTER,
+        action=_check_address_coverage,
+    )
     sm = proj.factory.simgr(state, save_unconstrained=True)  # type: ignore[no-untyped-call]
     sm.use_technique(angr.exploration_techniques.LoopSeer(bound=loop_bound))  # type: ignore[no-untyped-call]
 
