@@ -205,8 +205,8 @@ class ProjectConfig:
     """Base URL of the recompile compile service (e.g. ``http://localhost:8000``).
 
     When set, every compile routes through ``POST /api/v1/compile`` instead
-    of local docker images. Assembly output can be requested separately.
-    Empty (the default) keeps local docker execution.
+    of the local backend (docker by default). Assembly output can be
+    requested separately. Empty (the default) keeps local execution.
     """
     recompile_url_from_project: bool = False
     """Whether :attr:`recompile_url` came from ``[compiler] recompile_url``.

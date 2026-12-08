@@ -1116,7 +1116,7 @@ Notes:
   `microsoft-visual-studio-6-sp4-x05-78387-x05-78367d1-2000-microsoft-cd`,
   part numbers X05-78387 / X05-78367D1): its `vc98/bin/cl.exe` is exactly
   12.00.8804, the same binary SP4/SP5/SP6 carry (sha `1bf99f20…`).
-- **SP1/SP2/SP4 profiles**: SP1/SP2/SP3 changed no compiler binaries and no
+- **SP1/SP2/SP3 profiles**: SP1/SP2/SP3 changed no compiler binaries and no
   include headers (verified from the official SP2 disc payload); the delta
   is CRT/MFC sources+libs and the runtime DLLs.  `msvc-6.0-sp1` and
   `msvc-6.0-sp2` thus share msvc-6.0's byte-identical smoke object; the

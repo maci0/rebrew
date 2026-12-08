@@ -776,10 +776,14 @@ def _runtime_probe_fresh(cache: dict[Any, float], key: Any) -> bool:
 
 
 def docker_available(runtime: str | None = None) -> bool:
-    """True when docker is installed and its daemon responds.
+    """True when the selected container frontend is installed and responds.
+
+    The frontend is *runtime* or ``REBREW_CONTAINER_RUNTIME`` (default
+    ``docker``; podman and the containerd shims name their own frontend).
+    Despite the name, this does not probe docker specifically.
 
     Only a positive result is memoized, per validated runtime.  A miss /
-    daemon blip is rechecked on the next call so a briefly-down dockerd is
+    daemon blip is rechecked on the next call so a briefly-down daemon is
     not frozen as unavailable for the process lifetime (same discipline as
     :func:`image_present`).
     """

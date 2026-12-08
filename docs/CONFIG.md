@@ -345,7 +345,7 @@ profile = "msvc-7.0"
 | `base_cflags` | `string` | `"/nologo /c /MT"` | Always-on flags prepended to every compile. Every profile whose spec has `flags_style = "posix"` (gcc, clang, mingw, ido, watcom, borland and more; `rebrew toolchain list --json` shows each profile's style) omits the MSVC glue, and the loader default is `""` for them. `rebrew init` writes `base_cflags = "-c"` for the Borland and 16-bit Watcom profiles, which need it spelled out; that spelling is the project file's own value, not the loader's |
 | `execution_backend` | `string` | `"docker"` | Local compiler execution with `docker`, `podman`, or experimental `unshare`, `edera`, or `sbx`. Explicit project and target values override `REBREW_CONTAINER_RUNTIME`, which defaults to Docker. See [compile backends](TOOLCHAIN.md#compile-backends) for runtime prerequisites. |
 | `runner` | `string` | `""` | Win32 PE runner (`wine`, `wibo`, `zine`, or empty; `REBREW_RUNNER` accepts the same three names). Auto-detected from `command` if not set explicitly. Under docker-only execution the runner is empty for image-backed profiles; `rebrew init --install-wibo` writes `tools/wibo` only for native (non-image) profiles: it is ignored for docker-backed ones. A relative runner path resolves against the project root and needs a `command` without the runner prefix |
-| `recompile_url` | `string` | `""` | Base URL of the recompile compile service (e.g. `http://localhost:8000`). When set (or `REBREW_RECOMPILE_URL`), every compile routes through `POST /api/v1/compile` instead of local docker images: the same pinned images, with optional assembly output |
+| `recompile_url` | `string` | `""` | Base URL of the recompile compile service (e.g. `http://localhost:8000`). When set (or `REBREW_RECOMPILE_URL`), every compile routes through `POST /api/v1/compile` instead of the local backend (docker by default): the same pinned images, with optional assembly output |
 | `recompile_emit_assembly` | `bool` | `false` | Request assembly output on remote compiles. Off by default; when on, every remote compile sends it (`rebrew match run --collect-pairs` is unrelated). Current Recompile treats training consent separately. A non-boolean value is refused by `rebrew cfg set` and raises `ConfigError` at load |
 | `recompile_retries` | `integer` | `2` | Number of ordinary retry attempts, clamped to 20. Capacity waits have a separate deadline. |
 | `recompile_concurrency` | `integer` | `2` | Maximum remote compiles in flight per process (minimum 1). |
@@ -727,8 +727,8 @@ rebrew receives.
   mistyped one before the first download fails inside `ssl`.
 - `REBREW_CONTAINER_RUNTIME` selects the container CLI (`docker` by default,
   `podman`, or `nerdctl`). Set it to `edera` or `sbx` to use the
-  corresponding containerd shim through nerdctl. An executable path selects a
-  custom frontend.
+  corresponding containerd shim through nerdctl. An absolute executable path
+  selects a custom frontend; a relative path is refused.
 - `REBREW_OCI_RUNTIME`: optional runtime name registered with that frontend,
   such as `runc`, `crun`, or `youki`. Rebrew passes it as `--runtime=NAME`
   for local container runs. Unset uses the frontend's default.
@@ -772,11 +772,12 @@ rebrew receives.
   `rebrew build warm-sessions`, set for the command it runs. Unshare CMake
   bridge runs send their tool runs there; when nothing listens they warn and
   use a fresh sandbox. Do not set it yourself.
-- `REBREW_COMPILER_RUNNER`: host PE runner path/name the matcher prepends to
-  the compile argv.  Written by `msvc_env` from `[compiler] runner`; an ambient
-  value is dropped on every compile path, because a shell export would run a
-  different program than the project configures.  Pin the runner in
-  `rebrew-project.toml` (`[compiler] runner = "wibo"`), not in the environment.
+- `REBREW_COMPILER_RUNNER`: host PE runner path/name `msvc_env` writes into
+  the compile subprocess env from `[compiler] runner`. The matcher ignores
+  this env copy entirely — the runner in the compile argv comes from
+  `[compiler] runner` via the compiler command — so an ambient value has no
+  effect. Pin the runner in `rebrew-project.toml`
+  (`[compiler] runner = "wibo"`), not in the environment.
 - `REBREW_RUNNER`: choose `wine`, `wibo`, or `zine` inside PE toolchain
   images on any backend. It also switches a configured host PE loader.
   Unset keeps the profile default. See [PE loaders](TOOLCHAIN.md#pe-loaders).
@@ -805,7 +806,7 @@ rebrew receives.
   explicit `-v` / `-q` outranks it.  An unknown name warns and keeps the
   default, so a typo is reported by `cfg effective` rather than aborting the
   run that would have named it.
-- `_REBREW_COMPLETE`: click's shell-completion mode marker, set by the completion scripts `rebrew init --write-completions` writes. Rebrew never reads it itself, and there is no `completion` subcommand.
+- `_REBREW_COMPLETE`: click's shell-completion mode marker, set by the completion scripts `rebrew init --write-completions` writes. When set, the CLI registers Typer's shell-completion classes so the completion entry point resolves; there is no `completion` subcommand.
 - `KUNA_SPECS`: a SLEIGH specs root the host `kuna` binary reads in place of
   the specs it carries (the directory holding `Ghidra/Processors`; kuna
   v1.993+ rejects anything else, such as its `x86/data/languages`

@@ -256,7 +256,9 @@ def list_cmd(
         row.append(r["withdrawn"] or "")
         table.add_row(*row)
     console.print(table)
-    console.print(f"[dim]docker: {'available' if docker_available() else 'NOT available'}[/dim]")
+    console.print(
+        f"[dim]container runtime: {'available' if docker_available() else 'NOT available'}[/dim]"
+    )
 
 
 @app.command(

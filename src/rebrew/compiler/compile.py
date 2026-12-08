@@ -855,8 +855,9 @@ def recompile_url(cfg: ProjectConfig) -> str | None:
     """The recompile service base URL, or None when the local backend applies.
 
     Precedence: when ``REBREW_RECOMPILE_URL`` is **present** in the environment
-    it wins (even if empty — empty forces the local docker backend for one
-    run without editing TOML); otherwise ``[compiler] recompile_url``.
+    it wins (even if empty — empty forces the configured local backend,
+    docker by default, for one run without editing TOML); otherwise
+    ``[compiler] recompile_url``.
     A non-empty value that is not http(s) with a host raises ``ValueError``
     so a typo does not turn into a cryptic HTTP failure.
     """
