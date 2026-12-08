@@ -93,7 +93,7 @@ class TestNeComparison:
         from rebrew.binary.ne_compare import _count_matching_bytes
 
         rng = random.Random(11)
-        left = bytes(rng.randrange(256) for _ in range(length))
+        left = rng.randbytes(length)
         right = bytearray(left)
         for i in range(0, length, 3):
             right[i] ^= 0xFF
@@ -119,12 +119,14 @@ class TestNeComparison:
         from rebrew.binary.ne_compare import _count_matching_bytes
 
         rng = random.Random(1)
-        left = bytes(rng.randrange(256) for _ in range(length))
+        left = rng.randbytes(length)
         right = bytearray(left)
-        for i in (0, 16 * 1024 * 1024 - 1, length - 1):
-            if 0 <= i < length:
-                right[i] ^= 0xFF
-        want = sum(x == y for x, y in zip(left, right, strict=False))
+        flipped = {i for i in (0, 16 * 1024 * 1024 - 1, length - 1) if 0 <= i < length}
+        for i in flipped:
+            right[i] ^= 0xFF
+        # ``right`` differs from ``left`` at exactly ``flipped`` (XOR 0xFF
+        # always changes every byte), so the exact match count is analytic.
+        want = length - len(flipped)
         assert _count_matching_bytes(left, bytes(right)) == want
 
     def test_count_matching_bytes_forced_vector_and_fallback_match_scalar(
@@ -145,7 +147,7 @@ class TestNeComparison:
         from rebrew.binary.ne_compare import _count_matching_bytes
 
         rng = random.Random(23)
-        left = bytes(rng.randrange(256) for _ in range(2000))
+        left = rng.randbytes(2000)
         right = bytearray(left)
         for i in (0, 511, 512, 1023, 1024, 1999):
             right[i] ^= 0xFF

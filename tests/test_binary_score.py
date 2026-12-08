@@ -115,15 +115,18 @@ def test_count_window_vector_path_matches_scalar_across_chunks(
         2 * bs._COMPARE_CHUNK_BYTES + 5,
     )
     for length in lengths:
-        reference = bytes(rng.randrange(256) for _ in range(length))
+        reference = rng.randbytes(length)
         mutable = bytearray(reference)
         for i in range(0, length, 7):
             mutable[i] ^= 0xFF
         built = bytes(mutable)
+        flipped_count = (length + 6) // 7
+        total_nonzero = length - reference.count(0)
+        flipped_nonzero = flipped_count - reference[::7].count(0)
         want = (
-            sum(1 for i in range(length) if reference[i] == built[i]),
-            sum(1 for i in range(length) if reference[i] != 0 and reference[i] == built[i]),
-            sum(1 for i in range(length) if reference[i] != 0),
+            length - flipped_count,
+            total_nonzero - flipped_nonzero,
+            total_nonzero,
         )
         monkeypatch.setattr(bs, "_VECTOR_COMPARE_MIN_BYTES", 1 << 30)
         assert bs._count_window(reference, built, 0, length) == want
@@ -195,11 +198,10 @@ def test_a_shorter_build_does_not_score_above_a_complete_one() -> None:
     assert one_off["ratio"] > half["ratio"]
 
 
-def test_ratio_does_not_round_up_to_perfect_on_one_byte(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_ratio_does_not_round_up_to_perfect_on_one_byte() -> None:
     """9999999/10000000 floors below 1.0; round-to-6dp read it as perfect."""
     import rebrew.binary.score as bs
 
-    monkeypatch.setattr(bs, "_VECTOR_COMPARE_MIN_BYTES", 1 << 30)
     n = 10_000_000
     result = bs.score(b"\x01" * n, b"\x01" * (n - 1) + b"\x02", {})
     assert result["file"]["same"] == n - 1

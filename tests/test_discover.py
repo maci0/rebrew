@@ -267,6 +267,7 @@ class TestDiscovererPlugins:
                 {name: _provider(name) for name in rows},
             )
 
+        monkeypatch.setattr(disc, "available_cpus", lambda: 3)
         monkeypatch.setattr("rebrew.binary.discover.load_binary", lambda b: _mk_info(b""))
         monkeypatch.setattr(
             "rebrew.binary.discover._validate_and_refine", lambda info, funcs: funcs

@@ -140,7 +140,7 @@ class TestPeChecksum:
 
         rng = random.Random(7)
         for extra in range(8):
-            data = _fixture() + bytes(rng.randrange(256) for _ in range(extra))
+            data = _fixture() + rng.randbytes(extra)
             assert _pe_checksum(data) == scalar(data), f"extra={extra} len={len(data)}"
 
     def test_checksum_matches_scalar_sum_at_odd_lfanew(self) -> None:
