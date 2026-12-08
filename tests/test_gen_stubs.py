@@ -23,7 +23,7 @@ from rebrew.buildsys.gen_stubs import (
     parse_unresolved_symbols,
     simplify_type_for_stub,
 )
-from rebrew.utils import strip_comment_blocks
+from rebrew.utils import is_safe_c_ident, strip_comment_blocks
 
 
 def _write_src(tmp_path: Path, content: str) -> Path:
@@ -136,6 +136,12 @@ class TestExternParsing:
 
     def test_type_keyword_rejected(self) -> None:
         assert parse_extern_decl("extern int char;") is None
+
+    @pytest.mark.parametrize("decl", ["A*$", "extern int $x;", "int f$(void);", "int café;"])
+    def test_name_outside_c89_identifiers_rejected(self, decl: str) -> None:
+        # tree-sitter-c accepts ``$`` and Unicode in identifiers; the stub
+        # file is compiled by MSVC6-era toolchains, which take neither.
+        assert parse_extern_decl(decl) is None
 
 
 class TestCollectExterns:
@@ -1321,7 +1327,7 @@ def _assert_extern_info_shape(info: dict) -> None:
         "is_array",
         "array_size",
     }
-    assert isinstance(info["name"], str) and info["name"].isidentifier(), info
+    assert isinstance(info["name"], str) and is_safe_c_ident(info["name"]), info
     assert isinstance(info["type"], str), info
     assert isinstance(info["is_func"], bool), info
     assert isinstance(info["is_array"], bool), info

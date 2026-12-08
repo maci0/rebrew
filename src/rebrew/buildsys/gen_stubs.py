@@ -475,7 +475,7 @@ def _parse_declaration_node(
         if fn_name_node is None or fn_name_node.type != "identifier" or params_node is None:
             return None
         name = node_text(fn_name_node, raw)
-        if name in _C_TYPE_KEYWORDS:
+        if name in _C_TYPE_KEYWORDS or not is_safe_c_ident(name):
             return None
         params = node_text(params_node, raw)
         # Extract raw prefix up to the function identifier to recover calling convention
@@ -533,7 +533,7 @@ def _parse_declaration_node(
     if cur is None or cur.type != "identifier":
         return None
     name = node_text(cur, raw)
-    if name in _C_TYPE_KEYWORDS:
+    if name in _C_TYPE_KEYWORDS or not is_safe_c_ident(name):
         return None
     # Innermost array_declarator holds the first source dimension, so reverse.
     bracket_parts.reverse()
@@ -581,8 +581,10 @@ def _parse_declaration_node(
 def parse_extern_decl(decl: str) -> dict[str, typing.Any] | None:
     """Parse a single extern declaration line into structured info via ``tree-sitter-c``.
 
-    Returns ``None`` for a line that is not a declaration, and for one whose
-    type or parameter text carries more than a declarator: the line comes
+    Returns ``None`` for a line that is not a declaration, for one whose name
+    is not an ASCII C89 identifier (``is_safe_c_ident``; tree-sitter-c also
+    takes ``$`` and Unicode), and for one whose type or parameter text
+    carries more than a declarator: the line comes
     from a ``.c`` in the reviewed tree, and ``generate_stubs`` pastes it into
     a file the build compiles.
     """
