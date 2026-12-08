@@ -64,19 +64,46 @@ def _is_test_def(node: ast.AST) -> bool:
     )
 
 
+def _dunder_test_value(node: ast.stmt) -> ast.expr | None:
+    """Value node of an ``__test__`` binding, or None when it binds nothing.
+
+    Covers ``Assign`` and annotated ``AnnAssign`` with a value: pytest
+    honours both (``__test__: bool = False`` collects nothing), while a
+    bare annotation (``__test__: bool``) binds no value and collects.
+    """
+    if isinstance(node, ast.Assign) and any(
+        isinstance(t, ast.Name) and t.id == "__test__" for t in node.targets
+    ):
+        return node.value
+    if (
+        isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "__test__"
+    ):
+        return node.value
+    return None
+
+
+def _is_falsy_literal(value: ast.expr | None) -> bool:
+    """True when *value* is a literal pytest reads as ``__test__`` off."""
+    return isinstance(value, ast.Constant) and not value.value
+
+
 def _uncollectable_declared_tests(path: Path) -> list[str]:
     """``test_*`` definitions pytest collection from ``tests/`` cannot reach.
 
     Discovery proves only that a file is handed to pytest.  A test method in
     a class whose name does not start with ``Test``, a ``Test*`` class with
     an ``__init__``, a nested ``test_*``, a duplicate name (the second
-    definition shadows the first), or a ``__test__ = False`` assignment is
-    declared in source yet collected nowhere, and no run goes red.  This
-    walks the same discovered files coverage shards hand to pytest, so a
-    new file enters the check without a hand-kept list.  Module-level
-    ``importorskip`` files are not violations: collection skips them whole
-    only when the declared extra is absent, and a landed gate name is
-    pinned separately in ``test_package_metadata``.
+    definition shadows the first), a ``test_*`` inside a helper function
+    (pytest collects module and ``Test*`` class members only), or a
+    falsy ``__test__`` assignment is declared in source yet collected
+    nowhere, and no run goes red.  This walks the same discovered files
+    coverage shards hand to pytest, so a new file enters the check
+    without a hand-kept list.  Module-level ``importorskip`` files are
+    not violations: collection skips them whole only when the declared
+    extra is absent, and a landed gate name is pinned separately in
+    ``test_package_metadata``.
     """
     violations: list[str] = []
 
@@ -98,6 +125,11 @@ def _uncollectable_declared_tests(path: Path) -> list[str]:
                         violations.append(
                             f"{path}: nested {sub.name} inside {node.name} (line {sub.lineno})"
                         )
+            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                # A helper's body is a function scope: a ``test_*`` def
+                # there is collected nowhere.  Walking it names that def
+                # (and any ``Test*`` class it holds) once.
+                walk(node.body, "function", f"{qual}{node.name}.")
             elif isinstance(node, ast.ClassDef):
                 methods = [n for n in node.body if _is_test_def(n)]
                 if ctx == "module" and node.name.startswith("Test"):
@@ -116,10 +148,10 @@ def _uncollectable_declared_tests(path: Path) -> list[str]:
                 else:
                     walk(node.body, "class", f"{qual}{node.name}.")
                 for sub in node.body:
-                    if isinstance(sub, ast.Assign) and any(
-                        isinstance(t, ast.Name) and t.id == "__test__" for t in sub.targets
-                    ):
-                        violations.append(f"{path}: __test__ assignment in {node.name}")
+                    if _is_falsy_literal(_dunder_test_value(sub)):
+                        violations.append(
+                            f"{path}: __test__ assignment in {node.name} (line {sub.lineno})"
+                        )
             elif isinstance(node, ast.If):
                 walk(node.body, ctx, qual)
                 walk(node.orelse, ctx, qual)
@@ -129,11 +161,7 @@ def _uncollectable_declared_tests(path: Path) -> list[str]:
                     walk(handler.body, ctx, qual)
                 walk(node.orelse, ctx, qual)
                 walk(node.finalbody, ctx, qual)
-            elif (
-                ctx == "module"
-                and isinstance(node, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == "__test__" for t in node.targets)
-            ):
+            elif ctx == "module" and _is_falsy_literal(_dunder_test_value(node)):
                 violations.append(f"{path}: module-level __test__ (line {node.lineno})")
 
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -154,6 +182,39 @@ def test_every_declared_test_is_collectable() -> None:
     for path in files:
         violations.extend(_uncollectable_declared_tests(path))
     assert not violations, "declared tests pytest cannot collect:\n" + "\n".join(violations)
+
+
+def test_uncollectable_checker_covers_annassign_and_function_scopes(tmp_path: Path) -> None:
+    # ``__test__: bool = False`` disables collection exactly as an
+    # ``Assign`` does, and a ``test_*`` inside a helper function is
+    # collected nowhere: both read as declared tests while running
+    # nowhere, so the checker must name them.  A bare ``__test__``
+    # annotation (no value) and ``__test__ = True`` collect, so they
+    # must stay clean.
+    cases = {
+        "annassign_class": (
+            "class TestA:\n __test__: bool = False\n def test_a(self): pass\n",
+            "__test__ assignment in TestA",
+        ),
+        "annassign_module": (
+            "__test__: bool = False\ndef test_a(): pass\n",
+            "module-level __test__",
+        ),
+        "test_in_helper": (
+            "def helper():\n def test_a(): pass\n",
+            "test_ in function scope: helper.test_a",
+        ),
+        "bare_annotation": ("class TestA:\n __test__: bool\n def test_a(self): pass\n", None),
+        "true_assign": ("class TestA:\n __test__ = True\n def test_a(self): pass\n", None),
+    }
+    for name, (source, needle) in cases.items():
+        path = tmp_path / f"test_{name}.py"
+        path.write_text(source, encoding="utf-8")
+        violations = _uncollectable_declared_tests(path)
+        if needle is None:
+            assert violations == [], (name, violations)
+        else:
+            assert any(needle in v for v in violations), (name, violations)
 
 
 def test_every_file_lands_in_exactly_one_shard(tmp_path: Path) -> None:
