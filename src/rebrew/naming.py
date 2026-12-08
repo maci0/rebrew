@@ -441,8 +441,15 @@ def _clip_to_next_start(funcs: list[FunctionEntry], annotated: Iterable[int]) ->
     an unmatched neighbour as matched.
     """
     starts = sorted({f.va for f in funcs}.union(annotated))
-    for f in funcs:
-        f.size = clip_span(starts, f.va, max(f.size, 0))
+    if len(funcs) >= 4096:
+        from rebrew.utils import clip_spans_batch
+
+        clipped = clip_spans_batch(starts, [f.va for f in funcs], [max(f.size, 0) for f in funcs])
+        for f, new_size in zip(funcs, clipped, strict=True):
+            f.size = new_size
+    else:
+        for f in funcs:
+            f.size = clip_span(starts, f.va, max(f.size, 0))
 
 
 def inside_annotated_vas(

@@ -747,6 +747,44 @@ def clip_span(starts: list[int], va: int, size: int) -> int:
     return min(size, starts[i] - va) if i < len(starts) else size
 
 
+def clip_spans_batch(starts: list[int], vas: list[int], sizes: list[int]) -> list[int]:
+    """Vectorized batch equivalent of ``[clip_span(starts, v, s) for v, s in zip(vas, sizes)]``."""
+    global _MERGED_SPAN_NP_CHECKED, _MERGED_SPAN_NP
+    n = len(vas)
+    if n == 0:
+        return []
+    if n >= _MERGED_SPAN_NP_THRESHOLD and starts:
+        if not _MERGED_SPAN_NP_CHECKED:
+            _MERGED_SPAN_NP_CHECKED = True
+            try:
+                import numpy as np
+
+                _MERGED_SPAN_NP = np
+            except ImportError:
+                _MERGED_SPAN_NP = None
+        if _MERGED_SPAN_NP is not None:
+            np = _MERGED_SPAN_NP
+            try:
+                starts_arr = np.asarray(starts, dtype=np.int64)
+                vas_arr = np.asarray(vas, dtype=np.int64)
+                sizes_arr = np.asarray(sizes, dtype=np.int64)
+                idx = np.searchsorted(starts_arr, vas_arr, side="right")
+                has_next = idx < starts_arr.size
+                clipped = sizes_arr.copy()
+                if np.any(has_next):
+                    gaps = starts_arr[idx[has_next]] - vas_arr[has_next]
+                    clipped[has_next] = np.minimum(sizes_arr[has_next], gaps)
+                return [int(x) for x in clipped.tolist()]
+            except OverflowError, ValueError:
+                pass
+    n_starts = len(starts)
+    bisect_right = bisect.bisect_right
+    return [
+        min(size, starts[i] - va) if (i := bisect_right(starts, va)) < n_starts else size
+        for va, size in zip(vas, sizes, strict=True)
+    ]
+
+
 _MERGED_SPAN_NP_THRESHOLD = 4096
 _MERGED_SPAN_NP_CHECKED = False
 _MERGED_SPAN_NP: Any = None

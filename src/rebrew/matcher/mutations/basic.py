@@ -8,13 +8,13 @@ reshaping, and expression-level rewrites.
 from __future__ import annotations
 
 import re
-lazy import difflib
 lazy import logging
 lazy import random
 lazy from collections.abc import Callable
 lazy from typing import Any
 
 lazy import tree_sitter as ts
+lazy from rapidfuzz.distance import LCSseq
 
 lazy from rebrew.matcher.ast_engine import (
     decode_source,
@@ -1467,7 +1467,7 @@ def crossover(parent1: str, parent2: str, rng: random.Random) -> str:
     # re-split a literal the preamble split kept intact.
     lines1 = split_source_lines(p1_body)
     lines2 = split_source_lines(p2_body)
-    blocks = difflib.SequenceMatcher(None, lines1, lines2, autojunk=False).get_matching_blocks()
+    blocks = LCSseq.opcodes(lines1, lines2).as_matching_blocks()
     # (0, 0) and (len1, len2) reproduce a parent.
     ends = {(0, 0), (len(lines1), len(lines2))}
     cuts = sorted(
