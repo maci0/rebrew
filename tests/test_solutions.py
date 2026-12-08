@@ -345,7 +345,7 @@ class TestAppendDurability:
 
         def _fsync(fd: int) -> None:
             try:
-                synced.append(os.readlink(f"/proc/self/fd/{fd}"))
+                synced.append(Path(f"/proc/self/fd/{fd}").readlink().as_posix())
             except OSError:
                 synced.append(f"fd:{fd}")
             real_fsync(fd)
@@ -428,7 +428,7 @@ class TestAppendDurability:
             # Capture target while fd open: a bare count passes even if the
             # one sync hit the directory instead of the file.
             try:
-                synced.append(os.readlink(f"/proc/self/fd/{fd}"))
+                synced.append(Path(f"/proc/self/fd/{fd}").readlink().as_posix())
             except OSError:
                 synced.append(f"fd:{fd}")
             real_fsync(fd)

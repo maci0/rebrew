@@ -1978,11 +1978,11 @@ def batch_extract_nasm(
     # and re-stat'd the same target (and re-hashed it while racy-fresh) once
     # per function.  Bytes are still sliced per entry below, so only one
     # function is in memory at a time.
-    from rebrew.formats import binary_loader
+    from rebrew.formats.binary_loader import extract_bytes_at_va, extract_raw_bytes, load_binary
 
     binary_info = None
     try:
-        binary_info = binary_loader.load_binary(cfg.target_binary)
+        binary_info = load_binary(cfg.target_binary)
     except OSError, KeyError, ValueError:
         binary_info = None
 
@@ -1995,7 +1995,7 @@ def batch_extract_nasm(
         if binary_info is None:
             # A patched extract_raw_bytes (tests) bypasses the load entirely.
             try:
-                code = binary_loader.extract_raw_bytes(cfg.target_binary, va, size)
+                code = extract_raw_bytes(cfg.target_binary, va, size)
             except (OSError, KeyError, ValueError) as e:
                 skipped += 1
                 console.print(
@@ -2011,9 +2011,7 @@ def batch_extract_nasm(
                 )
                 continue
         else:
-            code = (
-                binary_loader.extract_bytes_at_va(binary_info, va, size, trim_padding=False) or b""
-            )
+            code = extract_bytes_at_va(binary_info, va, size, trim_padding=False) or b""
 
         ext = ".c" if inline_c else ".asm"
         out_file = out_dir / f"{stem}.{va:08x}{ext}"
@@ -2026,7 +2024,7 @@ def batch_extract_nasm(
             code,
             va,
             symbol,
-            functools.partial(binary_loader.extract_raw_bytes, cfg.target_binary),
+            functools.partial(extract_raw_bytes, cfg.target_binary),
         )
         # Multi-function sources share a file stem — include the VA or the
         # second function's output would silently overwrite the first's.
