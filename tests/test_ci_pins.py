@@ -1704,7 +1704,7 @@ class TestCiPins:
         ambient shadow there is worse than a wrong verdict in `test`.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        ambient = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR"
+        ambient = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
         # Timing-figure recipes (test/test-one/coverage) also drop
         # PYTHONOPTIMIZE: their --durations/junit figures must be the
         # shipped (standard) interpreter's, never an ambient -O run's.
@@ -1732,7 +1732,9 @@ class TestCiPins:
         that launched them while every other recipe neutralized it.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        ambient = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR"
+        ambient = (
+            "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
+        )
         pinned = "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0"
         for target in (
             "setup:",
@@ -1746,6 +1748,25 @@ class TestCiPins:
             assert ambient in recipe, target
             assert pinned in recipe, target
             assert "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1" in recipe, target
+
+    def test_every_ambient_neutralization_drops_pythonoptimize(self) -> None:
+        """No recipe may inherit an optimized interpreter posture.
+
+        `PYTHONOPTIMIZE` (the `-O`/`-OO` lever) strips asserts and docstrings
+        from compiled bytecode and changes `__debug__`, so an exported value
+        leaking into an artifact recipe makes the shipped bytes depend on
+        the caller's shell -- the same leak only the timing recipes dropped
+        until now.  Every `env -u PYTHONPATH ...` neutralization and the
+        buildinfo unset loop must carry it, not only the pinned targets
+        asserted above.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        for line in text.splitlines():
+            stripped = line.strip()
+            if "env -u PYTHONPATH" in line and not stripped.startswith(("echo ", "#")):
+                assert "-u PYTHONOPTIMIZE" in line, line.strip()
+        build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
+        assert "PYTHONOPTIMIZE" in build.split("git status --porcelain")[0]
 
     def test_package_job_exports_pinned_locale_timezone_and_hash_seed(self) -> None:
         """The package steps exported only SOURCE_DATE_EPOCH.
@@ -2510,7 +2531,7 @@ class TestCiPins:
         sbom = text.split("\nsbom: warn-uv-version\n", 1)[1].split("\n\n", 1)[0]
         assert "\t@umask 022 && mkdir -p dist" in sbom
         assert (
-            "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json"
+            "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json"
             in sbom
         )
 
