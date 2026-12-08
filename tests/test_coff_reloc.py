@@ -688,9 +688,7 @@ def test_zero_dword_inference_lanes_match_scalar_on_every_lane() -> None:
             # diffs a mask drift could hide.
             for _ in range(rng.randint(0, 3)):
                 tgt[rng.randrange(n)] ^= 0xFF
-            matched, count, _total, valid, _inv = smart_reloc_compare(
-                bytes(obj), bytes(tgt), None
-            )
+            matched, count, _total, valid, _inv = smart_reloc_compare(bytes(obj), bytes(tgt), None)
             want_matched, want_count, want_valid = _scalar(bytes(obj), bytes(tgt))
             assert (matched, count, valid) == (want_matched, want_count, want_valid), (n, obj, tgt)
     # A partial tail dword (fewer than 4 bytes left) is never a slot,
