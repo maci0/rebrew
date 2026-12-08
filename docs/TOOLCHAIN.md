@@ -590,8 +590,8 @@ flag style per profile). Notes on the families documented here:
   Windows PE binary, so the image's wrapper runs it under wine.
 - `gcc-*` and `clang-*` ELF images: see [ELF/x86_64 profiles](#elfx86_64-profiles).
 - `watcom-2.0-win32`: Open Watcom 2.0 x86 32-bit; image
-  `rebrew/watcom:2.0-win32`. In a prior comparison, the container and host
-  paths produced the same object and relocations. `watcom-2.0-win16` is Open
+  `rebrew/watcom:2.0-win32` (native Linux `wcc386`; the image path is the
+  compile path). `watcom-2.0-win16` is Open
   Watcom 2.0 `wcc`,
   16-bit DOS; image `rebrew/watcom:2.0-win16`, the compiler running natively
   inside it. This pair pins `2026-09-01-Build`. The corresponding
@@ -810,8 +810,8 @@ byte-identical.  Two layout rules apply during assembly:
   decomp.me mirrors (flat `Bin/Include`, no `Lib`) are compile-only:
   `rebrew doctor` warns about the missing lib path, which is expected and
   harmless for `/c` object builds.
-- **The vendored tree backs the host-side 16-bit path**: outside the
-  docker flow, `rebrew.compiler.tc16`/`rebrew.compiler.msvc16` symlink
+- **The vendored tree backs the DOSBox research/test path**:
+  `rebrew.compiler.tc16`/`rebrew.compiler.msvc16` symlink
   `source/BIN|INCLUDE|LIB` into a DOSBox sandbox (research/tests; the
   docker images build from the same tarball, byte-identical).
 
