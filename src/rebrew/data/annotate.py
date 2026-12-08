@@ -466,7 +466,7 @@ def gen_globals_header(
     Raises:
         FileExistsError: ``out_path`` exists with differing content and ``force`` is False.
     """
-    from rebrew.metadata.bindings import read_source_bindings
+    from rebrew.metadata.bindings import iter_source_bindings
     from rebrew.metadata.data import load_data_metadata
     from rebrew.metadata.functions import load_metadata
     from rebrew.source.discovery import iter_sources
@@ -476,7 +476,7 @@ def gen_globals_header(
     metadata = load_data_metadata(metadata_dir, deepcopy=False)
     # Read the store once per walk. Otherwise read_source_bindings repeats
     # resolution and fingerprinting per source.
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
 
     # Sources are authoritative for the emitted name and type: a
     # VA-anchored declaration in the tree beats the metadata guess.
@@ -499,20 +499,15 @@ def gen_globals_header(
     if stub_path is not None and stub_path.is_file() and stub_path not in header_sources:
         header_sources.append(stub_path)
 
-    for src in header_sources:
-        try:
-            annotations = read_source_bindings(
-                src,
-                target_name=target_module_name,
-                metadata_dir=metadata_dir,
-                project_root=getattr(cfg, "root", None),
-                function_entries=function_entries,
-                data_entries=metadata,
-            )
-        except Exception:  # one bad file must not abort the scan
-            log.warning("Skipping %s: annotation parse failed", src, exc_info=True)
-            continue
-        for ann in annotations:
+    for _src, bindings in iter_source_bindings(
+        header_sources,
+        target=target_module_name,
+        metadata_dir=metadata_dir,
+        project_root=getattr(cfg, "root", None),
+        function_entries=function_entries,
+        include_evidence=False,
+    ):
+        for ann in bindings:
             if ann.is_function:
                 continue
             va = ann.va
