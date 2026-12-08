@@ -3905,6 +3905,9 @@ class TestCiPins:
         assert 'export RUSTUP_TOOLCHAIN="${RUST_VERSION}"' in helper
         assert "export RUSTUP_AUTO_INSTALL=0" in helper
         assert "cargo --version" in helper
+        # Maturin drives cc for the sdist link step: probe it like
+        # rustc/cargo instead of failing minutes into `uv sync`.
+        assert "cc --version" in helper
         # The reuse line must name a reuse, not a fresh download: the
         # presence probe runs after the install loop, so a first attempt
         # that just fetched the pin also reads "present". The verdict is
@@ -6014,6 +6017,17 @@ unshare() {
         assert "RUSAGE_CHILDREN" in tool
         assert "def growth_report" in tool
         assert '"-O0"' in tool and '"-O2"' in tool
+        # The measured compile carries the same reproducibility pins as
+        # the Makefile C gates, and strips the same ambient knobs, so a
+        # caller env cannot change the timings it records.
+        assert "-ffile-prefix-map=" in tool
+        assert "-fdebug-prefix-map=" in tool
+        assert "-fmacro-prefix-map=" in tool
+        assert "-fno-ident" in tool
+        assert "-Wdate-time" in tool
+        assert "SOURCE_DATE_EPOCH" in tool
+        assert "BUILD_PATH_PREFIX_MAP" in tool
+        assert "ZERO_AR_DATE" in tool
         lint_job = (
             CI_YML.read_text(encoding="utf-8").split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         )
@@ -6648,15 +6662,16 @@ class TestCiAptInstall:
             path = bindir / command
             path.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
             path.chmod(0o755)
-        if capability == "present":
-            ready.touch()
-            for command in commands:
-                path = bindir / command
-                path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-                path.chmod(0o755)
-            # Report the pinned version so the present-capability skip is
-            # decided by the stub, not by whether the host can answer
-            # dpkg-query for this package (fail-closed helper).
+        if capability in {"present", "installed"}:
+            if capability == "present":
+                ready.touch()
+                for command in commands:
+                    path = bindir / command
+                    path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                    path.chmod(0o755)
+            # Report the pinned version so capability checks are decided
+            # by the stub, not host dpkg state (fail-closed helper):
+            # `present` exercises the fast path, `installed` the apt path.
             pins = {
                 "build-essential": "12.10ubuntu1",
                 "libjson-c-dev": "0.17-1build1",
@@ -6669,19 +6684,34 @@ class TestCiAptInstall:
             # the helper also verifies the payload row at its pinned
             # version, so the stub answers per-package.
             payloads = {
-                "default-jdk": ("openjdk-21-jdk", "21.0.13.1+2-1~24.04.1"),
-                "build-essential": ("gcc-13", "13.3.0-6ubuntu2~24.04.1"),
-                "libjson-c-dev": ("libjson-c5", "0.17-1build1"),
+                "default-jdk": (
+                    (
+                        "openjdk-21-jdk",
+                        "openjdk-21-jdk-headless",
+                        "openjdk-21-jre",
+                    ),
+                    "21.0.13.1+2-1~24.04.1",
+                ),
+                "build-essential": (
+                    ("gcc-13", "g++-13"),
+                    "13.3.0-6ubuntu2~24.04.1",
+                ),
+                "libjson-c-dev": (("libjson-c5",), "0.17-1build1"),
             }
             if package in payloads:
-                payload_pkg, payload_ver = payloads[package]
+                payload_pkgs, payload_ver = payloads[package]
+                # Every payload spec the helper expanded must row at its
+                # pin too (apt-path version check), so answer per-package.
+                cases = "".join(f"  {p}) printf '{payload_ver}\\n' ;;\n" for p in payload_pkgs)
+                if package == "build-essential":
+                    cases += "  libc6-dev) printf '2.39-0ubuntu8.12\\n' ;;\n"
                 dpkg.write_text(
                     "#!/bin/sh\n"
                     'for a in "$@"; do last="$a"; done\n'
                     'case "$last" in\n'
-                    f"  {payload_pkg}) printf '{payload_ver}\\n' ;;\n"
-                    f"  *) printf '{pins[package]}\\n' ;;\n"
-                    "esac\n",
+                    + cases
+                    + f"  *) printf '{pins[package]}\\n' ;;\n"
+                    + "esac\n",
                     encoding="utf-8",
                 )
             else:
@@ -6726,7 +6756,12 @@ class TestCiAptInstall:
             # still match the capability the helper was called with.
             assert lines[1].startswith(f"install -y --no-install-recommends {package}")
         if capability == "missing":
-            assert f"apt-get reported success but {package} is still unavailable" in result.stderr
+            # Either refusal (pin mismatch or missing capability) fails
+            # closed; the pin check runs first on the apt path.
+            assert (
+                f"apt-get reported success but {package} is still unavailable" in result.stderr
+                or "differing from its pin" in result.stderr
+            ), result.stderr
 
     # Wrong version (runner image floats past APT_PINS) and no dpkg row
     # (hand-placed binary) are both unpinned presence: apt must run.
@@ -6838,6 +6873,55 @@ class TestCiAptInstall:
         )
         assert floating.returncode == 1
         assert "no APT_PINS entry for definitely-not-installed" in floating.stderr
+
+    def test_installed_version_must_match_its_pin(self, tmp_path: Path) -> None:
+        """apt success at the wrong version is not a pinned install.
+
+        The helper verified the pin only on its pre-install fast path:
+        after apt ran it reported the requested specs without re-checking
+        dpkg rows, so a payload resolving off-pin read as success.
+        """
+        text = self.HELPER.read_text(encoding="utf-8")
+        assert "version_matches_pin" in text
+        assert "refusing to report success" in text
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        stub = bindir / "shellcheck"
+        stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        stub.chmod(0o755)
+        dpkg = bindir / "dpkg-query"
+        dpkg.write_text("#!/bin/sh\nprintf '0.0.0-wrong\\n'\n", encoding="utf-8")
+        dpkg.chmod(0o755)
+        apt = bindir / "apt-get"
+        apt.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        apt.chmod(0o755)
+        passthrough = bindir / "sudo"
+        passthrough.write_text(
+            '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -n ] && shift || break; done\nexec "$@"\n',
+            encoding="utf-8",
+        )
+        passthrough.chmod(0o755)
+        nap = bindir / "sleep"
+        nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        nap.chmod(0o755)
+        seq_src = shutil.which("seq")
+        assert seq_src is not None
+        (bindir / "seq").symlink_to(seq_src)
+        result = subprocess.run(
+            ["bash", str(self.HELPER), "shellcheck"],
+            env={
+                **os.environ,
+                "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}",
+            },
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "differing from its pin" in result.stderr
 
 
 class TestCiUvSync:

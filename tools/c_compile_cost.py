@@ -75,6 +75,15 @@ _ENV_STRIP = (
     "RUSTDOC",
     "CARGO_HOME",
     "RUSTUP_HOME",
+    # Same ambient knobs the Makefile C gates scrub: without these a
+    # caller's CFLAGS/source-date/recorder settings changed the measured
+    # compile while LC_ALL/TZ below still pinned locale and timezone.
+    "ZERO_AR_DATE",
+    "SOURCE_DATE_EPOCH",
+    "BUILD_PATH_PREFIX_MAP",
+    "RUSTFLAGS",
+    "RUSTC_WRAPPER",
+    "RUSTC_WORKSPACE_WRAPPER",
 )
 
 
@@ -110,12 +119,28 @@ def measure(source: Path, mode: str, tmp: Path, *, sample: int = 0) -> dict[str,
     if pkg.returncode != 0:
         raise SystemExit("c_compile_cost: pkg-config json-c missing (install libjson-c-dev)")
     env = {k: v for k, v in os.environ.items() if k not in _ENV_STRIP}
-    env.update({"LC_ALL": "C", "TZ": "UTC"})
+    # Same reproducibility pins as the Makefile C gates: without them the
+    # temp object embeds the checkout path and the wall-clock date, so its
+    # size/compile path differs per machine even when the timings do not.
+    env.update(
+        {
+            "LC_ALL": "C",
+            "TZ": "UTC",
+            "ZERO_AR_DATE": "1",
+            "SOURCE_DATE_EPOCH": "0",
+            "BUILD_PATH_PREFIX_MAP": f"{_ROOT}=.",
+        }
+    )
     obj = tmp / f"{source.stem}-{mode}-{sample}.o"
     rel = source.relative_to(_ROOT).as_posix()
     cmd = [
         cc,
         mode,
+        f"-ffile-prefix-map={_ROOT}=.",
+        f"-fdebug-prefix-map={_ROOT}=.",
+        f"-fmacro-prefix-map={_ROOT}=.",
+        "-fno-ident",
+        "-Wdate-time",
         "-std=c11",
         "-Wall",
         "-Wextra",

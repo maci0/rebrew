@@ -119,6 +119,16 @@ if [[ "${cargo_ver}" != "${RUST_VERSION}" ]]; then
   echo "tools/ci_install_rust.sh, the Makefile and rust-toolchain.toml together." >&2
   exit 1
 fi
+# Maturin also drives a C compiler for the sdist build/link step: a
+# missing or shadowed `cc` fails minutes into `uv sync` instead of here.
+# Probe it like rustc/cargo (CI installs build-essential before this
+# helper; locally `make setup` warns via warn-unshare-build).
+cc_out="$(cc --version 2>&1 | head -n 1)" || true
+if [[ -z "${cc_out}" ]]; then
+  echo "ERROR: cc not runnable, so the python-flirt sdist build cannot link" >&2
+  echo "Install build-essential (gcc) and re-run; CI pins it in tools/ci_apt_install.sh." >&2
+  exit 1
+fi
 # rustup install is a no-op when the pin is already present, so one
 # fixed line cannot tell a warm reuse from a fresh download; name which.
 # The probe runs after the install loop, so presence alone cannot tell

@@ -238,7 +238,17 @@ retry "apt-get install ${missing[*]}" run_root env DEBIAN_FRONTEND=noninteractiv
 
 # Record installed versions with dpkg-query to distinguish rebuilds. Fail if apt
 # installed a package dpkg cannot report: every shipped tool needs a record.
+# Verify each installed row against its pin before success is reported:
+# apt-get success alone let a pin whose payload metapackage silently
+# resolved a different version read as pinned.
 bare=("${missing[@]%%=*}")
+for spec in "${missing[@]}"; do
+  # shellcheck disable=SC2310 # failure is the refusal this loop exists for.
+  if ! version_matches_pin "${spec%%=*}" "${spec}"; then
+    echo "installed ${spec%%=*} at a version differing from its pin (${spec}); refusing to report success" >&2
+    exit 1
+  fi
+done
 # shellcheck disable=SC2016,SC2310 # dpkg-query format is literal; failure exits via || handler.
 if command -v dpkg-query >/dev/null 2>&1; then
   run_root dpkg-query -W -f='${Package}=${Version}\n' "${bare[@]}" || {
