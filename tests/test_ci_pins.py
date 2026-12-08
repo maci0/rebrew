@@ -927,6 +927,10 @@ class TestCiPins:
         for path in (CI_YML, SYNC_YML):
             wf = path.read_text(encoding="utf-8")
             assert "git clone --depth 1 --branch" not in wf, path.name
+        # Makefile error/help text must not teach the bare tag clone either:
+        # it skips the helper's SHA check (a moved tag would install) and
+        # its clone hooks, so every instruction names `make clone-resembl`.
+        assert "git clone --depth 1 --branch" not in MAKEFILE.read_text(encoding="utf-8")
 
     def test_env_installs_assert_the_lock_is_current(self) -> None:
         """``uv sync --frozen`` never compares ``uv.lock`` to ``pyproject.toml``.
@@ -1659,6 +1663,21 @@ class TestCiPins:
             text = (ROOT / helper).read_text(encoding="utf-8")
             assert "--speed-time 30" in text, helper
             assert "--speed-limit 10240" in text, helper
+
+    def test_bun_extraction_scrubs_the_import_path(self) -> None:
+        """The extractor heredoc must not inherit an ambient PYTHONPATH.
+
+        ``tools/ci_install_bun.sh`` runs a bare ``python3`` heredoc to pull
+        the one ``bun`` member out of the verified zip. An exported
+        PYTHONPATH (the calling shell's checkout, a planted module) would
+        shadow stdlib ``zipfile`` and execute before any digest check, so
+        the extraction runs under the same PYTHON* scrub every Makefile
+        artifact recipe applies.
+        """
+        text = (ROOT / "tools/ci_install_bun.sh").read_text(encoding="utf-8")
+        scrub = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP PYTHONNOUSERSITE=1"
+        assert scrub in text
+        assert text.index(scrub) < text.index('python3 - "${archive}"')
 
     def test_biome_helper_refuses_non_linux_x64_host(self, tmp_path: Path) -> None:
         """The linux-x64 pin cannot exec on macOS/ARM64/Windows hosts.
@@ -5109,6 +5128,21 @@ unshare() {
             for line in lines:
                 assert f"--managed-python --python {pin}" in line, (rel, line.strip())
 
+    def test_flirt_guide_pins_the_inspected_revision(self) -> None:
+        """The FLIRTDB quick-start must check out the revision it measured.
+
+        The guide reports a 596-path search at ``c0889810…``; a bare
+        ``git clone`` of the default branch follows HEAD, so the copy-paste
+        quick-start scanned whatever the repo publishes that day while the
+        inventory text described a fixed tree. The example checks out the
+        inspected commit before scanning.
+        """
+        text = (ROOT / "docs" / "FLIRT_SIGNATURES.md").read_text(encoding="utf-8")
+        assert "git -C .scratch/FLIRTDB checkout c0889810e6ec8aea58d9793fbfd3518f6126b8c9" in text
+        assert text.index("git clone https://github.com/Maktm/FLIRTDB.git") < text.index(
+            "git -C .scratch/FLIRTDB checkout c0889810e6ec8aea58d9793fbfd3518f6126b8c9"
+        )
+
     def test_test_one_refuses_option_shaped_target(self) -> None:
         """``make test-one T=-k`` must refuse instead of feeding pytest an option.
 
@@ -6386,6 +6420,46 @@ class TestCiUvSync:
         assert result.returncode == 1
         assert "uv sync failed after 3 attempts" in result.stderr
         assert calls.read_text(encoding="utf-8").count("uv sync") == 3
+
+    def test_ambient_rustup_toolchain_cannot_shadow_the_pin(self, tmp_path: Path) -> None:
+        """An exported RUSTUP_TOOLCHAIN must not select the sdist compiler.
+
+        The helper must override it with the rust-toolchain.toml channel:
+        an ambient older channel outranks `rustup default`, so without
+        the pin the sync builds python-flirt with a different compiler
+        than buildinfo records, and the installer's own pin check in
+        tools/ci_install_rust.sh never runs in the sync's shell.
+        """
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        calls = tmp_path / "calls"
+        fake = bindir / "uv"
+        fake.write_text(
+            "#!/bin/sh\n"
+            f'echo "toolchain=$RUSTUP_TOOLCHAIN auto=$RUSTUP_AUTO_INSTALL" >> "{calls}"\n',
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        env = {
+            **os.environ,
+            "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}",
+            "RUSTUP_TOOLCHAIN": "1.83.0",
+        }
+        result = subprocess.run(
+            ["bash", str(self.HELPER), "--locked"],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        toolchain = (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
+        channel = re.search(r'(?m)^channel = "(\S+)"$', toolchain)
+        assert channel is not None
+        assert calls.read_text(encoding="utf-8").strip() == (f"toolchain={channel.group(1)} auto=0")
 
     def test_every_workflow_sync_goes_through_the_helper_with_the_apt_policy(self) -> None:
         for path in (CI_YML, SYNC_YML):

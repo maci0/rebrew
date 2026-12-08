@@ -274,9 +274,8 @@ help:
 		'     Bash, GNU patch (vendor tests), cc, pkg-config, json-c headers (native runner tests), and clang (multi-arch fixtures).' \
 		'     Rust (cargo + rustc, make rust) only where python-flirt builds from its sdist: non-wheel hosts. glibc 2.28+ Linux x86_64/aarch64 installs the prebuilt wheel.' \
 		'     Optional, install only for the gate that needs them: shellcheck/yamllint (pre-commit hooks), clang-format/clang-tidy/gcc (make check, shipped-C gates in make all), Biome (make biome), Nu/vnu (make vnu) — each prints its export PATH= line.' \
-		'  2. Clone sibling resembl at $(RESEMBL_REF) into ../resembl (or make clone-resembl; another layout: RESEMBL_DIR=<path> links it to ../resembl, since pyproject pins that path)' \
-		'     git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git ../resembl' \
-		'     setup fails unless that checkout HEAD is $(RESEMBL_SHA) (CI resembl-sha)' \
+		'  2. Clone sibling resembl at $(RESEMBL_REF) into ../resembl (another layout: RESEMBL_DIR=<path> links it to ../resembl, since pyproject pins that path)' \
+		'     make clone-resembl   # verifies HEAD is $(RESEMBL_SHA) before installing (CI resembl-sha)' \
 		'  3. make setup && make test-one T=tests/test_annotation_roundtrip.py  # day-to-day loop; bare uv sync/run work without ../resembl (default groups only) — use make setup for the full gate' \
 		'  Before a PR: make pr-check  # full local CI mirror (all + check + platforms + package gates)'
 
@@ -323,8 +322,7 @@ ensure-resembl: ensure-uv
 	  echo "group, and make audit gates on the same checkout; only frozen syncs"; \
 	  echo "(bare 'uv sync --frozen', day-to-day test-one/lint) run without it."; \
 	  echo "(pyproject.toml [tool.uv.sources] pins path = \"../resembl\")."; \
-	  echo "Run 'make clone-resembl' or clone manually, then re-run make setup:"; \
-	  echo "  git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git $(RESEMBL_DIR)"; \
+	  echo "Run 'make clone-resembl' (verifies HEAD=$(RESEMBL_SHA)), then re-run make setup"; \
 	  exit 1; \
 	fi; \
 	bridge_link=0; \
@@ -345,8 +343,7 @@ ensure-resembl: ensure-uv
 	want="$(RESEMBL_REF)"; want=$${want#v}; \
 	if [ -z "$$resembl_ver" ] || [ "$$resembl_ver" != "$$want" ]; then \
 	  echo "ERROR: $(RESEMBL_DIR) version '$$resembl_ver' does not match RESEMBL_REF=$(RESEMBL_REF)"; \
-	  echo "Re-clone via 'make clone-resembl' or manually, then re-run make setup:"; \
-	  echo "  git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git $(RESEMBL_DIR)"; \
+	  echo "Re-clone via 'make clone-resembl' (verifies HEAD=$(RESEMBL_SHA)), then re-run make setup"; \
 	  exit 1; \
 	fi; \
 	if command -v git >/dev/null 2>&1 \
@@ -370,8 +367,7 @@ ensure-resembl: ensure-uv
 	  mkdir -p "$$link_dir"; \
 	  if ! ln -s "$(RESEMBL_DIR)" "$(RESEMBL_LINK)" 2>/dev/null; then \
 	    echo "ERROR: cannot link RESEMBL_DIR=$(RESEMBL_DIR) to pinned sibling $(RESEMBL_LINK)"; \
-	    echo "pyproject.toml [tool.uv.sources] resolves ../resembl only. Clone the pin there instead:"; \
-	    echo "  git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git $(RESEMBL_LINK)"; \
+	    echo "pyproject.toml [tool.uv.sources] resolves ../resembl only. Run 'make clone-resembl' to clone the pin there instead"; \
 	    exit 1; \
 	  fi; \
 	  echo "Linked RESEMBL_DIR $(RESEMBL_DIR) -> $(RESEMBL_LINK) (pyproject source pin)"; \
@@ -798,7 +794,7 @@ ensure-bash:
 	if ! command -v bash >/dev/null 2>&1; then \
 	  echo "ERROR: bash not on PATH (make clone-resembl and make setup run tools/ci_clone_resembl.sh and tools/ci_uv_sync.sh with it)."; \
 	  echo "Install it: e.g. apk add bash / apt install bash / dnf install bash"; \
-	  echo "Or clone the sibling resembl pin by hand (command below), then re-run make setup."; \
+	  echo "Install bash, then run 'make clone-resembl' (verifies the resembl pin) and re-run make setup."; \
 	  exit 1; \
 	fi
 

@@ -45,8 +45,18 @@ PYTHON_PIN="$(cat "$(dirname "$0")/../.python-version")"
 # auto-installs whatever rust-toolchain.toml names (a network fetch the
 # lockfile does not cover) instead of failing fast when the pin from
 # tools/ci_install_rust.sh / `make rust` is absent. Real cargo ignores
-# the variable, so distro toolchains are unaffected.
+# the variable, so distro toolchains are unaffected. Pin the toolchain
+# selection here too (read from rust-toolchain.toml, the single pin site
+# tools/ci_install_rust.sh mirrors): an ambient RUSTUP_TOOLCHAIN outranks
+# `rustup default` and rust-toolchain.toml, so without this an exported
+# older channel silently builds the sdist while buildinfo records the pin.
 export RUSTUP_AUTO_INSTALL=0
+RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' "$(dirname "$0")/../rust-toolchain.toml" | head -n 1)"
+export RUSTUP_TOOLCHAIN
+if [[ -z "${RUSTUP_TOOLCHAIN}" ]]; then
+  echo "ERROR: no channel in rust-toolchain.toml, so the Rust pin cannot be selected for uv sync" >&2
+  exit 1
+fi
 
 # Same policy as tools/ci_apt_install.sh and tools/ci_clone_resembl.sh, which
 # state the same two values; tests/test_ci_pins.py holds them equal.

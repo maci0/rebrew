@@ -153,8 +153,14 @@ while [[ ${attempt} -lt ${MAX_ATTEMPTS} ]]; do
     fi
     # Extract only the member named bun (…/bun-linux-x64/bun) by reading its
     # bytes: member paths in the archive never reach the filesystem, so a
-    # crafted entry cannot write outside the staging dir.
-    if ! python3 - "${archive}" "${staging}/bun" <<'PYEOF'
+    # crafted entry cannot write outside the staging dir. Scrub the import
+    # path like every Makefile artifact recipe: an ambient PYTHONPATH from
+    # the calling shell (a checkout's own tree carries a zipfile.py-shaped
+    # module under some other name only by accident, but a planted one
+    # needs no accident) would shadow stdlib zipfile and run attacker code
+    # with the installer's privileges before any digest is re-checked.
+    if ! env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP PYTHONNOUSERSITE=1 \
+      python3 - "${archive}" "${staging}/bun" <<'PYEOF'
 import sys
 import zipfile
 

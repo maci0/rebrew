@@ -70,6 +70,7 @@ signatures by library and OS, such as `cmt/windows`, with no top-level
 ```bash
 mkdir -p .scratch
 git clone https://github.com/Maktm/FLIRTDB.git .scratch/FLIRTDB
+git -C .scratch/FLIRTDB checkout c0889810e6ec8aea58d9793fbfd3518f6126b8c9
 rebrew library scan-signatures .scratch/FLIRTDB --json
 ```
 
