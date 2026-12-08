@@ -128,6 +128,36 @@ class TestMutateCode:
         assert quick_validate(result)
         assert result != FULL_SOURCE  # uniform fallback still mutates this corpus
 
+    def test_mutation_weights_nonfinite_read_as_zero(self) -> None:
+        """NaN/inf weights must not reach ``rng.choices`` (it rejects them).
+
+        A corrupt configured weight previously raised ``ValueError: Total
+        of weights must be finite`` out of ``mutate_code`` on every call.
+        Non-finite and negative weights read as 0.0 (never drawn).
+        """
+        weights = {m.__name__: 0.0 for m in ALL_MUTATIONS}
+        weights["mut_swap_if_else"] = 1.0
+        weights[ALL_MUTATIONS[0].__name__] = float("nan")
+        weights[ALL_MUTATIONS[1].__name__] = float("inf")
+        weights[ALL_MUTATIONS[2].__name__] = -3.0
+        for seed in range(5):
+            src, name = mutate_code(
+                FULL_SOURCE,
+                random.Random(seed),
+                track_mutation=True,
+                mutation_weights=weights,
+            )
+            assert name == "mut_swap_if_else", seed
+            assert src != FULL_SOURCE
+        # A lone non-finite weight still falls back to uniform sampling.
+        result = mutate_code(
+            FULL_SOURCE,
+            random.Random(42),
+            mutation_weights={ALL_MUTATIONS[0].__name__: float("nan")},
+        )
+        assert isinstance(result, str)
+        assert result != FULL_SOURCE
+
     def test_mutation_weights_unknown_names(self) -> None:
         """Weights for unknown mutation names should be ignored gracefully."""
         result = mutate_code(
