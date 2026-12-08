@@ -750,6 +750,11 @@ def clip_span(starts: list[int], va: int, size: int) -> int:
 _MERGED_SPAN_NP_THRESHOLD = 4096
 _MERGED_SPAN_NP_CHECKED = False
 _MERGED_SPAN_NP: Any = None
+#: Guards the (_MERGED_SPAN_NP_CHECKED, _MERGED_SPAN_NP) pair: publishing the
+#: flag before the module (or racing two probes) would leave peers on the
+#: scalar lane for the process life, so the probe and both assignments are
+#: one section (mirrors ``binary.ne_compare`` / ``binary.fingerprints``).
+_MERGED_SPAN_NP_LOCK = threading.Lock()
 
 
 def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | None = None) -> int:
@@ -765,14 +770,18 @@ def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | 
     if n == 0:
         return 0
     if n >= _MERGED_SPAN_NP_THRESHOLD:
-        if not _MERGED_SPAN_NP_CHECKED:
-            _MERGED_SPAN_NP_CHECKED = True
-            try:
-                import numpy as np
+        with _MERGED_SPAN_NP_LOCK:
+            if not _MERGED_SPAN_NP_CHECKED:
+                try:
+                    import numpy as np
 
-                _MERGED_SPAN_NP = np
-            except ImportError:
-                _MERGED_SPAN_NP = None
+                    _MERGED_SPAN_NP = np
+                except ImportError:
+                    _MERGED_SPAN_NP = None
+                except BaseException:
+                    _MERGED_SPAN_NP_CHECKED = True
+                    raise
+                _MERGED_SPAN_NP_CHECKED = True
         if _MERGED_SPAN_NP is not None:
             import itertools
 

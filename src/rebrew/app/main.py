@@ -461,6 +461,9 @@ def _single_domain_command_app(
 
 
 _STARTUP_GC_FROZEN = False
+#: Serializes the once-only freeze: two callers racing the flag could both
+#: call ``gc.freeze()``, freezing the second caller's early allocations too.
+_STARTUP_GC_FREEZE_LOCK = threading.Lock()
 
 #: Young-generation collection threshold for a CLI run (CPython's is 2000).
 #: Older generations are collected every N young collections, so this also
@@ -482,11 +485,15 @@ def _freeze_startup_objects() -> None:
     global _STARTUP_GC_FROZEN
     if _STARTUP_GC_FROZEN:
         return
-    _STARTUP_GC_FROZEN = True
-    # Freeze without a preceding collect: the collect scanned the whole import
-    # graph for ~30ms. Unreachable startup cycles are retained for the process
-    # lifetime, including watch/server modes; later allocations stay collectable.
-    gc.freeze()
+    with _STARTUP_GC_FREEZE_LOCK:
+        if _STARTUP_GC_FROZEN:
+            return
+        _STARTUP_GC_FROZEN = True
+        # Freeze without a preceding collect: the collect scanned the whole
+        # import graph for ~30ms. Unreachable startup cycles are retained
+        # for the process lifetime, including watch/server modes; later
+        # allocations stay collectable.
+        gc.freeze()
 
 
 def _span_name(argv: list[str]) -> str:
