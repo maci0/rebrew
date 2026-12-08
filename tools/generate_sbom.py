@@ -21,8 +21,8 @@ the run instead of reaching a scanner as a blank field.
 
 Usage:
 
-    uv run --no-project --offline --python 3.15.2 python tools/generate_sbom.py
-    uv run --no-project --offline --python 3.15.2 \\
+    uv run --no-project --offline --managed-python --python 3.15.2 python tools/generate_sbom.py
+    uv run --no-project --offline --managed-python --python 3.15.2 \\
         python tools/generate_sbom.py -o dist/rebrew.cdx.json
     make sbom
 """

@@ -1,6 +1,6 @@
 """Focused CPU-time workloads for source-scan optimization rounds.
 
-Run with ``uv run --frozen python -m tools.bench_source_scans CASE``. Compare
+Run with ``uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans CASE``. Compare
 the same runner against two source checkouts via PYTHONPATH; inputs, output
 hashes, CPU/wall samples and call counts make the experiment reviewable.
 """

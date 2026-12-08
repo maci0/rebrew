@@ -15,9 +15,9 @@ Exit codes:
 
 Usage:
 
-    uv run --frozen python tools/validate_skill_commands.py
-    uv run --frozen python tools/validate_skill_commands.py --quiet
-    uv run --frozen python tools/validate_skill_commands.py --docs
+    uv run --frozen --managed-python --python 3.15.2 python tools/validate_skill_commands.py
+    uv run --frozen --managed-python --python 3.15.2 python tools/validate_skill_commands.py --quiet
+    uv run --frozen --managed-python --python 3.15.2 python tools/validate_skill_commands.py --docs
 """
 
 from __future__ import annotations

@@ -15,7 +15,7 @@ x86 only, as the op answers), ``asm`` and ``hex``.  Writes one JSON document to 
 discovered) has its ``refused`` detail and no functions.  SCRATCH_DIR must lie
 outside any rebrew project, whose configuration the analysis would find.
 
-Usage: uv run python tools/listing_corpus.py SCRATCH_DIR OUTPUT BINARY...
+Usage: uv run --frozen --managed-python --python 3.15.2 python tools/listing_corpus.py SCRATCH_DIR OUTPUT BINARY...
 """
 
 from __future__ import annotations

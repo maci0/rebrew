@@ -4430,13 +4430,28 @@ unshare() {
         The Makefile gates pin ``--managed-python --python $(PYTHON_PIN)``
         so a system CPython reporting the same version string cannot change
         the gate; the documented one-off lines in STYLE/DEVELOPMENT/
-        ADDING_A_COMMAND spelled a bare ``uv run --frozen``, which syncs
-        the default groups on whatever interpreter uv discovers. Align them
-        on the ``.python-version`` pin, as CONTRIBUTING's no-make platforms
+        ADDING_A_COMMAND and the ``tools/`` docstring one-offs spelled a
+        bare ``uv run --frozen``, which syncs the default groups on
+        whatever interpreter uv discovers. Align them on the
+        ``.python-version`` pin, as CONTRIBUTING's no-make platforms
         line already does.
         """
         pin = (ROOT / ".python-version").read_text(encoding="utf-8").strip()
-        for rel in ("docs/STYLE.md", "docs/DEVELOPMENT.md", "docs/ADDING_A_COMMAND.md"):
+        for rel in (
+            "docs/STYLE.md",
+            "docs/DEVELOPMENT.md",
+            "docs/ADDING_A_COMMAND.md",
+            "docs/PERFORMANCE.md",
+            "docs/FLIRT_SIGNATURES.md",
+            "docs/CORDIS.md",
+            "tools/bench_hotpaths.py",
+            "tools/bench_source_scans.py",
+            "tools/validate_skill_commands.py",
+            "tools/sync_decomp_flags.py",
+            "tools/generate_sbom.py",
+            "tools/normalize_sdist.py",
+            "tools/listing_corpus.py",
+        ):
             text = (ROOT / rel).read_text(encoding="utf-8")
             # Runnable spellings: a line starting with the command, or a
             # backticked command token (DEVELOPMENT embeds one mid-sentence).
@@ -4445,7 +4460,13 @@ unshare() {
             lines = [
                 line
                 for line in text.splitlines()
-                if (line.lstrip().startswith("uv run --frozen") or "`uv run --frozen" in line)
+                if (
+                    line.lstrip().startswith("uv run --frozen")
+                    or line.lstrip().startswith("uv run --no-project")
+                    or "`uv run --frozen" in line
+                    or "uv run --no-project" in line
+                    or "uv run --frozen" in line
+                )
                 and "Bare `uv run" not in line
             ]
             assert lines, rel

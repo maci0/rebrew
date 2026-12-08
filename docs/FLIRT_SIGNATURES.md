@@ -163,10 +163,10 @@ no existing `.obj` files. The archive step takes every `.obj` in that directory.
 ```bash
 # Example: build zlib 1.1.3 with the msvc-6.0 image and generate signatures.
 # Host wine is not a supported path. Pull the image first:
-#   uv run --frozen rebrew toolchain pull msvc-6.0
+#   uv run --frozen --managed-python --python 3.15.2 rebrew toolchain pull msvc-6.0
 docker run --rm -v "$PWD":/work -w /work rebrew/msvc:6.0-win32 /nologo /c /O2 /MT references/zlib-1.1.3/*.c
 docker run --rm -v "$PWD":/work -w /work --entrypoint wine rebrew/msvc:6.0-win32 /opt/msvc6.0/VC98/Bin/LIB.EXE /nologo /out:zlib_vc6.lib *.obj
-uv run --frozen rebrew library signatures zlib_vc6.lib --output flirt_sigs/zlib113_vc6.pat
+uv run --frozen --managed-python --python 3.15.2 rebrew library signatures zlib_vc6.lib --output flirt_sigs/zlib113_vc6.pat
 ```
 
 ### Method 2: Using IDA's `sigmake` / `pelf` / `pcf`

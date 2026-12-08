@@ -10,10 +10,10 @@ commit. Set SOURCE_DATE_EPOCH to control the generated ``Synced:`` date.
 
 Usage:
     export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-    uv run --frozen python tools/sync_decomp_flags.py            # writes flag_data.py
-    uv run --frozen python tools/sync_decomp_flags.py --dry-run  # print to stdout
-    uv run --frozen python tools/sync_decomp_flags.py --check    # fail if a sync would change it
-    uv run --frozen python tools/sync_decomp_flags.py --ref <40-hex-commit>
+    uv run --frozen --managed-python --python 3.15.2 python tools/sync_decomp_flags.py            # writes flag_data.py
+    uv run --frozen --managed-python --python 3.15.2 python tools/sync_decomp_flags.py --dry-run  # print to stdout
+    uv run --frozen --managed-python --python 3.15.2 python tools/sync_decomp_flags.py --check    # fail if a sync would change it
+    uv run --frozen --managed-python --python 3.15.2 python tools/sync_decomp_flags.py --ref <40-hex-commit>
 """
 
 import argparse

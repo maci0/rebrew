@@ -2333,9 +2333,9 @@ Synthetic fixtures are prepared outside the timed region, with one untimed
 warmup. Benchmark controls and the named-inlining workload are reproducible:
 
 ```sh
-uv run --frozen python -m tools.bench_source_scans named_string_reuse
-uv run --frozen python -m tools.bench_source_scans include_scan
-uv run --frozen python -m tools.bench_source_scans struct_scan
+uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans named_string_reuse
+uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans include_scan
+uv run --frozen --managed-python --python 3.15.2 python -m tools.bench_source_scans struct_scan
 ```
 
 Two additional query conversions, for includes and struct discovery, increased
@@ -2723,7 +2723,7 @@ document without a preceding terminal table.
 
 ```sh
 mkdir -p docs/benchmarks
-uv run --frozen python tools/bench_hotpaths.py --output docs/benchmarks/before.json
+uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py --output docs/benchmarks/before.json
 # Change the implementation, keeping benchmark workloads unchanged.
 # A ``regression`` verdict exits 1; ``inconclusive`` (shift inside either
 # side's sample spread) and ``speedup`` exit 0. CPU time decides the
@@ -2732,7 +2732,7 @@ uv run --frozen python tools/bench_hotpaths.py --output docs/benchmarks/before.j
 # sleep/lock regression otherwise read as faster. A wall speedup never
 # upgrades a verdict, and unverifiable wall figures fail a would-be
 # speedup closed to ``inconclusive``.
-uv run --frozen python tools/bench_hotpaths.py --compare docs/benchmarks/before.json --output docs/benchmarks/after.json
+uv run --frozen --managed-python --python 3.15.2 python tools/bench_hotpaths.py --compare docs/benchmarks/before.json --output docs/benchmarks/after.json
 ```
 
 A ``--compare`` verdict is only as trustworthy as its baseline protocol.

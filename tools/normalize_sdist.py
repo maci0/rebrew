@@ -26,8 +26,8 @@ slash is rewritten with it so extractors read it as a directory.
 
 Usage:
 
-    SOURCE_DATE_EPOCH=... uv run --no-project --offline \\
-        --python 3.15.2 python tools/normalize_sdist.py dist/*.tar.gz dist/*.whl
+    SOURCE_DATE_EPOCH=... uv run --no-project --offline --managed-python --python 3.15.2 \
+        python tools/normalize_sdist.py dist/*.tar.gz dist/*.whl
     make build   # runs this after ``uv build``, on the .python-version pin
 """
 
