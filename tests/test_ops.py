@@ -8912,6 +8912,88 @@ class TestCallerOpTable:
                 serving.join(WAIT_SECONDS)
         assert calls == 2
 
+    @pytest.mark.parametrize("retry_while_running", [False, True])
+    def test_a_retry_after_a_deadline_runs_the_op_once_the_first_stopped(
+        self, retry_while_running: bool
+    ) -> None:
+        """A key whose first call ended 504 deadline-exceeded is not replayed.
+
+        A retry sent after the 504 runs the op. A retry sent while the first
+        call still runs gets the in-progress refusal, never a second run beside
+        it; the next retry, after the 504, runs.
+        """
+        from rebrew.ops import OpsServer, WorkerConfig
+        from rebrew.ops.core import DEADLINE_EXCEEDED, error_body
+
+        calls = 0
+        active = 0
+        most_active = 0
+        lock = threading.Lock()
+        started = threading.Event()
+        release = threading.Event()
+
+        def answer(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
+            nonlocal calls, active, most_active
+            with lock:
+                calls += 1
+                first = calls == 1
+                active += 1
+                most_active = max(most_active, active)
+            try:
+                if not first:
+                    return 200, b'{"ran": true}'
+                started.set()
+                assert release.wait(WAIT_SECONDS)
+                detail = "engine.echo outlived its 1 s deadline"
+                return 504, error_body(DEADLINE_EXCEEDED, detail, 504, op=name)
+            finally:
+                with lock:
+                    active -= 1
+
+        with OpsServer(
+            ("127.0.0.1", 0), WorkerConfig(), TOKEN, 2, ops={"engine.echo"}, answer=answer
+        ) as server:
+            serving = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            serving.start()
+            port = server.server_address[1]
+            headers = {
+                "Authorization": f"Bearer {TOKEN}",
+                "Content-Type": "application/json",
+                "Idempotency-Key": "call-1",
+            }
+
+            def post(extra: dict[str, str]) -> tuple[int, bytes]:
+                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+                try:
+                    connection.request("POST", "/engine.echo", body=b"{}", headers=headers | extra)
+                    response = connection.getresponse()
+                    return response.status, response.read()
+                finally:
+                    connection.close()
+
+            try:
+                outcome: list[tuple[int, bytes]] = []
+                first = threading.Thread(target=lambda: outcome.append(post({})))
+                first.start()
+                assert started.wait(WAIT_SECONDS)
+                if retry_while_running:
+                    status, raw = post({"X-Rebrew-Timeout": "0.2"})
+                    assert (status, json.loads(raw)["error"]) == (
+                        409,
+                        "idempotency-key-in-progress",
+                    )
+                release.set()
+                first.join(WAIT_SECONDS)
+                assert [status for status, _ in outcome] == [504]
+                assert post({}) == (200, b'{"ran": true}')
+            finally:
+                release.set()
+                server.shutdown()
+                serving.join(WAIT_SECONDS)
+        assert (calls, most_active) == (2, 1)
+
     def test_idempotency_ledger_stays_bounded_over_many_keys(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -78,6 +78,10 @@ _CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action
 #: only accepted with media type ``application/json`` (any parameter), but
 #: replies are always UTF-8 JSON, so the parameter is stated, not inherited.
 _JSON_CONTENT_TYPE = "application/json; charset=utf-8"
+#: Statuses never kept as an ``Idempotency-Key`` replay: 499 ``caller-gone``
+#: and 504 ``deadline-exceeded`` stop the op unfinished, and a retry after
+#: either is what the key exists for.
+_NOT_REPLAYED = frozenset({499, 504})
 
 #: Authentication throttling: after this many bearer failures from one
 #: peer inside the window, further attempts are refused 429 without a
@@ -1096,13 +1100,15 @@ class OpsHandler(BaseHTTPRequestHandler):
     ) -> None:
         """Publish this call's reply to its idempotency entry, once.
 
-        A 499 ``caller-gone`` is abandoned, not published: the retry after a
-        dropped connection is what the key exists for, so it runs the op.
+        A status in :data:`_NOT_REPLAYED` is abandoned, not published, so the
+        retry runs the op. The entry stays in flight until the call has
+        answered, which is after the op stopped (a supervised child killed
+        and its processes swept), so a retry never runs beside it.
         """
         claim = getattr(self, "_idempotency_claim", None)
         if claim is None:
             return
-        if status == 499:
+        if status in _NOT_REPLAYED:
             self._abandon_idempotency()
             return
         _key, entry = claim
