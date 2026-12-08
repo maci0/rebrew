@@ -221,11 +221,51 @@
 			"formatter": {
 				"enabled": false
 			},
+			"javascript": {
+				"globals": [
+					"$",
+					"PAGE_LIMIT",
+					"PAGE_MAX",
+					"PAGE_STEP",
+					"__STATUS_REFERENCE__",
+					"__ZONELESS_INSTANT_RE__",
+					"announceEmpty",
+					"appendRows",
+					"bindEmptyClear",
+					"esc",
+					"filtersActive",
+					"get",
+					"globalsSearchTimer",
+					"historySearchTimer",
+					"loadGlobals",
+					"loadGlobalsWhenReady",
+					"loadHistory",
+					"loadHistoryWhenReady",
+					"loadSections",
+					"loadedGlobalsCount",
+					"loadedHistoryCount",
+					"reason",
+					"resetGlobalsPaging",
+					"resetHistoryPaging",
+					"resetList",
+					"restoreFocus",
+					"retryGlobalsAppend",
+					"retryHistoryAppend",
+					"setListPageMessage",
+					"setLoadError",
+					"statusCell",
+					"syncError",
+					"updateFilterActions",
+					"viewController",
+					"viewLoaded",
+					"viewSeq",
+					"whileBusy"
+				]
+			},
 			"linter": {
 				"rules": {
 					"correctness": {
-						"noUnusedVariables": "off",
-						"noUndeclaredVariables": "off"
+						"noUnusedVariables": "off"
 					},
 					"complexity": {
 						"useOptionalChain": "off",

@@ -73,9 +73,14 @@
 # darwin-*, zircon-temporary-objects, boost-use-to-string and
 # concurrency-thread-canceltype-asynchronous likewise verified
 # zero-finding (2026-12) and stay enabled; concurrency-mt-unsafe (strerror
-# and friends, single-threaded helper) and the altera-* family
-# (id-dependent branches, struct packing, unroll pragmas: FPGA kernel
-# checks on a host C file) still fire and stay off.
+# and friends, single-threaded helper) stays off (fires), as does the
+# altera-* tail below that still fires (id-dependent branches, struct
+# packing, unroll pragmas: FPGA kernel checks on a host C file).
+# hicpp-multiway-paths-covered/-signed-bitwise, the llvmlibc namespace
+# tail, readability-qualified-auto and the remaining altera-*
+# (kernel-name-restriction, single-work-item-barrier) verified
+# zero-finding with clang-tidy --checks=<check> on this file (2026-12)
+# and stay enabled.
 Checks: >
   clang-analyzer-*,-clang-analyzer-security.insecureAPI.*,
   bugprone-*,
@@ -272,7 +277,15 @@ Checks: >
   readability-reference-to-constructed-temporary,
   readability-static-accessed-through-instance,
   readability-static-definition-in-anonymous-namespace,
-  readability-uniqueptr-delete-release
+  readability-uniqueptr-delete-release,
+  hicpp-multiway-paths-covered,
+  hicpp-signed-bitwise,
+  llvmlibc-callee-namespace,
+  llvmlibc-implementation-in-namespace,
+  llvmlibc-inline-function-decl,
+  readability-qualified-auto,
+  altera-kernel-name-restriction,
+  altera-single-work-item-barrier
 WarningsAsErrors: '*'
 # The gate derives its file set from `find src -name '*.c'` (Makefile), so a
 # second shipped .c must be analysed too: filter on the src/ tree, not on
