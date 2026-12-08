@@ -364,7 +364,10 @@ repos:
       # only ever checked a subset of the gate. The Makefile is in the
       # files list too: it carries the biome-check/biome-format recipes,
       # so a recipe-only edit re-runs this same `biome check` here
-      # instead of passing the commit stage untouched.
+      # instead of passing the commit stage untouched. The shipped
+      # .mjs pair is in the list too: biome.json includes both, so an
+      # edit to either must trigger the hook instead of passing the
+      # commit stage untouched.
       - id: biome-check
         name: Biome Check (dashboard JS)
         entry: >-
@@ -373,7 +376,7 @@ repos:
           exec biome check' --
         language: system
         pass_filenames: false
-        files: ^(Makefile|tests/dashboard_.*\.mjs|biome\.json|src/rebrew/coverage/dashboard_assets\.py)$
+        files: ^(Makefile|tests/dashboard_.*\.mjs|biome\.json|src/rebrew/coverage/dashboard_assets\.py|src/rebrew/coverage/dashboard_(app|views)\.mjs)$
 
       - id: mypy
         name: Mypy type check

@@ -3851,6 +3851,13 @@ class TestCiPins:
         # config-only edit must trigger the hook, not slip past it.
         assert "biome\\.json" in hook, "biome hook files must cover biome.json"
         assert "dashboard_assets" in hook, "biome hook files must cover the shipped JS"
+        # biome.json includes the shipped .mjs pair, so an edit to either
+        # must trigger the hook: dashboard_assets.py alone did not select
+        # them (the hook matches staged paths), and a lint error in a
+        # shipped chunk passed the commit stage untouched.
+        assert "dashboard_(app|views)" in hook, (
+            "biome hook files must cover the shipped dashboard .mjs pair"
+        )
         # The Makefile carries the biome recipes, so a recipe-only edit
         # (a changed flag) must re-run this same check at the commit
         # stage instead of passing locally untouched.
@@ -4697,8 +4704,9 @@ unshare() {
     def test_ruff_format_hook_checks_without_rewriting(self) -> None:
         """``ruff-format`` hook must check like CI, not rewrite in place.
 
-        CI's lint job runs ``make format-check`` (``ruff format --check``),
-        which fails without mutating the tree. The hook spelled a bare
+        CI's lint job runs ``make lint`` (which depends on
+        ``format-check``: ``ruff format --check``), which fails without
+        mutating the tree. The hook spelled a bare
         ``ruff format``, so ``make check``/pre-commit rewrote drifted files
         and failed with "files were modified by this hook" while the same
         tree passed on rerun — a first-run local failure CI never sees,
@@ -5120,17 +5128,20 @@ unshare() {
     def test_lint_covers_format_check(self) -> None:
         """``make lint`` must run the formatter check CI runs.
 
-        CI's lint job runs `make lint` and `make format-check` as
-        separate steps; a contributor running only the documented
-        `make lint` used to pass while `format-check` failed after
-        push. `lint` depends on `format-check` so one local command
-        covers both steps, keeping the two spellings equivalent.
+        CI's lint job runs ``make lint`` only: ``lint`` depends on
+        ``format-check``, so one command covers both halves (a former
+        contributor-only ``make lint`` passed while ``format-check``
+        failed after push). A separate ``make format-check`` step
+        re-ran that dependency verbatim — same verdict, second wall
+        time on the critical chain — so the job must not spell it.
         """
         assert "format-check" in _makefile_prereqs("lint")
         ci = CI_YML.read_text(encoding="utf-8")
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
         assert "make lint" in lint_job
-        assert "make format-check" in lint_job
+        assert "make format-check" not in lint_job, (
+            "lint job re-runs format-check verbatim; `make lint` already depends on it"
+        )
 
     def test_documented_uv_run_lines_pin_the_managed_interpreter(self) -> None:
         """Copy-paste ``uv run`` lines execute on the interpreter CI runs.
@@ -5881,8 +5892,12 @@ unshare() {
         # so this job never re-runs it); `make check` / `make all` run it
         # locally.
         lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
-        for target in ("make lint", "make format-check", "make mypy", "make clang-format-check"):
+        # `make format-check` is reached through `make lint`'s
+        # prerequisite, not spelled as its own step (see
+        # test_lint_covers_format_check), so it must not appear here.
+        for target in ("make lint", "make mypy", "make clang-format-check"):
             assert target in lint_job, target
+        assert "make format-check" not in lint_job
 
     def test_pre_commit_job_installs_only_what_its_hooks_need(self) -> None:
         """The extras exist for the mypy hook, and this job skips mypy.

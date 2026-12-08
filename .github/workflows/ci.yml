@@ -74,16 +74,17 @@ jobs:
           bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
       # Gates call the Makefile targets so local `make all` and CI run the
       # same command lines (the audit ignore list lives only there).
-      - name: Ruff lint
+      # One step, not two: `make lint` depends on `format-check`, so a
+      # separate format-check step re-ran the whole-tree check verbatim
+      # (same verdict, second wall time on the critical chain) — and
+      # `make all` already dedups it as one prerequisite. The format
+      # verdict still gates here, inside `make lint`; renaming the step
+      # keeps both halves named in the log.
+      - name: Ruff lint and format check
         shell: bash
         run: |
           set -euo pipefail
           make lint
-      - name: Ruff format check
-        shell: bash
-        run: |
-          set -euo pipefail
-          make format-check
       - name: Install C gate host tools
         # One apt round trip for every C gate below: the helper refreshes
         # the package lists before each install, so a call per step paid
