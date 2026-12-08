@@ -573,13 +573,14 @@ warn-clang:
 
 # The generated-toolchain tests run a real cmake build and the objdump
 # COFF-parse test shells out to objdump (binutils). Both skip silently
-# without the binary, so a green local run can have exercised neither
-# while CI (which installs cmake + binutils and probes both) ran them.
+# without the binary (only the trailing -rs lines name them), so a green
+# local run can have exercised neither while CI (which installs cmake +
+# binutils and probes both) ran them.
 # Warn-level like warn-clang: name the skip before the full suite.
 warn-cmake:
 	@set -eu; \
 	if ! command -v cmake >/dev/null 2>&1; then \
-	  echo "SKIPPED-cmake: cmake not on PATH (generated-toolchain tests skip; tests/test_cmake_tc.py, tests/test_cmake_sources.py)"; \
+	  echo "SKIPPED-cmake: cmake not on PATH (generated-toolchain tests skip; tests/test_cmake_tc.py, tests/test_cmake_sources.py, tests/test_cmake_flags.py)"; \
 	  echo "Install it before running the full suite: apt install cmake / pacman -S cmake / dnf install cmake"; \
 	fi
 

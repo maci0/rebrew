@@ -3380,6 +3380,15 @@ class TestCiPins:
         assert "cmake --version" in install["run"]
         assert "objdump --version" in install["run"]
         assert "clang --version" in install["run"]
+        # Locally the same skips must be named before the suite (like
+        # warn-clang), not only in the trailing -rs lines: warn-level
+        # preflights on the full-suite gates and in doctor.
+        for target in ("test", "coverage"):
+            assert "warn-cmake" in _makefile_prereqs(target), target
+            assert "warn-objdump" in _makefile_prereqs(target), target
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        assert "SKIPPED-cmake:" in makefile
+        assert "SKIPPED-objdump:" in makefile
         # objconv has no apt package and tools/objconv/ is gitignored, so
         # CI cannot install it: the step names the skip instead.
         assert "SKIPPED-objconv:" in install["run"]
@@ -4106,10 +4115,19 @@ unshare() {
         text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         hook = text.split("- id: shell-syntax\n", 1)[1].split("- id:", 1)[0]
         assert (
-            r"files: ^(Makefile|\.github/actions/[^/]+/action\.yml|\.github/workflows/[^/]+\.yml)$"
+            r"files: ^(Makefile|\.github/actions/[^/]+/action\.yml|\.github/workflows/[^/]+\.yml|tools/check_shell_syntax\.py)$"
             in hook
-        ), "shell-syntax hook must select the Makefile, composite actions and workflows"
+        ), "shell-syntax hook must select the Makefile, composite actions, workflows and its parser"
         assert "tools/check_shell_syntax.py" in hook
+        # The entry checks the four gate files explicitly (the parser
+        # is a trigger, not an input check_files accepts).
+        for gate_file in (
+            "Makefile",
+            "uv-env/action.yml",
+            "workflows/ci.yml",
+            "workflows/toolchain-sync.yml",
+        ):
+            assert gate_file in hook, gate_file
         assert "SKIPPED-shell-syntax:" in hook, (
             "a missing parser must name its skip, not pass silently"
         )

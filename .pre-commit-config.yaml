@@ -268,7 +268,10 @@ repos:
       # fail-closed): an unbalanced if/missing fi fails here instead
       # of at the next make of that target or CI run of that job. A
       # missing parser names its skip (SKIPPED-shell-syntax) rather
-      # than passing silently.
+      # than passing silently. The parser itself is in `files:` so a
+      # parser-only edit re-runs the gate; the entry drops it (the
+      # parser is not a gate file check_files would accept) and
+      # checks the four gate files by the tool's no-argument default.
       - id: shell-syntax
         name: Shell syntax (Makefile recipes, workflow/action run blocks)
         entry: >-
@@ -290,9 +293,11 @@ repos:
           UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES
           -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS
           -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE uv run --frozen --managed-python
-          --python 3.15.2 --no-default-groups --group dev python tools/check_shell_syntax.py "$@"' --
+          --python 3.15.2 --no-default-groups --group dev python tools/check_shell_syntax.py
+          Makefile .github/actions/uv-env/action.yml .github/workflows/ci.yml
+          .github/workflows/toolchain-sync.yml' --
         language: system
-        files: ^(Makefile|\.github/actions/[^/]+/action\.yml|\.github/workflows/[^/]+\.yml)$
+        files: ^(Makefile|\.github/actions/[^/]+/action\.yml|\.github/workflows/[^/]+\.yml|tools/check_shell_syntax\.py)$
 
       # Apply strict YAML lint rules after check-yaml. CI installs yamllint.
       - id: yamllint
