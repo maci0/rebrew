@@ -2008,36 +2008,60 @@ def _resolved_carries_time_macros(
     text: str,
     source_dir: str | None,
     include_dirs: tuple[str, ...],
+    *,
+    pre_resolved: tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None] | None = None,
 ) -> bool:
     """Check whether any header reached from *text* carries a time macro.
 
-    Uses the memoized closure from :func:`_resolve_include_paths` and looks up
-    each reached header's SHA-256 content digest in ``_HEADER_TIME_MACRO_CACHE``.
-    Falls back to a direct ``scan_include_closure(..., contents=...)`` read only
-    when a digest has not yet been seen in this process (e.g. warmed from disk).
+    Uses the memoized closure from :func:`_resolve_include_paths_with_stats`
+    (or *pre_resolved* when the caller just validated the same closure) and
+    looks up each reached header's SHA-256 content digest in
+    ``_HEADER_TIME_MACRO_CACHE``. Falls back to a direct
+    ``scan_include_closure(..., contents=...)`` read only when a digest has
+    not yet been seen in this process (e.g. warmed from disk).
     """
-    try:
-        _paths, fallback, observed = _resolve_include_paths_with_stats(
-            text, source_dir, include_dirs
-        )
-    except ValueError:
-        observed = None
-        fallback = False
+    if pre_resolved is not None:
+        fallback, observed = pre_resolved
     else:
-        if fallback or observed is None:
-            return True
-        missing = False
-        with _HEADER_TIME_MACRO_LOCK:
-            for obs in observed:
-                cached = _HEADER_TIME_MACRO_CACHE.get(obs[4])
-                if cached is True:
+        try:
+            _paths, fallback, observed = _resolve_include_paths_with_stats(
+                text, source_dir, include_dirs
+            )
+        except ValueError:
+            observed = None
+            fallback = False
+            goto_fallback = True
+        else:
+            goto_fallback = False
+        if goto_fallback:
+            for msvc_parents in (False, True):
+                contents: dict[str, bytes] = {}
+                _scan_paths, scan_fallback, _stats, consistent = scan_include_closure(
+                    text,
+                    source_dir,
+                    include_dirs,
+                    contents=contents,
+                    msvc_include_parents=msvc_parents,
+                )
+                if scan_fallback or not consistent:
                     return True
-                if cached is None:
-                    missing = True
-        if not missing:
+                if any(_TIME_VARYING_RE.search(data) for data in contents.values()):
+                    return True
             return False
+    if fallback or observed is None:
+        return True
+    missing = False
+    with _HEADER_TIME_MACRO_LOCK:
+        for obs in observed:
+            cached = _HEADER_TIME_MACRO_CACHE.get(obs[4])
+            if cached is True:
+                return True
+            if cached is None:
+                missing = True
+    if not missing:
+        return False
     for msvc_parents in (False, True):
-        contents: dict[str, bytes] = {}
+        contents = {}
         _scan_paths, scan_fallback, _stats, consistent = scan_include_closure(
             text,
             source_dir,
@@ -2057,10 +2081,12 @@ def _closure_carries_time_macros(
     source_dir: str | None,
     include_dirs: list[str],
     cflags: list[str],
+    *,
+    pre_resolved: tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None] | None = None,
 ) -> bool:
     """Whether any reached or forced header text carries a time macro.
 
-    Reuses the validated closure observations from ``_resolve_include_paths``
+    Reuses the validated closure observations from ``_resolve_include_paths_with_stats``
     and content-addressed SHA-256 digests so warm ``compile_cache_key`` calls
     do not re-read headers from disk. A fallback closure (nonliteral include,
     directory fingerprint) never proves absence, so it counts as carrying:
@@ -2069,7 +2095,9 @@ def _closure_carries_time_macros(
     if _TIME_VARYING_RE.search(source_content.encode("utf-8", "surrogateescape")):
         return True
     inc_tuple = tuple(include_dirs)
-    if _resolved_carries_time_macros(source_content, source_dir, inc_tuple):
+    if _resolved_carries_time_macros(
+        source_content, source_dir, inc_tuple, pre_resolved=pre_resolved
+    ):
         return True
     # Forced includes (/FI, -include) are not part of the source closure;
     # scan their closure the same way when any are present.
@@ -2158,13 +2186,23 @@ def header_dependency_hash(
     Shared by the compile-cache key and the verify-cache per-entry guard, so
     both caches invalidate on exactly the same header dependency.
     """
+    digest, _closure = _header_dependency_hash_with_closure(
+        source_content, source_dir, include_dirs
+    )
+    return digest
+
+
+def _header_dependency_hash_with_closure(
+    source_content: str, source_dir: str | None, include_dirs: list[str]
+) -> tuple[str, tuple[bool, tuple[tuple[int, int, int, int, str], ...] | None]]:
+    """Compute :func:`header_dependency_hash` and return ``(digest, (fallback, observed))``."""
     paths, fallback, observed = _resolve_include_paths_with_stats(
         source_content, source_dir, tuple(include_dirs)
     )
     if fallback:
-        return dir_fingerprint_hash(source_dir, include_dirs)
+        return dir_fingerprint_hash(source_dir, include_dirs), (True, observed)
     if not paths:
-        return _NO_DEPS_HASH
+        return _NO_DEPS_HASH, (False, observed)
     stats = observed if observed is not None else _header_stats(paths)
     ident = (
         paths,
@@ -2176,7 +2214,7 @@ def header_dependency_hash(
     )
     cached = _HEADER_DIGESTS.get(ident)
     if cached is not None:
-        return cached
+        return cached, (False, stats)
     # Reuse the digests just read for the identity: re-reading each header in
     # _header_key_entries hashed the same bytes twice on every cache miss.
     # The trailing-stat guard below still confirms nothing moved.
@@ -2193,9 +2231,9 @@ def header_dependency_hash(
     # Storing it under the old identity would replay the new digest after a
     # restore of the old bytes.
     if _header_digest_ident(paths, source_dir, tuple(include_dirs)) != ident:
-        return digest
+        return digest, (False, stats)
     _HEADER_DIGESTS.put(ident, digest)
-    return digest
+    return digest, (False, stats)
 
 
 def forced_include_fingerprint(
@@ -2297,7 +2335,9 @@ def compile_cache_key(
     # source are NUL-free text.
     h.update(f"\0cflags={chr(0).join(cflags)}\0".encode("utf-8", errors="surrogateescape"))
     h.update(f"\0includes={chr(0).join(include_dirs)}\0".encode("utf-8", errors="surrogateescape"))
-    headers = header_dependency_hash(source_content, source_dir, include_dirs)
+    headers, closure_obs = _header_dependency_hash_with_closure(
+        source_content, source_dir, include_dirs
+    )
     forced = forced_include_fingerprint(source_content, cflags, source_dir, include_dirs)
     h.update(f"\0headers={headers}\0forced={forced or ''}\0".encode())
     h.update(f"\0toolchain={toolchain_id}\0".encode("utf-8", errors="surrogateescape"))
@@ -2306,7 +2346,7 @@ def compile_cache_key(
     epoch = source_date_epoch()
     h.update(f"\0source_date_epoch={epoch}\0".encode())
     if epoch is None and _closure_carries_time_macros(
-        source_content, source_dir, include_dirs, cflags
+        source_content, source_dir, include_dirs, cflags, pre_resolved=closure_obs
     ):
         # ``__DATE__``/``__TIME__``/``__TIMESTAMP__`` expand from the build
         # clock (and, for ``__DATE__``, the host zone), so the same source
