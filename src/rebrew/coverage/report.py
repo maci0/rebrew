@@ -1982,7 +1982,7 @@ def decomp_dev_report(
             cfg,
             sources,
             metadata_root,
-            load_metadata(metadata_root, deepcopy=False, slim=True),
+            load_metadata(metadata_root, deepcopy=False),
         )
         trusted.bind(
             cfg,
