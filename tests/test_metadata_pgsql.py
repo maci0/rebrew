@@ -790,6 +790,31 @@ class TestPgsqlConfig:
         assert "pg_dump" in result.output if command == "backup" else "pg_restore" in result.output
         assert list(tmp_path.iterdir()) == []
 
+    def test_read_hands_out_a_copy_not_the_cached_parse(self) -> None:
+        """A caller mutating its read must not corrupt the parsed-doc cache.
+
+        Regression for the concurrency race: two readers shared one cached
+        dict, so one reader's edit was visible to the next reader's
+        validation.  The SQLite backend already clones; pgsql must too.
+        """
+        from rebrew.metadata import pgsql
+
+        store = pgsql.PgsqlStore.__new__(pgsql.PgsqlStore)
+        store.key = "rebrew-functions.toml"
+        store.identity = ("dsn-stub", "project-stub")
+        store._revision = lambda: (1, "sha1")  # type: ignore[method-assign]
+        store._row = lambda: (  # type: ignore[method-assign]
+            '[functions."M!0x401000"]\nstatus = "STUB"\n',
+            1,
+        )
+        with pgsql._PGSQL_PARSED_LOCK:
+            pgsql._PGSQL_PARSED_DOCS.clear()
+        first = store.read("test", clone=False)
+        second = store.read("test", clone=False)
+        assert first is not second
+        second["functions"]["M!0x401000"]["status"] = "CORRUPT"
+        assert store.read("test", clone=False)["functions"]["M!0x401000"]["status"] == "STUB"
+
 
 @pytest.mark.skipif(not _DSN, reason="set REBREW_TEST_PGSQL_DSN for PostgreSQL integration")
 class TestPgsqlStore:

@@ -431,6 +431,41 @@ def test_per_file_pin_absent_build_returns_empty(tmp_path: Path) -> None:
     assert per_file_pin(tmp_path / "f.c", tmp_path / "no-build") == (None, "")
 
 
+def test_parse_compile_commands_hands_out_copies_not_the_cache(tmp_path: Path) -> None:
+    """A caller mutating its entries must not poison the memoized parse.
+
+    Regression for the concurrency race: the cached list was returned by
+    identity, so one thread appending a token made every later reader
+    (and a concurrent ``check``) treat it as recorded.
+    """
+    import json
+
+    from rebrew.buildsys.check import parse_compile_commands
+
+    build = tmp_path / "cc_build"
+    build.mkdir()
+    (build / "compile_commands.json").write_text(
+        json.dumps(
+            [
+                {
+                    "directory": str(build),
+                    "arguments": ["cl", "/nologo", "/O2", "-c", str(tmp_path / "one.c")],
+                    "file": str(tmp_path / "one.c"),
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    first = parse_compile_commands(build)
+    assert first is not None
+    first[0]["tokens"].append("/OPOISON")
+    first.append({"file": "x.c", "directory": "", "output": "", "tokens": []})
+    second = parse_compile_commands(build)
+    assert second is not None
+    assert "/OPOISON" not in second[0]["tokens"]
+    assert len(second) == 1
+
+
 def _pinned_project(root: Path) -> Path:
     """A project whose ``build/compile_commands.json`` pins ``src/function.c``."""
     import json

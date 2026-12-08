@@ -3,7 +3,7 @@
 import contextlib
 import threading
 from collections import OrderedDict
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 lazy import hashlib
 lazy import tomllib
 lazy from collections.abc import Generator
@@ -564,7 +564,7 @@ class PgsqlStore:
         *,
         validate: Any = None,
         roundtrip: bool = False,
-        clone: bool = True,
+        clone: bool = True,  # noqa: ARG002 - protocol parity; cache hits always clone
     ) -> dict[str, Any]:
         """Read and validate without creating tables or rows."""
         if not roundtrip:
@@ -582,7 +582,10 @@ class PgsqlStore:
                     if hit is not None:
                         _PGSQL_PARSED_DOCS.move_to_end(cache_key)
                 if hit is not None:
-                    doc = clone_plain(hit) if clone else hit
+                    # Never hand out the cached parse: like the SQLite
+                    # backend, a concurrent reader mutating its copy must
+                    # not corrupt the entry others validate.
+                    doc = cast("dict[str, Any]", clone_plain(hit))
                     if validate is not None:
                         validate(doc)
                     return doc
@@ -597,11 +600,16 @@ class PgsqlStore:
                 raise MetadataStorageError(f"invalid {description} for {self.key}: {exc}") from exc
             if cache_key is not None and row[1] == cache_key[2]:
                 with _PGSQL_PARSED_LOCK:
-                    _PGSQL_PARSED_DOCS[cache_key] = parsed
+                    # Another thread may have stored this key while we
+                    # parsed; keep one cache-owned object, as SQLite does.
+                    retained = _PGSQL_PARSED_DOCS.get(cache_key)
+                    if retained is None:
+                        _PGSQL_PARSED_DOCS[cache_key] = parsed
+                        retained = parsed
                     _PGSQL_PARSED_DOCS.move_to_end(cache_key)
                     while len(_PGSQL_PARSED_DOCS) > _PGSQL_PARSED_DOCS_MAX:
                         _PGSQL_PARSED_DOCS.popitem(last=False)
-                doc = clone_plain(parsed) if clone else parsed
+                doc = cast("dict[str, Any]", clone_plain(retained))
             else:
                 doc = parsed
             if validate is not None:

@@ -392,8 +392,10 @@ def parse_compile_commands(build_dir: Path) -> list[dict[str, Any]] | None:
     ``tokens``. Return ``None`` for an absent or unreadable file, invalid
     JSON, or a root that is not a list. Skip entries without a string ``file``.
 
-    Memoized on the file's stat identity (see :func:`_cmake_source_groups`);
-    callers treat the returned entries as read-only.
+    Memoized on the file's stat identity (see :func:`_cmake_source_groups`).
+    Each call returns a copy: the cached entries are shared process-wide, so
+    handing them out let one caller append a token that every later caller
+    (and a concurrent ``check``) read as recorded.
     """
     cc_path = build_dir / "compile_commands.json"
     try:
@@ -405,13 +407,22 @@ def parse_compile_commands(build_dir: Path) -> list[dict[str, Any]] | None:
     with _CC_CACHE_LOCK:
         hit = _CC_CACHE.get(key)
     if hit is not None and hit[0] == identity:
-        return hit[1]
+        return _copy_cc_entries(hit[1])
     entries = _parse_compile_commands_uncached(cc_path)
     with _CC_CACHE_LOCK:
         if len(_CC_CACHE) >= _GROUPS_CACHE_MAX:
             _CC_CACHE.clear()
-        _CC_CACHE[key] = (identity, entries)
+        _CC_CACHE[key] = (identity, _copy_cc_entries(entries))
     return entries
+
+
+def _copy_cc_entries(
+    entries: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]] | None:
+    """Fresh entry dicts and token lists for one cached compile-commands parse."""
+    if entries is None:
+        return None
+    return [{**entry, "tokens": list(entry["tokens"])} for entry in entries]
 
 
 def _parse_compile_commands_uncached(cc_path: Path) -> list[dict[str, Any]] | None:

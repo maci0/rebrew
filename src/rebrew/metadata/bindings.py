@@ -913,7 +913,11 @@ def _metadata_file_index(
     row dict in the store.
     """
     global _LAST_FILE_INDEX
-    last_owner, last_index = _LAST_FILE_INDEX
+    # The (owner, index) pair is one snapshot read under the lock every
+    # rebind takes: an unlocked unpack can tear across a peer's rebind
+    # between the load and the check, returning another document's rows.
+    with _METADATA_FILE_INDEX_LOCK:
+        last_owner, last_index = _LAST_FILE_INDEX
     if last_owner is entries_by_key:
         return copy_file_index(last_index) if copy else last_index
     key = id(entries_by_key)
