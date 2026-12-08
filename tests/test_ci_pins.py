@@ -1890,7 +1890,10 @@ class TestCiPins:
         assert "make c-sanitizer-check" in step["run"]
         assert "pkg-config libjson-c-dev" in step["run"]
         assert "c-sanitizer-check" in _makefile_prereqs("all")
-        assert "c-sanitizer-check" in _makefile_prereqs("check")
+        # `check` owns hooks only; `all` is the sole owner of the compile
+        # modes, so a push compiles the shipped .c once per mode, not
+        # once per job that reaches `check`.
+        assert "c-sanitizer-check" not in _makefile_prereqs("check")
 
     def test_sdist_check_and_sbom_pin_build_path_prefix_map(self) -> None:
         """Every `uv build` line maps the build dir; `sdist-check`/`sbom` did not.
@@ -3649,9 +3652,12 @@ unshare() {
         assert "SKIPPED-biome:" in recipe
         assert "SKIPPED-clang-format:" in recipe
         assert "SKIPPED-clang-tidy:" in recipe
-        assert "SKIPPED-c-unoptimized:" in recipe
-        assert "SKIPPED-c-optimized:" in recipe
-        assert "SKIPPED-c-sanitizer:" in recipe
+        # The compile modes are not `check` prerequisites (see the
+        # c-*-check prereq pins): no SKIPPED-c-* line, and none may creep
+        # back without also re-owning the duplicate build.
+        assert "SKIPPED-c-unoptimized:" not in recipe
+        assert "SKIPPED-c-optimized:" not in recipe
+        assert "SKIPPED-c-sanitizer:" not in recipe
         assert "SKIPPED-unshare:" in recipe
         # The mypy hook hard-fails without the sibling/extras (make mypy
         # preflights them), so the recipe probes them up front, names the
@@ -3664,6 +3670,12 @@ unshare() {
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
         assert "SKIPPED-hooks: ruff-check,ruff-format,mypy" in pre_commit_job
+        # The lint job owns each compile mode once; this job must name
+        # the skip instead of silently recompiling them via `make check`.
+        assert "SKIPPED-c-checks:" in pre_commit_job
+        assert "c-unoptimized-check" in pre_commit_job
+        assert "c-optimized-check" in pre_commit_job
+        assert "c-sanitizer-check" in pre_commit_job
 
     def test_make_check_names_pre_push_skips_under_any_skip_env(self) -> None:
         """``make check`` must name its pre-push skips even when SKIP is set.
@@ -3823,7 +3835,7 @@ unshare() {
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "c-unoptimized-check" in _makefile_prereqs("all")
-        assert "c-unoptimized-check" in _makefile_prereqs("check")
+        assert "c-unoptimized-check" not in _makefile_prereqs("check")
         recipe = text.split("\nc-unoptimized-check:\n", 1)[1].split("\n\n", 1)[0]
         assert "-O0" in recipe
         assert "-fsyntax-only" in recipe
@@ -3909,12 +3921,12 @@ unshare() {
         and the native unshare tests that would catch it skip where
         namespaces are unavailable. Pin the shipped flags, the temp-dir
         output (the gate installs nothing), the usage-exit smoke, and the
-        wiring into ``all``/``check`` and the CI lint job; run the gate
-        itself when cc/pkg-config/json-c are present.
+        wiring into ``all`` and the CI lint job (`check` repeats no mode);
+        run the gate itself when cc/pkg-config/json-c are present.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "c-optimized-check" in _makefile_prereqs("all")
-        assert "c-optimized-check" in _makefile_prereqs("check")
+        assert "c-optimized-check" not in _makefile_prereqs("check")
         recipe = text.split("\nc-optimized-check:\n", 1)[1].split("\n\n", 1)[0]
         assert "-O2" in recipe
         assert "-D_FORTIFY_SOURCE=2" in recipe
@@ -3964,8 +3976,8 @@ unshare() {
         check = pre_commit_job.index("\n          make check")
         install = "bash tools/ci_apt_install.sh clang-tidy pkg-config libjson-c-dev build-essential"
         assert install in pre_commit_job[:check]
-        # build-essential pins cc/gcc for `make check`'s C compile gates;
-        # without it they rode the floating runner image (or skipped green).
+        # build-essential pins cc/gcc for clang-tidy in this job; the
+        # compile modes themselves run only in the lint job (see above).
         assert "build-essential already provides cc" in ci or install in pre_commit_job[:check]
 
     def test_every_tracked_yaml_passes_the_configured_rules(self) -> None:

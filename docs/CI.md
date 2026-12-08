@@ -60,7 +60,9 @@ directly.
 - The lint job also runs `make clang-format-check`, `make clang-tidy-check`,
   `make c-unoptimized-check` (-O0 syntax check), `make c-optimized-check`
   (shipped `-O2` compile/link/usage run), and `make c-sanitizer-check` on the
-  shipped C source.
+  shipped C source. `make all` owns the three compile modes; `make check`
+  runs only the format/tidy pair, so a push compiles the shipped C once
+  per mode (lint job) instead of again in the pre-commit job.
 - Help and shell-output assertions use consistent terminal settings.
   `make test`, `make check`, and `make cli-contract` disable forced ANSI
   output, and the pytest plugin applies the same settings to

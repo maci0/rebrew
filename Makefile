@@ -1063,7 +1063,13 @@ c-sanitizer-check:
 
 # Run pre-commit checks on all files.  Match CI workflow env so Rich/typer
 # ANSI cannot split option names when GITHUB_ACTIONS/FORCE_COLOR is set.
-check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check warn-resembl ensure-uv
+# The shipped-C compile gates (c-unoptimized/optimized/sanitizer) are not
+# prerequisites here: `make all` owns them (the CI lint job runs each once),
+# and `make pr-check` runs `all` before `check`, so every gate still runs.
+# Keeping them out of `check` stops a `make all && make check` sequence —
+# and the CI lint + pre-commit jobs on one push — from compiling the one
+# shipped .c three times per mode for the same commit.
+check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check warn-resembl ensure-uv
 	@set -eu; \
 	if [ "$${SKIP:-}" ]; then \
 	  echo "SKIPPED-hooks: $$SKIP (from SKIP env; hooks skipped by pre-commit)"; \
@@ -1090,15 +1096,6 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	fi; \
 	if ! command -v clang-tidy >/dev/null 2>&1; then \
 	  echo "SKIPPED-clang-tidy: not on PATH (C analysis check skipped; CI installs it)"; \
-	fi; \
-	if ! command -v cc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 \
-	    || ! pkg-config --exists json-c; then \
-	  echo "SKIPPED-c-unoptimized: cc/pkg-config/json-c unavailable (unoptimized C check skipped; CI installs them)"; \
-	  echo "SKIPPED-c-optimized: cc/pkg-config/json-c unavailable (optimized C check skipped; CI installs them)"; \
-	fi; \
-	if ! command -v gcc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 \
-	    || ! pkg-config --exists json-c; then \
-	  echo "SKIPPED-c-sanitizer: gcc/pkg-config/json-c unavailable (sanitizer C check skipped; CI installs them)"; \
 	fi; \
 	if ! command -v unshare >/dev/null 2>&1; then \
 	  echo "SKIPPED-unshare: unshare not on PATH (native namespace tests will skip in 'make test'; CI probes it)"; \
@@ -1586,7 +1583,10 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # runs).  For full hook parity (hygiene + skills validate) also run
 # `make check` before a PR.
 # `all` checks .agents/skills/ directly. CI covers test_skills_sync.py via make
-# coverage, and the pre-commit pytest hook covers it only on push.
+# coverage, and the pre-commit pytest hook covers it only on push. `all` is
+# the sole owner of the shipped-C compile modes (-O0 syntax, -O2 shipped,
+# ASan/UBSan): CI's lint job runs each once and `test` builds the helper at
+# runtime, so no other target repeats them (`check` intentionally omits them).
 all: format-check clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check lint mypy audit coverage gen-fixtures-check gen-dispatch-schema-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
 
 # Mirror CI locally. `sdist-check` and `build-repro` depend on the
