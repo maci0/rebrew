@@ -84,7 +84,7 @@ Install `rebrew[pgsql]` and system `libpq` for the
 ## Development
 
 Follow the [contributor bootstrap](https://github.com/maci0/rebrew/blob/main/CONTRIBUTING.md#bootstrap-clean-clone)
-for host tools and the sibling `resembl` checkout (tag `v6.0.0`). `make help` lists contributor targets.
+for host tools and the sibling `resembl` checkout (tag `v7.0.1`). `make help` lists contributor targets.
 
 ## License
 

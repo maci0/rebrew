@@ -19,13 +19,13 @@ inputs:
   resembl-ref:
     description: Tag of maci0/resembl to clone into ../resembl (must match uv.lock).
     required: false
-    default: "v6.0.0"
+    default: "v7.0.1"
   resembl-sha:
     description: >-
       Commit the resembl-ref tag must resolve to. A retargeted tag fails the
       clone instead of silently changing the path dependency.
     required: false
-    default: "453916018b58fd417a0ea89132c23376d389d9e3"
+    default: "2fc84c4823ddf945e99b04673078d9f216ef16df"
   clone-resembl:
     description: >-
       Clone the sibling resembl checkout. Set to "false" for jobs whose sync

@@ -84,8 +84,8 @@ RESEMBL_LINK := $(abspath $(CURDIR)/../resembl)
 # distro/container images) silently replaced the pin and was recorded in
 # dist/rebrew.buildinfo as rust-version while rustc reported the real pin.
 # Command-line overrides (make FOO=bar) still win over these plain `=`.
-RESEMBL_REF = v6.0.0
-RESEMBL_SHA = 453916018b58fd417a0ea89132c23376d389d9e3
+RESEMBL_REF = v7.0.1
+RESEMBL_SHA = 2fc84c4823ddf945e99b04673078d9f216ef16df
 UV_VERSION = 0.13.10
 BUN_VERSION = 1.4.5
 RUST_VERSION = 1.99.1
