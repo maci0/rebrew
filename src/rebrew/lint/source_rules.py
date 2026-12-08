@@ -368,6 +368,8 @@ def documented_assembly_symbols(
     filepath: Path,
     target_modules: Iterable[str] | None,
     metadata_dir: Path,
+    *,
+    preloaded_provenance: dict[str, list[Any]] | None = None,
 ) -> set[str]:
     """Symbols in *filepath* whose original assembly is documented and current.
 
@@ -385,11 +387,15 @@ def documented_assembly_symbols(
         return set()
     try:
         relative = resolved_path(filepath).relative_to(resolved_path(metadata_dir)).as_posix()
-        records = [
-            record
-            for record in load_source_provenance(metadata_dir)
-            if record.file == relative and record.module in folded
-        ]
+        if preloaded_provenance is not None:
+            candidates = preloaded_provenance.get(relative, ())
+            records = [record for record in candidates if record.module in folded]
+        else:
+            records = [
+                record
+                for record in load_source_provenance(metadata_dir)
+                if record.file == relative and record.module in folded
+            ]
         hashes = function_definition_hashes(source) if records else {}
         return {r.symbol for r in records if hashes.get(r.symbol) == r.source_hash}
     except OSError, ValueError, ImportError:
@@ -896,13 +902,20 @@ def check_W022_zero_init_bss(
             )
 
 
-def check_W023_default_func_names(result: LintResult, lines: list[str], pedantic: bool) -> None:
+def check_W023_default_func_names(
+    result: LintResult,
+    lines: list[str],
+    pedantic: bool,
+    *,
+    source: str | None = None,
+) -> None:
     """Warn about functions with default names (W023) when --pedantic is used."""
     if not pedantic:
         return
     from rebrew.c_syntax.parser import find_c_function_definitions
 
-    for func_name, line_num in find_c_function_definitions("\n".join(lines)):
+    text = source if source is not None else "\n".join(lines)
+    for func_name, line_num in find_c_function_definitions(text):
         if is_placeholder_name(func_name):
             result.warning(
                 line_num,
@@ -911,7 +924,12 @@ def check_W023_default_func_names(result: LintResult, lines: list[str], pedantic
             )
 
 
-def check_style_rules(result: LintResult, cfg: ProjectConfig | None) -> None:
+def check_style_rules(
+    result: LintResult,
+    cfg: ProjectConfig | None,
+    *,
+    source: str | None = None,
+) -> None:
     """Check code style rules from project config (W024-W027)."""
     if cfg is None:
         return
@@ -922,7 +940,8 @@ def check_style_rules(result: LintResult, cfg: ProjectConfig | None) -> None:
     if naming != "none":
         from rebrew.c_syntax.parser import find_c_function_definitions
 
-        for func_name, line_num in find_c_function_definitions("\n".join(lines)):
+        text = source if source is not None else "\n".join(lines)
+        for func_name, line_num in find_c_function_definitions(text):
             if naming == "snake_case" and not _SNAKE_CASE_RE.fullmatch(func_name):
                 result.warning(line_num, "W024", f"Function '{func_name}' should be snake_case")
             elif naming == "camelCase" and not _CAMEL_CASE_RE.fullmatch(func_name):
@@ -1027,6 +1046,7 @@ def lint_file(
     preloaded_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_historical_sources: set[Path] | None = None,
     preloaded_source_files: frozenset[str] | None = None,
+    preloaded_provenance: dict[str, list[Any]] | None = None,
     metadata_directory: Path | None = None,
     function_index: tuple[set[int], list[tuple[int, int, str]]] | None = None,
     pedantic: bool = False,
@@ -1054,6 +1074,8 @@ def lint_file(
         preloaded_source_files: Metadata-root-relative names that hold a
                         source-purpose row, shared by a batch. Without this,
                         every linted file re-reads and stat-walks the store.
+        preloaded_provenance: Pre-indexed mapping of metadata-root-relative
+                        filename to assembly provenance records shared by a batch.
         metadata_directory: Metadata location already resolved by the batch.
         function_index: ``(starts, spans)`` from the target function list
                         (built once per batch); enables the W028
@@ -1406,7 +1428,9 @@ def lint_file(
     code_lines = strip_all(lines, strip_line=strip_line)  # one strip pass shared by E023/W020/W022
     if not _file_modules and _own_module:
         _file_modules.add(_own_module)
-    _documented_assembly = documented_assembly_symbols(text, filepath, _file_modules, directory)
+    _documented_assembly = documented_assembly_symbols(
+        text, filepath, _file_modules, directory, preloaded_provenance=preloaded_provenance
+    )
     check_E023_naked_asm(
         result,
         lines,
@@ -1441,7 +1465,7 @@ def lint_file(
         lines,
         metadata_backed or (all_headers[0][1]["has_new"] if all_headers else False),
     )
-    check_W023_default_func_names(result, lines, pedantic)
+    check_W023_default_func_names(result, lines, pedantic, source=text)
     check_W030_va_order(result, all_headers, lines)
-    check_style_rules(result, cfg)
+    check_style_rules(result, cfg, source=text)
     return result

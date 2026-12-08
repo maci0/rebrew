@@ -115,6 +115,7 @@ def lint_file(
     preloaded_data_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     preloaded_historical_sources: set[Path] | None = None,
     preloaded_source_files: frozenset[str] | None = None,
+    preloaded_provenance: dict[str, list[Any]] | None = None,
     metadata_directory: Path | None = None,
     function_index: tuple[set[int], list[tuple[int, int, str]]] | None = None,
     pedantic: bool = False,
@@ -132,6 +133,7 @@ def lint_file(
         preloaded_data_metadata=preloaded_data_metadata,
         preloaded_historical_sources=preloaded_historical_sources,
         preloaded_source_files=preloaded_source_files,
+        preloaded_provenance=preloaded_provenance,
         metadata_directory=metadata_directory,
         function_index=function_index,
         pedantic=pedantic,
@@ -308,9 +310,10 @@ def main(
         _preloaded_data_metadata = load_data_metadata(metadata_directory, deepcopy=False)
     historical_sources: set[Path] | None = None
     source_files: frozenset[str] | None = None
+    provenance_by_file: dict[str, list[Any]] | None = None
     if cfg is not None:
         from rebrew.metadata.binding_history import historical_source_files
-        from rebrew.metadata.source_provenance import load_source_files
+        from rebrew.metadata.source_provenance import load_source_files, load_source_provenance
 
         assert metadata_directory is not None
         historical_sources = {
@@ -323,6 +326,12 @@ def main(
         # glob the whole metadata collection once per source (`--fix` and the
         # plain check share this path).
         source_files = frozenset(record.file for record in load_source_files(metadata_directory))
+        provenance_by_file = {}
+        try:
+            for prov in load_source_provenance(metadata_directory):
+                provenance_by_file.setdefault(prov.file, []).append(prov)
+        except OSError, ValueError:
+            provenance_by_file = {}
     # Pre-load the function list once for the whole batch (W028).
     function_index = build_function_index(cfg) if cfg else None
     # Section resolver for W016 autofix (DATA/GLOBAL bindings missing SECTION):
@@ -391,12 +400,15 @@ def main(
             preloaded_data_metadata=_preloaded_data_metadata,
             preloaded_historical_sources=historical_sources,
             preloaded_source_files=source_files,
+            preloaded_provenance=provenance_by_file,
             metadata_directory=metadata_directory,
             function_index=function_index,
             pedantic=pedantic,
             section_for_va=section_for_va,
             section_hits=section_hits,
         )
+        if result.headers is not None:
+            result.lines = []
         all_results.append(result)
         if result.passed:
             passed += 1
