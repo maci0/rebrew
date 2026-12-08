@@ -128,6 +128,10 @@
 - **Breaking:** `rebrew.coverage.toml.read_toml_text` is removed; import `read_toml_text` from `rebrew.utils`, which defines it.
 - **Fixed:** `rebrew build link-order` (`rebrew.buildsys.link_order.order_sources`) again lists a source with no function record for the target after the ordered ones; since the per-file lookup became one batched inventory read, which yields only files that have records, such a source was silently left out of the link order.
 - **Breaking:** `rebrew.formats.relocations.extract_bytes_at_va` is removed; import `extract_bytes_at_va` from `rebrew.formats.binary_loader`, which defines it.
+- **Breaking:** module-scope re-exports no longer imported where they were: `rebrew.source.anchors.console`, `rebrew.source.anchors.json_print`, `rebrew.source.cflags.console`, `rebrew.source.cflags.json_print`, `rebrew.source.organize.console`, `rebrew.source.organize.json_print` and `rebrew.verify.placement.option_default` (import from `rebrew.cli`), `rebrew.verify.cache.read_json_text` (import from `rebrew.utils`), `rebrew.source.selection.bind_compiled_source` (import from `rebrew.function_providers`), and `rebrew.source.organization.source_definitions` (import `definitions` from `rebrew.source.c_rename`).
+- **Breaking:** `rebrew.metadata.bindings.make_function_binding` is removed; construct a `rebrew.metadata.bindings.SourceBinding` directly.
+- **Breaking:** `rebrew.catalog.loaders.cached_function_by_va` (re-exported as `rebrew.catalog.cached_function_by_va`) returns a read-only `Mapping[int, Mapping[str, Any]]` (`types.MappingProxyType`) instead of a `dict`, and `rebrew.coverage.toml.load_all_coverage_from` (re-exported as `rebrew.coverage.dashboard.load_all_coverage_from`) returns a read-only `Mapping[str, CoverageSnapshot]`; callers that mutate the result copy it first with `dict(...)`.
+- **Breaking:** `rebrew.init_profiles.DEFAULT_REBREW_TOML` (re-exported as `rebrew.init.DEFAULT_REBREW_TOML`) changed value: the `arch` comment lists every `ARCH_PRESETS` key instead of the five x86/ARM presets.
 
 ## [6.118.0] - 2026-12-08
 
