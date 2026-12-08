@@ -99,9 +99,10 @@ columns. JSON and source/assembly exports retain their machine-readable formats.
 A confirmation prompt rejects non-terminal stdin before reading it.
 `cache clear`, `cfg target remove`, `cfg module remove`,
 `coverage catalog --fix-sizes`, `source merge`, and `source split` need a
-terminal or `--force`. A piped answer does not approve. The refusal exits 2.
+terminal or `--force`; `export decompme` needs a terminal or `--publish`.
+A piped answer does not approve. The refusal exits 2.
 In JSON mode the kind is `confirmation_required`, and those writes require
-`--force` instead of prompting.
+`--force` (or `--publish` for `export decompme`) instead of prompting.
 A compile the toolchain ran and rejected (`rebrew test`'s COMPILE ERROR) exits 2
 with kind `toolchain_rejected` and the compiler's diagnostics as the message; a
 toolchain or compile service that could not run yields `NOT_RUN`. `test` exits 2
