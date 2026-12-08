@@ -753,6 +753,7 @@ def adopt_cmd(
     from rebrew.metadata.storage import input_digest, metadata_store
     from rebrew.source.rename_ops import c_name_from_symbol
     from rebrew.utils import (
+        is_safe_c_ident,
         library_header_name,
         preset_module_key,
         sha256_file,
@@ -833,7 +834,7 @@ def adopt_cmd(
     if family is None:
         error_exit(f"cannot derive the archive family from {object_label}", json_mode=json_output)
     name = c_name_from_symbol(symbol)
-    if not name.isidentifier():
+    if not is_safe_c_ident(name):
         name = _safe_library_name(symbol)
     header = cfg.reversed_dir / library_header_name(family)
     try:

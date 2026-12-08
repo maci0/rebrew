@@ -145,7 +145,7 @@ def test_document_validation_is_pair_consistent(document: dict[str, Any]) -> Non
     for record in records:
         assert isinstance(record, AssemblyProvenance)
         assert record.file == record.file.strip() and record.file
-        assert record.symbol.isidentifier()
+        assert record.symbol.isascii() and record.symbol.isidentifier()
         assert len(record.source_hash) == 64
         assert set(record.source_hash) <= set("0123456789abcdef")
         assert record.evidence.strip() and len(record.evidence) <= 2000

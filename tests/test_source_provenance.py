@@ -102,6 +102,11 @@ class TestSourceProvenance:
             document_assembly(tmp_path, _source(tmp_path), "fill0", "CLIENT", evidence)
         assert not (tmp_path / SOURCE_PROVENANCE_FILENAME).exists()
 
+    @pytest.mark.parametrize("evidence", ["é" * 2000, "e\u0301" * 2000])
+    def test_nfd_evidence_at_limit_writes(self, tmp_path: Path, evidence: str) -> None:
+        report = document_assembly(tmp_path, _source(tmp_path), "fill0", "CLIENT", evidence)
+        assert report["evidence"]["evidence"] == evidence
+
     @pytest.mark.parametrize(
         "content", ["", "broken = [", "format = 1.0\ndefinitions = {}", "format = 1\nunknown = {}"]
     )

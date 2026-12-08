@@ -44,6 +44,7 @@ lazy from rebrew.metadata.storage import (
     metadata_write_lock,
 )
 lazy from rebrew.utils import (
+    is_safe_c_ident,
     preset_module_key,
     read_source_text,
 )
@@ -174,7 +175,7 @@ def document_assembly(
     file = (directory / file).resolve()
     relative = file.relative_to(directory).as_posix()
     validate_identity_file(relative)
-    if not symbol.isidentifier() or not module.strip():
+    if not is_safe_c_ident(symbol) or not module.strip():
         raise ValueError("a C symbol and target module are required")
     module = preset_module_key(module)
     entry = None

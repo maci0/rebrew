@@ -5,7 +5,7 @@ groups its commonly used helpers by purpose.
 
 - **Text and identifiers**: ``strip_bidi_format``, ``html_safe_text``, ``escape_log_text``, ``strip_body``,
   ``strip_comment_blocks``, ``strip_generated_timestamp``, ``filename_component``,
-  ``is_safe_c_ident``, ``c_comment_safe``, ``pe_name_token``, ``fold_ident``,
+  ``is_safe_c_ident``, ``within_char_limit``, ``c_comment_safe``, ``pe_name_token``, ``fold_ident``,
   ``ascii_slug``, ``preset_module_key``, ``toml_safe``,
   ``parse_int_literal``, ``parse_c_integer_literal``, ``source_newline``,
   ``safe_shlex_split``, ``untrusted_literal`` / ``untrusted_text`` /
@@ -731,6 +731,20 @@ def floor_pct(part: float, whole: float, decimals: int = 1) -> float:
 def is_safe_c_ident(name: str) -> bool:
     """True when *name* can be emitted verbatim as a C identifier."""
     return bool(_C_IDENT_RE.match(name))
+
+
+def within_char_limit(text: str, limit: int) -> bool:
+    """True when *text* fits *limit* characters, counted in NFC code points.
+
+    The documented unit at every limit site is "characters", but ``len``
+    counts code points of the spelling as given, so one text passes NFC
+    and fails NFD (``"é" * 2000`` vs ``"e\\u0301" * 2000``). Counting the
+    NFC form makes the verdict spelling-independent without rewriting
+    the stored text. ASCII needs no normalize pass.
+    """
+    if text.isascii():
+        return len(text) <= limit
+    return len(unicodedata.normalize("NFC", text)) <= limit
 
 
 def c_comment_safe(text: str) -> str:

@@ -27,7 +27,7 @@ lazy from rebrew.metadata.document import (
 )
 lazy from rebrew.metadata.lazydoc import peek
 lazy from rebrew.metadata.storage import input_digest, metadata_store, metadata_write_lock
-lazy from rebrew.utils import is_safe_c_ident, preset_module_key
+lazy from rebrew.utils import is_safe_c_ident, preset_module_key, within_char_limit
 
 # History stores only the claim and its measurement, never another copy of history.
 _PREVIOUS_FIELDS = frozenset(FUNCTION_IDENTITY_FIELDS) | {
@@ -60,7 +60,7 @@ def validate_binding_history(value: Any) -> list[dict[str, Any]]:
         if event["action"] not in {"retire", "rebind"}:
             raise ValueError("invalid source binding history action")
         reason = event["reason"]
-        if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
+        if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
             raise ValueError("binding reason must contain 1–2000 characters")
         if not isinstance(event["changed_at"], str):
             raise ValueError("binding history changed_at requires a timezone")
@@ -138,7 +138,7 @@ def validated_history(entry: dict[str, Any]) -> list[dict[str, Any]]:
         if event["action"] not in {"retire", "rebind"}:
             raise ValueError("invalid source binding history action")
         reason = event["reason"]
-        if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
+        if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
             raise ValueError("binding reason must contain 1–2000 characters")
         if not isinstance(event["changed_at"], str):
             raise ValueError("binding history changed_at requires a timezone")
@@ -238,7 +238,7 @@ def _validate_change(
     """Reject a malformed change before any store is read."""
     if not module or not isinstance(va, int) or isinstance(va, bool) or va < 0:
         raise ValueError("source binding changes require a module and non-negative VA")
-    if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
+    if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
         raise ValueError("binding reason must contain 1–2000 characters")
     if counterpart_va is not None and (
         not isinstance(counterpart_va, int)

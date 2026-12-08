@@ -5,7 +5,7 @@ lazy import unicodedata
 lazy from pathlib import PurePosixPath
 lazy from typing import Any
 
-lazy from rebrew.utils import preset_module_key
+lazy from rebrew.utils import is_safe_c_ident, preset_module_key, within_char_limit
 
 
 def validate_identity_file(value: str) -> str:
@@ -114,7 +114,9 @@ def validate_source_document(
         for symbol, modules in symbols.items():
             if (
                 not isinstance(symbol, str)
-                or not symbol.isidentifier()
+                # A C symbol, not a Python identifier: isidentifier() accepts
+                # café/名前, which no C definition can carry.
+                or not is_safe_c_ident(symbol)
                 or not isinstance(modules, dict)
             ):
                 raise ValueError(f"invalid source definition {file!r}: {symbol!r}")
@@ -135,7 +137,11 @@ def validate_source_document(
                     or not _HEX_DIGITS.issuperset(digest)
                 ):
                     raise ValueError(f"invalid source hash for {symbol!r}")
-                if not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 2000:
+                if (
+                    not isinstance(evidence, str)
+                    or not evidence.strip()
+                    or not within_char_limit(evidence, 2000)
+                ):
                     raise ValueError(
                         f"original-assembly evidence for {symbol!r} must contain 1–2000 characters"
                     )

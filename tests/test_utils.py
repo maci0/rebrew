@@ -47,6 +47,7 @@ from rebrew.utils import (
     retry_log_detail,
     run_process_group,
     strip_bidi_format,
+    within_char_limit,
 )
 
 
@@ -2292,6 +2293,17 @@ class TestIsSafeCIdent:
     def test_anchored_at_both_ends(self) -> None:
         """A valid prefix followed by junk is still junk."""
         assert not is_safe_c_ident('ok; system("x")')
+
+
+class TestWithinCharLimit:
+    def test_spelling_independent(self) -> None:
+        """One text, NFC and NFD, gets one verdict at the character limit."""
+        assert within_char_limit("é" * 2000, 2000)
+        assert within_char_limit("e\u0301" * 2000, 2000)
+        assert not within_char_limit("é" * 2001, 2000)
+        assert not within_char_limit("e\u0301" * 2001, 2000)
+        assert within_char_limit("x" * 2000, 2000)
+        assert not within_char_limit("x" * 2001, 2000)
 
 
 class TestUntrustedIdent:

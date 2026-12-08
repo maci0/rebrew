@@ -21,6 +21,7 @@ lazy from rebrew.metadata.functions import (
     resolve_metadata_dir,
 )
 lazy from rebrew.metadata.storage import input_digest, metadata_store, metadata_write_lock
+lazy from rebrew.utils import within_char_limit
 
 
 def validate_native_identity(value: Any) -> dict[str, Any]:
@@ -50,7 +51,7 @@ def validate_native_identity(value: Any) -> dict[str, Any]:
     if (
         not isinstance(value["reason"], str)
         or not value["reason"].strip()
-        or len(value["reason"]) > 2000
+        or not within_char_limit(value["reason"], 2000)
     ):
         raise ValueError("native identity reason must contain 1–2000 characters")
     if not isinstance(value["reviewed_at"], str):
