@@ -117,6 +117,7 @@
 - **Fixed:** `make check` passes shellcheck again: `tools/ci_apt_install.sh` sets `shopt -s inherit_errexit` like the other CI install scripts, clearing SC2311 for the `pinned` calls inside command substitutions.
 - **Fixed:** `rebrew toolchain vendor` refuses a tar whose symlink resolves to itself (for example `package/` with an empty target) with `ToolchainError` instead of crashing with `RecursionError`: `tarfile` retries a link it cannot create by extracting the member it points to, which was the same member. The two crafted bzip2 tars Hypothesis found are pinned in `tests/fixtures/toolchain_tar/`.
 - **Fixed:** `make clang-tidy-check` passes with clang-tidy 23 (LLVM 23.1.5), which reported 11 errors in `src/rebrew/compiler/unshare_runner.c` under the checks the tree enables: signed operands of `&`/`|` (namespace flags, the mount bitmask shift, `msg_flags`, `revents`) and `int` results assigned to `bool` (mount overlap and option tests). The operands are unsigned and the conversions explicit; the runner accepts and rejects the same configurations.
+- **Fixed:** `make coverage` keeps its shard logs: the packaging tests deleted the repository's `build/` before building their fixture wheel, which removed `build/coverage` while the coverage shards were running, and `tools/coverage_shards.py` crashed on the missing `shard-0.log`. They now point setuptools at a fresh `build_base` of their own (`DIST_EXTRA_CONFIG`) and never touch `build/`.
 
 ## [6.118.0] - 2026-12-08
 

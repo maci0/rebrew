@@ -193,13 +193,19 @@ def _build_dist(out: Path, kind: str, uv_cache_dir: str) -> str:
     because setuptools packs every file left in ``build/lib`` into the wheel
     (``install_lib`` copy_tree): residue from an aborted or bare ``uv build``
     — e.g. a module renamed since — ships in the wheel while the sdist,
-    which never reads ``build/``, drops it.  Mirror that clean here so the
-    fixture wheel is the artifact a clean tree produces, not the residue.
+    which never reads ``build/``, drops it.  Here setuptools builds in a
+    fresh ``build_base`` under *out* (``DIST_EXTRA_CONFIG``), so the fixture
+    wheel is the artifact a clean tree produces and the repository's
+    ``build/`` (the coverage gate's ``build/coverage``) is never touched.
     """
     import shutil
 
-    for residue in (ROOT / "build", ROOT / "rebrew.egg-info", PKG.parent / "rebrew.egg-info"):
+    for residue in (ROOT / "rebrew.egg-info", PKG.parent / "rebrew.egg-info"):
         shutil.rmtree(residue, ignore_errors=True)
+    work = out / ".build"
+    work.mkdir()
+    config = work / "setup.cfg"
+    config.write_text(f"[build]\nbuild_base = {work}\n", encoding="utf-8")
     env = {
         **os.environ,
         "UV_CACHE_DIR": uv_cache_dir,
@@ -207,17 +213,21 @@ def _build_dist(out: Path, kind: str, uv_cache_dir: str) -> str:
         "TZ": "UTC",
         "LC_ALL": "C",
         "PYTHONHASHSEED": "0",
+        "DIST_EXTRA_CONFIG": str(config),
     }
-    proc = subprocess.run(
-        ["uv", "build", f"--{kind}", "--out-dir", str(out)],
-        cwd=ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=env,
-    )
+    try:
+        proc = subprocess.run(
+            ["uv", "build", f"--{kind}", "--out-dir", str(out)],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
+    finally:
+        shutil.rmtree(work)
     assert proc.returncode == 0, proc.stderr or proc.stdout
     (archive,) = out.glob("*.whl" if kind == "wheel" else "*.tar.gz")
     return archive.name
@@ -2199,6 +2209,30 @@ class TestSdistManifest:
         with tarfile.open(sdist) as tf:
             exec_files = [m.name for m in tf.getmembers() if m.isfile() and (m.mode & 0o111)]
         assert exec_files == [], f"normalized sdist has executable files: {exec_files}"
+
+    def test_wheel_build_leaves_the_repo_build_directory(
+        self, tmp_path: Path, uv_cache_dir: str
+    ) -> None:
+        """Building the fixture wheel neither removes nor writes ``ROOT/build``.
+
+        The coverage gate keeps its shard logs and junit records in
+        ``build/coverage`` while this suite runs; removing ``build/`` lost
+        them mid-run and crashed the gate.
+        """
+        build = ROOT / "build"
+        created = not build.exists()
+        build.mkdir(exist_ok=True)
+        marker = build / f"keep-{os.getpid()}-{tmp_path.name}"
+        marker.write_text("kept\n", encoding="utf-8")
+        before = sorted(build.iterdir())
+        try:
+            _build_dist(tmp_path, "wheel", uv_cache_dir)
+            assert marker.is_file()
+            assert sorted(build.iterdir()) == before
+        finally:
+            marker.unlink(missing_ok=True)
+            if created and not any(build.iterdir()):
+                build.rmdir()
 
     def test_built_wheel_ships_skill_tree_and_typing_marker(self, wheel: Path) -> None:
         """Wheel must carry every on-disk skill asset plus Typing :: Typed."""
