@@ -46,7 +46,7 @@ lazy from rebrew.config import ProjectConfig
 lazy from rebrew.lint.cflags import codegen_cflags_key
 lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import atomic_write_text, preset_module_key
+lazy from rebrew.utils import atomic_write_text, preset_module_key, resolved_path
 lazy from rebrew.workspace.config import config_path
 
 _CMAKE_TARGET_RE = re.compile(r"[A-Za-z0-9_.+-]+")
@@ -110,14 +110,14 @@ def collect(
     project_root = getattr(cfg, "root", None)
     from rebrew.metadata.functions import load_metadata
 
-    function_entries = load_metadata(metadata_dir, deepcopy=False)
+    function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     target_key = preset_module_key(target_module_name)
     # iter_sources (not a bare reversed_dir rglob): shared sources serve every
     # target and need CMake flags too, and the glob honours source_ext
     # (a bare "*.c" drops every .cpp source).
     candidates: list[tuple[Path, Path]] = []
     for src in iter_sources(cfg.reversed_dir, cfg):
-        resolved_src = src.resolve()
+        resolved_src = resolved_path(src)
         if source_paths is not None and resolved_src not in source_paths:
             continue
         candidates.append((src, resolved_src))
@@ -127,10 +127,12 @@ def collect(
     with batch_override_scope():
         for src, parsed in iter_source_bindings(
             [src for src, _ in candidates],
+            target=target_module_name,
             metadata_dir=metadata_dir,
             project_root=project_root,
             inventory_only=True,
             function_entries=function_entries,
+            include_evidence=False,
         ):
             resolved_src = resolved_by_src[src]
             entries = [

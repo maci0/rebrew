@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import threading
-lazy import copy
 lazy from collections.abc import Iterable
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
@@ -29,7 +28,13 @@ lazy from rebrew.metadata.document import (
 )
 lazy from rebrew.metadata.lazydoc import peek
 lazy from rebrew.metadata.storage import input_digest, metadata_store, metadata_write_lock
-lazy from rebrew.utils import is_safe_c_ident, preset_module_key, resolved_path, within_char_limit
+lazy from rebrew.utils import (
+    clone_plain,
+    is_safe_c_ident,
+    preset_module_key,
+    resolved_path,
+    within_char_limit,
+)
 
 # History stores only the claim and its measurement, never another copy of history.
 _PREVIOUS_FIELDS = frozenset(FUNCTION_IDENTITY_FIELDS) | {
@@ -42,19 +47,17 @@ _PREVIOUS_FIELDS = frozenset(FUNCTION_IDENTITY_FIELDS) | {
     "blocker",
     "blocker_delta",
 }
+_EVENT_KEYS = frozenset(
+    {"action", "reason", "changed_at", "previous", "replacement", "counterpart_va"}
+)
+_EVENT_ACTIONS = frozenset({"retire", "rebind"})
+_REPLACEMENT_FIELDS = frozenset(FUNCTION_IDENTITY_FIELDS)
 
 
 def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:
-    if not isinstance(event, dict) or set(event) != {
-        "action",
-        "reason",
-        "changed_at",
-        "previous",
-        "replacement",
-        "counterpart_va",
-    }:
+    if not isinstance(event, dict) or event.keys() != _EVENT_KEYS:
         raise ValueError("invalid source binding history event")
-    if event["action"] not in {"retire", "rebind"}:
+    if event["action"] not in _EVENT_ACTIONS:
         raise ValueError("invalid source binding history action")
     reason = event["reason"]
     if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
@@ -68,11 +71,11 @@ def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:
     if normalize:
         event = {**event, "changed_at": stamp.astimezone(UTC).isoformat()}
     previous, replacement = event["previous"], event["replacement"]
-    if not isinstance(previous, dict) or set(previous) - _PREVIOUS_FIELDS:
+    if not isinstance(previous, dict) or not (previous.keys() <= _PREVIOUS_FIELDS):
         raise ValueError("invalid previous binding claim")
     if "verification" in previous:
         validate_provenance_table("verification", previous["verification"])
-    if not isinstance(replacement, dict) or set(replacement) - set(FUNCTION_IDENTITY_FIELDS):
+    if not isinstance(replacement, dict) or not (replacement.keys() <= _REPLACEMENT_FIELDS):
         raise ValueError("invalid replacement binding claim")
     for claim in (previous, replacement):
         for key in FUNCTION_IDENTITY_FIELDS:
@@ -91,7 +94,7 @@ def validate_binding_history(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         raise ValueError("binding_history must be an array")
     checked: list[dict[str, Any]] = [_check_event(event, normalize=True) for event in value]
-    return copy.deepcopy(checked)
+    return clone_plain(checked)
 
 
 def _resolved_root(resolved_roots: dict[Path, Path], root: Path) -> Path:
@@ -490,9 +493,7 @@ def _apply_change(
                 raise ValueError(
                     f"replacement definition/symbol already belongs to {other_module}.0x{other_va:x}"
                 )
-    previous = {
-        key: copy.deepcopy(value) for key, value in entry.items() if key in _PREVIOUS_FIELDS
-    }
+    previous = {key: clone_plain(value) for key, value in entry.items() if key in _PREVIOUS_FIELDS}
     event = {
         "action": "retire" if identity is None else "rebind",
         "reason": reason.strip(),

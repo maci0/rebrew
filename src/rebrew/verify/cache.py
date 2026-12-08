@@ -17,7 +17,6 @@ import threading
 from dataclasses import dataclass, fields
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
-lazy import copy
 lazy import hashlib
 lazy import json
 lazy import logging
@@ -38,6 +37,7 @@ from rebrew.verify.hash import (
 )
 lazy from rebrew.utils import (
     atomic_write_text,
+    clone_plain,
     file_lock,
     is_racy_stat,
     load_tomllib,
@@ -432,7 +432,7 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
         if key in _VERIFY_CACHE_MEMO:
             if content_hash is not None and _VERIFY_CACHE_MEMO_HASH.get(key) == content_hash:
                 cached = _VERIFY_CACHE_MEMO[key]
-                return copy.deepcopy(cached) if isolate and cached is not None else cached
+                return clone_plain(cached) if isolate and cached is not None else cached
             # Same stat, different (or unreadable) bytes: drop the stale
             # memo entry; the read below re-parses and re-memoizes.
             _VERIFY_CACHE_MEMO.pop(key, None)
@@ -462,12 +462,12 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
     if not stable:
         # File changed (or vanished) mid-read: return what we read without
         # memoizing it under a key that may already describe other bytes.
-        return copy.deepcopy(raw) if isolate and raw is not None else raw
+        return clone_plain(raw) if isolate and raw is not None else raw
     with _VERIFY_CACHE_MEMO_LOCK:
         # Another thread may have filled the same key while we decoded.
         if key in _VERIFY_CACHE_MEMO:
             cached = _VERIFY_CACHE_MEMO[key]
-            return copy.deepcopy(cached) if isolate and cached is not None else cached
+            return clone_plain(cached) if isolate and cached is not None else cached
         # Drop prior fingerprints for this path before storing — otherwise each
         # verify rewrite orphans a full decoded dict under the old mtime key.
         _drop_memo_for(path_key)
@@ -479,7 +479,7 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
         # evicted fingerprint forever.
         for stale in [k for k in _VERIFY_CACHE_MEMO_HASH if k not in _VERIFY_CACHE_MEMO]:
             _VERIFY_CACHE_MEMO_HASH.pop(stale, None)
-    return copy.deepcopy(raw) if isolate and raw is not None else raw
+    return clone_plain(raw) if isolate and raw is not None else raw
 
 
 #: A row's byte counts, as ``rebrew test --json`` names them; null when the

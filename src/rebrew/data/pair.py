@@ -335,8 +335,10 @@ def _check_proposals(plan: list[dict[str, Any]]) -> None:
             key=lambda span: (span[0], span[1]),
         )
         conflicts: set[int] = set()
+        n_spans = len(spans)
         for i, (start, end, p) in enumerate(spans):
-            for other, _other_end, q in spans[i + 1 :]:
+            for j in range(i + 1, n_spans):
+                other, _other_end, q = spans[j]
                 if other >= end:
                     break
                 same = start == other and all(

@@ -193,14 +193,21 @@ def _ensure_runs_dir(project_root: Path) -> Path:
     return d / _GA_RUNS_FILE
 
 
+_SOLUTION_ENTRY_FIELDS: frozenset[str] | None = None
+
+
 def _entry_from_record(item: dict[str, Any]) -> SolutionEntry | None:
     """Build a SolutionEntry from a win record.
 
     Returns None when the record is not a usable win (missing fields, wrong
     types) — a malformed record must not break seeding for the whole batch.
     """
+    global _SOLUTION_ENTRY_FIELDS
+    known = _SOLUTION_ENTRY_FIELDS
+    if known is None:
+        known = frozenset(f.name for f in dataclasses.fields(SolutionEntry))
+        _SOLUTION_ENTRY_FIELDS = known
     try:
-        known = {f.name for f in dataclasses.fields(SolutionEntry)}
         entry = SolutionEntry(**{k: v for k, v in item.items() if k in known})
     except TypeError:
         return None  # missing required field

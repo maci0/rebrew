@@ -226,11 +226,13 @@ def _build_win32_simprocs() -> dict[str, type]:
             state.libc.max_str_len, state.libc.max_buffer_size, state.libc.buf_symbolic_bytes
         )
         chars: list[int] = []
+        seen: set[int] = set()
         for offset in range(limit):
             val = state.solver.eval_one(local.memory.load(addr + offset, 1))
             if val == 0:
                 return chars
-            if val not in chars:
+            if val not in seen:
+                seen.add(val)
                 chars.append(val)
         raise angr.errors.SimProcedureError(f"string has no definite NUL within {limit} bytes")
 

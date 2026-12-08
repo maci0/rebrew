@@ -394,6 +394,8 @@ def parse_structs(
     C forbids embedding cycles, so the pass count is bounded by the number
     of structs.
     """
+    if "struct" not in source_text:
+        return {}
     from rebrew.c_syntax.parser import parse_c_source
 
     tree, source = parse_c_source(source_text)
@@ -426,6 +428,8 @@ def parse_structs(
         yield from node.children
 
     walk_tree(tree.root_node, collect)
+    if not bodies:
+        return {}
 
     def signature(defs: dict[str, StructDef]) -> dict[str, tuple[int, bool, int, tuple[Any, ...]]]:
         return {n: (d.size, d.complete, d.alignment, tuple(d.fields)) for n, d in defs.items()}
