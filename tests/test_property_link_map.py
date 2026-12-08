@@ -177,6 +177,12 @@ class TestLinkMapNeverCrashes:
 
 
 class TestLinkMapInvariants:
+    # A symbol named like a hex length (``1H``) also fits the segment-row
+    # pattern; it must not register its address column as a section.
+    @example(
+        segment="0000:00000000 0H .data DATA",
+        symbol=" 0000:00000000 1H 000000000 <common>",
+    )
     @given(_segment_line(), _symbol_line())
     @settings(max_examples=_MAX_EXAMPLES)
     def test_section_is_the_covering_segment_row(self, segment: str, symbol: str) -> None:  # type: ignore[misc]

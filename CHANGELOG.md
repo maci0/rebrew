@@ -260,6 +260,7 @@
 - **Fixed:** `rebrew build symbol-stubs` no longer reads an extern whose name holds `$` or a non-ASCII letter (`A*$;`, `int café;`): tree-sitter-c accepts both in identifiers, but the generated stub file goes to MSVC6-era compilers, which take neither. `parse_extern_decl` now returns `None` for any name that fails `rebrew.utils.is_safe_c_ident`, the rule the rest of stub generation already applies.
 - **Fixed:** in `rebrew coverage progress-svg --mode map`, a target name longer than about 47 characters ran under its right-aligned block count (a 73-character name ended at 683px; `5 blocks, including libraries` starts at 464px). The name is now measured at the widest named advance against the room left of its count, wraps onto further lines that do not fit, and lowers that target's blocks and the rest of the figure by 18px per extra line. Maps whose names fit render byte for byte as before.
 - **Fixed:** the data-layout literal property test accepts `estimate_type_size` answering 0 for an extent it cannot price (`[]`, `int[n]`), and pins both as examples, instead of failing whenever Hypothesis draws one.
+- **Fixed:** link-map parsing no longer reads a symbol row whose name looks like a hex length (such as `1H`) as a segment row, which gave that symbol its own address column as its section.
 
 ## [6.118.0] - 2026-12-08
 

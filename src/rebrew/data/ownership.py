@@ -68,7 +68,9 @@ def _map_sections(text: str) -> dict[int, list[tuple[int, int, str]]]:
     segments: dict[int, list[tuple[int, int, str]]] = {}
     for line in text.splitlines():
         match = _MAP_SEGMENT_ROW.match(line)
-        if match is None:
+        # A symbol row named like a hex length (``1H``) fits both patterns;
+        # its hex address column marks it a symbol, never a segment row.
+        if match is None or _MAP_ROW.match(line) is not None:
             continue
         segment, start, length, name = match.groups()
         begin = int(start, 16)
