@@ -690,7 +690,10 @@ without ambiguity.
 
 **Base images.** `rebrew toolchain build` resolves the Dockerfile's `FROM`,
 including a default `ARG BASE_IMAGE`, and builds local Rebrew bases oldest
-first. `rebrew/base:1.0` supplies Wine, Wine32, DOSBox, download tools, and
+first. A `rebrew/` base with no Dockerfile in the checkout must already be
+present locally; the build refuses rather than pull it under that tag.
+`docker build --pull` is a boolean, so the build passes no pull flag.
+`rebrew/base:1.0` supplies Wine, Wine32, DOSBox, download tools, and
 `WINEDEBUG=-all`, `WINEPREFIX=/opt/wineprefix`, and `SDL_VIDEODRIVER=dummy`.
 Toolchain images add their compiler and wrapper. Vendored files live at the
 version directory's top level so the host and image share the layout.

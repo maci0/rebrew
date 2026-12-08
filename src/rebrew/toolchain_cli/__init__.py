@@ -870,11 +870,16 @@ def build_cmd(
     name: str = typer.Argument(..., help="Toolchain name (e.g. watcom-2.0-win32, msvc-6.0)"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Build a toolchain's docker image from the recompile-toolchains checkout."""
+    """Build a toolchain's docker image from the recompile-toolchains checkout.
+
+    Local `rebrew/` bases build first, oldest first. A `rebrew/` base the
+    checkout has no Dockerfile for must be present locally; it is never pulled.
+    """
 
     from rebrew.compiler.toolchain import (
         ToolchainError,
         get_toolchain,
+        image_present,
         require_toolchains_repo,
         swap_toolchain_image,
     )
@@ -933,6 +938,13 @@ def build_cmd(
         seen.add(base_from)
         dependency = repo / base_name
         if not (dependency / "Dockerfile").exists():
+            # docker build would fetch a missing base from a registry under this tag.
+            if not image_present(base_from, use_cache=False):
+                msg = (
+                    f"local base image {base_from!r} is not present locally and "
+                    f"{dependency} has no Dockerfile to build it"
+                )
+                error_exit(msg, json_mode=json_output)
             break
         bases.append((base_from, dependency))
     for base_tag, base_dir in reversed(bases):

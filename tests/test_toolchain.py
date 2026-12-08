@@ -3443,7 +3443,6 @@ class TestDockerBuildProcessGroup:
             "build",
             "--provenance=false",
             "--sbom=false",
-            "--pull=never",
             "--build-arg",
             "SOURCE_DATE_EPOCH=1767225600",
             "--build-arg",
@@ -3517,6 +3516,72 @@ class TestGeneratedBaseDependency:
         assert calls == [(f"rebrew/{item}:1.0", tmp_path / item) for item in chain] + [
             (spec.image, directory)
         ]
+
+
+class TestBuildPullPolicy:
+    """`rebrew toolchain build` never fetches a `rebrew/` base from a registry.
+
+    `docker build --pull` is a boolean ("always pull"), so a `--pull=never`
+    policy is refused by Docker's flag parser before anything builds.  The
+    command passes no pull flag and checks a `rebrew/` base it does not build
+    itself for local presence instead.
+    """
+
+    @staticmethod
+    def _invoke(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: str, *, present: bool
+    ) -> tuple[Any, list[list[str]], list[str]]:
+        from typer.testing import CliRunner
+
+        import rebrew.compiler.toolchain as tc
+        import rebrew.toolchain_cli as cli
+        from rebrew.app.main import app as umbrella
+
+        spec = ToolchainSpec(name="clock", image="rebrew/msvc:clock-win32")
+        directory = tmp_path / "msvc/clock-win32"
+        directory.mkdir(parents=True)
+        (directory / "Dockerfile").write_text("FROM rebrew/base:1.0\n")
+        argvs: list[list[str]] = []
+        inspected: list[str] = []
+
+        def run(argv: list[str], **_kwargs: object) -> _FakeProc:
+            argvs.append(argv)
+            return _FakeProc(0, "", "")
+
+        def image_present(tag: str, use_cache: bool = True, *, runtime: str | None = None) -> bool:
+            inspected.append(tag)
+            return present
+
+        monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", runtime)
+        monkeypatch.setattr(tc, "get_toolchain", lambda name: spec)
+        monkeypatch.setattr(tc, "require_toolchains_repo", lambda: tmp_path)
+        monkeypatch.setattr(tc, "swap_toolchain_image", lambda image, build: build())
+        monkeypatch.setattr(tc, "image_present", image_present)
+        monkeypatch.setattr(cli, "run_process_group", run)
+        result = CliRunner().invoke(umbrella, ["toolchain", "build", "clock", "--json"])
+        return result, argvs, inspected
+
+    @pytest.mark.parametrize("runtime", ["docker", "podman"])
+    def test_build_passes_no_pull_policy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: str
+    ) -> None:
+        result, argvs, inspected = self._invoke(tmp_path, monkeypatch, runtime, present=True)
+        assert result.exit_code == 0, result.output
+        assert cli_payload(result) == {"built": "rebrew/msvc:clock-win32"}
+        (argv,) = argvs
+        assert argv[:2] == [runtime, "build"]
+        assert not [word for word in argv if word.startswith("--pull")]
+        assert inspected == ["rebrew/base:1.0"]
+
+    def test_missing_unbuilt_base_is_refused_before_building(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result, argvs, inspected = self._invoke(tmp_path, monkeypatch, "docker", present=False)
+        assert result.exit_code == 2, result.output
+        assert argvs == []
+        assert inspected == ["rebrew/base:1.0"]
+        assert "rebrew/base:1.0" in result.output
+        assert "not present locally" in result.output
 
 
 @pytest.mark.parametrize(

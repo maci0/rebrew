@@ -6993,6 +6993,12 @@ supplies an expected hash for that profile.
 
 Build a toolchain's docker image from the recompile-toolchains checkout.
 
+Local `rebrew/` bases build first, oldest first. A `rebrew/` base the
+checkout has no Dockerfile for must be present locally; it is never pulled,
+and its absence exits 2 before anything builds. The build passes no `--pull`
+flag, so the digest-pinned distribution base at the bottom of the chain is
+pulled when it is missing.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `NAME` | str | required | Toolchain name (e.g. watcom-2.0-win32, msvc-6.0) |
