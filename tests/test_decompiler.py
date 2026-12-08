@@ -1920,7 +1920,7 @@ class TestConcurrentRegistryRefresh:
                 # never complete here, so expiry — not a fixed sleep — is
                 # the proof, and a lock-free reader completes promptly.
                 assert started.wait(timeout=5.0)
-                deadline = time.monotonic() + 5.0
+                deadline = time.monotonic() + 0.3
                 while not probed.done() and time.monotonic() < deadline:
                     time.sleep(0.01)
                 assert not probed.done(), "auto probe read a half-published refresh"

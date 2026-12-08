@@ -179,6 +179,31 @@ def _uncollectable_declared_tests(path: Path) -> list[str]:
     """
     violations: list[str] = []
 
+    def walk_nested_defs(stmts: list[ast.stmt], parent_name: str) -> None:
+        for sub in stmts:
+            if _is_test_def(sub):
+                assert isinstance(sub, ast.FunctionDef | ast.AsyncFunctionDef)
+                violations.append(
+                    f"{path}: nested {sub.name} inside {parent_name} (line {sub.lineno})"
+                )
+                walk_nested_defs(sub.body, parent_name)
+            elif isinstance(sub, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                walk_nested_defs(sub.body, parent_name)
+            elif isinstance(sub, ast.If | ast.For | ast.AsyncFor | ast.While):
+                walk_nested_defs(sub.body, parent_name)
+                walk_nested_defs(sub.orelse, parent_name)
+            elif isinstance(sub, ast.With | ast.AsyncWith):
+                walk_nested_defs(sub.body, parent_name)
+            elif isinstance(sub, ast.Try | ast.TryStar):
+                walk_nested_defs(sub.body, parent_name)
+                for handler in sub.handlers:
+                    walk_nested_defs(handler.body, parent_name)
+                walk_nested_defs(sub.orelse, parent_name)
+                walk_nested_defs(sub.finalbody, parent_name)
+            elif isinstance(sub, ast.Match):
+                for case in sub.cases:
+                    walk_nested_defs(case.body, parent_name)
+
     def walk(body: list[ast.stmt], ctx: str, qual: str = "") -> None:
         seen: set[str] = set()
         for node in body:
@@ -191,12 +216,7 @@ def _uncollectable_declared_tests(path: Path) -> list[str]:
                     violations.append(
                         f"{path}: test_ in {ctx} scope: {qual}{node.name} (line {node.lineno})"
                     )
-                for sub in ast.walk(node):
-                    if sub is not node and _is_test_def(sub):
-                        assert isinstance(sub, ast.FunctionDef | ast.AsyncFunctionDef)
-                        violations.append(
-                            f"{path}: nested {sub.name} inside {node.name} (line {sub.lineno})"
-                        )
+                walk_nested_defs(node.body, node.name)
             elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
                 # A helper's body is a function scope: a ``test_*`` def
                 # there is collected nowhere.  Walking it names that def
@@ -236,9 +256,22 @@ def _uncollectable_declared_tests(path: Path) -> list[str]:
             elif ctx == "module" and _is_falsy_literal(_dunder_test_value(node)):
                 violations.append(f"{path}: module-level __test__ (line {node.lineno})")
 
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    tree = _parsed_ast(path)
     walk(tree.body, "module")
     return violations
+
+
+_AST_CACHE: dict[tuple[Path, int, int], ast.Module] = {}
+
+
+def _parsed_ast(path: Path) -> ast.Module:
+    st = path.stat()
+    key = (path, st.st_mtime_ns, st.st_size)
+    tree = _AST_CACHE.get(key)
+    if tree is None:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        _AST_CACHE[key] = tree
+    return tree
 
 
 def test_every_declared_test_is_collectable() -> None:
@@ -845,7 +878,7 @@ def _collectable_declared_tests(path: Path) -> set[str]:
                 collect(node.orelse, prefix, in_testclass)
                 collect(node.finalbody, prefix, in_testclass)
 
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    tree = _parsed_ast(path)
     if any(_is_falsy_literal(_dunder_test_value(node)) for node in tree.body):
         return set()
     collect(tree.body, "", False)
@@ -859,7 +892,7 @@ def _whole_module_importorskip_modules(path: Path) -> set[str]:
     absent; an ``importorskip`` inside a test body still collects that
     test and skips at run time.
     """
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    tree = _parsed_ast(path)
     found: set[str] = set()
     for node in tree.body:
         value: ast.expr | None = None
@@ -894,22 +927,42 @@ def test_pytest_collection_contains_every_declared_test() -> None:
     # instead of exempting itself by vanishing.
     root = Path(__file__).resolve().parents[1]
     files = discover_test_files(root / "tests")
-    declared: set[str] = set()
-    for path in files:
-        declared |= _collectable_declared_tests(path)
-    assert declared, "no collectable declared tests found"
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", "tests/", "--collect-only", "-q", "-p", "no:xdist"],
-        capture_output=True,
+    # Overlap pytest --collect-only subprocess with the AST scan on another core.
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "tests/",
+            "--collect-only",
+            "-q",
+            "-p",
+            "no:xdist",
+            "-p",
+            "no:slipcover",
+            "-p",
+            "no:cacheprovider",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         errors="replace",
         cwd=root,
-        timeout=300,
     )
-    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+    declared: set[str] = set()
+    try:
+        for path in files:
+            declared |= _collectable_declared_tests(path)
+        stdout, stderr = proc.communicate(timeout=300)
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
+    assert declared, "no collectable declared tests found"
+    assert proc.returncode == 0, stdout[-2000:] + stderr[-2000:]
     collected: set[str] = set()
-    for line in result.stdout.splitlines():
+    for line in stdout.splitlines():
         line = line.strip()
         if "::" in line and line.startswith("tests/"):
             nodeid = line.split("[", 1)[0]

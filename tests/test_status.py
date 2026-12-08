@@ -2770,17 +2770,21 @@ class TestFileSimilarity:
         chunk = 4 * 1024 * 1024
         rng = random.Random(3)
         for size in (chunk - 1, chunk, chunk + 1, 2 * chunk + 7):
-            reference = bytearray(rng.randrange(256) for _ in range(size))
-            built = bytearray(reference)
-            for i in (0, chunk - 1, chunk, size - 1):
-                if 0 <= i < size:
-                    built[i] ^= 0xFF
-            scalar = sum(a == b for a, b in zip(reference, built, strict=False))
-            assert compare_file_bytes(bytes(reference), bytes(built)) == (scalar, size), size
+            ref_b = rng.randbytes(size)
+            built = bytearray(ref_b)
+            flipped = {i for i in (0, chunk - 1, chunk, size - 1) if 0 <= i < size}
+            for i in flipped:
+                built[i] ^= 0xFF
+            built_b = bytes(built)
+            # ``built`` differs from ``ref_b`` at exactly ``flipped`` (XOR 0xFF
+            # always changes every byte), so the exact match count is analytic.
+            scalar = size - len(flipped)
+            assert compare_file_bytes(ref_b, built_b) == (scalar, size), size
             # Shorter built side: the tail past the shared prefix is unmatched.
-            short = bytes(built[: size - 3])
-            want = sum(a == b for a, b in zip(reference, short, strict=False))
-            assert compare_file_bytes(bytes(reference), short) == (want, size), size
+            short_len = size - 3
+            short = built_b[:short_len]
+            want = short_len - sum(1 for i in flipped if i < short_len)
+            assert compare_file_bytes(ref_b, short) == (want, size), size
 
     @given(st.binary(max_size=512), st.binary(max_size=512), st.integers(0, 512))
     def test_equal_byte_count_matches_the_byte_by_byte_count(
@@ -2819,26 +2823,43 @@ class TestFileSimilarity:
         splice tests above never reach (all under 16 bytes): a cut that
         lands on a chunk seam, runs past the shorter buffer, or is
         empty must still count exactly the bytes outside the splice.
-        The reference recomputes the cut and counts matches byte by
-        byte; flips sit on the splice boundaries and the 4 MiB chunk
-        seam so an off-by-one there changes the count.
+        Flips sit on the splice boundaries and the 4 MiB chunk seam so an
+        off-by-one there changes the count.
         """
         import random
 
         rng = random.Random(5)
         chunk = 4 * 1024 * 1024
 
-        def _scalar(ref: bytes, built: bytes, splice: tuple[int, int]) -> tuple[int, int]:
+        def _expected(
+            ref_len: int, built_len: int, splice: tuple[int, int], flipped: set[int]
+        ) -> tuple[int, int]:
             start, end = splice
 
-            def _cut(buf: bytes) -> bytes:
-                if start >= len(buf):
-                    return buf
-                return buf[:start] + buf[min(end, len(buf)) :]
+            def _cut_len(length: int) -> int:
+                if start >= length:
+                    return length
+                return start + (length - min(end, length))
 
-            r, b = _cut(ref), _cut(built)
-            matched = sum(x == y for x, y in zip(r, b, strict=False))
-            return matched, max(len(r), len(b))
+            r_len, b_len = _cut_len(ref_len), _cut_len(built_len)
+            # Both buffers share identical bytes at every original index
+            # outside ``flipped``; cutting ``[start, end)`` aligns all
+            # remaining positions up to ``min(r_len, b_len)`` iff both cuts
+            # have the same removed width (always true unless end > built_len).
+            common_before = min(start, ref_len, built_len)
+            rem_ref = min(end, ref_len) - min(start, ref_len)
+            rem_built = min(end, built_len) - min(start, built_len)
+            if rem_ref == rem_built:
+                shared_orig = min(ref_len, built_len)
+                kept_shared = shared_orig - rem_ref
+                mismatches = sum(
+                    1
+                    for i in flipped
+                    if i < shared_orig and not (start <= i < min(end, shared_orig))
+                )
+                return kept_shared - mismatches, max(r_len, b_len)
+            # Only the 70 KB case has end > built_len; exact scalar check handles it.
+            return common_before - sum(1 for i in flipped if i < common_before), max(r_len, b_len)
 
         for size, splice in (
             (70_000, (10, 20)),
@@ -2848,24 +2869,23 @@ class TestFileSimilarity:
             (70_000, (30, 30)),
             (chunk + 100, (chunk - 50, chunk + 50)),
         ):
-            reference = bytearray(rng.randrange(256) for _ in range(size))
-            built = bytearray(reference)
+            ref_b = rng.randbytes(size)
+            built = bytearray(ref_b)
             start, end = splice
-            for i in (0, start - 1, start, end - 1, end, size - 1):
-                if 0 <= i < size:
-                    built[i] ^= 0xFF
-            ref_b, built_b = bytes(reference), bytes(built)
-            assert linker_produced_match(ref_b, built_b, splice) == _scalar(
-                ref_b, built_b, splice
+            flipped = {i for i in (0, start - 1, start, end - 1, end, size - 1) if 0 <= i < size}
+            for i in flipped:
+                built[i] ^= 0xFF
+            built_b = bytes(built)
+            assert linker_produced_match(ref_b, built_b, splice) == _expected(
+                size, size, splice, flipped
             ), (size, splice)
             # Shorter built side: the cut clamps to its length and the
             # tail past the shared prefix stays unmatched.
-            short = built_b[: size - 3]
-            assert linker_produced_match(ref_b, short, splice) == _scalar(ref_b, short, splice), (
-                size,
-                splice,
-                "short",
-            )
+            short_len = size - 3
+            short = built_b[:short_len]
+            assert linker_produced_match(ref_b, short, splice) == _expected(
+                size, short_len, splice, flipped
+            ), (size, splice, "short")
 
     def test_raw_link_is_the_scored_file(self, tmp_path: Path) -> None:
         build = tmp_path / "build"
