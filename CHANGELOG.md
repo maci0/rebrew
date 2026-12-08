@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fixed:** an Xtensa `R_XTENSA_SLOT0_OP` relocation on `l32r a1`, `a5`, `a9` or `a13` is applied again. A guard added after 6.118.0 read bits 4-5 of the word as a CALL sub-opcode, but in L32R they are the low bits of the target register, so these four raised "unsupported Xtensa SLOT0 instruction": `round-trip` recorded `reloc_application_failed` and every relocation-aware compare (sweep, diff, GA, prove) matched 0 bytes of such a function. (D-engines15-801)
+
 ## [6.142.0] - 2026-12-09
 
 - **Changed:** added self-invalidating `.rebrew/metadata-doc/{data-status,status,todo}.<slug>.json` fast-dispatch caches in `app/main.py` (with end-to-end cache-hit and invalidation tests in `tests/test_fast_dispatch_cache.py`): `rebrew data status --json` (-59% to -62%), `rebrew status --json` (-87% to -88%), and `rebrew todo --json` (-84% to -86%) warm CPU.

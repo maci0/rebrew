@@ -41,6 +41,18 @@ class TestXtensa:
         apply_xtensa_relocation(buf, 0, 20, destination, pc)
         assert buf == bytes.fromhex(expected)
 
+    @pytest.mark.parametrize("reg", range(16))
+    def test_l32r_relocates_every_target_register(self, reg: int) -> None:
+        # Bits 4-7 of an L32R word are its target register; none may block the fixup.
+        raw = bytes([reg << 4 | 1, 0, 0, 0xA7])
+        target = bytes([reg << 4 | 1, 0xB0, 0x3C, 0xA7])
+        records = [CoffRelocRecord(0, 20, "lit", "elf-xtensa")]
+        name_to_va = {"lit": 0x3200BB64 - 200000}
+        matched, count, total, _, invalid = smart_reloc_compare(
+            raw, target, records, name_to_va, section_va=0x3200BB63
+        )
+        assert (matched, count, total, invalid) == (True, 4, 4, [])
+
     def test_wrong_callee_register_and_adjacent_opcode(self) -> None:
         raw, target = bytes.fromhex("e50000a7"), bytes.fromhex("e58308a7")
         records = [CoffRelocRecord(0, 20, "callee", "elf-xtensa")]
@@ -108,8 +120,6 @@ class TestXtensa:
             # L32R: one word below the -262144 floor.
             (20, "310000", 0x3200BB64 - 262148),
             (20, "1df000", 0x320143A0),
-            # Mixed L32R+CALL low bits (0x11): neither form, must reject.
-            (20, "110000", 0x3200BB64 - 200000),
             (21, "e50000", 0x320143A0),
             (35, "e50000", 0x320143A0),
             (1, "000000", 0x320143A0),

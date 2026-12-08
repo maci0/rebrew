@@ -86,13 +86,6 @@ def apply_xtensa_relocation(
         return
     if kind != 20:
         raise NotImplementedError(f"unsupported Xtensa relocation type {kind}")
-    # Reject a mixed word first: L32R's low nibble 1 with the CALL sub-opcode
-    # (bits 4-5 == 01) is neither form, and nibble dispatch would silently
-    # rewrite it as L32R. J words (low 6 bits 0b000110) are checked below by
-    # their full 6-bit field.
-    low6 = buf[offset] & 0x3F
-    if low6 & 0xF == 1 and (low6 >> 4) & 0x3 == 1:
-        raise NotImplementedError("unsupported Xtensa SLOT0 instruction; use the core-aware linker")
     word = int.from_bytes(buf[offset : offset + 3], "little")
     pc = section_va + offset
     if word & 15 == 1:  # L32R: aligned PC plus (0xffff0000 | imm16) << 2.
