@@ -20,16 +20,14 @@ Podman, set `REBREW_CONTAINER_RUNTIME=podman` in the environment that runs Rebre
 
 `python-flirt` has no PyPI release, so Rebrew pins the
 [binding release](https://github.com/maci0/lancelot/releases/tag/python-flirt-v0.10.2-relumea.1)
-by sha256: qualified CPython 3.15 hosts (Linux x86_64/aarch64 with glibc 2.28+,
-macOS ARM64, Windows AMD64) install its prebuilt wheel for their platform, and
-every other host builds the pinned sdist from source, which needs Rust
-(`cargo` and `rustc`). Environment markers cannot express the libc, so Linux
-musl hosts and glibc older than 2.28 also select the manylinux wheel and then
-reject it as incompatible — override with the pinned sdist (same binding
-release, `python_flirt-0.10.2+relumea.1.tar.gz` with its sha256 from
-`pyproject.toml`) via `tool.uv.override-dependencies` in a uv project, or
-`--overrides` / `UV_OVERRIDE` with `uv tool install`. To force any other
-artifact, use the same override.
+by sha256. Qualified CPython 3.15 hosts (Linux x86_64/aarch64 with glibc 2.28+,
+macOS ARM64, Windows AMD64) install the prebuilt wheel; every other host
+builds the pinned sdist, which needs Rust (`cargo`, `rustc`). Markers cannot
+express the libc, so Linux musl and glibc <2.28 hosts select the manylinux
+wheel, then reject it — override with the pinned sdist
+(`python_flirt-0.10.2+relumea.1.tar.gz`, sha256 in `pyproject.toml`) via
+`tool.uv.override-dependencies`, or `--overrides` / `UV_OVERRIDE` with
+`uv tool install`. Use the same override to force any other artifact.
 
 Download a wheel from [GitHub Releases](https://github.com/maci0/rebrew/releases).
 Install it from its download directory.

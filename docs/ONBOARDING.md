@@ -33,9 +33,9 @@ with the copied binary, for example `rebrew intake original/demo.exe`.
 ### Interactive wizard
 
 With terminal input, `rebrew init` prompts for unspecified binary, compiler
-profile, target name and shell completions. It searches `original/` and the
+profile, target name, and shell completions. It searches `original/` and the
 current directory for binaries and suggests a detected profile. Review the
-confirmation prompt. After scaffolding, it can offer to build a missing image.
+confirmation prompt; after scaffolding, it may offer to build a missing image.
 
 Use `--no-wizard` or `--json` to skip prompts. Non-interactive input also skips
 the wizard. See [init options](CLI.md#rebrew-init).
@@ -74,9 +74,9 @@ rebrew binary functions --target game --output src/game/function_structure.json
 rebrew doctor --target game
 ```
 
-For rediscovery, write to a new path such as `discovery-review.json`. Compare
-it with the reviewed inventory. Keep the existing `extent_history` on retained
-rows when reconciling new entries. For verified extent corrections, use
+For rediscovery, write to a new path (`discovery-review.json`), compare it
+with the reviewed inventory, and keep `extent_history` on retained rows when
+reconciling new entries. For verified extent corrections, use
 [`binary preview-extents`](CLI.md#rebrew-binary-preview-extents) and
 [`binary repair-extents`](CLI.md#rebrew-binary-repair-extents) to preserve
 existing history and record the new evidence.
