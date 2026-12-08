@@ -37,8 +37,8 @@ class SequenceMatcherWithPins:
 
     Pins must be monotonically non-decreasing on both sides and index into
     ``a`` and ``b``.  Invalid pins (out of range) are silently dropped, as
-    in reccmp.  Each consecutive pin pair bounds an island that is diffed
-    with a plain ``difflib.SequenceMatcher``.
+    in reccmp.  Each consecutive pin pair bounds an island diffed with
+    rapidfuzz ``LCSseq`` opcodes, in difflib shape.
     """
 
     def __init__(

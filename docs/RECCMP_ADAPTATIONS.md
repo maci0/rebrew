@@ -15,8 +15,9 @@ Rebrew includes four adaptations from reccmp (MIT License, © reccmp contributor
 
 `SequenceMatcherWithPins(a, b, pinned_lines)` diffs two string sequences
 where some `(a_index, b_index)` associations are known. Each pin bounds an
-independent island diffed with a plain `SequenceMatcher`, so one big
-mismatch cannot scramble the alignment of surrounding known-good spans.
+independent island diffed with rapidfuzz `LCSseq` opcodes (difflib-shaped),
+so one big mismatch cannot scramble the alignment of surrounding
+known-good spans.
 
 ```python
 from rebrew.compare.pinned_diff import SequenceMatcherWithPins
