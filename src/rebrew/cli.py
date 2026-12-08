@@ -59,11 +59,11 @@ from rebrew.config import (
 )
 from rebrew.theme import RICH_STYLES
 from rebrew.utils import (
-    STDOUT_CONSOLES,
     console,
     make_stdout_console,
     parse_int_literal,
     redact_log_personal_data,
+    snapshot_stdout_consoles,
     untrusted_ident,
     untrusted_literal,
     untrusted_text,
@@ -1177,7 +1177,7 @@ def disable_color() -> None:
     rich_utils.FORCE_TERMINAL = False
     rich_utils.COLOR_SYSTEM = None
     console.disable_color()
-    for stdout_console in STDOUT_CONSOLES:
+    for stdout_console in snapshot_stdout_consoles():
         stdout_console.disable_color()
     import rich
 

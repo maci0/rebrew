@@ -502,6 +502,16 @@ console = _TargetSafeConsole(stderr=True, highlight=False)
 #: ``disable_color`` call silences color on stderr and stdout together.
 STDOUT_CONSOLES: list[_TargetSafeConsole] = []
 
+#: Guards :data:`STDOUT_CONSOLES` registration against a concurrent
+#: ``disable_color`` walk: a console registered mid-walk would otherwise
+#: keep color after ``--no-color`` was applied (check-then-act race).
+#: Callers snapshot the list under this lock, then disable outside it.
+_STDOUT_CONSOLES_LOCK = threading.Lock()
+
+#: Set once ``disable_color`` ran, so consoles registered afterwards are
+#: born disabled instead of racing the walk. Guarded by the lock above.
+_STDOUT_COLOR_DISABLED = False
+
 
 def make_stdout_console() -> _TargetSafeConsole:
     """A piped-data stdout console with the same color-reset surface as ``console``.
@@ -511,8 +521,24 @@ def make_stdout_console() -> _TargetSafeConsole:
     ``skills show`` must honor ``--no-color``/``NO_COLOR`` like stderr output.
     """
     instance = _TargetSafeConsole(highlight=False)
-    STDOUT_CONSOLES.append(instance)
+    with _STDOUT_CONSOLES_LOCK:
+        if _STDOUT_COLOR_DISABLED:
+            instance.disable_color()
+        STDOUT_CONSOLES.append(instance)
     return instance
+
+
+def snapshot_stdout_consoles() -> list[_TargetSafeConsole]:
+    """Every registered stdout console, marked disabled for future registrations.
+
+    Pairs with ``make_stdout_console``'s lock: consoles registered after
+    this snapshot are born disabled, so the snapshot is the whole set the
+    caller still has to silence.
+    """
+    global _STDOUT_COLOR_DISABLED
+    with _STDOUT_CONSOLES_LOCK:
+        _STDOUT_COLOR_DISABLED = True
+        return list(STDOUT_CONSOLES)
 
 
 #: Bytes per mebibyte.  Every byte figure rebrew sizes, caps, or displays is
