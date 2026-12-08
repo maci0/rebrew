@@ -1085,11 +1085,16 @@ async function init() {
   await Promise.all([summaryLoad, functionsLoad, viewLoad]);
   // Warm the lazy chunk on idle so a first tab switch does not wait on it;
   // off the cold flight either way, and a failure here only costs that
-  // later switch its retryable error. The idle warm also lands the status
-  // meanings renderStatusReference is waiting on.
-  globalThis.requestIdleCallback?.(() => { void ensureLazyViews().then(() => {
+  // later switch its retryable error. The warm also lands the status
+  // meanings renderStatusReference is waiting on. Browsers without
+  // requestIdleCallback (Safari before 18.4) get the same 2 s bound as a
+  // timer, or the modulepreloaded chunk is fetched but never executed and
+  // the meanings stay on their loading row until a tab switch.
+  const warmLazyViews = () => { void ensureLazyViews().then(() => {
     if (globalThis.STATUS_REFERENCE && statusReferenceByStatus) renderStatusReference(statusReferenceByStatus);
-  }); }, { timeout: 2000 });
+  }); };
+  if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(warmLazyViews, { timeout: 2000 });
+  else setTimeout(warmLazyViews, 2000);
 }
 function start() {
   return init().catch(error => {
