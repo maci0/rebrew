@@ -1008,40 +1008,22 @@ class TestCLISet:
         assert refused.exit_code != 0
         assert "new-secret" not in refused.stdout
 
-    def test_set_format_rejects_invalid(self, tmp_path: Path, monkeypatch) -> None:
+    @pytest.mark.parametrize(
+        ("key", "bad", "message"),
+        [
+            ("format", "invalid_fmt", "unknown format"),
+            ("arch", "invalid_arch", "unknown arch"),
+            ("ghidra_backend", "invalid_backend", "unknown ghidra_backend"),
+            ("cache.backend", "invalid_cache", "not a registered backend"),
+            ("llm.model", "latest", "unpinned alias"),
+        ],
+    )
+    def test_set_rejects_invalid(self, tmp_path: Path, monkeypatch, key, bad, message) -> None:
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)
-        result = runner.invoke(cfg_app, ["set", "format", "invalid_fmt"])
+        result = runner.invoke(cfg_app, ["set", key, bad])
         assert result.exit_code != 0
-        assert "unknown format" in result.output
-
-    def test_set_arch_rejects_invalid(self, tmp_path: Path, monkeypatch) -> None:
-        _make_project(tmp_path)
-        monkeypatch.chdir(tmp_path)
-        result = runner.invoke(cfg_app, ["set", "arch", "invalid_arch"])
-        assert result.exit_code != 0
-        assert "unknown arch" in result.output
-
-    def test_set_ghidra_backend_rejects_invalid(self, tmp_path: Path, monkeypatch) -> None:
-        _make_project(tmp_path)
-        monkeypatch.chdir(tmp_path)
-        result = runner.invoke(cfg_app, ["set", "ghidra_backend", "invalid_backend"])
-        assert result.exit_code != 0
-        assert "unknown ghidra_backend" in result.output
-
-    def test_set_cache_backend_rejects_invalid(self, tmp_path: Path, monkeypatch) -> None:
-        _make_project(tmp_path)
-        monkeypatch.chdir(tmp_path)
-        result = runner.invoke(cfg_app, ["set", "cache.backend", "invalid_cache"])
-        assert result.exit_code != 0
-        assert "not a registered backend" in result.output
-
-    def test_set_llm_model_rejects_unpinned(self, tmp_path: Path, monkeypatch) -> None:
-        _make_project(tmp_path)
-        monkeypatch.chdir(tmp_path)
-        result = runner.invoke(cfg_app, ["set", "llm.model", "latest"])
-        assert result.exit_code != 0
-        assert "unpinned alias" in result.output
+        assert message in result.output
 
     def test_set_llm_budget_rejects_a_non_integer(self, tmp_path: Path, monkeypatch) -> None:
         """A ceiling the loader refuses is refused where it was typed."""
@@ -1066,53 +1048,51 @@ class TestCLISet:
         doc, _ = load_toml(tmp_path)
         assert doc["llm"]["max_requests"] == 5
 
-    def test_set_bool_rejects_a_non_boolean(self, tmp_path: Path, monkeypatch) -> None:
+    @pytest.mark.parametrize(
+        ("key", "section", "field"),
+        [
+            ("compiler.recompile_emit_assembly", "compiler", "recompile_emit_assembly"),
+            ("link.tsaware", "link", "tsaware"),
+        ],
+    )
+    def test_set_bool_rejects_a_non_boolean(
+        self, tmp_path: Path, monkeypatch, key, section, field
+    ) -> None:
         """A stringified flag is a flag that silently stayed off.
 
         ``cfg set`` takes a string, so ``yes`` would land in the TOML as the
         string "yes" and the loader would keep the default at every read.
+        ``link.tsaware`` sets bit 0x8000 in DllCharacteristics; it was missing
+        from ``_BOOL_CONFIG_KEYS``, so ``cfg set link.tsaware yes`` reported
+        success and wrote the string "yes"; the loader then warned on every
+        later run and left the bit unset. A silent success from the command
+        that sets a flag is worse than a refusal.
         """
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)
         for bad in ("yes", "1", "on"):
-            result = runner.invoke(cfg_app, ["set", "compiler.recompile_emit_assembly", bad])
+            result = runner.invoke(cfg_app, ["set", key, bad])
             assert result.exit_code != 0, bad
             assert "not a boolean" in result.output
         doc, _ = load_toml(tmp_path)
-        assert "recompile_emit_assembly" not in doc.get("compiler", {})
+        assert field not in doc.get(section, {})
 
-    def test_set_bool_writes_a_real_boolean(self, tmp_path: Path, monkeypatch) -> None:
+    @pytest.mark.parametrize(
+        ("key", "section", "field"),
+        [
+            ("compiler.recompile_emit_assembly", "compiler", "recompile_emit_assembly"),
+            ("link.tsaware", "link", "tsaware"),
+        ],
+    )
+    def test_set_bool_writes_a_real_boolean(
+        self, tmp_path: Path, monkeypatch, key, section, field
+    ) -> None:
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)
-        result = runner.invoke(cfg_app, ["set", "compiler.recompile_emit_assembly", "true"])
+        result = runner.invoke(cfg_app, ["set", key, "true"])
         assert result.exit_code == 0
         doc, _ = load_toml(tmp_path)
-        assert doc["compiler"]["recompile_emit_assembly"] is True
-
-    def test_set_link_tsaware_rejects_a_non_boolean(self, tmp_path: Path, monkeypatch) -> None:
-        """``link.tsaware`` sets bit 0x8000 in DllCharacteristics.
-
-        It was missing from ``_BOOL_CONFIG_KEYS``, so ``cfg set link.tsaware
-        yes`` reported success and wrote the string "yes"; the loader then
-        warned on every later run and left the bit unset.  A silent success
-        from the command that sets a flag is worse than a refusal.
-        """
-        _make_project(tmp_path)
-        monkeypatch.chdir(tmp_path)
-        for bad in ("yes", "1", "on"):
-            result = runner.invoke(cfg_app, ["set", "link.tsaware", bad])
-            assert result.exit_code != 0, bad
-            assert "not a boolean" in result.output
-        doc, _ = load_toml(tmp_path)
-        assert "tsaware" not in doc.get("link", {})
-
-    def test_set_link_tsaware_writes_a_real_boolean(self, tmp_path: Path, monkeypatch) -> None:
-        _make_project(tmp_path)
-        monkeypatch.chdir(tmp_path)
-        result = runner.invoke(cfg_app, ["set", "link.tsaware", "true"])
-        assert result.exit_code == 0
-        doc, _ = load_toml(tmp_path)
-        assert doc["link"]["tsaware"] is True
+        assert doc[section][field] is True
 
     def test_set_bare_inventory_file_routes_to_target(self, tmp_path: Path, monkeypatch) -> None:
         _make_project(tmp_path)

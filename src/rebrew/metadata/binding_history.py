@@ -42,51 +42,53 @@ _PREVIOUS_FIELDS = frozenset(FUNCTION_IDENTITY_FIELDS) | {
 }
 
 
+def _check_event(event: Any, *, normalize: bool) -> dict[str, Any]:
+    if not isinstance(event, dict) or set(event) != {
+        "action",
+        "reason",
+        "changed_at",
+        "previous",
+        "replacement",
+        "counterpart_va",
+    }:
+        raise ValueError("invalid source binding history event")
+    if event["action"] not in {"retire", "rebind"}:
+        raise ValueError("invalid source binding history action")
+    reason = event["reason"]
+    if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
+        raise ValueError("binding reason must contain 1–2000 characters")
+    if not isinstance(event["changed_at"], str):
+        raise ValueError("binding history changed_at requires a timezone")
+    stamp = parse_stamp(event["changed_at"], field="binding history changed_at")
+    # Normalize to UTC like status_history, so lexicographic ordering of
+    # changed_at is chronological and Z/+02:00 spellings of one instant
+    # don't sort as different times.
+    if normalize:
+        event = {**event, "changed_at": stamp.astimezone(UTC).isoformat()}
+    previous, replacement = event["previous"], event["replacement"]
+    if not isinstance(previous, dict) or set(previous) - _PREVIOUS_FIELDS:
+        raise ValueError("invalid previous binding claim")
+    if "verification" in previous:
+        validate_provenance_table("verification", previous["verification"])
+    if not isinstance(replacement, dict) or set(replacement) - set(FUNCTION_IDENTITY_FIELDS):
+        raise ValueError("invalid replacement binding claim")
+    for claim in (previous, replacement):
+        for key in FUNCTION_IDENTITY_FIELDS:
+            if key in claim and not isinstance(claim[key], str):
+                raise ValueError(f"binding history {key} must be a string")
+        if claim.get("file"):
+            validate_identity_file(claim["file"])
+    counterpart = event["counterpart_va"]
+    if not isinstance(counterpart, int) or isinstance(counterpart, bool) or counterpart < 0:
+        raise ValueError("binding history counterpart_va must be non-negative")
+    return event
+
+
 def validate_binding_history(value: Any) -> list[dict[str, Any]]:
     """Validate complete events; generic metadata edits cannot write this field."""
     if not isinstance(value, list):
         raise ValueError("binding_history must be an array")
-    events: list[dict[str, Any]] = []
-    for event in value:
-        if not isinstance(event, dict) or set(event) != {
-            "action",
-            "reason",
-            "changed_at",
-            "previous",
-            "replacement",
-            "counterpart_va",
-        }:
-            raise ValueError("invalid source binding history event")
-        if event["action"] not in {"retire", "rebind"}:
-            raise ValueError("invalid source binding history action")
-        reason = event["reason"]
-        if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
-            raise ValueError("binding reason must contain 1–2000 characters")
-        if not isinstance(event["changed_at"], str):
-            raise ValueError("binding history changed_at requires a timezone")
-        stamp = parse_stamp(event["changed_at"], field="binding history changed_at")
-        # Normalize to UTC like status_history, so lexicographic ordering of
-        # changed_at is chronological and Z/+02:00 spellings of one instant
-        # don't sort as different times.
-        event = {**event, "changed_at": stamp.astimezone(UTC).isoformat()}
-        events.append(event)
-        previous, replacement = event["previous"], event["replacement"]
-        if not isinstance(previous, dict) or set(previous) - _PREVIOUS_FIELDS:
-            raise ValueError("invalid previous binding claim")
-        if "verification" in previous:
-            validate_provenance_table("verification", previous["verification"])
-        if not isinstance(replacement, dict) or set(replacement) - set(FUNCTION_IDENTITY_FIELDS):
-            raise ValueError("invalid replacement binding claim")
-        for claim in [previous, replacement]:
-            for key in FUNCTION_IDENTITY_FIELDS:
-                if key in claim and not isinstance(claim[key], str):
-                    raise ValueError(f"binding history {key} must be a string")
-            if claim.get("file"):
-                validate_identity_file(claim["file"])
-        counterpart = event["counterpart_va"]
-        if not isinstance(counterpart, int) or isinstance(counterpart, bool) or counterpart < 0:
-            raise ValueError("binding history counterpart_va must be non-negative")
-    return copy.deepcopy(events)
+    return copy.deepcopy([_check_event(event, normalize=True) for event in value])
 
 
 def retired_binding(entry: dict[str, Any], validated: list[dict[str, Any]] | None = None) -> bool:
@@ -118,7 +120,7 @@ def validated_history(entry: dict[str, Any]) -> list[dict[str, Any]]:
     :func:`validate_binding_history` deepcopies every event (including
     ``verification`` tables).  Read-only predicates need only ``previous``
     claims and the last action, and a whole-tree binding scan asked up to
-    four times per anchor.  This mirrors the validator's checks on the raw
+    four times per anchor.  This runs the validator's checks on the raw
     events and returns them as-is (callers must not mutate); any malformed
     event raises exactly as the validator would.
     """
@@ -126,39 +128,7 @@ def validated_history(entry: dict[str, Any]) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         raise ValueError("binding_history must be an array")
     for event in value:
-        if not isinstance(event, dict) or set(event) != {
-            "action",
-            "reason",
-            "changed_at",
-            "previous",
-            "replacement",
-            "counterpart_va",
-        }:
-            raise ValueError("invalid source binding history event")
-        if event["action"] not in {"retire", "rebind"}:
-            raise ValueError("invalid source binding history action")
-        reason = event["reason"]
-        if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
-            raise ValueError("binding reason must contain 1–2000 characters")
-        if not isinstance(event["changed_at"], str):
-            raise ValueError("binding history changed_at requires a timezone")
-        parse_stamp(event["changed_at"], field="binding history changed_at")
-        previous, replacement = event["previous"], event["replacement"]
-        if not isinstance(previous, dict) or set(previous) - _PREVIOUS_FIELDS:
-            raise ValueError("invalid previous binding claim")
-        if "verification" in previous:
-            validate_provenance_table("verification", previous["verification"])
-        if not isinstance(replacement, dict) or set(replacement) - set(FUNCTION_IDENTITY_FIELDS):
-            raise ValueError("invalid replacement binding claim")
-        for claim in (previous, replacement):
-            for key in FUNCTION_IDENTITY_FIELDS:
-                if key in claim and not isinstance(claim[key], str):
-                    raise ValueError(f"binding history {key} must be a string")
-            if claim.get("file"):
-                validate_identity_file(claim["file"])
-        counterpart = event["counterpart_va"]
-        if not isinstance(counterpart, int) or isinstance(counterpart, bool) or counterpart < 0:
-            raise ValueError("binding history counterpart_va must be non-negative")
+        _check_event(event, normalize=False)
     return value
 
 

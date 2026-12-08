@@ -2115,7 +2115,6 @@ def disassemble(
             json_mode=json_output,
         )
 
-    # --- NASM batch modes ---
     if fmt == "nasm" and (extract_all or batch_stubs):
         if out_dir is not None and not out_dir.is_absolute():
             batch_out_dir = cfg.root / out_dir
@@ -2139,14 +2138,12 @@ def disassemble(
             raise typer.Exit(code=verify_exit)
         return
 
-    # --- Resolve VA ---
     va_str = va
     if not va_str and not bin_file:
         error_exit("Specify VA as a positional argument or --bin FILE", json_mode=json_output)
 
     va_int = parse_va(va_str, json_mode=json_output) if va_str else None
 
-    # --- CFG format ---
     if fmt == "cfg":
         if va_int is None:
             error_exit("--format cfg requires a VA as a positional argument", json_mode=json_output)
@@ -2203,7 +2200,6 @@ def disassemble(
             effective_size = disasm_extent
             stale_size = True
 
-    # --- hex format ---
     if fmt == "hex":
         if not va_str:
             error_exit("--format hex requires a VA as a positional argument", json_mode=json_output)
@@ -2224,7 +2220,6 @@ def disassemble(
         )
         return
 
-    # --- nasm format ---
     read_image: ImageReader | None = None
     if bin_file:
         code = bin_file.read_bytes()

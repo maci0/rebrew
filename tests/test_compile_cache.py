@@ -329,30 +329,55 @@ class TestCompileCacheKey:
         k2 = compile_cache_key("int f(){return 1;}", "f.c", ["/O2"], ["/inc"], "wine CL")
         assert k1 == k2
 
-    def test_different_source_different_key(self) -> None:
-        k1 = compile_cache_key("int f(){return 1;}", "f.c", ["/O2"], ["/inc"], "wine CL")
-        k2 = compile_cache_key("int f(){return 2;}", "f.c", ["/O2"], ["/inc"], "wine CL")
-        assert k1 != k2
-
-    def test_different_flags_different_key(self) -> None:
-        k1 = compile_cache_key("int f(){return 1;}", "f.c", ["/O2"], ["/inc"], "wine CL")
-        k2 = compile_cache_key("int f(){return 1;}", "f.c", ["/O1"], ["/inc"], "wine CL")
-        assert k1 != k2
-
-    def test_different_filename_different_key(self) -> None:
-        k1 = compile_cache_key("int f(){return 1;}", "a.c", ["/O2"], ["/inc"], "wine CL")
-        k2 = compile_cache_key("int f(){return 1;}", "b.c", ["/O2"], ["/inc"], "wine CL")
-        assert k1 != k2
-
-    def test_different_toolchain_different_key(self) -> None:
-        k1 = compile_cache_key("int f(){return 1;}", "f.c", ["/O2"], ["/inc"], "wine CL")
-        k2 = compile_cache_key("int f(){return 1;}", "f.c", ["/O2"], ["/inc"], "wibo CL")
-        assert k1 != k2
-
-    def test_different_include_dirs_different_key(self) -> None:
-        k1 = compile_cache_key("int f(){return 1;}", "f.c", ["/O2"], ["/inc1"], "wine CL")
-        k2 = compile_cache_key("int f(){return 1;}", "f.c", ["/O2"], ["/inc2"], "wine CL")
-        assert k1 != k2
+    @pytest.mark.parametrize(
+        "changed",
+        [
+            {
+                "source_content": "int f(){return 2;}",
+                "source_filename": "f.c",
+                "cflags": ["/O2"],
+                "include_dirs": ["/inc"],
+                "toolchain_id": "wine CL",
+            },
+            {
+                "source_content": "int f(){return 1;}",
+                "source_filename": "f.c",
+                "cflags": ["/O1"],
+                "include_dirs": ["/inc"],
+                "toolchain_id": "wine CL",
+            },
+            {
+                "source_content": "int f(){return 1;}",
+                "source_filename": "b.c",
+                "cflags": ["/O2"],
+                "include_dirs": ["/inc"],
+                "toolchain_id": "wine CL",
+            },
+            {
+                "source_content": "int f(){return 1;}",
+                "source_filename": "f.c",
+                "cflags": ["/O2"],
+                "include_dirs": ["/inc"],
+                "toolchain_id": "wibo CL",
+            },
+            {
+                "source_content": "int f(){return 1;}",
+                "source_filename": "f.c",
+                "cflags": ["/O2"],
+                "include_dirs": ["/inc2"],
+                "toolchain_id": "wine CL",
+            },
+        ],
+    )
+    def test_different_input_different_key(self, changed) -> None:
+        base = {
+            "source_content": "int f(){return 1;}",
+            "source_filename": "f.c",
+            "cflags": ["/O2"],
+            "include_dirs": ["/inc"],
+            "toolchain_id": "wine CL",
+        }
+        assert compile_cache_key(**base) != compile_cache_key(**changed)
 
     def test_legacy_encoded_source_does_not_crash(self) -> None:
         """A cp1252/shift_jis source (decoded with surrogateescape, as
