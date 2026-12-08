@@ -4940,6 +4940,12 @@ unshare() {
         assert "does not define" in recipe
         assert "t_head" in recipe
         assert recipe.rindex("does not define") < recipe.index("pytest $$t_resolved")
+        # A parametrized nodeid (``T=...::test_x[STATUS-EXACT]``) must run:
+        # the head check strips the ``[...]`` suffix before grepping, so the
+        # parameter id pytest prints never has to be a defined name. The
+        # full suffix still reaches pytest via ``$$t_item``.
+        assert "cut -d'[' -f1" in recipe
+        assert 't_item="$$t_path::$$t_suffix"' in recipe
 
     def test_all_warns_before_shipped_c_gates_skip(self) -> None:
         """``make all`` must name a missing shipped-C tool before its gate skips.

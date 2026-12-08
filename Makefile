@@ -1041,7 +1041,7 @@ test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-cla
 	      fi; \
 	      case "$$t_only" in \
 	        *::*) \
-	          t_head=$$(printf '%s' "$$t_suffix" | cut -d: -f1); \
+	          t_head=$$(printf '%s' "$$t_suffix" | cut -d: -f1 | cut -d'[' -f1); \
 	          if ! grep -qE "(^|[[:space:]])(class|def)[[:space:]]+$$t_head([[:space:](:]|$$)" "$$t_path" 2>/dev/null; then \
 	            echo "ERROR: make test-one T='$$t_only' names '$$t_head', which '$$t_path' does not define."; \
 	            echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
