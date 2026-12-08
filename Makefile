@@ -1186,8 +1186,13 @@ test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-cla
 # Re-run only the failures recorded by the last pytest run (--lf).
 # test-one/test share the default cacheprovider, so .pytest_cache/v/cache/
 # lastfailed names them; with no failures recorded this refuses instead of
-# silently collecting the whole suite. FLAGS follows every default, as in
-# test-one, so a caller's --junitxml=/--durations=/--tb=/-q still wins.
+# silently collecting the whole suite. A stale id (renamed/removed test or a
+# parametrize id whose size moved) also refuses: pytest --lf falls back to
+# the whole suite when none of the cached ids match current collection, and
+# nodeids is equally stale, so the recipe re-collects the failing files and
+# refuses when none of the cached ids survives.
+# FLAGS follows every default, as in test-one, so a caller's
+# --junitxml=/--durations=/--tb=/-q still wins.
 test-failed: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-clang warn-cmake warn-objdump warn-objconv warn-git warn-jq ensure-uv warn-test-extras
 	@if [ ! -f .pytest_cache/v/cache/lastfailed ]; then \
 	  echo "ERROR: make test-failed needs a recorded failure (.pytest_cache/v/cache/lastfailed missing)."; \
@@ -1198,6 +1203,26 @@ test-failed: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-
 	  echo "ERROR: make test-failed found no recorded failures (lastfailed is empty)."; \
 	  echo "The last pytest run passed; nothing to rerun."; \
 	  exit 1; \
+	fi; \
+	lf_ids=$$(sed -n 's/^[[:space:]]*"\([^"]*\)".*/\1/p' .pytest_cache/v/cache/lastfailed); \
+	lf_files=$$(printf '%s\n' "$$lf_ids" | cut -d: -f1 | sort -u); \
+	lf_collect=$$(mktemp); \
+	env -u CPATH -u PYTHONPATH -u PYTHONHOME -u GIT_DIR -u GIT_WORK_TREE \
+	  uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev \
+	  pytest $$lf_files --collect-only -q >$$lf_collect 2>&1 || true; \
+	lf_stale=""; lf_live=0; \
+	for lf_id in $$lf_ids; do \
+	  if grep -Fqx "$$lf_id" $$lf_collect; then lf_live=1; else lf_stale="$$lf_stale $$lf_id"; fi; \
+	done; \
+	rm -f $$lf_collect; \
+	if [ $$lf_live -eq 0 ]; then \
+	  echo "ERROR: make test-failed recorded failures no longer exist (stale lastfailed:$${lf_stale})."; \
+	  echo "'pytest --lf' would fall back to the whole suite; re-run the failing test first"; \
+	  echo "('make test' or 'make test-one T=<node>') to record a fresh failure."; \
+	  exit 1; \
+	fi; \
+	if [ -n "$$lf_stale" ]; then \
+	  echo "SKIPPED-stale-failures:$$lf_stale (renamed or removed since the last run; '--lf' reruns the live ones)"; \
 	fi; \
 	mkdir -p build/coverage; \
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \

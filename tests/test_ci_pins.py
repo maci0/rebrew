@@ -5399,7 +5399,11 @@ unshare() {
         named T; the loop target turns it into one command, refuses
         before pytest when lastfailed is absent or empty (else ``--lf``
         falls back to the full suite), and keeps the same scrubbed env
-        and junit/durations record as test-one, FLAGS last.
+        and junit/durations record as test-one, FLAGS last. A stale id
+        (renamed test, parametrize size moved) falls back the same way,
+        so the recipe re-collects the failing files first and refuses
+        when no cached id survives; nodeids is equally stale and proves
+        nothing.
         """
         makefile = MAKEFILE.read_text(encoding="utf-8")
         recipe = makefile.split("\ntest-failed:", 1)[1].split("\n\n", 1)[0]
@@ -5410,6 +5414,10 @@ unshare() {
         assert recipe.index("lastfailed") < recipe.index("pytest --lf")
         assert recipe.index("--junitxml=$(TEST_ONE_JUNITXML)") < recipe.index("$(FLAGS)")
         assert "test-failed" in _makefile_prereqs("help") or "make test-failed" in makefile
+        assert "--collect-only" in recipe
+        assert "no longer exist (stale lastfailed" in recipe
+        assert "SKIPPED-stale-failures" in recipe
+        assert recipe.index("--collect-only") < recipe.index("pytest --lf")
 
     def test_all_warns_before_shipped_c_gates_skip(self) -> None:
         """``make all`` must name a missing shipped-C tool before its gate skips.
