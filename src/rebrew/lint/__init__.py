@@ -75,7 +75,7 @@ lazy from rebrew.lint.cflags import (
 lazy from rebrew.metadata.data import load_data_metadata
 lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.source.discovery import fold_suffix, iter_sources, source_exts
-lazy from rebrew.utils import TerminalTable, untrusted_ident
+lazy from rebrew.utils import TerminalTable, resolved_path, untrusted_ident
 
 log = logging.getLogger(__name__)
 
@@ -119,6 +119,8 @@ def lint_file(
     preloaded_source_files: frozenset[str] | None = None,
     preloaded_provenance: dict[str, list[Any]] | None = None,
     metadata_directory: Path | None = None,
+    resolved_metadata_dir: Path | None = None,
+    address_syntax_cache: dict[Path, Any] | None = None,
     function_index: tuple[set[int], list[tuple[int, int, str]]] | None = None,
     pedantic: bool = False,
     section_for_va: Any = None,
@@ -138,6 +140,8 @@ def lint_file(
         preloaded_source_files=preloaded_source_files,
         preloaded_provenance=preloaded_provenance,
         metadata_directory=metadata_directory,
+        resolved_metadata_dir=resolved_metadata_dir,
+        address_syntax_cache=address_syntax_cache,
         function_index=function_index,
         pedantic=pedantic,
         section_for_va=section_for_va,
@@ -401,6 +405,10 @@ def main(
 
     from rebrew.c_syntax.parser import clear_parse_caches
 
+    resolved_metadata_dir = (
+        resolved_path(metadata_directory) if metadata_directory is not None else None
+    )
+    address_syntax_cache: dict[Path, Any] = {}
     display_buf: list[str] = []
     for cfile in c_files:
         total += 1
@@ -417,6 +425,8 @@ def main(
             preloaded_source_files=source_files,
             preloaded_provenance=provenance_by_file,
             metadata_directory=metadata_directory,
+            resolved_metadata_dir=resolved_metadata_dir,
+            address_syntax_cache=address_syntax_cache,
             function_index=function_index,
             pedantic=pedantic,
             section_for_va=section_for_va,

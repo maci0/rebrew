@@ -5,6 +5,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 lazy import shlex
+lazy import unicodedata
 lazy from collections.abc import Callable
 lazy from typing import Any
 
@@ -837,6 +838,8 @@ def check_W037_data_definition(
     *,
     data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None,
+    extern_variables: list[Any] | None = None,
+    relative_path: str | None = None,
 ) -> None:
     """W037: a data row's ``type`` / ``size`` disagree with its owning source.
 
@@ -883,31 +886,65 @@ def check_W037_data_definition(
         module_visible_to_target,
     )
 
-    try:
-        index = (
-            data_index
-            if data_index is not None
-            else (
-                data_file_index(directory, copy=False, data_entries=data_entries)
-                if data_entries is not None
-                else None
-            )
+    if data_index is not None and relative_path is not None:
+        candidate = (
+            relative_path
+            if relative_path.isascii()
+            else unicodedata.normalize("NFC", relative_path)
         )
-        rows = data_rows_for_path(directory, filepath, index=index)
-    except OSError, ValueError:
-        return  # W031 reports an unreadable store.
-    rows = [
-        (module, va, entry)
-        for module, va, entry in rows
-        if entry.get("name") and module_visible_to_target(module, cfg)
-    ]
+        raw_rows = data_index.get(candidate)
+        if not raw_rows:
+            return
+        seen: set[tuple[str, int]] = set()
+        rows: list[tuple[str, int, dict[str, Any]]] = []
+        for module, va, entry in raw_rows:
+            identity = (module, va)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            if entry.get("name") and module_visible_to_target(module, cfg):
+                rows.append((module, va, entry))
+    else:
+        try:
+            index = (
+                data_index
+                if data_index is not None
+                else (
+                    data_file_index(directory, copy=False, data_entries=data_entries)
+                    if data_entries is not None
+                    else None
+                )
+            )
+            rows = data_rows_for_path(directory, filepath, index=index)
+        except OSError, ValueError:
+            return  # W031 reports an unreadable store.
+        rows = [
+            (module, va, entry)
+            for module, va, entry in rows
+            if entry.get("name") and module_visible_to_target(module, cfg)
+        ]
     if not rows:
         return
-    variables = find_extern_variables(text, include_definitions=True)
+    variables = (
+        extern_variables
+        if extern_variables is not None
+        else find_extern_variables(text, include_definitions=True)
+    )
     vars_by_name: dict[str, list[Any]] = {}
     for var in variables:
         vars_by_name.setdefault(var.name, []).append(var)
-    defined, _declared, _uses = find_variable_roles(text)
+    defined: set[str] = set()
+
+    def _record_defined(name: str, is_definition: bool) -> bool:
+        if is_definition:
+            defined.add(name)
+        return False
+
+    find_variable_roles(
+        text,
+        function_filter=lambda _line: False,
+        variable_filter=_record_defined,
+    )
     arch = str(getattr(cfg, "arch", "") or "x86_32")
 
     def source_extent(name: str, *, span: bool) -> tuple[str, int, int] | None:

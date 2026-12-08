@@ -373,6 +373,7 @@ def documented_assembly_symbols(
     metadata_dir: Path,
     *,
     preloaded_provenance: dict[str, list[Any]] | None = None,
+    relative_path: str | None = None,
 ) -> set[str]:
     """Symbols in *filepath* whose original assembly is documented and current.
 
@@ -385,11 +386,18 @@ def documented_assembly_symbols(
     files annotated for one target while `rebrew lint --all-targets` lints the
     others, and the evidence belongs to the file, not to the lint target.
     """
+    if preloaded_provenance is not None and not preloaded_provenance:
+        return set()
     folded = {preset_module_key(str(module)) for module in (target_modules or set()) if module}
     if not folded:
         return set()
     try:
-        relative = resolved_path(filepath).relative_to(resolved_path(metadata_dir)).as_posix()
+        if relative_path is not None:
+            if relative_path == ".." or relative_path.startswith("../"):
+                return set()
+            relative = relative_path
+        else:
+            relative = resolved_path(filepath).relative_to(resolved_path(metadata_dir)).as_posix()
         if preloaded_provenance is not None:
             candidates = preloaded_provenance.get(relative, ())
             records = [record for record in candidates if record.module in folded]
@@ -597,6 +605,7 @@ def check_W020_asm_dump(
     metadata_dir: Path,
     *,
     preloaded_provenance: dict[str, list[Any]] | None = None,
+    relative_path: str | None = None,
 ) -> None:
     """Warn once per undocumented assembly function, using its own target rows.
 
@@ -644,9 +653,16 @@ def check_W020_asm_dump(
             pending.extend(reversed(node.children))
     definitions.sort()
     documented: set[str] = set()
-    if target_module_name:
+    if target_module_name and (preloaded_provenance is None or preloaded_provenance):
         try:
-            relative = resolved_path(filepath).relative_to(resolved_path(metadata_dir)).as_posix()
+            if relative_path is not None:
+                if relative_path == ".." or relative_path.startswith("../"):
+                    raise ValueError("outside metadata_dir")
+                relative = relative_path
+            else:
+                relative = (
+                    resolved_path(filepath).relative_to(resolved_path(metadata_dir)).as_posix()
+                )
             source_records = (
                 preloaded_provenance.get(relative, ())
                 if preloaded_provenance is not None
@@ -743,6 +759,8 @@ def check_W021_duplicate_globals(
     seen_globals: dict[str, tuple[str, int, bool]] | None,
     bindings: list[SourceBinding],
     text: str,
+    *,
+    extern_variables: list[Any] | None = None,
 ) -> None:
     """Warn when a global's annotated address or initialized ownership conflicts.
 
@@ -761,7 +779,12 @@ def check_W021_duplicate_globals(
     """
     if seen_globals is None or not any(binding.kind in DATA_KINDS for binding in bindings):
         return
-    variables = {v.name: v for v in find_extern_variables(text, include_definitions=True)}
+    vars_list = (
+        extern_variables
+        if extern_variables is not None
+        else find_extern_variables(text, include_definitions=True)
+    )
+    variables = {v.name: v for v in vars_list}
     for binding in bindings:
         if binding.kind not in DATA_KINDS or binding.name not in variables:
             continue
@@ -884,6 +907,28 @@ def _strip_all_match(m: re.Match[str]) -> str:
     return " " * spaces
 
 
+def _strip_all_with_text(
+    lines: list[str],
+    *,
+    strip_line: Callable[[str, bool], tuple[str, bool]] | None = None,
+) -> tuple[list[str], str]:
+    """Return ``(code_lines, code_text)`` from one comment/string-stripping pass."""
+    if not lines:
+        return [], ""
+    if strip_line is None or strip_line is strip_c_comments_strings:
+        joined = "\n".join(lines)
+        if '"' not in joined and "'" not in joined and "/" not in joined:
+            return list(lines), joined
+        code_text = _STRIP_ALL_RE.sub(_strip_all_match, joined)
+        return code_text.split("\n"), code_text
+    out: list[str] = []
+    in_block = False
+    for line in lines:
+        code, in_block = strip_line(line, in_block)
+        out.append(code)
+    return out, "\n".join(out)
+
+
 def strip_all(
     lines: list[str],
     *,
@@ -894,19 +939,7 @@ def strip_all(
     One stateful pass over the whole file.  E023, W020 and W022 read this
     shared view to avoid scanning the same source again.
     """
-    if not lines:
-        return []
-    if strip_line is None or strip_line is strip_c_comments_strings:
-        joined = "\n".join(lines)
-        if '"' not in joined and "'" not in joined and "/" not in joined:
-            return list(lines)
-        return _STRIP_ALL_RE.sub(_strip_all_match, joined).split("\n")
-    out: list[str] = []
-    in_block = False
-    for line in lines:
-        code, in_block = strip_line(line, in_block)
-        out.append(code)
-    return out
+    return _strip_all_with_text(lines, strip_line=strip_line)[0]
 
 
 def _is_zero_initializer_node(val_node: Any, raw: bytes) -> bool:
@@ -926,6 +959,7 @@ def check_W022_zero_init_bss(
     data_section_names: frozenset[str] = frozenset(),
     *,
     source: str | None = None,
+    code_text: str | None = None,
 ) -> None:
     """Flag file-scope zero initializers (W022) via tree-sitter-c."""
     from rebrew.c_syntax.parser import find_declarator_identifier, mask_msvc_syntax, parse_c_source
@@ -933,17 +967,49 @@ def check_W022_zero_init_bss(
     if source is not None:
         if "=" not in source or "0" not in source:
             return
+        if code_text is not None and ("=" not in code_text or "0" not in code_text):
+            return
         # File-scope zero initializers only occur at brace depth 0. Skip
         # tree-sitter parsing when every '=' in stripped code sits inside a
         # function body (90%+ of translation units).
         depth = 0
         has_top_eq = False
         for line in code_lines:
-            if "=" in line and (depth == 0 or "}" in line):
-                has_top_eq = True
-                break
-            if "{" in line or "}" in line:
-                depth = max(depth + line.count("{") - line.count("}"), 0)
+            if depth == 0:
+                if "=" in line:
+                    if "{" not in line:
+                        has_top_eq = True
+                        break
+                    for ch in line:
+                        if ch == "{":
+                            depth += 1
+                        elif ch == "}":
+                            if depth > 0:
+                                depth -= 1
+                        elif ch == "=" and depth == 0:
+                            has_top_eq = True
+                            break
+                    if has_top_eq:
+                        break
+                elif "{" in line or "}" in line:
+                    depth = max(line.count("{") - line.count("}"), 0)
+            elif "}" in line:
+                if "=" in line and depth <= line.count("}"):
+                    for ch in line:
+                        if ch == "{":
+                            depth += 1
+                        elif ch == "}":
+                            if depth > 0:
+                                depth -= 1
+                        elif ch == "=" and depth == 0:
+                            has_top_eq = True
+                            break
+                    if has_top_eq:
+                        break
+                else:
+                    depth = max(depth + line.count("{") - line.count("}"), 0)
+            elif "{" in line:
+                depth += line.count("{")
         if not has_top_eq:
             return
         text = source
@@ -1120,6 +1186,8 @@ def lint_file(
     preloaded_source_files: frozenset[str] | None = None,
     preloaded_provenance: dict[str, list[Any]] | None = None,
     metadata_directory: Path | None = None,
+    resolved_metadata_dir: Path | None = None,
+    address_syntax_cache: dict[Path, Any] | None = None,
     function_index: tuple[set[int], list[tuple[int, int, str]]] | None = None,
     pedantic: bool = False,
     section_for_va: Any = None,
@@ -1150,6 +1218,8 @@ def lint_file(
         preloaded_provenance: Pre-indexed mapping of metadata-root-relative
                         filename to assembly provenance records shared by a batch.
         metadata_directory: Metadata location already resolved by the batch.
+        resolved_metadata_dir: Pre-resolved ``metadata_directory`` shared by a batch.
+        address_syntax_cache: Per-parent-directory cache for ``address_comments_for_file``.
         function_index: ``(starts, spans)`` from the target function list
                         (built once per batch); enables the W028
                         annotation-staleness cross-check.
@@ -1188,15 +1258,26 @@ def lint_file(
 
     from rebrew.config import address_comments_for_file
 
-    syntax = address_comments_for_file(filepath, project_root=getattr(cfg, "root", None))
+    directory = metadata_directory or (cfg.metadata_dir if cfg else filepath.parent)
+    resolved_file = resolved_path(filepath)
+    resolved_dir = (
+        resolved_metadata_dir if resolved_metadata_dir is not None else resolved_path(directory)
+    )
+    if address_syntax_cache is not None:
+        parent_dir = resolved_file.parent
+        syntax = address_syntax_cache.get(parent_dir)
+        if syntax is None:
+            syntax = address_comments_for_file(filepath, project_root=getattr(cfg, "root", None))
+            address_syntax_cache[parent_dir] = syntax
+    else:
+        syntax = address_comments_for_file(filepath, project_root=getattr(cfg, "root", None))
     for line, key in metadata_comments(text, syntax=syntax):
         result.error(
             line, "E024", f"{key} belongs in metadata; source accepts ADDRESS anchors only"
         )
     from rebrew.metadata.source_provenance import load_source_files
 
-    directory = metadata_directory or (cfg.metadata_dir if cfg else filepath.parent)
-    relative = rel_display_path(resolved_path(filepath), resolved_path(directory))
+    relative = rel_display_path(resolved_file, resolved_dir)
     if preloaded_source_files is not None:
         supported = relative in preloaded_source_files
     else:
@@ -1287,7 +1368,7 @@ def lint_file(
 
         directory = resolve_metadata_dir(directory)
         project_root = cfg.root if cfg else walk_up_to_root(directory) or directory
-        resolved = resolved_path(filepath) if _metadata_entries else None
+        resolved = resolved_file if _metadata_entries else None
         if (
             resolved in preloaded_historical_sources
             if preloaded_historical_sources is not None
@@ -1495,38 +1576,61 @@ def lint_file(
     # Names of globals annotated section=".data" in rebrew-data.toml — W022
     # exemption (the original binary stored the zero-init data in .data).
     _data_section_names = data_section_names_for(_data_metadata_entries)
-    code_lines = strip_all(lines, strip_line=strip_line)  # one strip pass shared by E023/W020/W022
+    code_lines, code_text = _strip_all_with_text(
+        lines, strip_line=strip_line
+    )  # one strip pass shared by E023/W020/W022
     if not _file_modules and _own_module:
         _file_modules.add(_own_module)
-    _documented_assembly = documented_assembly_symbols(
-        text, filepath, _file_modules, directory, preloaded_provenance=preloaded_provenance
-    )
-    check_E023_naked_asm(
-        result,
-        lines,
-        code_lines,
-        _file_statuses,
-        _documented_assembly,
-        strip_line=strip_line,
-    )
-    check_W020_asm_dump(
-        result,
-        code_lines,
-        text,
-        function_rows_for_file(
+    if "__declspec(naked)" in code_text or "__declspec( naked" in code_text:
+        _documented_assembly = documented_assembly_symbols(
+            text,
+            filepath,
+            _file_modules,
+            directory,
+            preloaded_provenance=preloaded_provenance,
+            relative_path=relative,
+        )
+        check_E023_naked_asm(
+            result,
+            lines,
+            code_lines,
+            _file_statuses,
+            _documented_assembly,
+            strip_line=strip_line,
+        )
+    if "__asm" in code_text or "_emit" in code_text:
+        check_W020_asm_dump(
+            result,
+            code_lines,
+            text,
+            function_rows_for_file(
+                filepath,
+                directory,
+                _metadata_entries,
+                project_root=getattr(cfg, "root", None),
+            ),
+            all_headers,
+            _own_module,
             filepath,
             directory,
-            _metadata_entries,
-            project_root=getattr(cfg, "root", None),
-        ),
-        all_headers,
-        _own_module,
+            preloaded_provenance=preloaded_provenance,
+            relative_path=relative,
+        )
+    _extern_vars: list[Any] | None = None
+    if seen_globals is not None and any(binding.kind in DATA_KINDS for binding in bindings):
+        _extern_vars = find_extern_variables(text, include_definitions=True)
+    check_W021_duplicate_globals(
+        result,
+        lines,
         filepath,
-        directory,
-        preloaded_provenance=preloaded_provenance,
+        seen_globals,
+        bindings,
+        text,
+        extern_variables=_extern_vars,
     )
-    check_W021_duplicate_globals(result, lines, filepath, seen_globals, bindings, text)
-    check_W022_zero_init_bss(result, code_lines, _data_section_names, source=text)
+    check_W022_zero_init_bss(
+        result, code_lines, _data_section_names, source=text, code_text=code_text
+    )
     if cfg is not None:
         check_W037_data_definition(
             result,
@@ -1536,6 +1640,8 @@ def lint_file(
             directory,
             data_entries=preloaded_data_metadata,
             data_index=preloaded_data_index,
+            extern_variables=_extern_vars,
+            relative_path=relative,
         )
     check_body_rules(
         result,
