@@ -10,7 +10,7 @@ lazy import json
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 
-from rebrew.compression import precompress
+from rebrew.compression import WireEncoding, precompress
 from rebrew.status_style import STATUS_LEGEND_ORDER, STATUS_SUMMARIES, status_text_css
 from rebrew.theme import FAVICON_SVG as FAVICON_SVG
 from rebrew.theme import SOCIAL_SVG as SOCIAL_SVG
@@ -535,11 +535,11 @@ CACHE_IMMUTABLE = "private, max-age=31536000, immutable"
 #: imports this module for every command.  Build them on the first request that
 #: serves an asset instead; the server is the only caller.
 @cache
-def _precompressed(raw: bytes, encoding: str) -> bytes:
+def _precompressed(raw: bytes, encoding: WireEncoding) -> bytes:
     return precompress(raw, encoding) or raw
 
 
-def _blob(raw: bytes, encoding: str) -> Callable[[], bytes]:
+def _blob(raw: bytes, encoding: WireEncoding) -> Callable[[], bytes]:
     """Zero-argument accessor for one lazily built precompressed blob."""
     return lambda: _precompressed(raw, encoding)
 

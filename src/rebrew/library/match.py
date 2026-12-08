@@ -482,7 +482,7 @@ def _findings(
     found: list[dict[str, Any]] = []
     unchecked: list[dict[str, str]] = []
     sizes = native_sizes(cfg)
-    by_len: dict[int, list[tuple[str, str, bytes, frozenset[int]]]] = {}
+    by_len: dict[int, list[tuple[str, str, bytes, set[int]]]] = {}
     for sym, entries in index.items():
         for obj, body, relocs in entries:
             by_len.setdefault(len(body), []).append((sym, obj, body, relocs))

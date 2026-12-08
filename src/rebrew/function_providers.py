@@ -5,6 +5,7 @@ from __future__ import annotations
 lazy import os
 lazy from collections import Counter
 lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Set as AbstractSet
 lazy from dataclasses import replace
 lazy from pathlib import Path, PureWindowsPath
 lazy from typing import Any
@@ -264,7 +265,7 @@ def compiled_source_annotations(
     *,
     metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     include_evidence: bool = True,
-    skip_vas: set[int] | None = None,
+    skip_vas: AbstractSet[int] | None = None,
 ) -> list[SourceBinding]:
     """Read target-scoped compiled identities independently of source-tree discovery.
 

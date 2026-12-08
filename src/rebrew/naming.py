@@ -648,7 +648,7 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
         from rebrew.function_providers import compiled_source_annotations
 
         for entry in compiled_source_annotations(
-            cfg, metadata=function_entries, include_evidence=False, skip_vas=existing
+            cfg, metadata=function_entries, include_evidence=False, skip_vas=existing.keys()
         ):
             if entry.va < floor:
                 continue
