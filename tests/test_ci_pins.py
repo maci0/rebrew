@@ -3859,7 +3859,7 @@ unshare() {
         assert "pre-commit run --all-files" in MAKEFILE.read_text(encoding="utf-8")
 
     def test_ruff_config_hook_covers_pyproject_toml(self) -> None:
-        """A pyproject-only edit must run ruff, not skip both ruff hooks.
+        """A ruff-config-only edit must run ruff, not skip both ruff hooks.
 
         pyproject.toml carries [tool.ruff]/[tool.ruff.format], but it is
         not a python file: ruff-check/ruff-format (types: [python]) report
@@ -3871,8 +3871,10 @@ unshare() {
         """
         text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         hook = text.split("- id: ruff-config\n", 1)[1].split("- id:", 1)[0]
-        assert r"files: ^pyproject\.toml$" in hook, (
-            "ruff-config hook files must name pyproject.toml ([tool.ruff] lives there)"
+        assert r"files: ^(pyproject\.toml|ruff\.toml|\.ruff\.toml)$" in hook, (
+            "ruff-config hook files must name every ruff config file"
+            " (pyproject.toml ([tool.ruff] lives there), ruff.toml and"
+            " .ruff.toml, which ruff reads in preference to pyproject)"
         )
         # The ambient scrub wraps the entry; compare on whitespace-folded
         # text so the wrapped `ruff` / `format` split still reads as one command.

@@ -444,6 +444,27 @@ def test_junit_problems_pass_when_every_file_ran_once(tmp_path: Path) -> None:
     assert junit_problems(tmp_path, tmp_path, [tmp_path / "tests" / "test_alpha.py"]) == []
 
 
+def test_junit_problems_name_file_never_handed_out(tmp_path: Path) -> None:
+    # A stale shard record naming a file this run never handed out is
+    # not this run's proof: it must fail by name, not cover the file it
+    # names or ride along beside the honest records.
+    (tmp_path / "tests").mkdir()
+    for name in ("test_alpha.py", "test_beta.py"):
+        (tmp_path / "tests" / name).write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "junit-0.xml").write_text(
+        '<testsuites><testsuite><testcase classname="tests.test_alpha" name="test_a" time="1"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    (tmp_path / "junit-1.xml").write_text(
+        '<testsuites><testsuite><testcase classname="tests.test_beta" name="test_b" time="1"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    problems = junit_problems(tmp_path, tmp_path, [tmp_path / "tests" / "test_alpha.py"])
+    assert any("never handed out" in p for p in problems), problems
+
+
 def test_non_shard_junit_records_are_ignored(tmp_path: Path) -> None:
     # `make test-one` writes junit-test-one.xml into build/coverage/:
     # it must neither prove a coverage file ran nor weight its shard,

@@ -123,6 +123,9 @@ for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
     fi
     rm -rf -- "${dest}"
     mv -- "${staging}" "${dest}"
+    # Name the reuse verdict: a silent success reads as a warm no-op
+    # while every job re-clones (the REUSED-* lines of the install helpers).
+    echo "CLONED-resembl: ${ref} at ${got_sha} installed at ${dest}"
     exit 0
   fi
   rm -rf -- "${staging}"

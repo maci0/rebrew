@@ -173,7 +173,7 @@ repos:
           --check "$@"' --
         language: system
         pass_filenames: true
-        files: ^pyproject\.toml$
+        files: ^(pyproject\.toml|ruff\.toml|\.ruff\.toml)$
 
       - id: import-cycles
         name: Detect module-level import cycles

@@ -316,6 +316,11 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
     problems: list[str] = []
     seen: dict[tuple[str, str], str] = {}
     covered: set[Path] = set()
+    # A shard record that names a file this run never handed out cannot
+    # be this run's: it is a stale record the clear missed or a copy of
+    # another run's. It must not cover an expected file by classname
+    # coincidence, nor ride along as extra proof; name it and fail.
+    expected_set = {Path(p) for p in expected} | {Path(p).resolve() for p in expected}
     for record in _shard_records(out_dir):
         try:
             tree = ET.parse(record)
@@ -338,7 +343,12 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
             else:
                 seen[key] = record.name
             path = _resolve_classname(root, classname)
-            if path is not None:
+            if path is not None and path not in expected_set and path.resolve() not in expected_set:
+                problems.append(
+                    f"{record.name}: testcase {classname}::{name} ran from"
+                    f" {path.relative_to(root)}, which this run never handed out"
+                )
+            elif path is not None:
                 covered.add(path)
     for path in expected:
         if path not in covered:
@@ -413,12 +423,12 @@ def main() -> int:
     # starts, so in-process parallelism would not be measured.
     runs = []
     try:
-        for index, files in enumerate(shards):
+        for index, shard_files in enumerate(shards):
             log = (out_dir / f"shard-{index}.log").open("wb")
             command = [
                 sys.executable, "-m", "slipcover", "--json",
                 "--out", str(out_dir / f"shard-{index}.json"),
-                "-m", "pytest", *map(str, files), "-q", "-rs", "--tb=short", "--durations=20", "-p", "no:xdist",
+                "-m", "pytest", *map(str, shard_files), "-q", "-rs", "--tb=short", "--durations=20", "-p", "no:xdist",
                 f"--junitxml={out_dir / f'junit-{index}.xml'}",
             ]  # fmt: skip
             try:

@@ -88,4 +88,11 @@ if [[ "${cargo_ver}" != "${RUST_VERSION}" ]]; then
   echo "tools/ci_install_rust.sh, the Makefile and rust-toolchain.toml together." >&2
   exit 1
 fi
-echo "installed: rustc ${rustc_out}"
+# rustup install is a no-op when the pin is already present, so one
+# fixed line cannot tell a warm reuse from a fresh download; name which.
+host_triple="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
+if [[ "${attempt}" -eq 1 ]] && rustup toolchain list 2>/dev/null | grep -q "^${RUST_VERSION}-${host_triple}"; then
+  echo "already present: rustc ${rustc_out}"
+else
+  echo "installed: rustc ${rustc_out}"
+fi

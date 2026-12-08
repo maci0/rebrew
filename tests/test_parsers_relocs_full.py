@@ -182,13 +182,16 @@ def _require_objconv() -> None:
     """Skip when neither the vendored objconv nor a PATH one is present.
 
     ``tools/objconv`` is gitignored (a third-party binary), so a fresh
-    checkout — CI included — has no OMF→COFF converter."""
+    checkout — CI included — has no OMF→COFF converter: without a
+    vendored binary these tests run in no gate, local or CI, and the
+    skip reason must say so rather than read as a plain missing tool."""
     import shutil
 
     vendored = Path(__file__).resolve().parents[2] / "tools" / "objconv" / "objconv"
     if shutil.which("objconv") is None and not vendored.exists():
         pytest.skip(
-            "objconv not present (tools/objconv is gitignored; "
+            "objconv not present: these OMF-to-COFF tests run in no gate"
+            " without it (CI installs no objconv; tools/objconv is gitignored); "
             "clone github.com/gitGNU/objconv, then run "
             "'mkdir -p tools/objconv && g++ -O2 <objconv-checkout>/src/objconv.cpp "
             "-o tools/objconv/objconv' "
