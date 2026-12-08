@@ -142,7 +142,9 @@ def parse_bool(label: str, raw: Any, *, default: bool) -> bool:
     case. Empty or unset input keeps *default*. For example, ``skip = "off"``
     and ``REBREW_WINE_HEADLESS=off`` both resolve to false.
     """
-    value = str(raw).strip().lower()
+    # casefold, not lower: comparison against a fixed ASCII vocabulary,
+    # and lower() misses spellings casefold folds (``ſalse`` -> ``false``).
+    value = str(raw).strip().casefold()
     if not value:
         return default
     if value in ENV_TRUE:
@@ -225,7 +227,7 @@ def parse_env_log_level(raw: str, *, default: int) -> int:
     into every command.  An unknown name raises instead of falling back, or a
     typo would silently leave the run at the default.
     """
-    value = raw.strip().lower()
+    value = raw.strip().casefold()
     if not value:
         return default
     if value not in ENV_LOG_LEVELS:

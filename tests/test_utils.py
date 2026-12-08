@@ -2350,6 +2350,25 @@ class TestTruncateText:
         assert truncate_text("ab\r\ncd", 3) == "ab"
         assert truncate_text("ab\r\ncd", 4) == "ab\r\n"
 
+    def test_indic_conjunct_not_split_after_virama(self) -> None:
+        from rebrew.utils import truncate_text
+
+        aksara = "\u0915\u094d\u0915x"
+        assert truncate_text(aksara, 1) == ""
+        assert truncate_text(aksara, 2) == ""
+        assert truncate_text(aksara, 3) == "\u0915\u094d\u0915"
+        assert truncate_text(aksara, 4) == aksara
+
+    def test_zwnj_and_prepend_not_split(self) -> None:
+        from rebrew.utils import truncate_text
+
+        # U+200C is grapheme Extend (category Cf) and U+0601 is Prepend
+        # (GB9b): cuts inside those clusters back off.
+        assert truncate_text("a\u200cbx", 1) == ""
+        assert truncate_text("a\u200cbx", 2) == "a\u200c"
+        assert truncate_text("\u0601abx", 1) == ""
+        assert truncate_text("\u0601abx", 2) == "\u0601a"
+
     def test_odd_third_regional_indicator_not_left_lone(self) -> None:
         from rebrew.utils import truncate_text
 

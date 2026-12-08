@@ -244,7 +244,7 @@ def _canonical_cell_state(value: Any) -> str | None:
     per-section byte summary, because every reader there compares lower-case
     literals.
     """
-    state = str(value or "none").strip().lower()
+    state = str(value or "none").strip().casefold()
     return state if state in KNOWN_CELL_STATES else None
 
 

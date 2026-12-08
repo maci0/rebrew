@@ -3362,7 +3362,7 @@ class TestBooleanVocabulary:
     contract: a reader that treats an unknown spelling as true turns one typo
     into a gate that is silently on."""
 
-    @pytest.mark.parametrize("raw", ["1", "true", "TRUE", "Yes", " on "])
+    @pytest.mark.parametrize("raw", ["1", "true", "TRUE", "Yes", " on ", "ye\u017f"])
     def test_every_true_spelling(self, raw: str) -> None:
         from rebrew.config import parse_bool
 

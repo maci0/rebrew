@@ -559,8 +559,12 @@ def truncate_text(text: str, max_chars: int) -> str:
     consonants (category Lo, U+1160-U+11FF), so a cut there backs off as
     well rather than leaving a lone regional indicator or a bare base.
     A CRLF pair is one cluster (UAX #29 GB3), so a cut between CR and LF
-    backs off too.  A non-positive *max_chars* yields the empty string:
-    ``text[:max_chars]``
+    backs off too.  ZWNJ (U+200C, category Cf) is grapheme Extend, a
+    Prepend code point (GB9b) binds to what follows, and an Indic conjunct
+    (GB9c: consonant + linker such as virama U+094D, ccc=9, + consonant)
+    is one aksara, so cuts in those sequences back off too rather than
+    leaving a dangling virama or a bare prepend.  A non-positive
+    *max_chars* yields the empty string: ``text[:max_chars]``
     with a negative bound would silently drop the tail instead.
     """
     if max_chars <= 0:
@@ -573,11 +577,13 @@ def truncate_text(text: str, max_chars: int) -> str:
         prev = cut[-1]
         if (
             unicodedata.category(nxt) in ("Mn", "Mc", "Me")
-            or nxt == "\u200d"
+            or nxt in {"\u200c", "\u200d"}
             or "\ufe00" <= nxt <= "\ufe0f"
             or "\U0001f3fb" <= nxt <= "\U0001f3ff"
             or "\U000e0020" <= nxt <= "\U000e007f"
             or _hangul_continues(prev, nxt)
+            or _prepends(prev)
+            or _indic_conjunct_continues(cut, nxt)
             or (prev == "\r" and nxt == "\n")
             # An odd RI run at the cut is a lone indicator (flags pair
             # from the run's start), whether the next code point continues
@@ -588,6 +594,50 @@ def truncate_text(text: str, max_chars: int) -> str:
         else:
             break
     return cut
+
+
+#: Grapheme-cluster Prepend code points (UAX #29 GB9b): no break after
+#: one. Category misses them (Cf, or Lo for meat signs), so they are
+#: listed by range. The set is the stable core: Arabic number signs,
+#: Syriac abbreviation mark, Kaithi/Shorthand format signs, Malayalam
+#: dot reph.
+_PREPEND_RANGES = (
+    (0x0600, 0x0605),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x0D4E, 0x0D4E),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x111C2, 0x111C3),
+    (0x1BCA0, 0x1BCA3),
+)
+
+
+def _prepends(char: str) -> bool:
+    """Whether *char* is a grapheme Prepend (no break after it, GB9b)."""
+    code = ord(char)
+    return any(lo <= code <= hi for lo, hi in _PREPEND_RANGES)
+
+
+def _indic_conjunct_continues(cut: str, nxt: str) -> bool:
+    """Whether *nxt* continues an Indic conjunct ending *cut* (GB9c).
+
+    A linker (virama/halanta: combining class 9, category Mn/Mc) joins
+    the consonant before it to the consonant after it, with Extend code
+    points allowed between. ``Mn``/``Mc`` already keeps a cut before the
+    linker; this keeps a cut after it from leaving the dangling virama
+    (``ka`` + U+094D) when the next consonant would complete the aksara.
+    """
+    if unicodedata.category(nxt) not in ("Lo", "Lm", "Lt", "Lu", "Ll"):
+        return False
+    idx = len(cut) - 1
+    while idx >= 0 and unicodedata.category(cut[idx]) in ("Mn", "Mc"):
+        idx -= 1
+    if idx < 0 or idx == len(cut) - 1:
+        return False
+    return unicodedata.combining(cut[idx + 1]) == 9
 
 
 def _hangul_continues(prev: str, nxt: str) -> bool:

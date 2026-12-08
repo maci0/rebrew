@@ -1625,7 +1625,7 @@ def honor_force_color_off() -> None:
     its color system. Honor the conventional off spellings so a pipe never
     gains ANSI from ``FORCE_COLOR=0``.
     """
-    if os.environ.get("FORCE_COLOR", "").lower() not in {"0", "false", "no", "off"}:
+    if os.environ.get("FORCE_COLOR", "").casefold() not in {"0", "false", "no", "off"}:
         return
     del os.environ["FORCE_COLOR"]
     rich_utils.FORCE_TERMINAL = False
