@@ -1171,7 +1171,20 @@ class TestPackagingMetadata:
         assert "uv sync --extra prove" not in prove_fix
         assert "--with angr" not in prove_fix
         binsync_cfg = SimpleNamespace(binsync_state_dir="/nonexistent/rebrew-state")
-        binsync_fix = check_binsync_state(binsync_cfg).fix or ""  # type: ignore[arg-type]
+        # check_binsync_state names the pinned reinstall only on its
+        # missing-declib branch; with declib installed (the --all-extras
+        # sync) a nonexistent state dir falls through to the export hint.
+        # Poison declib like the capstone/tree-sitter probes above so the
+        # branch under test runs regardless of which extras are synced.
+        saved_declib = sys.modules.get("declib")
+        sys.modules["declib"] = None  # type: ignore[assignment]
+        try:
+            binsync_fix = check_binsync_state(binsync_cfg).fix or ""  # type: ignore[arg-type]
+        finally:
+            if saved_declib is None:
+                sys.modules.pop("declib", None)
+            else:
+                sys.modules["declib"] = saved_declib
         assert f"uv tool install --reinstall 'rebrew[binsync] {pinned}'" in binsync_fix, binsync_fix
         for text in (
             _ANGR_MISSING_MSG,
