@@ -267,8 +267,19 @@ def _floor_score(score: float) -> float:
     95.0. The inner ``round(..., 6)`` absorbs float noise (a true 57.3
     computes as 57299999.999... scaled) without crossing a real sixth
     decimal, mirroring ``utils.floor_pct``.
+
+    A non-finite score reads as 0.0: ``math.floor`` raises on NaN/inf,
+    so a corrupt cosine/count term reaching here crashed the ranking
+    instead of scoring the pair as unrelated.
     """
-    return math.floor(round(score * 1_000_000, 6)) / 1_000_000
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return 0.0
+    if isinstance(score, float) and not math.isfinite(score):
+        return 0.0
+    try:
+        return math.floor(round(score * 1_000_000, 6)) / 1_000_000
+    except OverflowError:
+        return 0.0
 
 
 def similarity_scores(query: dict[str, Any], candidates: list[dict[str, Any]]) -> Iterator[float]:

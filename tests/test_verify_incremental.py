@@ -1070,6 +1070,47 @@ class TestPatchVerifyCacheEntries:
             entry = tomllib.loads(cache_path.read_text(encoding="utf-8"))["entries"]["0x00001000"]
             assert entry["match_percent"] < NEAR_MATCH_THRESHOLD * 100
 
+    def test_patch_rejects_non_int_counts_keeps_cached_percent(self, tmp_path: Path) -> None:
+        """Bool/float/str byte counts must not recompute the percent.
+
+        ``100.0 * True / 3`` read a bool as one matching byte and a float
+        total truncated through the division; both now keep the cached
+        50.0 instead of inventing a measured percent.
+        """
+        cfg = _make_cfg(tmp_path)
+        self._make_cache(tmp_path, cfg, status="STUB")
+        cache_path = tmp_path / ".rebrew" / "verify_cache.toml"
+        for patch in (
+            {"va": 0x1000, "status": "STUB", "match_count": True, "total": 3},
+            {"va": 0x1000, "status": "STUB", "match_count": 30, "total": 3.9},
+            {"va": 0x1000, "status": "STUB", "match_count": "3", "total": 3},
+            {"va": 0x1000, "status": "STUB", "match_count": -1, "total": 3},
+        ):
+            self._patch(cfg, [patch])
+            entry = tomllib.loads(cache_path.read_text(encoding="utf-8"))["entries"]["0x00001000"]
+            assert entry["match_percent"] == 50.0
+
+    def test_patch_huge_int_counts_clamp_not_raise(self, tmp_path: Path) -> None:
+        """Huge int counts clamp by comparison, never float-overflow."""
+        cfg = _make_cfg(tmp_path)
+        self._make_cache(tmp_path, cfg, status="STUB")
+        self._patch(
+            cfg,
+            [
+                {
+                    "va": 0x1000,
+                    "status": "STUB",
+                    "match_count": 10**400,
+                    "total": 3,
+                    "delta": 0,
+                }
+            ],
+        )
+        entry = tomllib.loads(
+            (tmp_path / ".rebrew" / "verify_cache.toml").read_text(encoding="utf-8")
+        )["entries"]["0x00001000"]
+        assert entry["match_percent"] == 100.0
+
     def test_wrong_target_not_patched(self, tmp_path: Path) -> None:
         """A cache written for a different target must not be touched."""
 
@@ -2784,14 +2825,21 @@ class TestEntryFingerprint:
             os.utime(aged, ns=(st.st_atime_ns, old_ns))
         entry = SimpleNamespace(filepath="a.c", size=4, cflags="", module="", toolchain="")
         reads: list[Path] = []
+        hashed: list[Path] = []
         scans: list[bool] = []
         read_bytes = Path.read_bytes
         scan = cache.scan_include_closure
+        from rebrew.utils import sha256_file
 
         def counted_read(path: Path) -> bytes:
             if path in (source, header):
                 reads.append(path)
             return read_bytes(path)
+
+        def counted_hash(path: Path) -> str:
+            if path in (source, header):
+                hashed.append(path)
+            return sha256_file(path)
 
         def counted_scan(*args: Any, **kwargs: Any) -> Any:
             scans.append(bool(kwargs.get("msvc_include_parents")))
@@ -2799,6 +2847,7 @@ class TestEntryFingerprint:
 
         monkeypatch.setattr(Path, "read_bytes", counted_read)
         monkeypatch.setattr(cache, "scan_include_closure", counted_scan)
+        monkeypatch.setattr(cache, "sha256_file", counted_hash)
         first = entry_fingerprint(cfg, entry)
         assert first is not None
         assert reads.count(source) == 1
@@ -2806,13 +2855,18 @@ class TestEntryFingerprint:
         assert scans == [False, True]
 
         reads.clear()
+        hashed.clear()
         scans.clear()
         assert entry_fingerprint(cfg, entry) == first
         assert source not in reads
-        assert header in reads
+        # Warm validation re-digests the reached header (streamed by
+        # ``_header_stats``) instead of re-reading it whole; the source body
+        # stays on its stat memo.
+        assert header in hashed
         assert scans == []
 
         reads.clear()
+        hashed.clear()
         path = source if changed == "source" else header
         if operation == "touch":
             st = path.stat()
@@ -2829,7 +2883,7 @@ class TestEntryFingerprint:
             assert scans == ([False, True] if operation == "edit" else [])
         else:
             assert source not in reads
-            assert header in reads
+            assert header in reads or header in hashed
             assert scans == [False, True]
             assert after.source_hash == first.source_hash
             assert (after.headers_fp != first.headers_fp) == (operation == "edit")

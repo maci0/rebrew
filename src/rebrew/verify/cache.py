@@ -959,10 +959,31 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
                 # Same clamp as an explicit percent: match_count can exceed
                 # total on a truncated/SIZE_MISMATCH compare, and a percent
                 # above 100 (or a huge-int OverflowError) must not poison
-                # status/todo ranking or abort the patch write.
-                try:
-                    match_pct = _clamp_percent(100.0 * p["match_count"] / total)
-                except TypeError, ValueError, OverflowError:
+                # status/todo ranking or abort the patch write. Only plain
+                # non-negative int counts recompute: ``100.0 * True / 3``
+                # read a bool as one byte, a float total (3.9) truncated
+                # silently through the division, and a huge int overflowed
+                # float before the clamp could compare it. Anything else
+                # keeps the cached percent, like an unusable explicit one.
+                _mc = p.get("match_count")
+                if (
+                    isinstance(_mc, int)
+                    and not isinstance(_mc, bool)
+                    and isinstance(total, int)
+                    and not isinstance(total, bool)
+                    and _mc >= 0
+                ):
+                    # Exact integer percent past float range clamps to
+                    # 100.0; within range the float division is the
+                    # historical value callers/tests pin.
+                    if _mc >= total:
+                        match_pct = 100.0
+                    else:
+                        try:
+                            match_pct = _clamp_percent(100.0 * _mc / total)
+                        except OverflowError:
+                            match_pct = _cached_percent(entry.get("match_percent"))
+                else:
                     match_pct = _cached_percent(entry.get("match_percent"))
             else:
                 # No byte counts and no percent: keep what the last real
@@ -975,8 +996,18 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
                 try:
                     # match_count can exceed total on a truncated compare;
                     # the byte delta is a magnitude, so clamp at 0 like the
-                    # percent above instead of storing "-5B diff".
-                    delta = max(0, total - p["match_count"])
+                    # percent above instead of storing "-5B diff". Only
+                    # plain int counts subtract: a bool/float/str count
+                    # would store a truncated or bool-derived delta.
+                    _mc_delta = p.get("match_count")
+                    delta = (
+                        max(0, total - _mc_delta)
+                        if isinstance(_mc_delta, int)
+                        and not isinstance(_mc_delta, bool)
+                        and isinstance(total, int)
+                        and not isinstance(total, bool)
+                        else entry.get("delta")
+                    )
                 except TypeError, ValueError, OverflowError:
                     delta = entry.get("delta")
                 # A huge-int count overflows TOML's int range at write time;

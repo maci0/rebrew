@@ -78,6 +78,58 @@ class TestCatalogCli:
         assert result["binary_missing"]
         assert result["text_size"] == 0
 
+    def test_nonfinite_similarity_not_written_to_grid(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A NaN/inf/huge entry similarity must not reach the grid document.
+
+        The checker stores a 0-100 percent; dividing a corrupt value by
+        100 emitted NaN/Infinity (unrepresentable in JSON) or raised
+        OverflowError, aborting the whole catalog build.
+        """
+        _patch(monkeypatch, tmp_path)
+
+        class _Entry(dict):
+            @property
+            def va(self) -> int:  # type: ignore[override]
+                return int(self["va"])
+
+            @property
+            def similarity(self) -> object:
+                return self["similarity"]
+
+        entries = [
+            _Entry(va=0x1000, similarity=float("nan")),
+            _Entry(va=0x2000, similarity=50.0),
+            _Entry(va=0x3000, similarity=10**400),
+            _Entry(va=0x4000, similarity=True),
+        ]
+        data = {
+            "functions": {
+                "0x00001000": {},
+                "0x00002000": {},
+                "0x00003000": {},
+                "0x00004000": {},
+            },
+            "sections": {},
+            "summary": {},
+        }
+        monkeypatch.setattr(catalog_pipeline, "scan_reversed_dir", lambda _d, cfg=None: entries)
+        monkeypatch.setattr(catalog_pipeline, "build_coverage_data", lambda *a, **k: data)
+        cfg = SimpleNamespace(
+            target_binary=tmp_path / "x.dll",
+            reversed_dir=tmp_path / "src",
+            root=tmp_path,
+            target_name="T",
+            metadata_dir=tmp_path,
+        )
+        result = catalog_pipeline.build_catalog_data(cfg, with_data=True, progress=False)
+        functions = result["data"]["functions"]
+        assert "similarity" not in functions["0x00001000"]
+        assert functions["0x00002000"]["similarity"] == 0.5
+        assert "similarity" not in functions["0x00003000"]
+        assert "similarity" not in functions["0x00004000"]
+
     def test_json_summary_to_stdout(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _patch(monkeypatch, tmp_path)
         r = runner.invoke(catalog_cli.app, ["--json"])

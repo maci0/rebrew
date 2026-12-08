@@ -296,6 +296,16 @@ class TestFindSimilarEdgeCases:
         assert _weighted_score(sig, sig, -0.5) == 50.0
         assert _weighted_score(sig, sig, 1.5) == 100.0
 
+    def test_floor_score_nonfinite_reads_zero(self) -> None:
+        """``math.floor`` on NaN/inf raises; a corrupt term must score 0."""
+        from rebrew.compare.similar import _floor_score
+
+        assert _floor_score(float("nan")) == 0.0
+        assert _floor_score(float("inf")) == 0.0
+        assert _floor_score(-float("inf")) == 0.0
+        assert _floor_score(True) == 0.0  # type: ignore[arg-type]
+        assert _floor_score(57.3) == 57.3
+
 
 class TestDisasmSignatureIntConstants:
     def test_accepts_int_constants(self) -> None:
