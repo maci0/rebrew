@@ -90,9 +90,13 @@ if [[ "${cargo_ver}" != "${RUST_VERSION}" ]]; then
 fi
 # rustup install is a no-op when the pin is already present, so one
 # fixed line cannot tell a warm reuse from a fresh download; name which.
+# The probe runs after the install loop, so presence alone cannot tell
+# them apart -- a first attempt that just downloaded leaves the toolchain
+# present too. Key the line on whether the first attempt ran at all:
+# a retry means attempt 1 failed, so the pin was not reused.
 host_triple="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
 if [[ "${attempt}" -eq 1 ]] && rustup toolchain list 2>/dev/null | grep -q "^${RUST_VERSION}-${host_triple}"; then
-  echo "already present: rustc ${rustc_out}"
+  echo "REUSED-rust: rustc ${rustc_out} (pin already installed by a prior step)"
 else
   echo "installed: rustc ${rustc_out}"
 fi

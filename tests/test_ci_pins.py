@@ -3299,6 +3299,13 @@ class TestCiPins:
         assert 'export RUSTUP_TOOLCHAIN="${RUST_VERSION}"' in helper
         assert "export RUSTUP_AUTO_INSTALL=0" in helper
         assert "cargo --version" in helper
+        # The reuse line must name a reuse, not a fresh download: the
+        # presence probe runs after the install loop, so a first attempt
+        # that just fetched the pin also reads "present". The verdict is
+        # keyed on the attempt count (a retry means attempt 1 failed)
+        # and spelled REUSED-rust like the other helpers' fast paths.
+        assert 'echo "REUSED-rust:' in helper
+        assert 'echo "already present:' not in helper
 
     def test_biome_pin_aligned_across_makefile_ci_and_schema(self) -> None:
         """Biome version must match in Makefile, CI helper, and biome.json.
@@ -4154,7 +4161,9 @@ unshare() {
         blocks = extract_yaml_run_blocks(broken, Path("ci.yml"))
         assert blocks and blocks[0][1] == "bash"
 
-    def test_shell_syntax_fails_closed_on_broken_bodies(self, tmp_path: Path) -> None:
+    def test_shell_syntax_fails_closed_on_broken_bodies(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         """Broken, empty, and missing inputs error; none reads as a pass."""
         from tools.check_shell_syntax import check_files
 
@@ -4186,6 +4195,11 @@ unshare() {
             encoding="utf-8",
         )
         assert check_files([Path("ci.yml")], tmp_path) == []
+        # The pwsh skip is named on stderr, not stdout: pre-commit shows
+        # only stderr of a passing hook, so a stdout skip would read as
+        # a silent pass in `make check` (verbose-only otherwise).
+        err = capsys.readouterr().err
+        assert "SKIPPED-shell-syntax" in err, err
 
     def test_yamllint_hook_is_installed_before_it_runs(self) -> None:
         """The YAML gate is only real if CI installs the binary it skips without.

@@ -279,9 +279,13 @@ def check_files(paths: list[Path], root: Path) -> list[str]:
             for label, shell_name, script in groups:
                 parser = _parser_for(shell_name)
                 if parser == "":
+                    # stderr, not stdout: pre-commit shows only stderr
+                    # of a passing hook (stdout is verbose-only), so a
+                    # stdout skip reads as a silent pass in `make check`.
                     print(
                         f"SKIPPED-shell-syntax: {label}: shell {shell_name!r} is not "
-                        "sh/bash; body not parse-checked"
+                        "sh/bash; body not parse-checked",
+                        file=sys.stderr,
                     )
                     continue
                 if parser is None:
