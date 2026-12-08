@@ -217,6 +217,31 @@ class TestMeasurement:
                     before, fingerprint="fp", workload_names=("unit",), rows=rows
                 )
 
+    def test_compare_refuses_random_hash_seed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Random labels a per-process draw: two randomized runs iterate
+        # in different orders, so the label matching itself proved
+        # nothing about equal workloads.
+        import platform as _platform
+
+        monkeypatch.setattr(bench, "HASH_SEED", "random")
+        rows = {"unit": (1.0, [0.9, 1.0, 1.1], 1.0, [0.9, 1.0, 1.1])}
+        before = {
+            "benchmark_sha256": "fp",
+            "build_mode": bench.BUILD_MODE,
+            "clock": bench.CLOCK,
+            "native_threads": 1,
+            "hash_randomization": bench.HASH_RANDOMIZATION,
+            "hash_seed": "random",
+            "child_cpu_counted": bench._child_cpu_counted(),
+            "platform": _platform.platform(),
+            "python": sys.version,
+            "workloads": {"unit": {}},
+        }
+        with pytest.raises(ValueError, match="hash_seed"):
+            bench.validate_compare_baseline(
+                before, fingerprint="fp", workload_names=("unit",), rows=rows
+            )
+
     def test_compare_refuses_when_child_cpu_uncounted(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1142,6 +1167,12 @@ class TestCompareVerdict:
         assert (
             bench.compare_verdict(2.0, [0.1, 2.0, 3.9], 1.98, [0.1, 1.98, 3.86]) == "inconclusive"
         )
+
+    def test_unsized_samples_are_inconclusive_not_crash(self) -> None:
+        # None / bare-number samples have no length: the verdict must
+        # fail closed to inconclusive, not raise TypeError.
+        assert bench.compare_verdict(1.0, None, 0.5, [0.4, 0.5, 0.6]) == "inconclusive"  # type: ignore[arg-type]
+        assert bench.compare_verdict(1.0, [0.9, 1.0, 1.1], 0.5, 0.5) == "inconclusive"  # type: ignore[arg-type]
 
     def test_clear_shift_outside_spread_verdicts(self) -> None:
         assert bench.compare_verdict(2.0, [1.9, 2.0, 2.1], 1.0, [0.9, 1.0, 1.1]) == "speedup"

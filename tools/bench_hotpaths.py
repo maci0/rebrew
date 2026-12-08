@@ -135,7 +135,14 @@ def compare_verdict(
     median not recomputed) fail closed to ``inconclusive`` for a
     would-be speedup, never to a pass.
     """
-    if len(old_samples) < MIN_COMPARE_SAMPLES or len(new_samples) < MIN_COMPARE_SAMPLES:
+    # Unsized samples (``None``, a bare number) decide nothing: the
+    # length check below would raise instead of failing closed.
+    try:
+        _n_old = len(old_samples)
+        _n_new = len(new_samples)
+    except TypeError:
+        return "inconclusive"
+    if _n_old < MIN_COMPARE_SAMPLES or _n_new < MIN_COMPARE_SAMPLES:
         return "inconclusive"
     # Non-finite, non-positive, or bool figures decide nothing: NaN shifts
     # compare false against every spread (reading as "regression"),
@@ -1804,16 +1811,21 @@ def validate_compare_baseline(
     # one runner hash. Reports predating the label are refused whole.
     # The bool alone conflates distinct seeds (42 vs 43 both read 1);
     # also require the recorded seed to match. Reports predating the
-    # seed label carry none and are refused whole.
+    # seed label carry none and are refused whole. ``random`` never
+    # matches, not even itself: it labels a per-process draw, so two
+    # randomized runs iterating in different orders read equal here
+    # while timing different workloads.
     if (
         before.get("hash_randomization") != HASH_RANDOMIZATION
         or before.get("hash_seed") != HASH_SEED
+        or HASH_SEED == "random"
+        or before.get("hash_seed") == "random"
     ):
         raise ValueError(
             "comparison requires the same hash randomization and seed"
             f" (baseline hash_randomization={before.get('hash_randomization')!r},"
-            f" hash_seed={before.get('hash_seed')!r} != {HASH_RANDOMIZATION!r},"
-            f" {HASH_SEED!r}); re-measure the baseline with this runner"
+            f" hash_seed={before.get('hash_seed')!r} != {HASH_SEED!r});"
+            " re-measure the baseline with this runner"
             " (canonical: PYTHONHASHSEED=0)"
         )
     # A counted baseline (child CPU included) vs an uncounted current run
@@ -2041,16 +2053,19 @@ def main() -> int:
         # Same hash randomization or no verdict (see
         # ``validate_compare_baseline``): iteration order is part of
         # the timed work. Reports predating the label carry no field
-        # and are refused whole.
+        # and are refused whole. ``random`` never matches, not even
+        # itself: two randomized runs iterate in different orders.
         if (
             before_env.get("hash_randomization") != HASH_RANDOMIZATION
             or before_env.get("hash_seed") != HASH_SEED
+            or HASH_SEED == "random"
+            or before_env.get("hash_seed") == "random"
         ):
             parser.error(
                 "comparison requires the same hash randomization and seed "
                 f"(baseline hash_randomization={before_env.get('hash_randomization')!r}, "
-                f"hash_seed={before_env.get('hash_seed')!r} != {HASH_RANDOMIZATION!r}, "
-                f"{HASH_SEED!r}); re-measure the baseline with this "
+                f"hash_seed={before_env.get('hash_seed')!r} != {HASH_SEED!r}); "
+                "re-measure the baseline with this "
                 "runner (canonical: PYTHONHASHSEED=0)"
             )
         # Same child-CPU accounting or no verdict: a counted baseline

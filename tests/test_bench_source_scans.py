@@ -190,6 +190,19 @@ class TestMainSink:
         with pytest.raises(AssertionError, match="returned no result"):
             scans.main()
 
+    def test_main_rejects_empty_string_first_result(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # mask/asinc/include cases return strings: an emptied first run
+        # passed the old list-only check and hashed consistently.
+        def _empty_workload(case: str, root: Path) -> Any:
+            return lambda: ""
+
+        monkeypatch.setattr(scans, "workload", _empty_workload)
+        monkeypatch.setattr("sys.argv", ["bench", "mask_conventions"])
+        with pytest.raises(AssertionError, match="returned no result"):
+            scans.main()
+
     def test_main_rejects_emptied_timed_repeats(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

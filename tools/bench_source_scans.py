@@ -351,7 +351,7 @@ def main() -> int:
         # ``[]``/``""`` consistently, hashes it, and reads as a speedup
         # over a real baseline. Every case returns a non-empty result
         # (see tests/test_bench_source_scans.py exact-shape pins).
-        assert first is not None and first != [], (
+        assert first is not None and first not in ([], "", {}), (
             f"{args.case}: workload returned no result; refusing to time an empty path"
         )
         output = json.dumps(first, sort_keys=True, default=_serialize).encode()
