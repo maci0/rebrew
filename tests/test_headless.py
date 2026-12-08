@@ -603,6 +603,72 @@ class TestEnsureXvfb:
             headless._shutdown_xvfb = original  # type: ignore[assignment]
             proceed.set()
 
+    def test_reap_does_not_drop_concurrent_spawn(self, tmp_path: Path, monkeypatch) -> None:
+        """A spawn landing while a reap polls must survive the splice.
+
+        ``_ensure_xvfb_locked`` reaps dead servers, then adopts or spawns.
+        The reap snapshots ``_owned_xvfb``, polls each process, and splices
+        the dead out; a spawn appending under ``_XVFB_INIT_LOCK`` between
+        the snapshot and the splice was lost from the registry -- live,
+        yet never shut down at exit, with its cookie unlinked under it.
+        The sweep takes the lock itself, so the spawn waits for it.
+        """
+        from rebrew.compiler import headless
+
+        dropped: list[Path] = []
+        monkeypatch.setattr(headless, "_drop_cookie", dropped.append)
+
+        class _Proc:
+            def __init__(self, rc: int | None) -> None:
+                self._rc = rc
+                self.in_poll = threading.Event()
+                self.poll_release = threading.Event()
+                self.armed = True
+                self.terminated = False
+
+            def poll(self) -> int | None:
+                if self.armed:
+                    self.armed = False
+                    self.in_poll.set()
+                    self.poll_release.wait(timeout=5)
+                return 0 if self.terminated else self._rc
+
+            def terminate(self) -> None:
+                self.terminated = True
+
+            def wait(self, timeout: float = 2) -> int:
+                return 0
+
+            def kill(self) -> None:
+                self.terminated = True
+
+        gone, late = _Proc(0), _Proc(None)
+        gone_cookie, late_cookie = tmp_path / "gone", tmp_path / "late"
+        headless._owned_xvfb.append((gone, gone_cookie))
+
+        def spawn() -> None:
+            with headless._XVFB_INIT_LOCK:
+                headless._owned_xvfb.append((late, late_cookie))
+
+        sweeper = threading.Thread(target=headless._reap_dead_xvfb, daemon=True)
+        sweeper.start()
+        spawner = threading.Thread(target=spawn, daemon=True)
+        try:
+            assert gone.in_poll.wait(timeout=5)
+            spawner.start()
+            # The spawn must wait for the sweep's section, not slip in
+            # between the snapshot and the splice.
+            spawner.join(timeout=0.2)
+            assert spawner.is_alive()
+            assert [cookie for _, cookie in headless._owned_xvfb] == [gone_cookie]
+        finally:
+            gone.poll_release.set()
+        sweeper.join(timeout=5)
+        spawner.join(timeout=5)
+        assert not sweeper.is_alive() and not spawner.is_alive()
+        assert dropped == [gone_cookie]
+        assert [cookie for _, cookie in headless._owned_xvfb] == [late_cookie]
+
     def test_concurrent_callers_spawn_one_server(self, tmp_path: Path, monkeypatch) -> None:
         """Parallel compile workers calling ensure_xvfb must not double-spawn.
 
