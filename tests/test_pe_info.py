@@ -302,8 +302,15 @@ class TestTimestampIso:
         payload = _pe_payload(pe, MINI_PE, 1000, "x86")
         assert "timestamp" not in payload
         assert "timestamp_iso" not in payload
-        # Payload must still be built (not empty/truncated on the bad stamp).
-        assert payload
+        # Payload must still be built (not empty/truncated on the bad stamp):
+        # the non-timestamp fields of the fake PE survive intact. A bare
+        # `assert payload` would pass on any non-empty truncation.
+        assert payload["format"] == "pe" and payload["arch"] == "x86"
+        assert payload["image_base"] == MINI_PE_IMAGE_BASE
+        assert payload["entry_point"] == MINI_PE_IMAGE_BASE + 0x1000
+        assert payload["size"] == 1000 and payload["bits"] == 32
+        assert payload["sections"] == [] and payload["exports"] == []
+        assert payload["security_score"] == {"enabled": 2, "total": 11}
 
 
 class TestResourceCount:

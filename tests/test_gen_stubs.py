@@ -1374,7 +1374,10 @@ def test_parse_extern_decl_structured_no_crash() -> None:
     params = st.sampled_from(["()", "(void)", "(int)", "(int, char*)", "(unsigned int)"])
     arr = st.one_of(
         st.just(""),
-        st.from_regex(r"\[(?:0[xX][0-9a-fA-F]{1,4}|\d{1,4})\]", fullmatch=True),
+        # ASCII digits only: `\d` in a from_regex pattern also matches
+        # Unicode decimal digits (e.g. U+0660), which tree-sitter rejects
+        # — asserting `info is not None` for those would be a false failure.
+        st.from_regex(r"\[(?:0[xX][0-9a-fA-F]{1,4}|[0-9]{1,4})\]", fullmatch=True),
     )
 
     accepted = 0
@@ -1390,11 +1393,29 @@ def test_parse_extern_decl_structured_no_crash() -> None:
         else:
             decl = f"extern {ret} {name}{par};"
         info = parse_extern_decl(decl)
-        if info is not None:
-            accepted += 1
-            _assert_extern_info_shape(info)
-            assert info["name"] == name
-            assert info["full_decl"] == decl
+        # Structured decls are valid by construction: parse_extern_decl
+        # returning None for every shape (regex break, wrong entry point)
+        # must fail here, not skip the shape/name checks vacuously.
+        assert info is not None, decl
+        accepted += 1
+        _assert_extern_info_shape(info)
+        assert info["name"] == name
+        assert info["full_decl"] == decl
+        assert info["type"] == ret, (decl, info)
+        if bracket:
+            assert info["is_func"] is False and info["is_array"] is True, (decl, info)
+            size_text = bracket[1:-1]
+            # `_array_size_text` folds a non-positive bound to "1" (whole
+            # declarator), so [0]/[0x0] read as "1", not "0"; a positive
+            # bound folds via C integer literals (leading-zero is octal).
+            from rebrew.c_syntax.parser import parse_c_integer_literal
+
+            bound = parse_c_integer_literal(size_text)
+            assert info["array_size"] == (str(bound) if bound > 0 else "1"), (decl, info)
+        else:
+            assert info["is_func"] is True and info["is_array"] is False, (decl, info)
+            assert info["params"] == par, (decl, info)
+            assert info["calling_conv"] == (conv or None), (decl, info)
 
     _probe()
     # Guarded asserts above never run if parse_extern_decl regresses to

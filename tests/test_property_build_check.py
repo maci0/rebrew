@@ -85,19 +85,33 @@ _GOOD_TARGET = _target(
 @settings(max_examples=200, deadline=None)
 @given(_JSON_VALUE)
 def test_compile_commands_survive_arbitrary_json(payload: Any) -> None:
-    """Invalid JSON / non-list roots give ``None``; entries keep their shape."""
+    """Invalid JSON / non-list roots give ``None``; entries keep their shape.
+
+    A list root carrying a well-formed entry must yield that entry with
+    its file/directory/output/tokens intact — otherwise a parser that
+    dropped every entry (or returned ``[]``/``None`` for valid input)
+    would pass vacuously below.
+    """
     with tempfile.TemporaryDirectory() as td:
         root = _case_dir(Path(td))
         raw = payload if isinstance(payload, str) else json.dumps(payload)
         (root / "compile_commands.json").write_text(raw, encoding="utf-8")
         entries = parse_compile_commands(root)
     if entries is None:
+        # None is only the absent/unreadable/non-list outcome.
+        assert not (isinstance(payload, list) and payload), payload
         return
     for entry in entries:
         assert isinstance(entry["file"], str)
         assert isinstance(entry["directory"], str)
         assert isinstance(entry["output"], str)
         assert all(isinstance(tok, str) for tok in entry["tokens"])
+    if isinstance(payload, list):
+        for raw_entry in payload:
+            if isinstance(raw_entry, dict) and isinstance(raw_entry.get("file"), str):
+                # A string-file entry is kept (see parser contract); its
+                # tokens come from arguments/command when present.
+                assert any(e["file"] == raw_entry["file"] for e in entries), raw_entry
 
 
 @settings(max_examples=200, deadline=None)

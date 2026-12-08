@@ -335,11 +335,26 @@ class TestAllRequestClasses:
     @given(st.sampled_from(_ALL_REQUESTS))
     @settings(max_examples=_MAX_EXAMPLES)
     def test_empty_object_never_crashes(self, cls: type[Any]) -> None:
+        # `{}` is missing every required field, so the only classes that
+        # may decode are all-default ones (ReleaseRequest,
+        # VocabularyRequest today). A class with a required field that
+        # silently accepted `{}` (defaulting it) would pass the bare
+        # isinstance check; pin the refusal to name a missing field.
         try:
             value = parse_request(cls, {})
-        except OpsError:
+        except OpsError as exc:
+            assert "missing" in str(exc), (cls.__name__, exc)
             return
         assert isinstance(value, cls)
+        # All-default classes: every field has a default, so `{}` is a
+        # complete request. Any required-field class reaching here is a bug.
+        import dataclasses
+
+        assert all(
+            f.default is not dataclasses.MISSING
+            or f.default_factory is not dataclasses.MISSING
+            for f in fields(cls)
+        ), cls.__name__
 
 
 @settings(max_examples=500, deadline=None)

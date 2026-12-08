@@ -129,7 +129,38 @@ def test_ghidra_data_labels_reject_non_string_label(entries: list[dict[str, Any]
             warnings.simplefilter("ignore")
             labels = load_ghidra_data_labels(src)
 
-    assert all(isinstance(gdl.label, str) for gdl in labels.values())
+    # Every row here is loadable (va > 0, size > 0) but carries a
+    # non-string label, so `_coerce_str` must drop it to "" (never
+    # stringify it: 123 -> "123" would reach `_classify_ghidra_label` and
+    # render as a real label) and the loader must keep the row with that
+    # empty label and default state (mirrors the unit test
+    # `test_non_string_label_does_not_crash` in test_catalog_loaders.py).
+    # Only `isinstance(str)` would also pass if the label were kept raw
+    # (non-string labels are checked by isinstance, but a stringified
+    # non-empty label would pass too) — pin the exact coercion instead.
+    for gdl in labels.values():
+        assert gdl.label == "", gdl
+        assert gdl.state == "data", gdl
+    # Non-finite float labels (inf/-inf/NaN) are written by `json.dumps`
+    # as bare `Infinity`/`NaN`, which strict msgspec decoding rejects for
+    # the whole document — the loader then returns {} with a corrupt
+    # warning. That document-level outcome is legitimate, not a dropped
+    # row: assert the finite-label rows exactly when no non-finite label
+    # is present, and only the per-survivor coercion above otherwise.
+
+    def _finite(label: Any) -> bool:
+        import math
+
+        return not isinstance(label, float) or math.isfinite(label)
+
+    if all(_finite(e["label"]) for e in entries):
+        seen: set[Any] = set()
+        expected: set[Any] = set()
+        for e in entries:
+            if e["va"] not in seen:
+                seen.add(e["va"])
+                expected.add(e["va"])
+        assert {gdl.va for gdl in labels.values()} == expected
 
 
 @settings(max_examples=200, deadline=None)

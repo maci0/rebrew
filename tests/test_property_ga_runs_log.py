@@ -126,8 +126,23 @@ def test_valid_identity_optional_fields_typed(record: dict[str, Any]) -> None:
     score: downstream readers do arithmetic/comparisons on them.
     """
     entry = _entry_from_record(record)
-    if entry is not None:
-        _assert_well_typed(entry)
+    # Identity is valid by construction, so a record whose optional fields
+    # are all absent/valid must survive: `_entry_from_record` returning
+    # None for every valid-identity record (e.g. a broken required-field
+    # check) would otherwise pass vacuously via the `if entry` guard.
+    # The only legitimate None here is a mistyped optional field, and
+    # `_assert_well_typed` below pins the surviving shape exactly.
+    if entry is None:
+        optional_keys = ("score", "solved_at", "generations", "mutations", "source_sha")
+        assert any(k in record for k in optional_keys), record
+        return
+    _assert_well_typed(entry)
+    # Identity fields round-trip unchanged: a coercion that dropped or
+    # rewrote symbol/cflags/size/source_file would pass the type checks.
+    assert entry.symbol == record["symbol"]
+    assert entry.cflags == record["cflags"]
+    assert entry.size == record["size"]
+    assert entry.source_file == record["source_file"]
 
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)
