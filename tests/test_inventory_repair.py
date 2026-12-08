@@ -659,6 +659,36 @@ class TestReviewedRetirement:
             assert result.exit_code == 0, result.output
         assert [row["va"] for row in json.loads(inventory.read_text())] == [0x401000]
 
+    def test_cli_refuses_an_address_never_retired_inside_an_extent(self, tmp_path: Path) -> None:
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app
+
+        cfg, inventory = _project(tmp_path)
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
+        args = ["binary", "repair-extents", "--retire", "0x401010", "--reason", "typo", "--json"]
+        with patch("rebrew.binary.inventory_repair.require_config", return_value=cfg):
+            result = CliRunner().invoke(app, [*args, "--dry-run"])
+        assert result.exit_code == 2, result.output
+        assert "retirement address 0x401010 is absent from inventory" in result.output
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
+
+    def test_retirement_is_recorded_on_the_covering_row(self, tmp_path: Path) -> None:
+        cfg, inventory = _project(tmp_path)
+        preview = repair_inventory_extents(
+            cfg, {0x401000: 48}, retire=[0x401020], reason="interior", dry_run=True
+        )
+        repair_inventory_extents(
+            cfg,
+            {0x401000: 48},
+            retire=[0x401020],
+            reason="interior",
+            expected_digest=preview["input_digest"],
+        )
+        event = json.loads(inventory.read_text())[0]["extent_history"][-1]
+        assert event["retired"] == {"va": 0x401020, "size": 16, "name": "other"}
+        assert (event["old_size"], event["new_size"], event["reason"]) == (48, 48, "interior")
+
     def test_retirement_digest_covers_the_retired_rows(self, tmp_path: Path) -> None:
         cfg, inventory = _project(tmp_path)
         preview = repair_inventory_extents(cfg, {}, retire=[0x401020], reason="proof", dry_run=True)

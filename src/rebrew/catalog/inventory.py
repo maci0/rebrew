@@ -166,8 +166,9 @@ def repair_inventory_extents(
     inventory start. Preview creates no files; apply rechecks both full inputs
     under the inventory lock before one atomic publication. Explicit admission
     may add reviewed missing entries, but cannot overlap any retained extent.
-    Replaying a retirement whose row is already absent under a retained
-    covering extent is an already-applied no-op, as with merges below.
+    A retirement inside a retained extent is recorded in that row's
+    extent_history; replaying it is an already-applied no-op only when that
+    record names the address, as with merges below.
 
     A merge pair ``(head, tail)`` is the inverse of a split: when the head row
     is immediately followed by the tail row and the reviewed evidence shows one
@@ -284,24 +285,19 @@ def repair_inventory_extents(
         for va in sorted(retire_list):
             if va not in rows:
                 # Replayed retirement (retry after lost response, crash-
-                # restart): the row is already gone. Converge as
-                # already-applied instead of failing, matching the merge
-                # replay above. Only when the retirement is not stale:
-                # covered by a retained extent (adjacent resize in the
-                # same reviewed batch widened over the interior row).
-                covering = [
-                    r
-                    for rva, r in rows.items()
-                    if rva < va
-                    and rva
-                    + (
-                        r["size"]
-                        if isinstance(r["size"], int)
-                        else parse_int_literal(str(r["size"]))
+                # restart): converge only when a retained row's
+                # extent_history records retiring this address, so a
+                # mistyped address inside some extent is still refused.
+                if any(
+                    isinstance(history, list)
+                    and any(
+                        isinstance(item, dict)
+                        and isinstance(item.get("retired"), dict)
+                        and item["retired"].get("va") == va
+                        for item in history
                     )
-                    > va
-                ]
-                if covering:
+                    for history in (r.get("extent_history") for r in rows.values())
+                ):
                     retired.append(
                         {
                             "va": f"0x{va:x}",
@@ -512,6 +508,42 @@ def repair_inventory_extents(
             row["extent_history"] = [*history, event]
             row["size"] = size
             changed.append({"va": f"0x{va:x}", **event})
+
+        for item in retired:
+            gone = item["row"]
+            if gone is None:
+                continue
+            va = int(item["va"], 16)
+            for rva, row in rows.items():
+                size = (
+                    int(row["size"])
+                    if isinstance(row["size"], int)
+                    else parse_int_literal(str(row["size"]))
+                )
+                if rva < va < rva + size:
+                    history = row.get("extent_history", [])
+                    if not isinstance(history, list) or any(
+                        not isinstance(entry, dict) for entry in history
+                    ):
+                        raise ValueError("extent_history must be an array of evidence tables")
+                    row["extent_history"] = [
+                        *history,
+                        {
+                            "old_size": size,
+                            "new_size": size,
+                            "reason": reason.strip(),
+                            "binary_hash": binary_hash,
+                            "changed_at": changed_at,
+                            "retired": {
+                                "va": va,
+                                "size": int(gone["size"])
+                                if isinstance(gone["size"], int)
+                                else parse_int_literal(str(gone["size"])),
+                                "name": str(gone.get("name") or ""),
+                            },
+                        },
+                    ]
+                    break
 
         def identity(stat: Any) -> tuple[int, int, int, int]:
             return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns

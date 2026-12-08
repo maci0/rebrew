@@ -3863,7 +3863,11 @@ in the extent history and does not change source identity, ownership or STATUS.
 head row, the inverse of a split: the head extent grows to the tail's end and the
 tail row is removed, with its own extent history preserved on the head.
 `--retire 0xVA` removes a reviewed erroneous inventory row and requires a
-preview's `--expected-digest` before it can apply. A merge head cannot also be
+preview's `--expected-digest` before it can apply. A row retired inside a retained
+extent leaves an `extent_history` event on that extent's row naming the retired
+`va`, `size` and `name`; replaying the retirement converges only when such an event
+names the address, so an address that never held a row is refused (exit 2). A merge
+head cannot also be
 resized, and a retired row cannot also be resized or merged. Neither option
 touches source bindings or earned verdicts; retire those through their own
 reviewed writers.
