@@ -597,6 +597,20 @@ def test_non_post_request_is_a_server_span(tmp_path: Path, collector: _Collector
     assert attrs["http.route"] == "/health"
 
 
+def test_non_finite_float_attribute_reads_as_zero() -> None:
+    """JSON cannot represent NaN/Infinity, so OTLP doubleValue sanitizes them.
+
+    A span attribute set to ``float("nan")`` used to reach ``doubleValue``
+    verbatim; the exporter POST then failed JSON encoding for the whole
+    batch, losing every span in it.
+    """
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        assert telemetry._value(bad) == {"doubleValue": 0.0}
+    assert telemetry._value(1.5) == {"doubleValue": 1.5}
+    dumped = json.dumps(telemetry._value(float("nan")), allow_nan=False)
+    assert json.loads(dumped) == {"doubleValue": 0.0}
+
+
 def test_child_environment_is_empty_outside_a_span() -> None:
     assert telemetry.child_environment() == {}
     with telemetry.span("x", traceparent=INBOUND) as opened:

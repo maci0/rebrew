@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import math
 import queue
 import threading
 from contextlib import contextmanager, suppress
@@ -208,7 +209,10 @@ def _value(value: Attribute) -> dict[str, Any]:
     if isinstance(value, int):
         return {"intValue": str(value)}
     if isinstance(value, float):
-        return {"doubleValue": value}
+        # JSON cannot represent NaN/Infinity: httpx's json= encodes with
+        # allow_nan=False semantics downstream, so a non-finite attribute
+        # would fail the whole batch POST. Read it as unmeasured 0.0.
+        return {"doubleValue": value if math.isfinite(value) else 0.0}
     return {"stringValue": value}
 
 
