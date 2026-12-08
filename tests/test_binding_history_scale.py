@@ -84,6 +84,10 @@ def test_rebind_refuses_a_definition_another_row_owns(
             project, "S", _TARGET_VA, reason="reviewed", identity=identity, project_root=project
         )
     assert len(parsed) == 1
+    # Refusal must be atomic: target row unchanged, owner row still owns fn1.
+    rows = load_metadata(project)
+    assert (rows[("S", _TARGET_VA)]["file"], rows[("S", _TARGET_VA)]["name"]) == ("f0.c", "fn0")
+    assert (rows[("S", _OWNER_VA)]["file"], rows[("S", _OWNER_VA)]["name"]) == ("f1.c", "fn1")
 
 
 def test_rebind_may_reuse_the_definition_of_a_retired_row(project: Path) -> None:

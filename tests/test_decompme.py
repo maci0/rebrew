@@ -598,7 +598,8 @@ class TestUpload:
 
         monkeypatch.setattr("httpx.post", _fake_post)
         monkeypatch.setattr("time.sleep", lambda _s: None)
-        decompme.upload_scratch({"data": {}, "files": {}}, retries=1)
+        result = decompme.upload_scratch({"data": {}, "files": {}}, retries=1)
+        assert result == {"slug": "abc123", "claim_token": "tok"}
         assert len(calls) == 2
 
     def test_does_not_retry_after_the_request_was_sent(

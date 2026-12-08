@@ -32,11 +32,33 @@ def test_command_admission_resolves_project_root_once(
         return original(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "resolve", resolve)
-    assert (
-        cmake_cache._object_command(tmp_path, ["/c", "/Iinclude", "/Fooutput.obj", "source.c"])
-        is not None
+    admitted = cmake_cache._object_command(
+        tmp_path, ["/c", "/Iinclude", "/Fooutput.obj", "source.c"]
+    )
+    assert admitted == (
+        Path("source.c"),
+        Path("output.obj"),
+        [str((tmp_path / "include").resolve())],
     )
     assert len(calls) == 1
+    # Admission is a gate: each refusal below must bypass the cache (None),
+    # not admit a wrong source/output/include triple.
+    assert cmake_cache._object_command(tmp_path, ["/Iinclude", "/Fooutput.obj", "source.c"]) is None
+    assert (
+        cmake_cache._object_command(
+            tmp_path, ["/c", "/Iinclude", "/Fooutput.obj", "/Foother.obj", "source.c"]
+        )
+        is None
+    )
+    assert (
+        cmake_cache._object_command(tmp_path, ["/c", "/Inope", "/Fooutput.obj", "source.c"]) is None
+    )
+    (tmp_path / "real.obj").write_bytes(b"x")
+    (tmp_path / "link.obj").symlink_to(tmp_path / "real.obj")
+    assert (
+        cmake_cache._object_command(tmp_path, ["/c", "/Iinclude", "/Folink.obj", "source.c"])
+        is None
+    )
 
 
 @pytest.fixture
