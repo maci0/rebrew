@@ -702,6 +702,10 @@ class TestBinsyncExportModuleFilter:
         assert result.exit_code == 0
         assert (outdir / "functions" / "10001000.toml").exists()
         assert not (outdir / "functions" / "10002000.toml").exists()
+        # Existence alone passes if the filter swaps which module's file is
+        # written; the exported artifact must be SERVER's `a` at its VA.
+        func = _load_func(outdir / "functions" / "10001000.toml")
+        assert (func.addr, func.name) == (0x10001000, "a")
 
     def test_module_filter_unknown_exits_nonzero(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1159,6 +1163,14 @@ class TestBinaryHashAndSharedTypes:
         result, outdir = _invoke(tmp_path, monkeypatch)
         assert result.exit_code == 0, result.output
         assert (outdir / "structs" / "Point.toml").exists()
+        # Existence alone passes for an empty/comment-only artifact; the
+        # shared header's fields must actually be exported.
+        from rebrew.binsync.serial import load_artifact
+
+        point = load_artifact(outdir / "structs" / "Point.toml", "struct")
+        assert point is not None and point.name == "Point"
+        member_names = {m.name for m in point.members if m.name}
+        assert {"x", "y"} <= member_names, member_names
 
     def test_failing_header_does_not_drop_later_structs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1183,6 +1195,15 @@ class TestBinaryHashAndSharedTypes:
         assert result.exit_code == 0, result.output
         assert (outdir / "structs" / "Point.toml").exists()
         assert not (outdir / "structs" / "Bad.toml").exists()
+        # The surviving artifact must carry Point's fields, not merely exist:
+        # a handler that swallowed the Bad failure by writing empty structs
+        # for every header would pass the existence checks above.
+        from rebrew.binsync.serial import load_artifact
+
+        point = load_artifact(outdir / "structs" / "Point.toml", "struct")
+        assert point is not None and point.name == "Point"
+        member_names = {m.name for m in point.members if m.name}
+        assert {"x", "y"} <= member_names, member_names
 
 
 class TestBinsyncEnumsAndTypedefs:

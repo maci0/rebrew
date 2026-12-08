@@ -257,6 +257,15 @@ class TestRichHeader:
     def test_real_stub_mutation_fuzz(self, offset: int, noise: bytes) -> None:
         blob = CL_EXE_RICH[:offset] + noise + CL_EXE_RICH[offset + len(noise) :]
         parts = _rich_header_parts_from_dos_stub(blob)
+        # Mutations landing only in the padding, the trailing bytes after
+        # the key, or replacing bytes with themselves leave the decode
+        # unchanged (offset >= 80 is the Rich marker onward, where only a
+        # noise hit on the marker/key itself may legitimately reject).
+        # This assert must stay outside the `parts is not None` guard below:
+        # nested, an always-None (or reject-every-mutation) decoder passes
+        # this test without ever decoding a mutated-but-valid stub.
+        if offset >= 80 and blob[80:84] == b"Rich" and blob[:88] == CL_EXE_RICH[:88]:
+            assert parts == (CL_EXE_RICH_KEY, CL_EXE_RICH_ENTRIES)
         if parts is not None:
             # A non-None result must carry the real key space and a non-empty
             # entry list whose dwords are all in uint32 range. `parts[1]`
@@ -265,14 +274,6 @@ class TestRichHeader:
             assert 0 <= key <= 0xFFFFFFFF
             assert entries
             assert all(0 <= a <= 0xFFFFFFFF and 0 <= b <= 0xFFFFFFFF for a, b in entries)
-            # Mutations landing only in the padding, the trailing bytes after
-            # the key, or replacing bytes with themselves leave the decode
-            # unchanged; pin that the accepted path really ran by requiring
-            # the exact original decode for mutations past the entry region
-            # (offset >= 80 is the Rich marker onward, where only a noise
-            # hit on the marker/key itself may legitimately reject).
-            if offset >= 80 and blob[80:84] == b"Rich" and blob[:88] == CL_EXE_RICH[:88]:
-                assert parts == (CL_EXE_RICH_KEY, CL_EXE_RICH_ENTRIES)
 
     def test_missing_returns_none(self, tmp_path: Path) -> None:
         assert rich_header_hash(tmp_path / "absent.exe") is None
