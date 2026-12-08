@@ -339,7 +339,10 @@ def test_type_size_model_is_a_positive_size(ctype: str) -> None:
     size = c_type_size(ctype)
     assert size in (1, 2, 3, 4, 8)
     total = estimate_type_size(ctype)
-    assert total >= size, "an array only ever multiplies the element size"
+    # Zero is the unknown-extent answer for a bound the folder cannot
+    # price (a name, a negative, a literal past signed-int range);
+    # any priced extent is the element size times a positive count.
+    assert total == 0 or total >= size, "an array only ever multiplies the element size"
     assert total % size == 0
 
 

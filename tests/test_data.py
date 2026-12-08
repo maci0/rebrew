@@ -1027,6 +1027,16 @@ class TestEstimateTypeSize:
         # Flexible ``T[0]`` must not report a zero-byte extent.
         assert estimate_type_size("char[0]") == 1
         assert estimate_type_size("int[0]") == 4
+        # An unfoldable bound is unknown extent (0), not one element: a
+        # name, a literal past signed-int range (left a string by the
+        # folder), or a negative fold must not price the global at a
+        # single element's bytes.
+        assert estimate_type_size("char[n]") == 0
+        assert estimate_type_size("char[4294967296]") == 0
+        assert estimate_type_size("char[-1]") == 0
+        assert estimate_type_size("int *[n]") == 0
+        assert estimate_type_size("int (*[n])") == 0
+        assert estimate_type_size("int (*[0])") == 4
 
     def test_unknown_defaults_int(self) -> None:
         from rebrew.data.layout import estimate_type_size

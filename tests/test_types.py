@@ -370,6 +370,13 @@ class TestStructSizes:
         assert type_size("char[1 << 4]") == 16
         assert type_size("char[8 >> 1]") == 4
         assert type_size("char[1 << 31]") is None
+        # Each bound folds within signed-int range, but the byte product
+        # past the 32-bit address space is no object: unknown, not 2**32.
+        assert type_size("int[1073741824]") is None
+        assert type_size("double[536870912]") is None
+        assert type_size("int *[1073741824]") is None
+        assert type_size("int[1073741823]") == 4294967292
+        assert not parse_structs("struct S { int x[1073741824]; };")["S"].complete
         s = parse_structs("typedef struct { char expr[8 / 2]; int tail; } S;")["S"]
         assert s.complete
         assert [(name, off) for name, _spelling, off in s.fields] == [("expr", 0), ("tail", 4)]

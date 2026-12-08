@@ -42,6 +42,11 @@ _PRIMITIVE_SIZES: dict[str, int] = {
 #: Scalars with 8-byte natural alignment on 32-bit MSVC, including after a char.
 _EIGHT_BYTE_ALIGNED = frozenset({"double", "long double", "long long", "long long int", "__int64"})
 
+#: Largest object extent in the 32-bit model: the whole address space.
+#: Array bounds fold within signed-int range, but the byte product can
+#: still pass this; such an object cannot exist, so its size is unknown.
+_MAX_OBJECT_BYTES = 0xFFFFFFFF
+
 
 def _align_up(offset: int, align: int) -> int:
     # A nonpositive alignment would move the layout cursor backward or divide by zero.
@@ -110,6 +115,13 @@ def type_size(
                 if not isinstance(bound, int) or bound < 0:
                     return None
                 count *= bound
+                # Per-bound folding caps each bound at signed-int range, but
+                # the byte product can still pass the 32-bit address space
+                # (``int *[2**30]`` = 2**32 bytes); no such object exists in
+                # the 32-bit model, so the size is unknown, mirroring
+                # ``estimate_type_size``'s ``_MAX_ESTIMATED_BYTES`` cap.
+                if count > _MAX_OBJECT_BYTES // pointer_width:
+                    return None
             return pointer_width * count
         if "[" not in text:
             return None
@@ -124,7 +136,13 @@ def type_size(
                 return None
             count *= bound
         base_size = type_size(base, known_structs, pointer_width=pointer_width)
-        return None if base_size is None else base_size * count
+        if base_size is None:
+            return None
+        size = base_size * count
+        # Same 32-bit object cap as the pointer-array leg above: each bound
+        # folds within signed-int range, but ``int[2**30]`` still multiplies
+        # out to 2**32 bytes, past every addressable object.
+        return size if size <= _MAX_OBJECT_BYTES else None
     if known_structs and text in known_structs:
         struct = known_structs[text]
         return struct.size if struct.complete else None

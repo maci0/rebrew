@@ -1304,7 +1304,13 @@ def estimate_type_size(type_str: str) -> int:
     if abstract:
         count = 1
         for bound in abstract:
-            if isinstance(bound, int) and bound > 0:
+            # Same unknown rule as the plain-array leg below: an
+            # unfoldable bound (a name, a negative, a literal past
+            # signed-int range left as a string) is unknown extent, not
+            # one pointer. A folded 0 keeps the one-pointer extent.
+            if not isinstance(bound, int) or bound < 0:
+                return 0
+            if bound > 0:
                 count *= bound
                 # Past the 32-bit address space the product is not a size a
                 # global can have; 0 means unknown, matching an unresolvable
@@ -1315,7 +1321,16 @@ def estimate_type_size(type_str: str) -> int:
     base, dimensions = array_type_shape(text)
     count = 1
     for bound in dimensions:
-        if isinstance(bound, int) and bound > 0:
+        # An unfoldable bound (``char[n]``, or a literal past signed-int
+        # range such as ``char[4294967296]`` that folding leaves a string)
+        # is unknown extent, not one element: silently counting it as 1
+        # reported a 1-byte global where the declaration names an extent
+        # the folder could not price. Zero is the unknown answer here,
+        # matching ``c_type_size`` below. A folded 0 keeps the flexible
+        # ``T[0]`` one-element extent.
+        if not isinstance(bound, int) or bound < 0:
+            return 0
+        if bound > 0:
             count *= bound
             if count > _MAX_ESTIMATED_BYTES:
                 return 0
