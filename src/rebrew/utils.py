@@ -1853,7 +1853,7 @@ def read_toml_text(path: Path) -> str:
     text they parsed, and a universal-newline read rewrote a CRLF store as
     LF on the next edit (callers that compare against a freshly rendered
     LF canonical text rely on the same distinction; see
-    :meth:`rebrew.metadata.files.TomlCollection.text`).
+    :meth:`rebrew.metadata.files.TomlStore.text`).
     """
     return path.read_text(encoding="utf-8-sig", newline="")
 
