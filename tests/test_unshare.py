@@ -358,7 +358,7 @@ class TestHelperCacheProvenance:
         manifest = helper.parent / "sha256"
         digest = hashlib.sha256(b"runner-bytes").hexdigest()
         assert manifest.read_text(encoding="utf-8") == (
-            f"{digest}\ncc=cc 1.0\nepoch=0\npkg={flags[0]}\n"
+            f"{digest}\ncc=cc 1.0\nepoch=0\npkg={flags[0]}\npath=/fake/gcc\n"
         )
         # Same provenance: cache hit, no rebuild.
         assert unshare._helper(tmp_path) == helper
@@ -367,7 +367,7 @@ class TestHelperCacheProvenance:
         flags[0] = "-I/other/json-c -ljson-c"
         assert unshare._helper(tmp_path) == helper
         assert len(builds) == 2
-        assert manifest.read_text(encoding="utf-8").endswith(f"pkg={flags[0]}\n")
+        assert manifest.read_text(encoding="utf-8").endswith(f"pkg={flags[0]}\npath=/fake/gcc\n")
 
     def test_three_line_manifest_without_pkg_rebuilds(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -382,7 +382,7 @@ class TestHelperCacheProvenance:
         manifest.write_text(f"{digest}\ncc=cc 1.0\nepoch=0\n", encoding="utf-8")
         assert unshare._helper(tmp_path) == helper
         assert len(builds) == 2
-        assert manifest.read_text(encoding="utf-8").endswith(f"pkg={flags[0]}\n")
+        assert manifest.read_text(encoding="utf-8").endswith(f"pkg={flags[0]}\npath=/fake/gcc\n")
 
 
 class TestUnshareCacheIdentity:

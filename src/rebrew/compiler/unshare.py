@@ -196,10 +196,17 @@ def _helper(root: Path) -> Path:
     from rebrew.config import source_date_epoch
 
     epoch = source_date_epoch() or "0"
-    cc, pkg = shutil.which("cc"), shutil.which("pkg-config")
+    # Pin the helper compiler like ``make c-sanitizer-check`` does: ``cc``
+    # is a system-default symlink whose target (gcc here, clang elsewhere)
+    # produces different bytes for the same source, so the cached helper
+    # would silently depend on host layout.  Prefer ``gcc``, fall back to
+    # ``cc`` only where gcc is absent, and record the resolved path below
+    # so a repointed symlink rebuilds instead of reusing stale bytes.
+    cc = shutil.which("gcc") or shutil.which("cc")
+    pkg = shutil.which("pkg-config")
     if not cc or not pkg:
         raise UnshareError(
-            "--experimental-unshare needs cc, pkg-config and json-c development files"
+            "--experimental-unshare needs gcc (or cc), pkg-config and json-c development files"
         )
     cc_ver = _command([cc, "--version"])
     cc_version = (
@@ -226,6 +233,8 @@ def _helper(root: Path) -> Path:
                 and recorded[1] == f"cc={cc_version}"
                 and recorded[2] == f"epoch={epoch}"
                 and recorded[3] == f"pkg={pkg_flags}"
+                and len(recorded) >= 5
+                and recorded[4] == f"path={cc}"
             ):
                 return helper
             if len(recorded) == 2:
@@ -276,6 +285,10 @@ def _helper(root: Path) -> Path:
                 "-pie",
                 "-Wl,-z,relro,-z,now",
                 "-Wl,-z,noexecstack",
+                # CET (IBT/SHSTK shadow-stack) property note: the helper
+                # only builds on Linux x86_64 (prepare_backend gates on
+                # it), where gcc/clang accept -fcf-protection.
+                "-fcf-protection",
                 "-ffile-prefix-map=" + str(_SOURCE.parent) + "=.",
                 "-ffile-prefix-map=" + str(Path.cwd()) + "=.",
                 "-fdebug-prefix-map=" + str(_SOURCE.parent) + "=.",
@@ -304,7 +317,7 @@ def _helper(root: Path) -> Path:
         # reader at line ~217 strips, but a Windows CRLF write would still
         # make the on-disk digest record platform-dependent.
         manifest.write_text(
-            f"{digest}\ncc={cc_version}\nepoch={epoch}\npkg={pkg_flags}\n",
+            f"{digest}\ncc={cc_version}\nepoch={epoch}\npkg={pkg_flags}\npath={cc}\n",
             encoding="utf-8",
             newline="",
         )

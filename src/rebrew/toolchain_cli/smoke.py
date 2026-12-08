@@ -2436,6 +2436,11 @@ def docker_build(
     an unset epoch pins 0, the reproducible-builds.org default, rather
     than leaking real time. ``source_date_epoch()`` validates the value
     first, so a malformed epoch fails here instead of inside the build.
+    ``TZ=UTC`` and ``LC_ALL=C`` ride along as build args for the same
+    reason: a Dockerfile that formats a date or sorts file lists without
+    pinning its own locale otherwise stamps the builder host's zone and
+    collation into the layers, and ``docker build`` does not forward the
+    caller's environment on its own.
 
     ``--pull=never``: the base chain is built oldest-first from local tags
     by the caller, and a missing local base must fail here rather than be
@@ -2451,6 +2456,10 @@ def docker_build(
         "--pull=never",
         "--build-arg",
         f"SOURCE_DATE_EPOCH={epoch}",
+        "--build-arg",
+        "TZ=UTC",
+        "--build-arg",
+        "LC_ALL=C",
         "-t",
         tag,
         str(context),

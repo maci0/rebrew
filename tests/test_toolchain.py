@@ -3154,6 +3154,10 @@ class TestDockerBuildProcessGroup:
             "--pull=never",
             "--build-arg",
             "SOURCE_DATE_EPOCH=1767225600",
+            "--build-arg",
+            "TZ=UTC",
+            "--build-arg",
+            "LC_ALL=C",
             "-t",
             "rebrew/msvc-6.0:6.0",
             str(tmp_path),
@@ -3179,6 +3183,9 @@ class TestDockerBuildProcessGroup:
         assert "capture_output" not in calls[0]["kwargs"]
         # No caller epoch: pin 0 instead of stamping the build wall clock.
         assert "SOURCE_DATE_EPOCH=0" in calls[0]["argv"]
+        # Locale/timezone pinned as build args, like the epoch above.
+        assert "TZ=UTC" in calls[0]["argv"]
+        assert "LC_ALL=C" in calls[0]["argv"]
 
 
 class TestGeneratedBaseDependency:
