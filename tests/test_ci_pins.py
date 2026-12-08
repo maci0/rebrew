@@ -3317,6 +3317,28 @@ class TestCiPins:
         for target in ("test", "coverage"):
             assert "ensure-unshare-build" in _makefile_prereqs(target)
 
+    def test_cmake_and_objdump_run_in_ci_test_job(self) -> None:
+        """``cmake``/``objdump``-gated tests must not skip in every CI run.
+
+        The generated-toolchain tests skip on ``shutil.which("cmake")``
+        and the objdump COFF-parse test on ``which("objdump")``; without
+        pinned installs and probes those skips hold in every gate while
+        the job stays green, the same shape as the m2c gap above.
+        """
+        import yaml
+
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
+        install = next(
+            step for step in job["steps"] if "ci_apt_install.sh nasm" in step.get("run", "")
+        )
+        for package in ("cmake", "binutils"):
+            assert package in install["run"].split(), package
+        assert "cmake --version" in install["run"]
+        assert "objdump --version" in install["run"]
+        helper = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
+        assert "[cmake]=" in helper
+        assert "[binutils]=" in helper
+
     def test_native_runner_preflight_names_missing_development_files(self, tmp_path: Path) -> None:
         result = subprocess.run(
             ["make", "--no-print-directory", "ensure-unshare-build"],

@@ -3,7 +3,8 @@
 # when all are available. Retry transient mirror errors as in tools/ci_clone_resembl.sh.
 # Packages: nasm (assembly tests), patch (vendoring), build-essential (python-flirt),
 # pkg-config and libjson-c-dev (native runner tests), default-jdk (vnu), shellcheck,
-# yamllint, clang-format and clang-tidy (pre-commit / make check; lint job for both), jq (nightly drift checks, coverage-timings lookup), gh (coverage-timings lookup).
+# yamllint, clang-format and clang-tidy (pre-commit / make check; lint job for both), jq (nightly drift checks, coverage-timings lookup), gh (coverage-timings lookup),
+# cmake (generated-toolchain tests), binutils (objdump COFF-parse test).
 #
 # Usage: bash tools/ci_apt_install.sh <package>...
 # Exit 1 if update/install exhausts MAX_ATTEMPTS or a required capability stays unavailable.
@@ -15,7 +16,7 @@ declare -A APT_PINS=(
   [pkg-config]=1.8.1-2build1 [libjson-c-dev]=0.17-1build1 [default-jdk]=2:1.21-75+exp1
   [clang]=1:18.0-59~exp2 [clang-format]=1:18.0-59~exp2 [clang-tidy]=1:18.0-59~exp2
   [shellcheck]=0.9.0-1 [yamllint]=1.33.0-1 [jq]=1.7.1-3ubuntu0.24.04.3 [gh]=2.45.0-1ubuntu0.3
-  [ant]=1.10.14-1
+  [ant]=1.10.14-1 [cmake]=3.28.3-1build7 [binutils]=2.42-4ubuntu2.11
 )
 pinned() {
   local n="${1%%=*}"
