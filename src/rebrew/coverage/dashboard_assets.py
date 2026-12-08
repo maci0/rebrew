@@ -1139,10 +1139,6 @@ INDEX_HTML = """<!doctype html>
     border-radius: var(--rb-radius); padding: .6rem 1.1rem; margin: 0 0 1rem; }
   .legend > summary { cursor: pointer; font-weight: 600; min-height: 2.75rem;
     padding: .35rem 0; display: flex; align-items: center; }
-  .legend dl { display: grid; grid-template-columns: max-content 1fr;
-    gap: .35rem 1.25rem; margin: .75rem 0 .25rem; }
-  .legend dt { font-family: var(--rb-mono); font-weight: 600; }
-  .legend dd { margin: 0; }
 __STATUS_CSS__
   .table-scroll { overflow-x: auto; position: relative; min-height: 6rem; }
   .table-scroll[aria-busy="true"]::after {
@@ -1194,8 +1190,6 @@ __STATUS_CSS__
     .filters > div { flex: 1 1 100%; }
     .card { min-width: 0; flex: 1 1 6rem; padding: .4rem .6rem; }
     .views .btn { flex: 1 1 auto; text-align: center; }
-    .legend dl { grid-template-columns: 1fr; gap: .15rem .5rem; }
-    .legend dd { margin-bottom: .35rem; }
   }
   @media (forced-colors: active) {
     button.card.active, .views button.active {
@@ -1345,6 +1339,19 @@ VIEWS_JS = """
 // first paint, so their bytes stay out of the cold entry flight. The core
 // reads them off globalThis once the chunk lands (first intent or tab).
 globalThis.STATUS_REFERENCE = __STATUS_REFERENCE__;
+// The legend's open-contents rules ride this chunk with the meanings they
+// style: the shell keeps only the closed disclosure's chrome above the
+// fold. Importing this chunk is the intent that opens the disclosure or a
+// lazy view, so inject once here, before the core paints the rows.
+if (document.createElement && document.head && !document.getElementById("legend-style")) {
+  const legendStyle = document.createElement("style");
+  legendStyle.id = "legend-style";
+  legendStyle.textContent = ".legend dl{display:grid;grid-template-columns:max-content 1fr;gap:.35rem 1.25rem;margin:.75rem 0 .25rem}"
+    + ".legend dt{font-family:__MONO_STACK__;font-weight:600}"
+    + ".legend dd{margin:0}"
+    + "@media (max-width:40rem){.legend dl{grid-template-columns:1fr;gap:.15rem .5rem}.legend dd{margin-bottom:.35rem}}";
+  document.head.appendChild(legendStyle);
+}
 // The three lazy views' table skeletons ride this chunk with their loaders:
 // the shell carries only the hidden panel shells, hints and empty states,
 // so a Functions-only cold visit downloads none of this markup (the table
@@ -1782,6 +1789,15 @@ VIEWS_JS = (
     VIEWS_JS.replace("__ZONELESS_INSTANT_RE__", ZONELESS_INSTANT_RE)
     .replace("__STATUS_REFERENCE__", STATUS_REFERENCE_JS)
     .replace("__FAINT_COLOR__", TOKENS["faint"])
+    # Single-quoted family names: the stack's double quotes would end the
+    # double-quoted JS string it rides in.
+    .replace(
+        "__MONO_STACK__",
+        ",".join(
+            "'" + name.strip('"') + "'" if name.startswith('"') else name
+            for name in (part.strip() for part in TOKENS["mono"].split(","))
+        ),
+    )
 )
 VIEWS_JS_WIRE = script_for_wire(VIEWS_JS)
 VIEWS_JS_BYTES = VIEWS_JS_WIRE.encode("utf-8")

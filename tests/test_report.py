@@ -1419,11 +1419,17 @@ class TestChromeTokens:
         already reflow for.
         """
         from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.coverage.dashboard_assets import VIEWS_JS_WIRE
         from rebrew.coverage.report import _stylesheet
 
-        for shell in (_stylesheet(), _INDEX_HTML):
-            narrow = shell[shell.find("@media (max-width:40rem)") :]
-            assert ".legend dl{grid-template-columns:1fr" in narrow
+        report = _stylesheet()
+        report_narrow = report[report.find("@media (max-width:40rem)") :]
+        assert ".legend dl{grid-template-columns:1fr" in report_narrow
+        # Dashboard: the open-contents rules ride the lazy chunk with the
+        # meanings; the cold shell keeps only the closed chrome.
+        assert ".legend dl{" not in _INDEX_HTML
+        assert ".legend dl{display:grid" in VIEWS_JS_WIRE
+        assert "@media (max-width:40rem){.legend dl{grid-template-columns:1fr" in VIEWS_JS_WIRE
 
     def test_tokens_resolve_in_the_report_css(self) -> None:
         from rebrew.coverage.dashboard import _INDEX_HTML
