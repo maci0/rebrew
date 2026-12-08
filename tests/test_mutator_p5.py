@@ -3,6 +3,8 @@
 import random
 import re
 
+import pytest
+
 from rebrew.matcher.mutator import (
     ALL_MUTATIONS,
     mut_commute_add_general,
@@ -129,23 +131,19 @@ class TestInjectBlockRegister:
 
 
 class TestRetypeLocalEquiv:
-    def test_int_to_dword(self) -> None:
-        src = "void f() {\n    int count;\n    count = 0;\n}"
+    @pytest.mark.parametrize(
+        ("decl", "expected"),
+        [
+            ("int count;", "DWORD count"),
+            ("DWORD count;", "long count"),
+            ("register int count;", "register DWORD count"),
+        ],
+    )
+    def test_retypes_local(self, decl: str, expected: str) -> None:
+        src = f"void f() {{\n    {decl}\n    count = 0;\n}}"
         res = mut_retype_local_equiv(src, _rng())
         assert res is not None
-        assert "DWORD count" in res
-
-    def test_dword_to_long(self) -> None:
-        src = "void f() {\n    DWORD count;\n    count = 0;\n}"
-        res = mut_retype_local_equiv(src, _rng())
-        assert res is not None
-        assert "long count" in res
-
-    def test_preserves_register_qualifier(self) -> None:
-        src = "void f() {\n    register int count;\n    count = 0;\n}"
-        res = mut_retype_local_equiv(src, _rng())
-        assert res is not None
-        assert "register DWORD count" in res
+        assert expected in res
 
     def test_unsupported_type_no_match(self) -> None:
         src = "void f() {\n    HANDLE h;\n    h = 0;\n}"

@@ -88,32 +88,28 @@ class TestVerifyRoundtrip:
         assert ok
         assert msg == "PASS: 3 bytes identical"
 
-    def test_mismatch_reported(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize(
+        ("nasm_bytes", "original", "message"),
+        [
+            (b"\x55\x90\x90", b"\x55\x89\xe5", "FAIL: 2 byte diffs at offsets [1, 2]"),
+            (b"\x55", b"\x55\x89\xe5", "FAIL: size mismatch (nasm=1, original=3)"),
+            (None, b"\x55", "NASM assembly failed"),
+        ],
+    )
+    def test_nasm_result_reported(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        nasm_bytes: bytes | None,
+        original: bytes,
+        message: str,
+    ) -> None:
         import rebrew.binary.asm as asm_mod
 
         monkeypatch.setattr(asm_mod, "_nasm_on_path", lambda: True)
-        monkeypatch.setattr(asm_mod, "_run_nasm", lambda _src, tmpdir=None: b"\x55\x90\x90")
-        ok, msg = verify_roundtrip("push ebp\n", b"\x55\x89\xe5")
+        monkeypatch.setattr(asm_mod, "_run_nasm", lambda _src, tmpdir=None: nasm_bytes)
+        ok, msg = verify_roundtrip("push ebp\n", original)
         assert not ok
-        assert msg == "FAIL: 2 byte diffs at offsets [1, 2]"
-
-    def test_size_mismatch_reported(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import rebrew.binary.asm as asm_mod
-
-        monkeypatch.setattr(asm_mod, "_nasm_on_path", lambda: True)
-        monkeypatch.setattr(asm_mod, "_run_nasm", lambda _src, tmpdir=None: b"\x55")
-        ok, msg = verify_roundtrip("push ebp\n", b"\x55\x89\xe5")
-        assert not ok
-        assert msg == "FAIL: size mismatch (nasm=1, original=3)"
-
-    def test_nasm_unavailable(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import rebrew.binary.asm as asm_mod
-
-        monkeypatch.setattr(asm_mod, "_nasm_on_path", lambda: True)
-        monkeypatch.setattr(asm_mod, "_run_nasm", lambda _src, tmpdir=None: None)
-        ok, msg = verify_roundtrip("push ebp\n", b"\x55")
-        assert not ok
-        assert msg == "NASM assembly failed"
+        assert msg == message
 
     def test_nasm_not_on_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import rebrew.binary.asm as asm_mod

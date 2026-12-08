@@ -358,7 +358,7 @@ def prototypes_equivalent(left: str, right: str, aliases: dict[str, str]) -> boo
 
 def is_placeholder_prototype(prototype: str) -> bool:
     """True when the prototype uses Ghidra's size-only ``undefined`` types."""
-    return bool(_PLACEHOLDER_TYPE_RE.search(prototype))
+    return _PLACEHOLDER_TYPE_RE.search(prototype) is not None
 
 
 def is_safe_prototype(proto: str) -> bool:

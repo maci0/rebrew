@@ -995,7 +995,7 @@ def floor_pct(part: float, whole: float, decimals: int = 1) -> float:
 
 def is_safe_c_ident(name: str) -> bool:
     """True when *name* can be emitted verbatim as a C identifier."""
-    return bool(_C_IDENT_RE.match(name))
+    return _C_IDENT_RE.match(name) is not None
 
 
 def within_char_limit(text: str, limit: int) -> bool:
