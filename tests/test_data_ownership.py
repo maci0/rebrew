@@ -656,14 +656,20 @@ class TestStoreSnapshot:
         }
         assert scan_globals(cfg.reversed_dir, cfg).to_dict() == expected
 
+    @pytest.fixture(scope="class")
+    @classmethod
+    def sqlite_projects(cls, tmp_path_factory: pytest.TempPathFactory) -> dict[int, Any]:
+        base = tmp_path_factory.mktemp("store_snapshot")
+        return {count: _sqlite_scan_project(base / f"sources-{count}", count) for count in (1, 6)}
+
     def test_store_opens_do_not_grow_with_the_sources(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, sqlite_projects: dict[int, Any], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Each source used to reopen both stores: 2,935 SQLite opens for one 572-source map."""
         opens = _count_sqlite_opens(monkeypatch)
         per_scan: list[int] = []
         for count in (1, 6):
-            cfg = _sqlite_scan_project(tmp_path / f"sources-{count}", count)
+            cfg = sqlite_projects[count]
             opens.clear()
             scan = scan_globals(cfg.reversed_dir, cfg)
             assert len(scan.globals) == 2 * count + 1
@@ -671,7 +677,7 @@ class TestStoreSnapshot:
         assert per_scan[0] == per_scan[1]
 
     def test_coverage_globals_read_the_data_store_once(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, sqlite_projects: dict[int, Any], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Each annotated global used to fingerprint the data store for its size and status."""
         from rebrew.binary.sections import get_globals
@@ -679,7 +685,7 @@ class TestStoreSnapshot:
         opens = _count_sqlite_opens(monkeypatch)
         per_scan: list[int] = []
         for count in (1, 6):
-            cfg = _sqlite_scan_project(tmp_path / f"sources-{count}", count)
+            cfg = sqlite_projects[count]
             opens.clear()
             rows = get_globals(cfg.reversed_dir, cfg)
             per_scan.append(len(opens))

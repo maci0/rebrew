@@ -606,7 +606,7 @@ def test_vectorized_tail_matches_scalar_count_and_verdict() -> None:
     rng = random.Random(3)
     for _ in range(300):
         n = rng.randint(0, 40)
-        obj0 = bytes(rng.randrange(256) for _ in range(n))
+        obj0 = rng.randbytes(n)
         tgt0 = bytearray(obj0)
         for _ in range(rng.randint(0, 6)):
             if n:
@@ -618,8 +618,8 @@ def test_vectorized_tail_matches_scalar_count_and_verdict() -> None:
 
     for _ in range(300):
         n = 32
-        obj = bytes(rng.randrange(256) for _ in range(n))
-        tgt = bytes(rng.randrange(256) for _ in range(n))
+        obj = rng.randbytes(n)
+        tgt = rng.randbytes(n)
         records = [
             CoffRelocRecord(r, 0x06, "x", width=w)
             for r, w in ((r, rng.choice([0, 1, 2, 4, 8])) for r in rng.sample(range(28), 4))
@@ -632,7 +632,7 @@ def test_vectorized_tail_matches_scalar_count_and_verdict() -> None:
 
     for _ in range(200):
         n = rng.randint(0, 48)
-        obj2 = bytearray(rng.randrange(256) for _ in range(n))
+        obj2 = bytearray(rng.randbytes(n))
         tgt2 = bytearray(obj2)
         for _ in range(rng.randint(0, 5)):
             if n:
