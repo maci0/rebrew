@@ -603,13 +603,25 @@ def include_fingerprint(include_dir: str) -> str:
         try:
             root_st = root.stat()
             dir_ids = [(str(root), root_st.st_mtime_ns, root_st.st_ctime_ns, root_st.st_ino)]
-            path_list = []
-            for p in root.rglob("*"):
-                if p.is_dir():
-                    st = p.stat()
-                    dir_ids.append((str(p), st.st_mtime_ns, st.st_ctime_ns, st.st_ino))
-                elif p.suffix.lower() in _HEADER_SUFFIXES and p.is_file():
-                    path_list.append(p)
+            path_list: list[str] = []
+            stack = [str(root)]
+            while stack:
+                current = stack.pop()
+                with os.scandir(current) as it:
+                    for entry in it:
+                        if entry.is_dir(follow_symlinks=False):
+                            st = entry.stat(follow_symlinks=False)
+                            dir_ids.append((entry.path, st.st_mtime_ns, st.st_ctime_ns, st.st_ino))
+                            stack.append(entry.path)
+                        else:
+                            name = entry.name
+                            dot = name.rfind(".")
+                            if (
+                                dot > 0
+                                and name[dot:].lower() in _HEADER_SUFFIXES
+                                and entry.is_file()
+                            ):
+                                path_list.append(entry.path)
             path_list.sort()
         except OSError as exc:
             # "" is reserved for a missing dir.  Returning it here drops header
@@ -622,7 +634,7 @@ def include_fingerprint(include_dir: str) -> str:
             return hashlib.sha256(
                 f"\0unreadable\0{include_dir}\0".encode("utf-8", errors="surrogateescape")
             ).hexdigest()
-        paths = tuple(str(p) for p in path_list)
+        paths = tuple(path_list)
         recorded = tuple(dir_ids)
         with _INCLUDE_FP_LOCK:
             existing = _INCLUDE_FP_PATHS.get(include_dir)

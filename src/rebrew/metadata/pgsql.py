@@ -479,6 +479,22 @@ class PgsqlStore:
                 raise MetadataStorageError("unsupported PostgreSQL metadata schema")
             return int(row[0]), str(row[2])
 
+    def _revision_meta(self) -> int | None:
+        """Read revision and validate schema_version without detoasting or hashing content."""
+        with self._connection() as connection:
+            if not self._present(connection):
+                return None
+            row = connection.execute(
+                "SELECT revision, schema_version "
+                "FROM public.rebrew_metadata_documents WHERE project = %s AND path = %s",
+                (self.project, self.key),
+            ).fetchone()
+            if row is None:
+                return None
+            if row[1] != 1 or int(row[0]) < 1:
+                raise MetadataStorageError("unsupported PostgreSQL metadata schema")
+            return int(row[0])
+
     def read(
         self,
         description: str,
@@ -607,7 +623,7 @@ class PgsqlStore:
     def write_text(self, content: str) -> None:
         """Replace a document with rendered text, preserving its revision when unchanged."""
         with self.transaction(), self._connection() as connection:
-            self._revision()
+            self._revision_meta()
             connection.execute(
                 "INSERT INTO public.rebrew_metadata_documents AS current "
                 "(project, path, content, schema_version) VALUES (%s, %s, %s, 1) "
@@ -619,7 +635,7 @@ class PgsqlStore:
 
     def exists(self) -> bool:
         """Whether the selected project contains this document."""
-        return self._revision() is not None
+        return self._revision_meta() is not None
 
     def snapshot(self) -> bytes | None:
         """Return the complete logical document for review guards."""
@@ -708,7 +724,7 @@ class PgsqlStore:
     def remove(self) -> None:
         """Delete this document without affecting other projects or documents."""
         with self.transaction(), self._connection() as connection:
-            self._revision()
+            self._revision_meta()
             connection.execute(
                 "DELETE FROM public.rebrew_metadata_documents WHERE project = %s AND path = %s",
                 (self.project, self.key),

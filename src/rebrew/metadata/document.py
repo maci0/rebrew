@@ -22,12 +22,11 @@ lazy import msgspec
 lazy import tomlkit
 lazy from tomlkit import TOMLDocument
 
-lazy from rebrew.metadata.files import TomlStore
 lazy from rebrew.metadata.replication import RoutedStore
 lazy from rebrew.metadata.source_schema import validate_source_metadata
 lazy from rebrew.metadata.sqlite import SqliteStore
 lazy from rebrew.metadata.sqlite import reading as sqlite_reading
-lazy from rebrew.metadata.storage import Fingerprint, metadata_store
+lazy from rebrew.metadata.storage import Fingerprint, TomlStore, metadata_store
 lazy from rebrew.utils import atomic_write_bytes, clone_plain, resolved_path
 
 FORMAT_KEY = "format"

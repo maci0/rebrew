@@ -1052,6 +1052,11 @@ def inline_raw_addresses(
         wanted.update(va for _, _, va in sites)
     # Count both raw numbers and named placeholders in source and headers.
     uses: dict[int, int] = dict.fromkeys(wanted, 0)
+    wanted_tokens: tuple[str, ...] | None = (
+        tuple({tok for va in wanted for tok in (f"{va:x}", str(va), f"{va:o}")})
+        if 0 < len(wanted) <= 128
+        else None
+    )
     for path in sorted(source_paths):
         if path in selected:
             text = selected[path][0]
@@ -1059,7 +1064,15 @@ def inline_raw_addresses(
             raw = path.read_bytes()
             if hashlib.sha256(raw).hexdigest() != snapshots[str(path)]:
                 raise ValueError(f"source changed during review: {path}")
+            if not wanted:
+                continue
             text = raw.decode(detect_source_encoding(raw), errors="replace")
+        if not wanted:
+            continue
+        if wanted_tokens is not None:
+            lowered = text.lower()
+            if "0b" not in lowered and not any(tok in lowered for tok in wanted_tokens):
+                continue
         tree, parsed = parse_c_source(mask_msvc_syntax(text))
         pending = [(node, parsed) for node in iter_c_nodes(tree.root_node)]
         if spans := msvc_asm_spans(text):

@@ -1115,7 +1115,7 @@ class SqliteStore:
                 "ON CONFLICT(path) DO UPDATE SET "
                 "content_sha256=excluded.content_sha256, "
                 "content=excluded.content, "
-                "revision=CASE WHEN metadata_documents.content != excluded.content "
+                "revision=CASE WHEN metadata_documents.content_sha256 != excluded.content_sha256 "
                 "THEN revision+1 ELSE revision END",
                 (self.key, sha, content),
             )
