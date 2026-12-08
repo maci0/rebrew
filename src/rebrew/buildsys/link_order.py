@@ -142,7 +142,11 @@ def order_sources(
     for key, value in (first_va or {}).items():
         normalized = unicodedata.normalize("NFC", key.replace("\\", "/"))
         if "/" in normalized:
-            first_by_suffix[normalized.lstrip("./")] = value
+            # Drop leading "", "." and ".." segments, not characters: ".cfg/a.c" keeps its dot.
+            parts = normalized.split("/")
+            while parts and parts[0] in ("", ".", ".."):
+                parts.pop(0)
+            first_by_suffix["/".join(parts)] = value
     exclude_bases = {_base_key(e) for e in (exclude or set())}
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None
     if metadata_dir is not None:

@@ -5195,7 +5195,7 @@ drops files absent from the original.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `FILES` | path… | required | Source files to order |
-| `--first-va` | str (repeatable) | `[]` | File basename=0xVA for files without bound functions (repeatable) |
+| `--first-va` | str (repeatable) | `[]` | File basename=0xVA for files without bound functions (repeatable). A key with a directory (`zlib/a.c`, `./.cfg/a.c`) names only the input whose path ends with it, after leading `./` and `../` segments |
 | `--first-va-file` | path | none | Read `FILE=0xVA` lines (one per line, `#` comments allowed) for files without bound functions; a conflicting VA is refused |
 | `--exclude` | str (repeatable) | `[]` | File basenames absent from the original (repeatable) |
 | `--module` | str | `""` | Metadata module to order by (e.g. SERVER) for multi-target sources |
