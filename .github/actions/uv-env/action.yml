@@ -89,10 +89,15 @@ runs:
         # during `uv sync`, so a RUST_VERSION bump (tools/ci_install_rust.sh,
         # rust-toolchain.toml, Makefile) must miss the cache or the old
         # flirt build is restored under the new pin. Fold the pin files in.
+        # The resembl checkout is a path dependency whose source uv builds
+        # and caches too, but its pin lives only in this action's inputs (the
+        # Makefile mirrors it), so a resembl-ref/sha bump must miss as well:
+        # fold both inputs in beside the python/uv versions.
         cache-credential-key: >-
           ${{ inputs.cache-suffix }}-rust-${{ hashFiles('tools/ci_install_rust.sh',
           'rust-toolchain.toml', 'Makefile', '.python-version') }}-${{
-          inputs.python-version }}-${{ inputs.uv-version }}
+          inputs.python-version }}-${{ inputs.uv-version }}-${{
+          inputs.resembl-ref }}-${{ inputs.resembl-sha }}
         cache-suffix: ${{ inputs.cache-suffix }}
         # Also cache the managed CPython itself (cache-python, off by default).
         # The interpreter is pinned to an exact patch, so the cached install is

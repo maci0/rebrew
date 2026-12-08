@@ -212,6 +212,13 @@ class TestCiPins:
         assert "inputs.python-version" in credential
         assert "inputs.uv-version" in credential
         assert ".python-version" in credential
+        # The resembl path dependency is built from the sibling checkout uv
+        # syncs, and its pin lives only in this action's inputs (mirrored by
+        # the Makefile, pinned aligned in test_resembl_ref_aligned), which
+        # setup-uv's own key cannot see: a ref/sha bump must miss too, or
+        # the previous checkout's build is restored under the new pin.
+        assert "inputs.resembl-ref" in credential
+        assert "inputs.resembl-sha" in credential
 
     def test_python_version_pinned_once(self) -> None:
         """`.python-version` is the pin site; the composite action mirrors it.
