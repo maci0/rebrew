@@ -5,7 +5,6 @@ from datetime import UTC, datetime, timedelta
 lazy from pathlib import Path
 lazy from typing import Any
 
-lazy import typer
 lazy from rich.panel import Panel
 lazy from rich.text import Text
 
@@ -586,10 +585,6 @@ def libcmt_index(cfg: Any, *, match_helpers: tuple[Any, ...] | None = None) -> A
         if not profile or not ensure_stock_lib(cached, profile=profile, name=name):
             return None
         return index_library(cached)
-    except typer.Exit:
-        # index_library reports the failure on stderr and selects the exit
-        # code. Propagate it so doctor cannot report an unrefined verdict.
-        raise
     except (OSError, ValueError) as exc:
         raise LibIndexUnavailable(f"cannot read {cached}: {exc}") from exc
 

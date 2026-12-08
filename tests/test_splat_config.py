@@ -510,23 +510,21 @@ class TestParseSplatConfig:
         assert "segments[].align" in ignored
         assert "subsegment type 'vtx'" in ignored
 
-    def test_refuses_an_unsupported_platform(self, tmp_path: Path) -> None:
-        yaml_path = _write_minimal_config(tmp_path, **{"platform: win32": "platform: n64"})
+    @pytest.mark.parametrize(
+        ("replacements", "message"),
+        [
+            ({"platform: win32": "platform: n64"}, "platform 'n64'"),
+            ({'  target_path: "fixture.exe"\n': ""}, "target_path"),
+            ({"  compiler: MSVC6\n": ""}, "compiler"),
+        ],
+    )
+    def test_refuses_invalid_minimal_config(
+        self, tmp_path: Path, replacements: dict[str, str], message: str
+    ) -> None:
+        yaml_path = _write_minimal_config(tmp_path, **replacements)
         with pytest.raises(ValueError) as exc:
             parse_splat_config(yaml_path)
-        assert "platform 'n64'" in str(exc.value)
-
-    def test_requires_target_path(self, tmp_path: Path) -> None:
-        yaml_path = _write_minimal_config(tmp_path, **{'  target_path: "fixture.exe"\n': ""})
-        with pytest.raises(ValueError) as exc:
-            parse_splat_config(yaml_path)
-        assert "target_path" in str(exc.value)
-
-    def test_requires_compiler_and_segments(self, tmp_path: Path) -> None:
-        yaml_path = _write_minimal_config(tmp_path, **{"  compiler: MSVC6\n": ""})
-        with pytest.raises(ValueError) as exc:
-            parse_splat_config(yaml_path)
-        assert "compiler" in str(exc.value)
+        assert message in str(exc.value)
 
     def test_refuses_an_oversized_config_before_parsing(self, tmp_path: Path) -> None:
         yaml_path = _write_minimal_config(tmp_path)

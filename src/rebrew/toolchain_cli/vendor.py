@@ -167,8 +167,6 @@ def safe_extract_tar(archive: Path, dest: Path, *, strip_components: int = 0) ->
                         f"refusing path escape in tar member: {name!r}", kind="validation"
                     )
                 tf.extract(member, dest, filter="data")
-    except ToolchainError:
-        raise
     except (tarfile.TarError, EOFError, KeyError, ValueError) as exc:
         raise ToolchainError(f"refusing unreadable tar archive {archive.name}: {exc}") from exc
 
