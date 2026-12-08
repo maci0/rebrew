@@ -2317,45 +2317,55 @@ def _variable_tree(source: str) -> tuple[Any, bytes]:
         return _mask_variable_tree(source, raw, _convention_token_spans(tree, raw), [])
     tree, raw = parse_c_source(source)
     edits: list[tuple[int, int, bytes]] = []
-    tokens: list[tuple[str, int, int, int, str]] = []
-    cursor = tree.walk()
+    tokens: list[tuple[str, int, int, int, Any]] = []
     opaque = _OPAQUE_TOKENS
-    while True:
-        node = cursor.node
-        terminal = node.type in opaque or node.child_count == 0
-        if terminal and not node.is_missing:
-            tokens.append(
-                (
-                    node.type,
-                    node.start_byte,
-                    node.end_byte,
-                    node.start_point[0],
-                    node_text(node, raw),
-                )
-            )
-        if not terminal and cursor.goto_first_child():
+    cc_bytes = _CALLING_CONVENTIONS_BYTES
+    asm_kw_bytes = _ASM_KEYWORDS_BYTES
+    # Error-free top-level declarations without ``_asm`` or calling conventions
+    # have balanced braces and need no edits; skipping them avoids tokenizing
+    # unrelated functions in large TUs.
+    has_cc = any(cc in raw for cc in cc_bytes)
+    stack = [
+        child
+        for child in reversed(tree.root_node.children)
+        if child.child_count == 0
+        or child.has_error
+        or child.type == "ERROR"
+        or raw.find(b"_asm", child.start_byte, child.end_byte) >= 0
+        or (has_cc and any(cc in raw[child.start_byte : child.end_byte] for cc in cc_bytes))
+    ]
+    tokens_append = tokens.append
+    stack_pop = stack.pop
+    stack_extend = stack.extend
+    while stack:
+        node = stack_pop()
+        kind = node.type
+        if kind in opaque or node.child_count == 0:
+            if not node.is_missing:
+                tokens_append((kind, node.start_byte, node.end_byte, node.start_point[0], node))
             continue
-        while not cursor.goto_next_sibling():
-            if not cursor.goto_parent():
-                break
-        else:
-            continue
-        break
+        stack_extend(reversed(node.children))
 
     convention_spans: list[tuple[int, int]] = []
     closing = _closing_braces(tokens)
     i = 0
-    while i < len(tokens):
-        kind, start, end, row, text = tokens[i]
-        if kind not in opaque and text in _CALLING_CONVENTIONS:
+    num_tokens = len(tokens)
+    while i < num_tokens:
+        kind, start, end, row, _node = tokens[i]
+        if kind in opaque:
+            i += 1
+            continue
+        tok_bytes = raw[start:end]
+        if has_cc and tok_bytes in cc_bytes:
             convention_spans.append((start, end))
-        if kind in opaque or text not in {"__asm", "_asm"} or i + 1 == len(tokens):
+        if tok_bytes not in asm_kw_bytes or i + 1 == num_tokens:
             i += 1
             continue
-        if tokens[i + 1][4] == "(":  # GNU asm expressions are valid C grammar.
+        nxt = tokens[i + 1]
+        if raw[nxt[1] : nxt[2]] == b"(":  # GNU asm expressions are valid C grammar.
             i += 1
             continue
-        block = tokens[i + 1][0] == "{"
+        block = nxt[0] == "{"
         first = i + 2 if block else i + 1
         if block:
             if i + 1 not in closing:  # An unterminated block cannot establish scope.
@@ -2364,22 +2374,23 @@ def _variable_tree(source: str) -> tuple[Any, bytes]:
             j = closing[i + 1]
         else:
             j = first
-            while j < len(tokens):
+            while j < num_tokens:
                 token = tokens[j]
-                if token[3] != row or token[0] == "}" or token[4] in {"__asm", "_asm"}:
+                if token[3] != row or token[0] == "}" or raw[token[1] : token[2]] in asm_kw_bytes:
                     break
                 j += 1
         body = tokens[first:j]
-        labels = {a[4] for a, b in pairwise(body) if b[0] == ":"}
+        labels = {node_text(a[4], raw) for a, b in pairwise(body) if b[0] == ":"}
         names: set[str] = set()
         opcode_row = -1
         prefix = False
         comment_row = -1
-        for asm_kind, _start, _end, node_row, word in body:
+        for asm_kind, _a_start, _a_end, node_row, a_node in body:
             if asm_kind == ";":
                 comment_row = node_row
             if node_row == comment_row or asm_kind not in {"identifier", "type_identifier"}:
                 continue
+            word = node_text(a_node, raw)
             if word in labels or word in {"__asm", "_asm"}:
                 continue
             if node_row != opcode_row or prefix:
@@ -2388,7 +2399,7 @@ def _variable_tree(source: str) -> tuple[Any, bytes]:
                 continue
             if word.lower() not in _ASM_OPERAND_WORDS:
                 names.add(word)
-        stop = tokens[j][2] if block else (tokens[j][1] if j < len(tokens) else len(raw))
+        stop = tokens[j][2] if block else (tokens[j][1] if j < num_tokens else len(raw))
         expressions = " ".join(name + ";" for name in sorted(names))
         replacement = ("{ " + expressions + " }" if block else expressions or ";").encode()
         replacement += b"\n" * raw[start:stop].count(b"\n")
@@ -3003,6 +3014,10 @@ def _mask_cc(source: str) -> str:
 
 
 _ASM_KEYWORDS = frozenset({"__asm", "_asm"})
+_ASM_KEYWORDS_BYTES: frozenset[bytes] = frozenset({b"__asm", b"_asm"})
+_CALLING_CONVENTIONS_BYTES: frozenset[bytes] = frozenset(
+    cc.encode("ascii") for cc in _CALLING_CONVENTIONS
+)
 
 
 def _closing_braces(tokens: Sequence[tuple[Any, ...]]) -> dict[int, int]:

@@ -164,6 +164,12 @@ def _template_env() -> Environment:
     )
 
 
+class _ScrubbedStr(str):
+    """Rendered HTML/CSS fragment whose dynamic inputs were already scrubbed."""
+
+    __slots__ = ()
+
+
 def _render_template(name: str, **context: Any) -> str:
     """Render one Jinja2 template from ``rebrew/templates/report/``.
 
@@ -176,7 +182,7 @@ def _render_template(name: str, **context: Any) -> str:
     them. Lists, tuples and dicts are walked for the same reason: row
     tuples and card pairs carry the text.
     """
-    return (
+    return _ScrubbedStr(
         _template_env()
         .get_template(name)
         .render(**{key: _scrub_html_context(value) for key, value in context.items()})
@@ -185,7 +191,7 @@ def _render_template(name: str, **context: Any) -> str:
 
 def _scrub_html_context(value: Any) -> Any:
     """``html_safe_text`` over every plain string in *value*."""
-    if isinstance(value, Markup):
+    if isinstance(value, (Markup, _ScrubbedStr)):
         return value
     if isinstance(value, str):
         return html_safe_text(value)
@@ -774,11 +780,13 @@ def _page(
         theme_color=TOKENS["ink"],
         active=active,
         pages=_PAGES,
-        css=_stylesheet(
-            graph_only=graph,
-            plain_table=plain_table,
-            note_only=note_only,
-            continuation=continuation,
+        css=_ScrubbedStr(
+            _stylesheet(
+                graph_only=graph,
+                plain_table=plain_table,
+                note_only=note_only,
+                continuation=continuation,
+            )
         ),
         body=body,
     )
