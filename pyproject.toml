@@ -503,6 +503,7 @@ files = [
     "tests/hypothesis_profile.py",
     "tests/bin_util.py",
     "tests/cache_util.py",
+    "tests/library_util.py",
     "tests/html_validate.py",
     "tests/thread_util.py",
     "tests/memory_cap.py",

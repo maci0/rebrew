@@ -92,6 +92,77 @@ def mutated_seed(
     return apply_mutations(draw, raw, span_limit=span_limit, floor_one=empty_span_fallback)
 
 
+def rich_stub_strategy() -> Any:
+    """DOS-stub strategy shared by the Rich-header harness and its twin."""
+    from hypothesis import strategies as st
+
+    @st.composite
+    def _stub(draw: Any) -> bytes:
+        prefix: bytes = draw(st.binary(max_size=64))
+        choice: int = draw(st.integers(min_value=0, max_value=2))
+        if choice == 0:
+            tail: bytes = draw(st.binary(max_size=128))
+            return prefix + tail
+        if choice == 1:
+            tail = draw(st.binary(max_size=64))
+            return prefix + b"DanS" + tail
+        key: int = draw(st.integers(min_value=0, max_value=(1 << 32) - 1))
+        entries = draw(
+            st.lists(
+                st.tuples(
+                    st.integers(min_value=0, max_value=(1 << 32) - 1),
+                    st.integers(0, (1 << 32) - 1),
+                ),
+                max_size=6,
+            )
+        )
+        return prefix + on_disk_rich(key, entries, padding_bytes=12)
+
+    stub: Any = _stub
+    return stub
+
+
+def tree_bytes(into: Path) -> dict[str, bytes | None]:
+    """Every path under *into* as ``posix relpath -> bytes`` (None for a directory)."""
+    out: dict[str, bytes | None] = {}
+    for path in into.rglob("*"):
+        rel = path.relative_to(into).as_posix()
+        assert not path.is_symlink(), f"symlink written: {rel}"
+        out[rel] = None if path.is_dir() else path.read_bytes()
+    return out
+
+
+def assert_project_tree_invariants(into: Path, root: Path) -> dict[str, bytes | None]:
+    """Unpacked-tree invariants shared by the project-archive harness and its twin."""
+    import stat as _stat
+    import unicodedata as _unicodedata
+
+    from rebrew.ops.core import ENGINE_STATE_DIRS
+    from rebrew.project_archive import (
+        ARCHIVE_MAX_BYTES,
+        ARCHIVE_MAX_NAME_BYTES,
+        ARCHIVE_MAX_NAME_PART_BYTES,
+        PROJECT_CONFIG,
+    )
+    from rebrew.utils import portable_path_parts
+
+    tree = tree_bytes(into)
+    assert (root / PROJECT_CONFIG).is_file()
+    total = 0
+    for rel, data in tree.items():
+        parts = portable_path_parts(_unicodedata.normalize("NFC", rel))
+        assert parts, rel
+        assert "/".join(parts) == rel
+        assert not ENGINE_STATE_DIRS.intersection(parts), rel
+        assert max(len(part.encode()) for part in parts) <= ARCHIVE_MAX_NAME_PART_BYTES
+        assert len(rel.encode()) <= ARCHIVE_MAX_NAME_BYTES
+        if data is not None:
+            total += len(data)
+            assert _stat.S_IMODE((into / rel).stat().st_mode) == 0o644, rel
+    assert total <= ARCHIVE_MAX_BYTES
+    return tree
+
+
 def balanced_parens(text: str) -> bool:
     """True when *text*'s parentheses never dip below zero and end balanced."""
     depth = 0

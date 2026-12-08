@@ -18,6 +18,7 @@ lazy from pathlib import Path
 
 from hypothesis import given
 from hypothesis import strategies as st
+from library_util import library_tree
 
 from rebrew.compiler.overrides import resolve_compile_overrides
 from rebrew.metadata.functions import (
@@ -25,16 +26,6 @@ from rebrew.metadata.functions import (
     apply_library_presets,
     find_library_override,
 )
-
-
-def _tree(tmp_path: Path) -> tuple[Path, Path, Path]:
-    """A project root with a nested library and a function dir under it."""
-    proj = tmp_path / "proj"
-    lib = proj / "refs" / "zlib"
-    fn = lib / "f"
-    for d in (proj, lib, fn):
-        d.mkdir(parents=True)
-    return proj, lib, fn
 
 
 class TestPresetMergeFixedPoint:
@@ -74,7 +65,7 @@ class TestTomlFieldOrderIndependence:
 
         fields = {"toolchain": "borland-3.1", "cflags": "-O2", "library": "watcom-runtime"}
         for order in itertools.permutations(["toolchain", "cflags", "library"]):
-            proj, lib, fn = _tree(tmp_path / "".join(order))
+            proj, lib, fn = library_tree(tmp_path / "".join(order))
             lines = "\n".join(f'{k} = "{fields[k]}"' for k in order)
             (lib / LIBRARY_METADATA_FILE).write_text(lines + "\n", encoding="utf-8")
 
@@ -94,14 +85,14 @@ class TestNearestWinsOrderIndependence:
     order the library files were created."""
 
     def test_inner_created_first(self, tmp_path: Path) -> None:
-        proj, lib, fn = _tree(tmp_path / "a")
+        proj, lib, fn = library_tree(tmp_path / "a")
         (lib / LIBRARY_METADATA_FILE).write_text('toolchain = "msvc-6.0-sp6"\n', encoding="utf-8")
         (proj / LIBRARY_METADATA_FILE).write_text('toolchain = "msvc-6.0"\n', encoding="utf-8")
         ovr = find_library_override(fn, proj)
         assert ovr is not None and ovr.toolchain == "msvc-6.0-sp6"
 
     def test_outer_created_first(self, tmp_path: Path) -> None:
-        proj, lib, fn = _tree(tmp_path / "b")
+        proj, lib, fn = library_tree(tmp_path / "b")
         (proj / LIBRARY_METADATA_FILE).write_text('toolchain = "msvc-6.0"\n', encoding="utf-8")
         (lib / LIBRARY_METADATA_FILE).write_text('toolchain = "msvc-6.0-sp6"\n', encoding="utf-8")
         ovr = find_library_override(fn, proj)
@@ -114,7 +105,7 @@ class TestResolutionConfluence:
     final configuration once — the paper's quiescent-state theorem."""
 
     def test_transient_override_does_not_change_final_state(self, tmp_path: Path) -> None:
-        proj, lib, fn = _tree(tmp_path)
+        proj, lib, fn = library_tree(tmp_path)
         (lib / LIBRARY_METADATA_FILE).write_text(
             'toolchain = "watcom-2.0-win32"\ncflags = "-ot"\n', encoding="utf-8"
         )
@@ -127,7 +118,7 @@ class TestResolutionConfluence:
         assert after == final
 
     def test_resolution_depends_only_on_final_field_set(self, tmp_path: Path) -> None:
-        proj, lib, fn = _tree(tmp_path)
+        proj, lib, fn = library_tree(tmp_path)
         cfg = SimpleNamespace(root=proj)
 
         # Declared toolchain-only, then cflags-only in a separate file — the

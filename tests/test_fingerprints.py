@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from cli_json import cli_payload
+from fuzz_harness import on_disk_rich as _on_disk_rich
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from typer.testing import CliRunner
@@ -56,16 +57,6 @@ CL_EXE_RICH_ENTRIES = [
     (394936, 1),
     (663528, 12),
 ]
-
-
-def _on_disk_rich(key: int, entries: list[tuple[int, int]]) -> bytes:
-    """Rich header as a linker writes it: ``DanS`` and padding XORed with *key* too."""
-    canonical = rich_header_bytes_from_parts(key, entries)
-    head = b"".join(
-        (int.from_bytes(canonical[i : i + 4], "little") ^ key).to_bytes(4, "little")
-        for i in range(0, 16, 4)
-    )
-    return head + canonical[16:]
 
 
 class TestFileHashes:

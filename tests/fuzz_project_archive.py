@@ -28,51 +28,12 @@ the unit tests use, never production traffic).
 
 from __future__ import annotations
 
-import stat
 import tempfile
-import unicodedata
 from pathlib import Path
 
-from fuzz_harness import run_main
+from fuzz_harness import assert_project_tree_invariants, run_main, tree_bytes
 
-from rebrew.ops.core import ENGINE_STATE_DIRS
-from rebrew.project_archive import (
-    ARCHIVE_MAX_BYTES,
-    ARCHIVE_MAX_NAME_BYTES,
-    ARCHIVE_MAX_NAME_PART_BYTES,
-    PROJECT_CONFIG,
-    ProjectArchiveError,
-    unpack_project_archive,
-)
-from rebrew.utils import portable_path_parts
-
-
-def _tree(into: Path) -> dict[str, bytes | None]:
-    """Every path under *into* as ``posix relpath -> bytes`` (``None`` for a directory)."""
-    out: dict[str, bytes | None] = {}
-    for path in into.rglob("*"):
-        rel = path.relative_to(into).as_posix()
-        assert not path.is_symlink(), f"symlink written: {rel}"
-        out[rel] = None if path.is_dir() else path.read_bytes()
-    return out
-
-
-def _assert_tree_invariants(into: Path, root: Path) -> dict[str, bytes | None]:
-    tree = _tree(into)
-    assert (root / PROJECT_CONFIG).is_file()
-    total = 0
-    for rel, data in tree.items():
-        parts = portable_path_parts(unicodedata.normalize("NFC", rel))
-        assert parts, rel
-        assert "/".join(parts) == rel
-        assert not ENGINE_STATE_DIRS.intersection(parts), rel
-        assert max(len(part.encode()) for part in parts) <= ARCHIVE_MAX_NAME_PART_BYTES
-        assert len(rel.encode()) <= ARCHIVE_MAX_NAME_BYTES
-        if data is not None:
-            total += len(data)
-            assert stat.S_IMODE((into / rel).stat().st_mode) == 0o644, rel
-    assert total <= ARCHIVE_MAX_BYTES
-    return tree
+from rebrew.project_archive import PROJECT_CONFIG, ProjectArchiveError, unpack_project_archive
 
 
 def TestOneInput(data: bytes) -> None:
@@ -101,7 +62,7 @@ def TestOneInput(data: bytes) -> None:
             # A host I/O failure (disk full, ...) is not a parse verdict;
             # a damaged archive must arrive as ProjectArchiveError above.
             return
-        tree = _assert_tree_invariants(into, root)
+        tree = assert_project_tree_invariants(into, root)
         assert isinstance(skipped, int) and skipped >= 0
         assert into in (root, root.parent)
         config = (root / PROJECT_CONFIG).read_bytes()
@@ -110,7 +71,7 @@ def TestOneInput(data: bytes) -> None:
         again_root, again_skipped = unpack_project_archive(archive, again_into)
         assert again_skipped == skipped
         assert again_root.relative_to(again_into) == root.relative_to(into)
-        assert _tree(again_into) == tree
+        assert tree_bytes(again_into) == tree
         assert (again_root / PROJECT_CONFIG).read_bytes() == config
 
 
