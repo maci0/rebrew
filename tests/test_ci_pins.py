@@ -4480,6 +4480,11 @@ unshare() {
         # own line) exactly like the C checks; the recipe names them too.
         assert "SKIPPED-shellcheck:" in recipe
         assert "SKIPPED-yaml:" in recipe
+        # The yamllint-config hook self-skips under its own token; the
+        # SKIPPED-yaml line above names only the data hook, so without
+        # this line a yamllint-less `make check` log never says the
+        # `.yamllint.yml` rule set itself went unchecked.
+        assert "SKIPPED-yaml-config:" in recipe
         assert "SKIPPED-biome:" in recipe
         assert "SKIPPED-clang-format:" in recipe
         assert "SKIPPED-clang-tidy:" in recipe

@@ -1333,6 +1333,7 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	fi; \
 	if ! command -v yamllint >/dev/null 2>&1; then \
 	  echo "SKIPPED-yaml: not on PATH (YAML hook skipped; CI installs it)"; \
+	  echo "SKIPPED-yaml-config: not on PATH (yamllint-config hook skipped; CI installs it)"; \
 	fi; \
 	if ! command -v biome >/dev/null 2>&1; then \
 	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI installs it)"; \
