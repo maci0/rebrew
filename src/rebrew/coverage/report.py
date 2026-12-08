@@ -693,6 +693,9 @@ def _write_static(
             declared[path.name + suffix] = kinds
 
 
+_DEFAULT_WRITE_STATIC = _write_static
+
+
 def _owned_report_name(name: str) -> str | None:
     """Return the page name for an owned file or its sidecar, else ``None``."""
     base = name.removesuffix(".gz").removesuffix(".br").removesuffix(".zst")
@@ -1791,6 +1794,76 @@ def _adjacency_list(
     return "\n".join(lines)
 
 
+def _collect_bound_sources(
+    sources: list[Path],
+    *,
+    target: str | None,
+    metadata_dir: Path | None,
+    project_root: Path | None,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None,
+) -> list[tuple[Path, list[Any]]]:
+    """Run ``iter_source_bindings(..., skip_contradicted=True)`` in parallel chunks on large trees.
+
+    ``tree-sitter`` parses release the GIL using per-thread parsers, so sharding
+    across CPU workers speeds up anchor-contradiction checks on multi-thousand-file
+    projects while preserving exact source order, ``strict_bindings()``, and
+    ``binding_conflicts()`` collection.
+    """
+    workers = min(_available_cpus(), 8)
+    if len(sources) < 256 or workers <= 1:
+        return list(
+            iter_source_bindings(
+                sources,
+                target=target,
+                metadata_dir=metadata_dir,
+                project_root=project_root,
+                inventory_only=True,
+                skip_contradicted=True,
+                function_entries=function_entries,
+                include_evidence=False,
+            )
+        )
+
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+
+    from rebrew.metadata.bindings import binding_conflicts, note_skipped_records
+
+    n_chunks = min(workers * 4, len(sources))
+    chunk_size = (len(sources) + n_chunks - 1) // n_chunks
+    chunks = [sources[i : i + chunk_size] for i in range(0, len(sources), chunk_size)]
+
+    def _run_chunk(chunk: list[Path]) -> tuple[list[tuple[Path, list[Any]]], set[tuple[str, int]]]:
+        with binding_conflicts() as chunk_conflicts:
+            rows = list(
+                iter_source_bindings(
+                    chunk,
+                    target=target,
+                    metadata_dir=metadata_dir,
+                    project_root=project_root,
+                    inventory_only=True,
+                    skip_contradicted=True,
+                    function_entries=function_entries,
+                    include_evidence=False,
+                )
+            )
+        return rows, chunk_conflicts
+
+    combined: list[tuple[Path, list[Any]]] = []
+    all_conflicts: set[tuple[str, int]] = set()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [
+            pool.submit(contextvars.copy_context().run, _run_chunk, chunk) for chunk in chunks
+        ]
+        for fut in futures:
+            rows, chunk_conflicts = fut.result()
+            combined.extend(rows)
+            all_conflicts.update(chunk_conflicts)
+    if all_conflicts:
+        note_skipped_records(all_conflicts)
+    return combined
+
+
 def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> dict[str, Any]:
     """Generate the static HTML report site into *out*.
 
@@ -1823,17 +1896,12 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
             function_entries = None
     bound_sources: list[tuple[Path, list[Any]]] | None = None
     if scanned is not None and reversed_dir is not None:
-        bound_sources = list(
-            iter_source_bindings(
-                iter_sources(Path(reversed_dir), cfg, scanned=scanned),
-                target=target_module(cfg),
-                metadata_dir=metadata_dir,
-                project_root=getattr(cfg, "root", None),
-                inventory_only=True,
-                skip_contradicted=True,
-                function_entries=function_entries or None,
-                include_evidence=False,
-            )
+        bound_sources = _collect_bound_sources(
+            list(iter_sources(Path(reversed_dir), cfg, scanned=scanned)),
+            target=target_module(cfg),
+            metadata_dir=metadata_dir,
+            project_root=getattr(cfg, "root", None),
+            function_entries=function_entries or None,
         )
     report = collect_status(
         cfg,
@@ -1891,21 +1959,67 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
     if len(written) > 1:
         from concurrent.futures import ThreadPoolExecutor
 
-        def _write_one(
-            item: tuple[str, str | bytes, tuple[SiteDataKind, ...]],
-        ) -> dict[str, tuple[SiteDataKind, ...]]:
-            item_name, item_content, item_kinds = item
-            local_declared: dict[str, tuple[SiteDataKind, ...]] = {}
-            _write_static(out / item_name, item_content, item_kinds, local_declared)
-            return local_declared
+        workers = min(_available_cpus(), 8)
+        if _write_static is _DEFAULT_WRITE_STATIC:
+            from rebrew.compression import WireEncoding
 
-        # Start compressing the largest pages first so they don't form a serial
-        # tail behind smaller pages on the ThreadPoolExecutor.
-        ordered = sorted(written, key=lambda item: len(item[1]), reverse=True)
-        workers = min(len(ordered), _available_cpus(), 8)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            for part in pool.map(_write_one, ordered):
-                declared.update(part)
+            # Write raw assets first, then schedule individual (asset, codec)
+            # compression jobs in longest-processing-time order (brotli > zstd >
+            # gzip weighted by payload size) so the largest asset's .br and .zst
+            # run concurrently across cores instead of serially on one worker.
+            codec_specs: tuple[tuple[str, WireEncoding, int], ...] = (
+                (".br", "br", 3),
+                (".zst", "zstd", 2),
+                (".gz", "gzip", 1),
+            )
+            jobs: list[
+                tuple[int, Path, str, bytes, str, WireEncoding, tuple[SiteDataKind, ...]]
+            ] = []
+            for item_name, item_content, item_kinds in written:
+                if not item_kinds or ("none" in item_kinds and len(item_kinds) > 1):
+                    raise ValueError(f"{item_name}: kinds must be 'none' alone or withheld kinds")
+                item_path = out / item_name
+                if isinstance(item_content, str):
+                    atomic_write_text(item_path, item_content, encoding="utf-8", durable=False)
+                    raw = item_content.encode("utf-8")
+                else:
+                    atomic_write_bytes(item_path, item_content, durable=False)
+                    raw = item_content
+                declared[item_name] = item_kinds
+                raw_len = len(raw)
+                for suffix, enc, weight in codec_specs:
+                    jobs.append(
+                        (raw_len * weight, item_path, item_name, raw, suffix, enc, item_kinds)
+                    )
+
+            jobs.sort(key=lambda item: item[0], reverse=True)
+
+            def _compress_one(
+                job: tuple[int, Path, str, bytes, str, WireEncoding, tuple[SiteDataKind, ...]],
+            ) -> tuple[str, tuple[SiteDataKind, ...]] | None:
+                _cost, item_path, item_name, raw, suffix, enc, item_kinds = job
+                blob = precompress(raw, enc)
+                _write_sidecar(Path(str(item_path) + suffix), blob)
+                return (item_name + suffix, item_kinds) if blob is not None else None
+
+            with ThreadPoolExecutor(max_workers=min(len(jobs), workers)) as pool:
+                for sidecar in pool.map(_compress_one, jobs):
+                    if sidecar is not None:
+                        declared[sidecar[0]] = sidecar[1]
+        else:
+
+            def _write_one(
+                item: tuple[str, str | bytes, tuple[SiteDataKind, ...]],
+            ) -> dict[str, tuple[SiteDataKind, ...]]:
+                item_name, item_content, item_kinds = item
+                local_declared: dict[str, tuple[SiteDataKind, ...]] = {}
+                _write_static(out / item_name, item_content, item_kinds, local_declared)
+                return local_declared
+
+            ordered = sorted(written, key=lambda item: len(item[1]), reverse=True)
+            with ThreadPoolExecutor(max_workers=min(len(ordered), workers)) as pool:
+                for part in pool.map(_write_one, ordered):
+                    declared.update(part)
     else:
         for name, content, kinds in written:
             _write_static(out / name, content, kinds, declared)
