@@ -186,8 +186,16 @@ def compare_exit_code(verdicts: Any) -> int:
     it is not a pass, but the spread rule already refuses to credit a
     gain, and failing unchanged builds on noise would just train
     callers to retry until green.
+
+    An unknown verdict string (a rename typo, a hand-built row)
+    decides nothing and must not read as a pass: refuse it with the
+    regression exit code. ``None`` (no comparison ran) is the only
+    non-verdict allowed through.
     """
-    return 1 if any(v == "regression" for v in verdicts) else 0
+    verdict_list = list(verdicts)
+    if any(v not in ("speedup", "regression", "inconclusive", None) for v in verdict_list):
+        return 1
+    return 1 if any(v == "regression" for v in verdict_list) else 0
 
 
 def measure(
@@ -1262,7 +1270,11 @@ def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
                 base = run_index * len(paths) * 2 + i * 2
                 first, second = sink[base], sink[base + 1]
                 assert first[1] == path.stem and first[2] == frozenset({"FUNCTION"}), sink[base]
-                assert second[2] == frozenset({"DATA"}), sink[base + 1]
+                # Pin the DATA binding's name on every run, not only in
+                # the warm-up output hash: timed repeats returning a
+                # wrong DATA name (with the right kind) passed while the
+                # hash below covers only the first run's sink.
+                assert second[1] == f"g{i}" and second[2] == frozenset({"DATA"}), sink[base + 1]
         return {"ops": len(paths), "output_sha256": _output_sha256(sink[: len(paths) * 2]), **row}
 
 
@@ -1421,8 +1433,18 @@ def validate_compare_baseline(
     # stores none); a runner that stores one must refuse a baseline
     # carrying a different one (including none).
     for name in sorted(current_names):
-        if outputs is None or outputs.get(name) is None:
+        if outputs is None:
             continue
+        if outputs.get(name) is None:
+            # A caller that declares output proofs must supply one for
+            # every workload: a partial dict (or an empty one) silently
+            # skipped the check above and compared timings of different
+            # work. Runners storing no proof pass ``outputs=None`` and
+            # check their stored hash after timing instead.
+            raise ValueError(
+                f"{name}: caller supplied no baseline output_sha256 proof; "
+                "refusing to compare timings of unverified work"
+            )
         saved_row = saved.get(name) if isinstance(saved, dict) else None
         saved_output = saved_row.get("output_sha256") if isinstance(saved_row, dict) else None
         if saved_output != outputs[name]:

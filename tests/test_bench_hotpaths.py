@@ -682,6 +682,50 @@ class TestSharedCompareValidator:
                 outputs={"unit": "unit-output"},
             )
 
+    def test_refuses_output_proof_missing_for_a_workload(self) -> None:
+        # A caller declaring ``outputs`` but omitting (or None-ing) a
+        # workload silently skipped the output-equality check and
+        # compared timings of different work. ``outputs=None`` stays
+        # the no-proof path (runners checking after timing).
+        before, rows = self._baseline()
+        before["workloads"]["unit"]["output_sha256"] = "other"
+        for outputs in ({}, {"other": "x"}, {"unit": None}):
+            with pytest.raises(ValueError, match="no baseline output_sha256 proof"):
+                bench.validate_compare_baseline(
+                    before,
+                    fingerprint="fp",
+                    workload_names=("unit",),
+                    rows=rows,
+                    outputs=outputs,
+                )
+
+    def test_binding_tree_rejects_wrong_data_name_on_timed_repeats(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The stored output hash covers only the warm-up sink; a timed
+        # repeat returning DATA bindings with wrong names (right kind)
+        # passed while timing work whose output was never verified.
+        import types
+
+        import rebrew.metadata.bindings as bindings_mod
+
+        real = bindings_mod.read_source_bindings
+        calls = {"n": 0}
+
+        def fake(path: Any, metadata_dir: Any = None) -> Any:
+            out = real(path, metadata_dir=metadata_dir)
+            calls["n"] += 1
+            if calls["n"] > 100:  # Past the warm-up pass: timed repeats.
+                return [
+                    types.SimpleNamespace(name="WRONG" if b.kind == "DATA" else b.name, kind=b.kind)
+                    for b in out
+                ]
+            return out
+
+        monkeypatch.setattr(bindings_mod, "read_source_bindings", fake)
+        with pytest.raises(AssertionError):
+            bench.bench_bindings_small()
+
     def test_refuses_samples_not_recomputing_median(self) -> None:
         before, rows = self._baseline()
         rows["unit"] = (9.0, [2.0], 4.0, [4.0])
@@ -1191,6 +1235,11 @@ class TestCompareExitCode:
         assert bench.compare_exit_code(["speedup"]) == 0
         assert bench.compare_exit_code(["inconclusive"]) == 0
         assert bench.compare_exit_code([None]) == 0
+        # An unknown verdict (rename typo, hand-built row) decides
+        # nothing and must not read as a pass through ``$?``.
+        assert bench.compare_exit_code(["pass"]) == 1
+        assert bench.compare_exit_code(["Regression"]) == 1
+        assert bench.compare_exit_code(["speedup", "ran-next-week"]) == 1
 
     def test_planted_slowdown_exits_nonzero_through_main(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
