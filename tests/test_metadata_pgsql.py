@@ -645,8 +645,68 @@ class TestPgsqlConfig:
         seen: list[tuple[str, Any]] = []
 
         class _Cursor:
+            def __init__(self, result: Any = None) -> None:
+                self.result = rows if result is None else result
+
             def fetchall(self) -> Any:
-                return rows
+                return self.result
+
+            def fetchone(self) -> Any:
+                return (1,) if self.result else None
+
+        class _Connection:
+            def execute(self, sql: str, params: Any = None) -> Any:
+                seen.append((sql, params))
+                # The provisioned gate is a non-internal-row existence check.
+                if "LIMIT 1" in sql:
+                    return _Cursor([(1,)])
+                return _Cursor()
+
+        @contextlib.contextmanager
+        def _fake_connection() -> Any:
+            yield _Connection()
+
+        store._connection = _fake_connection  # type: ignore[method-assign]
+        store._present = lambda _connection: True  # type: ignore[method-assign]
+        documents = store.provisioned_documents_named("rebrew-libraries.toml")
+        assert documents == tuple(rows)
+        named = [entry for entry in seen if "right(path," in entry[0]]
+        assert "right(path, 22)" in named[0][0] and "project = %s" in named[0][0]
+        # Server-side digest only: no document body crosses the wire.
+        assert "sha256(convert_to(content, 'UTF8'))" in named[0][0]
+        assert "SELECT path, content" not in named[0][0]
+        assert named[0][1] == ("proj", "rebrew-libraries.toml", "/rebrew-libraries.toml")
+        store.provisioned_documents_named("weird_name.toml")
+        gated = [entry for entry in seen if "right(path, length(%s) + 1)" in entry[0]]
+        assert gated and "sha256(convert_to(content, 'UTF8'))" in gated[0][0]
+        assert gated[0][1] == ("proj", "weird_name.toml", "weird_name.toml", "/weird_name.toml")
+        store._present = lambda _connection: False  # type: ignore[method-assign]
+        assert store.provisioned_documents_named("rebrew-libraries.toml") is None
+        assert store.provisioned() is False
+
+    def test_provisioned_gate_ignores_only_internal_rebrew_rows(self, tmp_path: Path) -> None:
+        # SQLite parity: a table holding only internal ``.rebrew/`` state
+        # for this project is unprovisioned (None/False), never an empty
+        # authoritative token; a non-internal row provisions it.  The gate
+        # is the C-order complement of the ``.rebrew/`` prefix, so a
+        # case-variant ``.REBREW/`` row counts, as on SQLite.
+        import contextlib
+
+        store = PgsqlStore.__new__(PgsqlStore)
+        store.path = tmp_path / "rebrew-functions.toml"
+        store.root = tmp_path
+        store.project = "proj"
+        store.key = "rebrew-functions.toml"
+        store.identity = ("x", "proj")
+        state = {"provisioned_rows": False}
+        seen: list[tuple[str, Any]] = []
+
+        class _Cursor:
+            def fetchall(self) -> Any:
+                return []
+
+            def fetchone(self) -> Any:
+                return (1,) if state["provisioned_rows"] else None
 
         class _Connection:
             def execute(self, sql: str, params: Any = None) -> Any:
@@ -659,19 +719,15 @@ class TestPgsqlConfig:
 
         store._connection = _fake_connection  # type: ignore[method-assign]
         store._present = lambda _connection: True  # type: ignore[method-assign]
-        documents = store.provisioned_documents_named("rebrew-libraries.toml")
-        assert documents == tuple(rows)
-        assert "right(path, 22)" in seen[0][0] and "project = %s" in seen[0][0]
-        # Server-side digest only: no document body crosses the wire.
-        assert "sha256(convert_to(content, 'UTF8'))" in seen[0][0]
-        assert "SELECT path, content" not in seen[0][0]
-        assert seen[0][1] == ("proj", "rebrew-libraries.toml", "/rebrew-libraries.toml")
-        store.provisioned_documents_named("weird_name.toml")
-        assert "right(path, length(%s) + 1)" in seen[1][0]
-        assert "sha256(convert_to(content, 'UTF8'))" in seen[1][0]
-        assert seen[1][1] == ("proj", "weird_name.toml", "weird_name.toml", "/weird_name.toml")
-        store._present = lambda _connection: False  # type: ignore[method-assign]
         assert store.provisioned_documents_named("rebrew-libraries.toml") is None
+        assert store.provisioned() is False
+        gate_sql, gate_params = seen[0]
+        assert 'path COLLATE "C" < %s' in gate_sql and 'path COLLATE "C" >= %s' in gate_sql
+        assert gate_params == ("proj", ".rebrew/", ".rebrew0")
+        assert "LIMIT 1" in gate_sql
+        state["provisioned_rows"] = True
+        assert store.provisioned() is True
+        assert store.provisioned_documents_named("rebrew-libraries.toml") == ()
 
     def test_fingerprint_tells_a_recreated_document_apart(self, tmp_path: Path) -> None:
         # A removed document written again starts over at revision 1, so the revision alone

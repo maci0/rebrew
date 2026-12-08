@@ -496,9 +496,31 @@ class PgsqlStore:
         """Replace a document, preserving its revision when content is unchanged."""
         self.write_text(render(doc) or "\n")
 
+    def _provisioned(self, connection: Any) -> bool:
+        # Mirror ``SqliteStore._provisioned``: only internal ``.rebrew/``
+        # rows (replication state) do not count as a populated store, so a
+        # never-migrated project reads as unprovisioned instead of
+        # authoritatively empty.  The C-collation range is the exact
+        # complement of the ``.rebrew/`` prefix and rides the
+        # ``text_pattern_ops`` prefix index (``path < '.rebrew/'`` catches
+        # shorter/less paths; ``>= '.rebrew0'`` catches paths diverging
+        # above ``/`` at the prefix position), case-sensitively.
+        row = connection.execute(
+            "SELECT 1 FROM public.rebrew_metadata_documents WHERE project = %s "
+            'AND (path COLLATE "C" < %s OR path COLLATE "C" >= %s) LIMIT 1',
+            (self.project, ".rebrew/", ".rebrew0"),
+        ).fetchone()
+        return row is not None
+
     def provisioned(self) -> bool:
-        """The database is the storage; an unreachable server raises on access instead."""
-        return True
+        """Whether this project holds any document besides internal ``.rebrew/`` state.
+
+        Mirrors ``SqliteStore.provisioned``: a missing table, or one
+        holding only internal rows for this project, is not a populated
+        store.  An unreachable server raises on access instead.
+        """
+        with self._connection() as connection:
+            return self._present(connection) and self._provisioned(connection)
 
     def provisioned_documents_named(self, name: str) -> tuple[tuple[str, str], ...] | None:
         """Hash every document named *name* in this project, or None before first use.
@@ -515,7 +537,7 @@ class PgsqlStore:
         as "no documents".
         """
         with self._connection() as connection:
-            if not self._present(connection):
+            if not self._present(connection) or not self._provisioned(connection):
                 return None
             if len(name) + 1 in _NAMED_DIGESTS_SQL:
                 rows = connection.execute(
