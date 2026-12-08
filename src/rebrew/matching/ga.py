@@ -719,7 +719,16 @@ class BinaryMatchingGA:
                 tuple(sorted((self.env or {}).items())),
             )
         )
-        return _ga_cache_key(
+        memo_key = (src, self.cflags, self.symbol, self.profile, link_mode)
+        with self._memo_lock:
+            key_memo: dict[Any, str] | None = getattr(self, "_cache_key_memo", None)
+            if key_memo is None:
+                key_memo = {}
+                self._cache_key_memo = key_memo
+            hit = key_memo.get(memo_key)
+            if hit is not None:
+                return hit
+        computed = _ga_cache_key(
             src,
             self.cflags,
             str(self.cl_cmd),
@@ -730,6 +739,11 @@ class BinaryMatchingGA:
             self.profile,
             link_mode=link_mode,
         )
+        with self._memo_lock:
+            if len(key_memo) >= self._memo_max:
+                key_memo.pop(next(iter(key_memo)))
+            key_memo[memo_key] = computed
+        return computed
 
     @staticmethod
     def _lru_get(table: dict[str, Any], key: str) -> Any | None:
@@ -957,6 +971,7 @@ class BinaryMatchingGA:
         if self.collect_pairs_path is not None:
             self._write_pair(src, obj_bytes, total)
         res.obj_bytes = None
+        cache_key = self._cache_key(src)
         with self._memo_lock:
             self._lru_put(self._fitness_memo, src_hash, total)
             # One memo store per candidate: compile_source skipped the store on
@@ -966,7 +981,7 @@ class BinaryMatchingGA:
             # (``_cache_key``), NOT the ``src_hash`` argument: the caller
             # passes the bare source digest for memoization, and a
             # digest-keyed entry is never read by ``compile_source``.
-            self._lru_put(self.cache, self._cache_key(src), res)
+            self._lru_put(self.cache, cache_key, res)
         _log(
             f"[{src_hash[:8]}] SUCCESS. Score={total:.2f} (len_bytes={len(obj_bytes)}, excess={excess})"
         )
@@ -1315,9 +1330,12 @@ class BinaryMatchingGA:
                 while len(next_pop) < self.pop_size and attempts < max_attempts:
                     attempts += 1
                     p1 = self._tournament(scored_pop)
+                    child_validated = False
                     if self.rng.random() < self.crossover_prob:
                         p2 = self._tournament(scored_pop)
                         child = crossover(p1, p2, self.rng)
+                        if child != p1:
+                            child_validated = True
                     else:
                         child = p1
 
@@ -1328,10 +1346,15 @@ class BinaryMatchingGA:
                         if self.rng.random() < 0.35:
                             n_muts = self.rng.randint(2, 3)
                         for _ in range(n_muts):
+                            prev = child
                             child = self._mutate(child)
+                            if child != prev:
+                                child_validated = True
 
                     child_key = source_digest(child)
-                    if child_key not in next_pop_keys and quick_validate(child):
+                    if child_key not in next_pop_keys and (
+                        child_validated or quick_validate(child)
+                    ):
                         next_pop.append(child)
                         next_pop_keys.add(child_key)
 

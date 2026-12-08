@@ -415,9 +415,9 @@ def main(
         )
         if result.headers is not None:
             result.lines = []
-        if total & 31 == 0:
+        if total & 127 == 0:
             # Each file is linted once; clearing per-thread tree-sitter memos
-            # every 32 files keeps every intra-file hit while capping C-heap RSS.
+            # every 128 files keeps every intra-file hit while capping C-heap RSS.
             clear_parse_caches()
         all_results.append(result)
         if result.passed:

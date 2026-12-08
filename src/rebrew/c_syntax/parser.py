@@ -3236,6 +3236,20 @@ def prototype_type_key(prototype: str) -> str | None:
     return None
 
 
+_FN_CONTAINER_TYPES: frozenset[str] = frozenset(
+    {
+        "translation_unit",
+        "preproc_if",
+        "preproc_ifdef",
+        "preproc_elif",
+        "preproc_else",
+        "linkage_specification",
+        "declaration_list",
+        "ERROR",
+    }
+)
+
+
 def function_signatures(source: str, *, line: int | None = None) -> dict[str, str]:
     """``{name: signature}`` for every function definition in *source*.
 
@@ -3265,7 +3279,8 @@ def function_signatures(source: str, *, line: int | None = None) -> dict[str, st
         pending = [tree.root_node]
         while pending:
             node = pending.pop()
-            if node.type == "function_definition":
+            ntype = node.type
+            if ntype == "function_definition":
                 node_line = node.start_point[0] + 1
                 declarator = node.child_by_field_name("declarator")
                 body = node.child_by_field_name("body")
@@ -3282,7 +3297,8 @@ def function_signatures(source: str, *, line: int | None = None) -> dict[str, st
                         slot[name] = signature
                         found.setdefault(name, signature)
                 continue
-            pending.extend(reversed(node.named_children))
+            if ntype in _FN_CONTAINER_TYPES:
+                pending.extend(reversed(node.named_children))
     if line is None:
         store_source_value("function_signatures_memo", source, tuple(found.items()))
         store_source_value("function_signatures_by_line_memo", source, by_line_all)

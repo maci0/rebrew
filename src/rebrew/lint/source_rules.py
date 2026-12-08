@@ -876,21 +876,34 @@ def strip_all(
 
 def _is_zero_initializer_node(val_node: Any, raw: bytes) -> bool:
     """True when an init_declarator value AST node is ``0`` or ``{ 0 }``."""
-    text = raw[val_node.start_byte : val_node.end_byte].decode("utf-8", errors="surrogateescape")
+    chunk = raw[val_node.start_byte : val_node.end_byte]
+    text = chunk.decode("utf-8", errors="surrogateescape")
+    if "/*" in text or "//" in text:
+        text = strip_all(text.splitlines())[0]
+        text = "\n".join(text) if isinstance(text, list) else text
     compact = "".join(text.split())
     return compact in ("0", "{0}")
 
 
 def check_W022_zero_init_bss(
-    result: LintResult, code_lines: list[str], data_section_names: frozenset[str] = frozenset()
+    result: LintResult,
+    code_lines: list[str],
+    data_section_names: frozenset[str] = frozenset(),
+    *,
+    source: str | None = None,
 ) -> None:
     """Flag file-scope zero initializers (W022) via tree-sitter-c."""
     from rebrew.c_syntax.parser import find_declarator_identifier, mask_msvc_syntax, parse_c_source
 
-    source = "\n".join(code_lines)
-    if "= 0" not in source and "={0}" not in source and "= {" not in source and "=0" not in source:
-        return
-    tree, raw = parse_c_source(mask_msvc_syntax(source))
+    if source is not None:
+        if "=" not in source or "0" not in source:
+            return
+        text = source
+    else:
+        text = "\n".join(code_lines)
+        if "= 0" not in text and "={0}" not in text and "= {" not in text and "=0" not in text:
+            return
+    tree, raw = parse_c_source(mask_msvc_syntax(text))
     for child in tree.root_node.named_children:
         if child.type != "declaration":
             continue
@@ -1463,7 +1476,7 @@ def lint_file(
         preloaded_provenance=preloaded_provenance,
     )
     check_W021_duplicate_globals(result, lines, filepath, seen_globals, bindings, text)
-    check_W022_zero_init_bss(result, code_lines, _data_section_names)
+    check_W022_zero_init_bss(result, code_lines, _data_section_names, source=text)
     if cfg is not None:
         check_W037_data_definition(
             result, text, filepath, cfg, directory, data_entries=preloaded_data_metadata

@@ -528,7 +528,9 @@ def check_W031_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
             )
         elif isinstance(stamp, bool) or stamp != expected_format:
             problems.append(f"{FORMAT_KEY} = {stamp!r}, this rebrew reads {expected_format}")
-        known_fields = {f.upper() for f in fields}
+        known_fields_upper = {f.upper() for f in fields}
+        known_fields_lower = frozenset(f.lower() for f in fields)
+        meta_fields_lower = frozenset(f.lower() for f in METADATA_FIELDS)
         identities: dict[tuple[str, int], str] = {}
         for key, entry in doc.items():
             if key == FORMAT_KEY:
@@ -554,24 +556,26 @@ def check_W031_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
                 )
             else:
                 identities[identity] = key
-            lower = {str(k).lower() for k in entry}
-            for name in entry:
-                if str(name).upper() not in known_fields:
-                    problems.append(f"{key}: unknown field {name!r} (every reader ignores it)")
-                elif str(name) != str(name).lower():
-                    problems.append(f"{key}: field {name!r} must use lower-case spelling")
+            lower: set[str] = set()
             for name, value in entry.items():
-                if str(name).upper() not in known_fields:
-                    continue
+                name_str = name if isinstance(name, str) else str(name)
+                if name_str in known_fields_lower:
+                    lower.add(name_str)
+                    name_lower = name_str
+                else:
+                    name_lower = name_str.lower()
+                    lower.add(name_lower)
+                    if name_str.upper() not in known_fields_upper:
+                        problems.append(f"{key}: unknown field {name!r} (every reader ignores it)")
+                        continue
+                    if name_str != name_lower:
+                        problems.append(f"{key}: field {name!r} must use lower-case spelling")
                 try:
                     if data_store:
-                        validate_data_field(str(name), value)
-                    elif str(name).upper() in METADATA_FIELDS:
-                        validate_metadata_field(str(name), value)
-                        if (
-                            str(name).lower() == "status"
-                            and canonical_status(value) not in KNOWN_STATUSES
-                        ):
+                        validate_data_field(name_str, value)
+                    elif name_lower in meta_fields_lower:
+                        validate_metadata_field(name_str, value)
+                        if name_lower == "status" and canonical_status(value) not in KNOWN_STATUSES:
                             raise ValueError(f"unknown STATUS {value!r}")
                     elif not isinstance(value, str):
                         raise ValueError(f"{name} must be a string, got {value!r}")

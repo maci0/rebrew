@@ -12,6 +12,7 @@ rows and keeps the existing ``source`` table.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -431,77 +432,87 @@ SYNC_FIELD_RULES: dict[str, dict[str, tuple[str, str]]] = {
 }
 
 
+_ORIGIN_FIELDS: frozenset[str] = frozenset(
+    name for rules in SYNC_FIELD_RULES.values() for name in rules
+)
+_VERIF_REQUIRED: frozenset[str] = frozenset({"status", "writer", "input_hash"})
+_VERIF_COUNT_FIELDS: tuple[str, ...] = (
+    "aligned_pairs",
+    "target_instructions",
+    "candidate_instructions",
+    "hunks",
+)
+_VERIF_NON_STR: frozenset[str] = frozenset({"similarity", *_VERIF_COUNT_FIELDS})
+_VERIF_WRITERS: frozenset[str] = frozenset({"test", "verify"})
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
+# Fast-path for already-canonical UTC ISO-8601 timestamps (days 01..28 never
+# depend on month length or leap years; days 29..31 fall through to parse_stamp).
+_UTC_ISO_FAST_RE = re.compile(
+    r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?\+00:00\Z"
+)
+_ALL_VERIF_STATUSES: frozenset[str] | None = None
+_METADATA_FIELDS_LOWER: frozenset[str] = frozenset(f.lower() for f in METADATA_FIELDS)
+
+
 def validate_provenance_table(key: str, value: Any) -> Any:
     """Validate durable evidence or per-field external origins at the write boundary."""
+    global _ALL_VERIF_STATUSES
     if not isinstance(value, dict):
         raise ValueError(f"{key} must be a table")
     if key == "origins":
-        origin_fields = {name for rules in SYNC_FIELD_RULES.values() for name in rules}
         for field, origin in value.items():
-            if not isinstance(field, str) or field not in origin_fields:
+            if not isinstance(field, str) or field not in _ORIGIN_FIELDS:
                 raise ValueError(f"unknown origin field {field!r}")
             if not isinstance(origin, dict) or any(
                 not isinstance(k, str) or not isinstance(v, str) for k, v in origin.items()
             ):
                 raise ValueError(f"origin for {field!r} must contain string facts")
     elif key == "verification":
-        required = {"status", "writer", "input_hash"}
-        if not required <= value.keys() or any(
-            not isinstance(v, str)
-            for k, v in value.items()
-            if k
-            not in {
-                "similarity",
-                "aligned_pairs",
-                "target_instructions",
-                "candidate_instructions",
-                "hunks",
-            }
+        if not value.keys() >= _VERIF_REQUIRED or any(
+            not isinstance(v, str) for k, v in value.items() if k not in _VERIF_NON_STR
         ):
             raise ValueError("verification requires string status, writer and input_hash")
         if "similarity" in value:
             validate_metadata_field("similarity", value["similarity"])
-        for count in ("aligned_pairs", "target_instructions", "candidate_instructions", "hunks"):
+        for count in _VERIF_COUNT_FIELDS:
             # isinstance, not type(): rows read through tomlkit hold int subclasses.
-            if count in value and (
-                isinstance(value[count], bool)
-                or not isinstance(value[count], int)
-                or value[count] < 0
-            ):
-                raise ValueError(f"verification {count} must be a non-negative int")
-        if len(value["input_hash"]) != 64 or any(
-            c not in "0123456789abcdef" for c in value["input_hash"]
-        ):
+            if count in value:
+                cval = value[count]
+                if isinstance(cval, bool) or not isinstance(cval, int) or cval < 0:
+                    raise ValueError(f"verification {count} must be a non-negative int")
+        if _HEX64_RE.match(value["input_hash"]) is None:
             raise ValueError("verification input_hash must be a SHA256 digest")
-        if value["writer"] not in {"test", "verify"}:
+        if value["writer"] not in _VERIF_WRITERS:
             raise ValueError("verification evidence is produced only by test/verify")
-        # Evidence describes the row's STATUS, and readers compare the two
-        # spellings for equality (current_similarity, lint similarity check),
-        # so persist the same canonical vocabulary: alias-folded and known
-        # to one of the two stores (function KNOWN_STATUSES or data
-        # DATA_STATUSES, which share no owner here).  Local import: data
-        # imports this module's field types.
-        evidence_status = workspace_canonical_status(value["status"])
-        if not evidence_status:
-            raise ValueError("verification requires a non-empty status")
-        from rebrew.metadata.data import DATA_STATUSES
+        raw_status = value["status"]
+        if _ALL_VERIF_STATUSES is None:
+            from rebrew.metadata.data import DATA_STATUSES
 
-        if evidence_status not in KNOWN_STATUSES | DATA_STATUSES:
-            raise ValueError(
-                f"unknown verification STATUS {evidence_status!r} "
-                f"(expected one of {sorted(KNOWN_STATUSES | DATA_STATUSES)})"
-            )
-        if evidence_status != value["status"]:
+            _ALL_VERIF_STATUSES = KNOWN_STATUSES | DATA_STATUSES
+        if raw_status in _ALL_VERIF_STATUSES:
+            evidence_status = raw_status
+        else:
+            evidence_status = workspace_canonical_status(raw_status)
+            if not evidence_status:
+                raise ValueError("verification requires a non-empty status")
+            if evidence_status not in _ALL_VERIF_STATUSES:
+                raise ValueError(
+                    f"unknown verification STATUS {evidence_status!r} "
+                    f"(expected one of {sorted(_ALL_VERIF_STATUSES)})"
+                )
+        if evidence_status != raw_status:
             value = {**value, "status": evidence_status}
         if "linked_image" in value and not portable_path_parts(value["linked_image"]):
             raise ValueError("verification linked_image must be a path inside the project")
         if "measured_at" in value:
-            # A zone-less or offset spelling names a different instant (or
-            # none) to every reader that compares stamps as text, so only an
-            # aware stamp survives the write boundary, normalized to UTC
-            # like status_history changed_at.
-            stamp = parse_stamp(str(value["measured_at"]), field="verification measured_at")
-            value = {**value, "measured_at": stamp.astimezone(UTC).isoformat()}
+            measured_at = value["measured_at"]
+            if not (isinstance(measured_at, str) and _UTC_ISO_FAST_RE.match(measured_at)):
+                # A zone-less or offset spelling names a different instant (or
+                # none) to every reader that compares stamps as text, so only an
+                # aware stamp survives the write boundary, normalized to UTC
+                # like status_history changed_at.
+                stamp = parse_stamp(str(measured_at), field="verification measured_at")
+                value = {**value, "measured_at": stamp.astimezone(UTC).isoformat()}
     return value
 
 
@@ -540,15 +551,14 @@ def validate_metadata_field(key: str, value: Any) -> Any:
     Callers may pass mixed-case keys; they are normalized to lower-case for
     the type table (stored keys are always lower-case).
     """
-    # casefold, not lower: this is a case-insensitive comparison against a
-    # fixed ASCII vocabulary, and lower() misses spellings casefold folds
-    # (``ſtatus`` -> ``status``; lower() leaves U+017F intact, so the key
-    # reads as unknown).  Stored keys stay the ASCII table spelling.
-    key = key.casefold()
-    if key.upper() not in METADATA_FIELDS:
-        raise ValueError(
-            f"unknown metadata field {key!r} (expected one of {sorted(METADATA_FIELDS)})"
-        )
+    # Fast-path already-canonical lowercase keys; otherwise casefold so
+    # non-ASCII spellings (``ſtatus`` -> ``status``) still fold.
+    if key not in _METADATA_FIELDS_LOWER:
+        key = key.casefold()
+        if key not in _METADATA_FIELDS_LOWER:
+            raise ValueError(
+                f"unknown metadata field {key!r} (expected one of {sorted(METADATA_FIELDS)})"
+            )
     if key == "similarity":
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 100:
             raise ValueError("similarity must be a numeric percentage between 0 and 100")
