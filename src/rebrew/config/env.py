@@ -842,10 +842,17 @@ def pe_runner_override() -> str:
 
 
 def source_date_epoch() -> str | None:
-    """Validated UTC build epoch, or None when the caller leaves real time enabled."""
+    """Validated UTC build epoch, or None when the caller leaves real time enabled.
+
+    Returns the canonical spelling (leading-zero padding stripped): the
+    validator accepts ``printf %013d`` padding of any length, but consumers
+    call ``int()`` on the result, which rejects strings past
+    ``sys.get_int_max_str_digits()`` counting the padding.
+    """
     raw = os.environ.get("SOURCE_DATE_EPOCH")
     if raw is not None:
         check_env_source_date_epoch(raw)
+        raw = raw.lstrip("0") or "0"
     return raw
 
 

@@ -3483,14 +3483,20 @@ class TestSourceDateEpoch:
             monkeypatch.setenv("SOURCE_DATE_EPOCH", value)
             assert source_date_epoch() == value
 
-    def test_leading_zero_padding_is_the_same_epoch(self) -> None:
+    def test_leading_zero_padding_is_the_same_epoch(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """``printf %013d``-style padding names the same instant, not an error."""
-        from rebrew.config import ConfigError, check_env_source_date_epoch
+        from rebrew.config import ConfigError, check_env_source_date_epoch, source_date_epoch
 
         for value in ("0000000000001", "0" * 100, "000253402300799"):
             check_env_source_date_epoch(value)  # must not raise
         with pytest.raises(ConfigError, match="SOURCE_DATE_EPOCH"):
             check_env_source_date_epoch("000253402300800")
+        # Padding past ``sys.get_int_max_str_digits()`` stays readable: the
+        # canonical spelling is what ``int()`` consumers receive.
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "0" * 5000 + "1700000000")
+        assert source_date_epoch() == "1700000000"
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "0" * 5000)
+        assert source_date_epoch() == "0"
 
     @pytest.mark.parametrize(
         "value",
