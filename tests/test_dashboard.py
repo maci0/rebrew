@@ -1205,7 +1205,10 @@ class TestHandle:
         assert "__STATUS_REFERENCE__" not in body
         # The meanings ride the lazy chunk, not the cold entry script: the
         # closed disclosure never paints, so its bytes wait for the idle warm.
+        # Browsers without requestIdleCallback warm on the same 2 s timer
+        # bound, or the modulepreloaded chunk never executes there.
         _, _, app_js_body = dashboard.handle("GET", APP_JS_URL, {})
+        assert "setTimeout(warmLazyViews, 2000)" in app_js_body
         assert "Compiled bytes match the target exactly" not in app_js_body
         _, _, lazy_js_body = dashboard.handle("GET", VIEWS_JS_URL, {})
         assert "STATUS_REFERENCE" in lazy_js_body
@@ -2929,7 +2932,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11941), ("gzip", None)],
+        [("zstd", 11963), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
