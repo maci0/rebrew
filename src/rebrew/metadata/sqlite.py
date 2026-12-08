@@ -755,6 +755,9 @@ class SqliteStore:
         connection = sqlite3.connect(self.location.as_uri() + "?mode=ro", uri=True, timeout=30)
         try:
             connection.execute("PRAGMA busy_timeout = 30000")
+            connection.execute("PRAGMA cache_size = -65536")
+            connection.execute("PRAGMA temp_store = MEMORY")
+            connection.execute("PRAGMA mmap_size = 268435456")
             try:
                 if not _check_database_schema(connection, self.location, allow_unprovisioned=True):
                     connection.close()
@@ -3247,7 +3250,7 @@ def metadata_database_documents(database: Path) -> dict[str, str]:
     """Validate an isolated database and hash every persisted logical document."""
 
     def digest(content: str) -> str:
-        tomllib.loads(content)
+        rendered_toml.loads(content)
         return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
     return cast("dict[str, str]", _read_metadata_database(database, digest))

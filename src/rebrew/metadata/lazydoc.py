@@ -124,13 +124,17 @@ class LazyDocument(MutableMapping[str, Any]):
         if chunk.keys:
             del chunk.parsed()[key]
         else:
-            self._chunks.remove(chunk)
+            # Tombstone in O(1) instead of O(N) list.remove; live chunks are
+            # compacted on render() and empty chunks yield nothing in __iter__.
+            chunk.raw = ""
+            chunk.doc = None
 
     @override
     def __iter__(self) -> Iterator[str]:
         yield from self._preamble
         for chunk in self._chunks:
-            yield from chunk.keys
+            if chunk.keys:
+                yield from chunk.keys
 
     @override
     def __len__(self) -> int:
@@ -154,11 +158,14 @@ class LazyDocument(MutableMapping[str, Any]):
         the whole document again.
         """
         preamble = tomlkit.dumps(self._preamble)
+        live_chunks = [chunk for chunk in self._chunks if chunk.keys]
+        if len(live_chunks) != len(self._chunks):
+            self._chunks = live_chunks
         pieces = [
-            chunk.raw if chunk.doc is None else tomlkit.dumps(chunk.doc) for chunk in self._chunks
+            chunk.raw if chunk.doc is None else tomlkit.dumps(chunk.doc) for chunk in live_chunks
         ]
         text = preamble + "".join(pieces)
-        chunks = _rendered_chunks(preamble, self._chunks, pieces)
+        chunks = _rendered_chunks(preamble, live_chunks, pieces)
         if chunks is not None:
             split = _records(preamble, chunks)
             if split is not None:

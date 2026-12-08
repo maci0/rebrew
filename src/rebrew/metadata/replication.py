@@ -9,7 +9,6 @@ lazy import hashlib
 lazy import json
 lazy import socket
 lazy import time
-lazy import tomllib
 lazy import uuid
 lazy from collections.abc import Callable, Generator, Iterator
 lazy from pathlib import Path
@@ -109,6 +108,43 @@ def _normalized_json(content: str) -> str:
     return '["table", [' + ", ".join(item for _key, item in items) + "]]"
 
 
+def _digest_normalized(content: str) -> str:
+    """Hash ``_normalized_json(content)`` without materializing a joined 33 MB string."""
+    split = lazydoc.split_records(content) if len(content) >= lazydoc.LAZY_MIN_CHARS else None
+    if split is None:
+        raw_json = json.dumps(_normalized(rendered_toml.loads(content)), ensure_ascii=True)
+        return hashlib.sha256(raw_json.encode("ascii")).hexdigest()
+    _preamble, head, records = split
+    items = [
+        (key, json.dumps([key, _normalized(value)], ensure_ascii=True))
+        for key, value in head.items()
+    ]
+    with _DIGEST_LOCK:
+        known = [_RECORD_JSON.get(raw) for _key, raw, _value in records]
+    computed: list[tuple[str, str]] = []
+    for (key, raw, value), item in zip(records, known, strict=True):
+        if item is None:
+            item = json.dumps([key, _normalized(value)], ensure_ascii=True)
+            computed.append((raw, item))
+        items.append((key, item))
+    if computed:
+        with _DIGEST_LOCK:
+            for raw, item in computed:
+                if raw not in _RECORD_JSON and len(item) <= _RECORD_JSON_MAX_CHARS:
+                    _RECORD_JSON[raw] = item
+    items.sort(key=lambda pair: pair[0])
+    hasher = hashlib.sha256(b'["table", [')
+    first = True
+    for _key, item in items:
+        if first:
+            first = False
+        else:
+            hasher.update(b", ")
+        hasher.update(item.encode("ascii"))
+    hasher.update(b"]]")
+    return hasher.hexdigest()
+
+
 def _digest(content: str, deleted: bool = False) -> str:
     """Hash semantic TOML values, independent of comments and fragment placement."""
     key = (hashlib.sha256(content.encode("utf-8")).hexdigest(), deleted)
@@ -116,8 +152,7 @@ def _digest(content: str, deleted: bool = False) -> str:
         cached = _DIGESTS.get(key)
         if cached is not None:
             return cached
-    values = json.dumps(["deleted"], ensure_ascii=True) if deleted else _normalized_json(content)
-    digest = hashlib.sha256(values.encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(b'["deleted"]').hexdigest() if deleted else _digest_normalized(content)
     with _DIGEST_LOCK:
         _DIGESTS[key] = digest
     return digest
@@ -611,7 +646,7 @@ class _Session:
         if self.validator is not None:
             for key, record in self.records.items():
                 if not record.deleted:
-                    self.validator(self.route.root / key, tomllib.loads(record.content))
+                    self.validator(self.route.root / key, rendered_toml.loads(record.content))
 
     def finish(self) -> None:
         self.reconcile()

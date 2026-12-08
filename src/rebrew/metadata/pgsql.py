@@ -485,7 +485,9 @@ class PgsqlStore:
         try:
             if roundtrip:
                 return parse_roundtrip(row[0], validate)
-            doc = tomllib.loads(row[0])
+            from rebrew.metadata import lazydoc
+
+            doc = lazydoc.loads(row[0])
         except (tomllib.TOMLDecodeError, ParseError) as exc:
             raise MetadataStorageError(f"invalid {description} for {self.key}: {exc}") from exc
         if validate is not None:
@@ -575,7 +577,7 @@ class PgsqlStore:
 
     def exists(self) -> bool:
         """Whether the selected project contains this document."""
-        return self._row() is not None
+        return self._revision() is not None
 
     def snapshot(self) -> bytes | None:
         """Return the complete logical document for review guards."""
@@ -583,9 +585,9 @@ class PgsqlStore:
         return row[0].encode("utf-8") if row else None
 
     def digest(self) -> str | None:
-        """Hash a complete logical snapshot."""
-        content = self.snapshot()
-        return hashlib.sha256(content).hexdigest() if content is not None else None
+        """Hash a complete logical snapshot (computed server-side without downloading content)."""
+        row = self._revision()
+        return row[1] if row is not None else None
 
     def fingerprint(self) -> tuple[tuple[str, int, int, int, int], ...]:
         """Fingerprint the observed revision and content within this connection and project.
