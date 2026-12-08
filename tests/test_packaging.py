@@ -1620,6 +1620,35 @@ class TestCycloneDxSbom:
         with pytest.raises(ValueError, match="outside the 1970..9999 range"):
             build_bom(lock, _project_version(), 253402300800)
 
+    def test_unset_epoch_defaults_to_zero_reproducibly(self) -> None:
+        """Unset/empty SOURCE_DATE_EPOCH stamps epoch 0, never wall clock.
+
+        ``make sbom`` on a non-git tree exports the empty expansion; the CLI
+        must fold that into the same 0 default `make build` uses, so the
+        shipped BOM is byte-identical for a given lockfile. A set-but-invalid
+        value still fails (see above); only unset/empty defaults.
+        """
+        import os
+        import subprocess
+        import sys
+
+        if sys.executable is None:  # pragma: no cover - never under pytest
+            raise AssertionError("no interpreter to run the SBOM CLI")
+        for env_extra in ({}, {"SOURCE_DATE_EPOCH": ""}):
+            env = {k: v for k, v in os.environ.items() if k != "SOURCE_DATE_EPOCH"}
+            env.update(env_extra)
+            result = subprocess.run(
+                [sys.executable, "tools/generate_sbom.py"],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            assert result.returncode == 0, (env_extra, result.stderr)
+            assert '"timestamp": "1970-01-01T00:00:00Z"' in result.stdout
+
     def test_validator_rejects_an_empty_inventory(self) -> None:
         """A BOM that inventories nothing reads to a scanner as a clean result."""
         from tools.generate_sbom import MIN_COMPONENTS, validate_bom

@@ -174,7 +174,15 @@ def sync_date() -> str:
     # ``isdigit`` but ``int()`` raises, and an unbounded digit string lands
     # past year 9999 where ``fromtimestamp``/``strftime`` break.
     significant = epoch.lstrip("0") if epoch.isascii() else ""
-    if epoch.isascii() and epoch.isdecimal() and len(significant) <= 12:
+    # Bound is the epoch value, not the digit count: 12 digits admit
+    # 999999999999 (year 33658), past the datetime range -- same contract as
+    # check_env_source_date_epoch / tools/generate_sbom.py.
+    if (
+        epoch.isascii()
+        and epoch.isdecimal()
+        and len(significant) <= 12
+        and int(significant or "0") <= 253402300799
+    ):
         return datetime.fromtimestamp(int(significant or "0"), UTC).strftime("%Y-%m-%d")
     raise ValueError(
         "SOURCE_DATE_EPOCH must be set (decimal UTC seconds) for a reproducible sync; "

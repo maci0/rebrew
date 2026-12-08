@@ -148,6 +148,24 @@ class TestNormalizeSdist:
         assert "SOURCE_DATE_EPOCH" in result.stderr
         assert sdist.read_bytes() == before
 
+    @pytest.mark.parametrize("epoch", ["253402300800", "999999999999", "9999999999999999999"])
+    def test_epoch_past_9999_fails_loud(self, tmp_path: Path, epoch: str) -> None:
+        """One SOURCE_DATE_EPOCH contract everywhere (config/SBOM/normalizer).
+
+        Past-9999 epochs overflow ``time.gmtime``; accepting them here while
+        config and the SBOM reject them let the same set value build one
+        artifact and fail another.
+        """
+        sdist = tmp_path / "pkg.tar.gz"
+        _write_sdist(sdist, mode=0o644, uid=0, mtime=1, reverse=False)
+        before = sdist.read_bytes()
+
+        result = _run(sdist, epoch=epoch)
+
+        assert result.returncode != 0, epoch
+        assert "0..253402300799" in result.stderr
+        assert sdist.read_bytes() == before
+
     @pytest.mark.parametrize("member_type", [tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.FIFOTYPE])
     def test_non_regular_entry_fails_loud(self, tmp_path: Path, member_type: bytes) -> None:
         sdist = tmp_path / "pkg.tar.gz"
@@ -256,7 +274,11 @@ class TestNormalizeWheel:
         wheel = tmp_path / "pkg.whl"
         _write_wheel(wheel, mode=0o644, date=(2020, 1, 2, 3, 4, 6), reverse=False)
 
-        assert _run(wheel, epoch=str(4_000_000_000_000)).returncode == 0
+        # 2108-01-01: in-range for the SOURCE_DATE_EPOCH contract (<= 9999)
+        # but past the DOS-time ceiling, so the ZIP clamp still applies.
+        # (Epochs past 9999 fail loud at the parse; see
+        # TestNormalizeSdist.test_epoch_past_9999_fails_loud.)
+        assert _run(wheel, epoch="4354819200").returncode == 0
 
         with zipfile.ZipFile(wheel) as zf:
             assert {info.date_time for info in zf.infolist()} == {(2107, 12, 31, 23, 59, 58)}

@@ -275,14 +275,21 @@ def main() -> None:
     )
     args = parser.parse_args()
     epoch_text = os.environ.get("SOURCE_DATE_EPOCH")
-    # ASCII digits in datetime range only (see check_env_source_date_epoch):
-    # ``isdigit`` alone admits non-ASCII digits ``int()`` rejects, and an
-    # unbounded digit string makes tar PAX mtime / ``time.gmtime`` overflow.
+    # ASCII digits in datetime range only (see check_env_source_date_epoch in
+    # config/env.py, mirrored by tools/generate_sbom.py): ``isdigit`` alone
+    # admits non-ASCII digits ``int()`` rejects, and an epoch past year 9999
+    # makes ``time.gmtime`` overflow. One bound everywhere: two tools reading
+    # the same SOURCE_DATE_EPOCH must not disagree on whether it is valid
+    # (the wheel's ZIP clamp below still applies to in-range epochs).
     _significant = epoch_text.lstrip("0") if epoch_text and epoch_text.isascii() else ""
-    if not epoch_text or not (
-        epoch_text.isascii() and epoch_text.isdecimal() and len(_significant) <= 19
+    if (
+        not epoch_text
+        or not epoch_text.isascii()
+        or not epoch_text.isdecimal()
+        or len(_significant) > 12
+        or int(_significant or "0") > 253402300799
     ):
-        raise SystemExit("SOURCE_DATE_EPOCH must be set to a non-negative integer")
+        raise SystemExit("SOURCE_DATE_EPOCH must be set to decimal UTC seconds in 0..253402300799")
     epoch = int(_significant or "0")
     for artifact in args.artifacts:
         if not artifact.is_file():
