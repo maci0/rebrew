@@ -1275,6 +1275,46 @@ def _data_annotations_from_metadata(
     return results
 
 
+def _drop_contradicted_rows(
+    src: Path,
+    target: str | None,
+    project_root: Path | None,
+    annos: list[SourceBinding],
+) -> list[SourceBinding]:
+    """Drop function rows whose source address anchor names another function.
+
+    The inventory-only read takes rows from the store without parsing the
+    source, so it reads the address anchors alone and treats a contradicted
+    record as :func:`source_bindings` does: recorded in the open
+    :func:`binding_conflicts` collectors and skipped (refused under
+    :func:`strict_bindings`).
+    """
+    from rebrew.config import address_comments_for_file
+
+    text, _ = read_source_text(src)
+    syntax = address_comments_for_file(src, module=target, project_root=project_root)
+    named = {
+        (preset_module_key(anchor.module), anchor.va): anchor.name
+        for anchor in parse_address_anchors(text, syntax=syntax)
+        if anchor.kind == "FUNCTION"
+    }
+    kept: list[SourceBinding] = []
+    for ann in annos:
+        anchored = None if ann.is_data else named.get((preset_module_key(ann.module), ann.va))
+        if anchored is not None and ann.name and anchored != ann.name:
+            _record_conflict(ann.module, ann.va)
+            if _STRICT_BINDINGS.get():
+                raise BindingConflictError(
+                    f"{src}: address anchor names {anchored!r}, "
+                    f"but the metadata names {ann.name!r}",
+                    module=ann.module,
+                    va=ann.va,
+                )
+            continue
+        kept.append(ann)
+    return kept
+
+
 def iter_source_bindings(
     sources: list[Path],
     *,
@@ -1285,6 +1325,7 @@ def iter_source_bindings(
     inventory_only: bool = False,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     include_evidence: bool = True,
+    skip_contradicted: bool = False,
 ) -> list[tuple[Path, list[SourceBinding]]]:
     """Load bindings from each source in *sources*, skipping failures.
 
@@ -1306,6 +1347,10 @@ def iter_source_bindings(
         function_entries: Optional preloaded function store, keyed by module and VA.
         include_evidence: When False, skip cloning nested provenance/evidence dicts
             (``origins``, ``verification``, ``locals``, ``comments``, ``prove_constraints``).
+        skip_contradicted: With *inventory_only*, also read each stored file's address
+            anchors and skip (and record in :func:`binding_conflicts`) a function
+            record whose anchor names another function, as the full read does.
+            Readers that serve the stored identity as is leave it false.
     """
     from rebrew.metadata.functions import resolve_metadata_dir
     from rebrew.utils import posix_child
@@ -1373,6 +1418,8 @@ def iter_source_bindings(
                         )
                     )
                     annos.sort(key=lambda ann: ann.va)
+                    if skip_contradicted and any(not ann.is_data for ann in annos):
+                        annos = _drop_contradicted_rows(src, target, project_root, annos)
                     if annos:
                         results.append((src, annos))
                     continue

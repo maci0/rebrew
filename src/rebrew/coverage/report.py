@@ -878,6 +878,7 @@ def _collect_functions(
         metadata_dir=metadata_dir,
         project_root=getattr(cfg, "root", None),
         inventory_only=True,
+        skip_contradicted=True,
         function_entries=entries or None,
     ):
         for ann in annos:
