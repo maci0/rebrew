@@ -217,6 +217,22 @@ class TestAggregateSimilarity:
         assert r["overall"] == 99.9
         assert r["overall"] < 100.0
 
+    def test_bucket_percents_exact_at_huge_sizes(self) -> None:
+        # Scaled-float weights (size/max_size) underflowed the 1-byte
+        # diverged function to 0.0 beside a 10**17-byte one: its bucket
+        # read 100.0% and overall read 100.0 while a byte still diverged.
+        a = [
+            _fn(0x1000, 10**17, "big", MOV_RET),
+            _fn(0x2000, 1, "small", _SYSENTER),
+        ]
+        b = [_fn(0x3000, 100, "g1", MOV_RET)]
+        r = aggregate_similarity(a, b)
+        buckets = {bk["label"]: bk for bk in r["buckets"]}
+        assert buckets[">= 95 (near-identical)"]["percent"] == 99.9
+        assert buckets["< 60 (diverged)"]["bytes"] == 1
+        assert r["overall"] == 99.9
+        assert r["overall"] < 100.0
+
     def test_low_score_floors_not_rounds_to_bucket_edge(self) -> None:
         # A 94.98 score (calls 749/1000) landed in the "85 - 95" bucket
         # with overall 94.9, but the low row rounded it to 95.0 — the

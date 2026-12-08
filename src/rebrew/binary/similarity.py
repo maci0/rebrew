@@ -353,14 +353,26 @@ def aggregate_similarity(
 
     best_idx, best_scores = _best_matches(sig_a, sig_b)
 
-    # Scale weights by the largest size: float(huge-int) raises, and two
-    # huge sizes summed in float overflow to inf/inf = NaN overall.
-    max_size = max(s for _, s, _ in meta_a)
-    weights = (
-        np.array([s / max_size for _, s, _ in meta_a], dtype=float) if max_size else np.zeros(n_a)
-    )
-    wsum = weights.sum()
-    overall = float((best_scores * weights).sum() / wsum) if wsum > 0 else 0.0
+    # Byte weights in exact integer/Fraction arithmetic, never scaled
+    # floats: ``s / max_size`` underflows a 1-byte function beside a
+    # 10**18-byte one to 0.0, so its bucket read 100.0% and ``overall``
+    # read 100.0 while a byte still diverged. ``floor_pct`` on the exact
+    # int byte counts keeps an imperfect share below 100 at any magnitude.
+    sizes_a = [s for _, s, _ in meta_a]
+    total_bytes_a = sum(sizes_a)
+    # Weighted mean via Fraction(str(score)): scores are floored tenths,
+    # so the exact weighted sum stays rational without float drift.
+    from fractions import Fraction
+
+    # Keep the Fraction: float(weighted/total) rounds a share one byte
+    # short of whole up to 100.0 past 2**53, and the floor below then
+    # credits the missing byte back.
+    weighted_frac: Fraction | None = None
+    if total_bytes_a > 0:
+        weighted_frac = Fraction(0)
+        for score, size in zip(best_scores, sizes_a, strict=True):
+            if math.isfinite(float(score)):
+                weighted_frac += Fraction(str(float(score))) * size
     mean = float(best_scores.mean())
     median = float(np.median(best_scores))
 
@@ -374,17 +386,17 @@ def aggregate_similarity(
     buckets: list[dict[str, Any]] = []
     for lo, hi, label in bucket_defs:
         mask = (best_scores >= lo) & (best_scores < hi)
-        bsum = float(weights[mask].sum()) if mask.any() else 0.0
-        # Floor like every other percent in rebrew (floor_pct): rounding
-        # to nearest read 99995/100000 bytes as 100.0% while the diverged
-        # bucket still held the remaining 5 bytes.
+        bucket_bytes = sum(s for i, (_, s, _) in enumerate(meta_a) if mask[i])
+        # Exact int share floored by floor_pct's integer lane: a scaled-float
+        # weight sum underflows a tiny diverged bucket to 0.0 and reads the
+        # rest as 100.0% (99995/100000 beside 5 diverged bytes, and worse at
+        # 10**18 scale).
         buckets.append(
             {
                 "label": label,
                 "count": int(mask.sum()),
-                # weights are scaled by max_size; sum the exact int sizes.
-                "bytes": sum(s for i, (_, s, _) in enumerate(meta_a) if mask[i]),
-                "percent": floor_pct(bsum, float(wsum), 1) if wsum > 0 else 0.0,
+                "bytes": bucket_bytes,
+                "percent": floor_pct(bucket_bytes, total_bytes_a, 1) if total_bytes_a > 0 else 0.0,
             }
         )
 
@@ -414,12 +426,19 @@ def aggregate_similarity(
             }
         )
 
+    # Floor the exact Fraction in integers: float(overall) already rounded
+    # a one-byte-short share to 100.0 at huge sizes (see weighted above).
+    if weighted_frac is not None and total_bytes_a > 0 and weighted_frac > 0:
+        overall_floored = min(float((weighted_frac * 10 // total_bytes_a) / 10), 100.0)
+    else:
+        overall_floored = 0.0
+
     return {
         "functions_a": n_a,
         "functions_b": n_b,
         # Floored, not rounded: round(99.96, 1) reads 100.0 while a
         # function still diverged (and the bucket above shows it).
-        "overall": floor_pct(overall, 100.0, 1) if math.isfinite(overall) else 0.0,
+        "overall": overall_floored,
         "mean": floor_pct(mean, 100.0, 1) if math.isfinite(mean) else 0.0,
         "median": floor_pct(median, 100.0, 1) if math.isfinite(median) else 0.0,
         "buckets": buckets,
