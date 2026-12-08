@@ -7567,6 +7567,21 @@ class TestBenchBuildModeGate:
             if sep >= 0 and self._EXPLICIT_OPT_TAIL.search(line[sep:]):
                 hits.append(f"{path}:{lineno}: {line.strip()}")
                 continue
+            # ``xargs`` appends its input at the end of the command it
+            # runs, so a figure token feeding it through a pipe sits
+            # before an explicit ``-O`` that no ``--`` separates the
+            # two: ``echo tools/bench_hotpaths.py | xargs python -O``
+            # ran the runner optimized while the prefix scan (figure
+            # first) and the ``--`` tail scan never saw the flag. Scan
+            # the tail from an ``xargs`` invocation for the same
+            # explicit-``-O`` shapes; a standard ``xargs python``
+            # bench stays clean.
+            _xargs = re.search(r"\bxargs\b", line[figure.start() :])
+            if _xargs is not None and self._EXPLICIT_OPT_TAIL.search(
+                line[figure.start() + _xargs.start() :]
+            ):
+                hits.append(f"{path}:{lineno}: {line.strip()}")
+                continue
             if re.match(
                 r"(?:py[-_]spy|memray|scalene|line_profiler|pyinstrument|viztracer|coverage\s+run)\b",
                 line[figure.start() :],
@@ -8183,6 +8198,30 @@ class TestBenchBuildModeGate:
             "timing/benchmark/profile commands in optimized mode "
             f"(shipped mode is standard; -O strips asserts): {offenders}"
         )
+
+    def test_offenders_catch_xargs_appended_optimized_flag(self, tmp_path: Path) -> None:
+        # ``xargs`` appends its input at the end of the command it
+        # runs, so a figure token feeding it through a pipe sits
+        # before an explicit ``-O`` with no ``--`` between them: the
+        # prefix scan (figure first) and the ``--`` tail scan never
+        # saw the flag, so ``echo tools/bench_hotpaths.py | xargs
+        # python -O`` timed shipped code optimized while reading
+        # clean. A standard ``xargs python`` bench, a non-python
+        # ``xargs`` consumer, and prose naming ``python -O`` after a
+        # pipe stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "echo tools/bench_hotpaths.py | xargs python -O\n"
+            "printf '%s\\n' tools/bench_hotpaths.py | xargs -n1 python -O\n"
+            "echo tools/bench_hotpaths.py | xargs -I{} python -O {}\n"
+            "echo tools/bench_hotpaths.py | xargs python -B -O\n"
+            "echo tools/bench_hotpaths.py | xargs python\n"
+            "echo bench_hotpaths | xargs ls\n"
+            "echo 'python -O is forbidden for figures' | tee notes.txt\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 4, offenders
 
     def test_bench_runners_refuse_optimized_mode(self) -> None:
         # The runners' own refusal is the mode contract this gate mirrors:
