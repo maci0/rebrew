@@ -374,6 +374,8 @@ def growth_report(
             "current run carries no cc_version/samples provenance;"
             " refusing to verdict against a baseline it cannot name"
         )
+    if not baseline:
+        raise ValueError("baseline carries no rows; refusing to verdict against an empty baseline")
     base = _row_index(baseline, "baseline")
     current = _row_index(rows, "current run")
     problems: list[str] = []

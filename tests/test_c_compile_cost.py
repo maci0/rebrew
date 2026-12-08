@@ -90,6 +90,11 @@ def test_zero_baseline_figure_refuses_instead_of_passing() -> None:
         growth_report([_sampled_row(0.3)], [_sampled_row(0.0)])
 
 
+def test_empty_baseline_refuses_instead_of_passing() -> None:
+    with pytest.raises(ValueError, match="empty baseline"):
+        growth_report([_sampled_row(0.3)], [])  # empty baseline read new-not-blocked, exit 0
+
+
 def test_duplicate_baseline_row_refuses() -> None:
     with pytest.raises(ValueError, match="duplicate"):
         growth_report([_sampled_row(0.3)], [_sampled_row(0.237), _sampled_row(0.237)])

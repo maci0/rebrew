@@ -640,6 +640,7 @@ class TestMeasurement:
                 "wall_seconds": 4.0,
                 "cpu_samples": [2.0, 3.0, 4.0],
                 "wall_samples": [3.9, 4.0, 4.1],
+                "child_cpu_samples": [0.0, 0.0, 0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -1351,6 +1352,21 @@ class TestValidateCurrentRows:
                 {"w": {}}, rows={"w": (1.0, [1.0, 1.0, 1.0], 1.0, [1.0, 1.0, 1.0])}
             )
 
+    def test_refuses_current_row_with_child_work(self) -> None:
+        # Baseline side refused current-side-tolerated child work: a
+        # candidate handing work to children dropped self CPU and
+        # read as speedup while its child samples carried the moved
+        # work (reproduced: self/wall at 0.4 vs 1.0 with child 0.6).
+        for key in ("child_cpu_samples", "child_cpu_samples_seconds", "child_cpu_ns"):
+            child: object = (
+                [0.6, 0.6, 0.6] if key != "child_cpu_ns" else {"samples": [0.6, 0.6, 0.6]}
+            )
+            bad: dict[str, object] = {"output_sha256": "x", key: child}
+            with pytest.raises(ValueError, match="reaped-child"):
+                bench.validate_current_rows(
+                    {"w": bad}, rows={"w": (0.4, [0.4, 0.4, 0.4], 0.4, [0.4, 0.4, 0.4])}
+                )
+
     def test_main_refuses_current_row_with_too_few_samples(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -1362,6 +1378,7 @@ class TestValidateCurrentRows:
                 "wall_seconds": 4.0,
                 "cpu_samples": [2.0],
                 "wall_samples": [4.0],
+                "child_cpu_samples": [0.0],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -1702,6 +1719,8 @@ class TestCompareVerdict:
                 "wall_seconds": _st.median(wall_samples),
                 "cpu_samples": cpu_samples,
                 "wall_samples": wall_samples,
+                "child_cpu_samples": [0.0] * len(cpu_samples),
+                "child_cpu_seconds": 0.0,
             }
 
         monkeypatch.setattr(bench, "measure", fake_measure)
@@ -2099,6 +2118,8 @@ class TestCompareExitCode:
                 "wall_seconds": _st.median(cpu_samples),
                 "cpu_samples": cpu_samples,
                 "wall_samples": cpu_samples,
+                "child_cpu_samples": [0.0] * len(cpu_samples),
+                "child_cpu_seconds": 0.0,
             }
 
         monkeypatch.setattr(bench, "measure", fake_measure)
