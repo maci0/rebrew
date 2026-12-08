@@ -5522,6 +5522,20 @@ unshare() {
         assert "cut -d'[' -f1" in recipe
         assert 't_item="$$t_path::$$t_suffix"' in recipe
 
+    def test_test_one_fails_loud_on_zero_collected(self) -> None:
+        """A filter matching nothing must not read as a passing edit loop.
+
+        pytest exits 5 when a ``-k`` filter deselects everything; the
+        recipe keeps that code but names the cause (T/FLAGS/junit) so a
+        wrong filter is visible instead of a bare "119 deselected".
+        """
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
+        assert "collected no tests" in recipe
+        assert "pytest_rc" in recipe
+        assert recipe.index("pytest $$t_resolved") < recipe.index("pytest_rc")
+        assert recipe.index("collected no tests") < recipe.index("exit $$pytest_rc")
+
     def test_test_failed_reruns_recorded_failures(self) -> None:
         """``make test-failed`` reruns ``--lf`` instead of the whole suite.
 
@@ -5954,22 +5968,49 @@ unshare() {
 
     def test_c_fast_edit_loop_is_wired_unoptimized(self) -> None:
         # The edit loop for shipped C is ``make c-fast``: -O0 compile of
-        # every shipped source (recipe reused from c-unoptimized-check),
-        # one -O0 link+usage smoke in a temp dir, one named test. It
-        # must stay discoverable (help line + .PHONY) and install
-        # nothing: no cp into the tree, no -O2/-O1, no helper-cache path.
+        # one shipped source (C_SRC=<file>, default the shipped binary;
+        # C_SRC=all reuses c-unoptimized-check), link+usage smoke only
+        # for the shipped binary, one named test. It must stay
+        # discoverable (help line + .PHONY) and install nothing: no cp
+        # into the tree, no -O2/-O1 in the loop recipe, no helper cache.
         text = MAKEFILE.read_text(encoding="utf-8")
         phony = text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
         assert "c-fast" in phony
         assert "make c-fast" in text.split("\nhelp:", 1)[1].split("\n\n", 1)[0]
-        recipe = text.split("\nc-fast:", 1)[1].split("\nc-unoptimized-check:", 1)[0]
+        recipe = text.split("\nc-fast:", 1)[1].split("\n# Per-source compile cost", 1)[0]
         assert "c-unoptimized-check" in recipe
+        assert "C_SRC=all" in recipe or '"$(C_SRC)" = "all"' in recipe
+        assert "C_SRC ?=" in text
         assert "test-one" in recipe
         assert "cc -O0" in recipe
         assert "mktemp -d" in recipe
         assert " -O1" not in recipe and " -O2" not in recipe, recipe
         assert "cp " not in recipe and "install " not in recipe, recipe
         assert "compiler/cache" not in recipe
+
+    def test_c_compile_cost_records_per_source_cpu(self) -> None:
+        """Per-source C compile cost must be recorded, not guessed.
+
+        ``tools/c_compile_cost.py`` compiles each shipped C source at
+        -O0 and -O2 to a temp dir, records child CPU + wall per source,
+        and ``--check`` blocks >25% CPU growth vs a baseline (new and
+        removed sources listed only). The Makefile target and the CI
+        lint job must both run it, and the tool must refuse -O figures.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "c-compile-cost" in text.split(".PHONY:", 1)[1].split("\n\n", 1)[0]
+        recipe = text.split("\nc-compile-cost:", 1)[1].split("\nc-unoptimized-check:", 1)[0]
+        assert "tools/c_compile_cost.py" in recipe
+        assert "--check" in recipe
+        assert "C_COMPILE_BASELINE" in recipe
+        tool = (ROOT / "tools/c_compile_cost.py").read_text(encoding="utf-8")
+        assert "RUSAGE_CHILDREN" in tool
+        assert "def growth_report" in tool
+        assert '"-O0"' in tool and '"-O2"' in tool
+        lint_job = (
+            CI_YML.read_text(encoding="utf-8").split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
+        )
+        assert "make c-compile-cost" in lint_job
 
     def test_c_unoptimized_check_runs_in_the_lint_job(self) -> None:
         """The -O0 gate must run in CI, not only under local `make all`.

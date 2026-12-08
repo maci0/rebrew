@@ -424,6 +424,15 @@ def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]
     return problems
 
 
+def junit_collected_count(record: Path) -> int:
+    """Testcase count in one junit record (0 on unreadable/missing)."""
+    try:
+        tree = ET.parse(record)
+    except OSError, ET.ParseError:
+        return 0
+    return sum(1 for _ in tree.iter("testcase"))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--fail-under", type=float, required=True, help="line coverage floor")

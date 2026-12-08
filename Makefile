@@ -2,7 +2,7 @@
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-dispatch-schema-check gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
-	warn-yamllint warn-biome biome-format-check warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check c-fast \
+	warn-yamllint warn-biome biome-format-check warn-clang warn-cmake warn-objdump warn-clang-format warn-clang-tidy warn-gcc clang-format-check clang-tidy-check c-unoptimized-check c-optimized-check c-sanitizer-check c-fast c-compile-cost \
 	warn-vnu warn-java warn-curl warn-tar warn-objconv ensure-git warn-git warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains \
 	vnu biome rust \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
@@ -265,7 +265,8 @@ help:
 		'  make c-unoptimized-check  # cc -O0 compile every shipped C source to a temp object (warns and skips without cc/json-c)' \
 		'  make c-optimized-check    # cc -O2 shipped-mode compile of every shipped C source, link+usage run of the unshare helper (warns and skips without cc/json-c)' \
 		'  make c-sanitizer-check  # ASan/UBSan compile of every shipped C source, usage run of the unshare helper (warns and skips without gcc/pkg-config/json-c)' \
-		'  make c-fast             # edit loop: -O0 compile/link+usage smoke of shipped C to a temp dir, then one test (default tests/test_unshare.py -k compiler_exit_125_preserved); installs nothing' \
+		'  make c-fast             # edit loop: -O0 compile (C_SRC=<file>|all) + link/usage smoke when the file is the shipped binary, then one test (default tests/test_unshare.py -k compiler_exit_125_preserved); installs nothing' \
+		'  make c-compile-cost      # per-source C compile CPU/wall at -O0/-O2 to a temp dir (JSON; prints growth vs build/c-compile-baseline.json)' \
 		'  make mypy               # mypy (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
@@ -1210,9 +1211,16 @@ test-one: warn-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-cla
 	done; \
 	t_resolved=$$(printf '%s' "$$t_resolved" | sed 's/^ //'); \
 	mkdir -p build/coverage; \
+	set +e; \
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev pytest $$t_resolved --durations=20 --junitxml=$(TEST_ONE_JUNITXML) -v -rs --tb=short $(FLAGS)
+		uv run --frozen --managed-python --python $(PYTHON_PIN) --no-default-groups --group dev pytest $$t_resolved --durations=20 --junitxml=$(TEST_ONE_JUNITXML) -v -rs --tb=short $(FLAGS); \
+	pytest_rc=$$?; \
+	set -e; \
+	if [ $$pytest_rc -eq 5 ]; then \
+	  echo "ERROR: make test-one collected no tests (T='$(T)' FLAGS='$(FLAGS)'); the filter named nothing that ran. Re-run with a -k expr matching a test in $(T), or T=<file>::<test>. (junit: $(TEST_ONE_JUNITXML))" >&2; \
+	fi; \
+	exit $$pytest_rc
 
 # Re-run only the failures recorded by the last pytest run (--lf).
 # test-one/test share the default cacheprovider, so .pytest_cache/v/cache/
@@ -1420,19 +1428,46 @@ clang-tidy-check:
 # inject fortify, whose #warning is not -Werror here (no -Werror=cpp).
 # Warns and skips without cc/pkg-config/json-c, like the other native
 # gates; CI's test job installs them, so the check is blocking there.
-# Edit loop (`make c-fast`): compile every shipped C source at -O0 to a
-# temp object (same recipe as c-unoptimized-check), link+usage-run the
-# one shipped binary at -O0 in that temp dir, and run one named test
-# (T=, default the compiler_exit_125_preserved test). Installs nothing: the cached
-# -O2 helper and every other output stay untouched, and an empty output
-# directory stays empty. -O2/-O1 gates stay in `make all`/CI; this loop
-# is the fast -O0 answer, never a shipped-mode figure.
+# Edit loop (`make c-fast`): compile one shipped C source at -O0 to a
+# temp object (same recipe as c-unoptimized-check), link+usage-run it
+# when it is the shipped binary, and run one named test
+# (T=, default the compiler_exit_125_preserved test). `make c-fast
+# C_SRC=src/rebrew/compiler/unshare_runner.c` is the one-file case;
+# `make c-fast C_SRC=all` compiles every shipped source (the gate
+# form). Installs nothing: the cached -O2 helper and every other
+# output stay untouched, and an empty output directory stays empty.
+# -O2/-O1 gates stay in `make all`/CI; this loop is the fast -O0
+# answer, never a shipped-mode figure.
 C_FAST_TEST ?= tests/test_unshare.py
 C_FAST_FLAGS ?= -k compiler_exit_125_preserved
+C_SRC ?= src/rebrew/compiler/unshare_runner.c
 c-fast:
-	@$(MAKE) --no-print-directory c-unoptimized-check
 	@set -eu; \
-	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
+	if [ "$(C_SRC)" = "all" ]; then \
+	  $(MAKE) --no-print-directory c-unoptimized-check; \
+	elif ! command -v cc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 \
+	    || ! pkg-config --exists json-c; then \
+	  echo "SKIPPED-c-fast-compile: cc/pkg-config/json-c not available; -O0 compile skipped (see warn-unshare-build; CI installs them)"; \
+	else \
+	  case "$(C_SRC)" in \
+	    src/*.c) ;; \
+	    *) echo "ERROR: C_SRC=$(C_SRC) is not a shipped C source (src/*.c); use C_SRC=all for every shipped source" >&2; exit 1 ;; \
+	  esac; \
+	  [ -f "$(C_SRC)" ] || { echo "ERROR: C_SRC=$(C_SRC) does not exist" >&2; exit 1; }; \
+	  tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	  echo "cc -O0 (unoptimized): $(C_SRC)"; \
+	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	    -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	    -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CCACHE_DISABLE -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR \
+	    -u CARGO_INCREMENTAL -u RUSTC -u RUSTDOC -u CARGO_HOME -u RUSTUP_HOME \
+	    LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) BUILD_PATH_PREFIX_MAP=$(CURDIR)=. \
+	    cc -O0 -ffile-prefix-map=$(CURDIR)=. -fdebug-prefix-map=$(CURDIR)=. -fmacro-prefix-map=$(CURDIR)=. -Wall -Wextra -Wshadow -Wformat=2 -Wpedantic -Wdouble-promotion -Wstrict-prototypes -Wold-style-definition -Wnull-dereference -Wcast-align -Wstrict-overflow=5 -Wvla -Wwrite-strings -Wfloat-equal -Wredundant-decls -Wunused-macros -Wmissing-declarations -Wmissing-prototypes -Wimplicit-fallthrough -Wunreachable-code -Waggregate-return -Wpadded -Wpacked -Wnested-externs -Woverlength-strings -Wdate-time -Wconversion -Wsign-conversion -Wstrict-aliasing=2 -Wtautological-compare -Wtype-limits -Wsign-compare -Wfloat-conversion -Wmissing-field-initializers -Wswitch-enum -Wformat-nonliteral -Wformat-security -Wnonnull -Wsequence-point -Wduplicate-decl-specifier -Wempty-body -Wenum-compare -Winit-self -Wmissing-braces -Wuninitialized -Wreturn-local-addr -Wformat-overflow -Wformat-truncation -Wswitch -Wswitch-default -Wbad-function-cast -Wmain -Wpointer-arith -Wsizeof-pointer-memaccess -Wshift-negative-value -Wmissing-format-attribute -Warray-bounds -Wshift-overflow -Wfree-nonheap-object -Wmisleading-indentation -Woverride-init -Wunused-parameter -Wunused-variable -Wunused-function -Wunused-but-set-variable -Wunused-but-set-parameter -Werror -U_FORTIFY_SOURCE -std=c11 -c \
+	    "$(C_SRC)" -o "$$tmp/$$(basename "$(C_SRC)" .c).o" $$(pkg-config --cflags json-c); \
+	fi
+	@set -eu; \
+	if [ "$(C_SRC)" != "src/rebrew/compiler/unshare_runner.c" ] && [ "$(C_SRC)" != "all" ]; then \
+	  echo "c-fast: $(C_SRC) is compile-only (not the shipped binary); link+usage smoke skipped"; \
+	elif command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
 	    && pkg-config --exists json-c; then \
 	  tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
@@ -1452,6 +1487,27 @@ c-fast:
 	  echo "SKIPPED-c-fast-link: cc/pkg-config/json-c not available; -O0 link smoke skipped (see warn-unshare-build; CI installs them)"; \
 	fi
 	@$(MAKE) --no-print-directory test-one T="$(C_FAST_TEST)" FLAGS="$(C_FAST_FLAGS)"
+
+# Per-source compile cost: CPU (child rusage) + wall at -O0 and -O2 to
+# a temp dir (tools/c_compile_cost.py installs nothing). Without a
+# baseline it prints the table and refreshes build/c-compile-baseline.json;
+# with C_COMPILE_BASELINE=<file> it fails on >25% CPU growth per source
+# (new/removed sources listed only). Warns and skips without
+# cc/pkg-config/json-c, like the other native gates.
+C_COMPILE_BASELINE ?=
+c-compile-cost: warn-resembl ensure-uv
+	@set -eu; \
+	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
+	    && pkg-config --exists json-c; then \
+	  mkdir -p build; \
+	  if [ -n "$(C_COMPILE_BASELINE)" ]; then \
+	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --check "$(C_COMPILE_BASELINE)"; \
+	  else \
+	    uv run --frozen --managed-python --python $(PYTHON_PIN) python tools/c_compile_cost.py --output build/c-compile-baseline.json; \
+	  fi; \
+	else \
+	  echo "SKIPPED-c-compile-cost: cc/pkg-config/json-c not available (see warn-unshare-build; CI installs them)"; \
+	fi
 
 c-unoptimized-check:
 	@set -eu; \

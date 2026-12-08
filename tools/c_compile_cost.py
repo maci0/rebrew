@@ -1,0 +1,187 @@
+"""c_compile_cost.py: per-source C compile cost for the one shipped C file.
+
+Measures each shipped ``src/**/*.c`` at ``-O0`` and ``-O2`` with child
+CPU time (``resource.getrusage(RUSAGE_CHILDREN)`` deltas) primary and
+wall time beside it, compiling to a temp dir (installs nothing).
+``--check BASELINE`` fails when any source's CPU time grows by more
+than ``--max-growth`` (default 25%) over the baseline record for the
+same mode; new/removed sources are listed, not blocked. Without
+``--check`` it prints the table (JSON with ``--json``). The baseline
+schema mirrors the bench runners' rows (source, mode, cpu seconds).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import resource
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+_ROOT = Path(__file__).resolve().parent.parent
+_ENV_STRIP = (
+    "CPATH",
+    "C_INCLUDE_PATH",
+    "CPLUS_INCLUDE_PATH",
+    "OBJC_INCLUDE_PATH",
+    "GCC_EXEC_PREFIX",
+    "COMPILER_PATH",
+    "LIBRARY_PATH",
+    "C_COMPILER_PATH",
+    "GCC_COMPARE_DEBUG",
+    "GCC_COMPARE_DEBUG_SECOND",
+    "CFLAGS",
+    "CPPFLAGS",
+    "LDFLAGS",
+    "CXXFLAGS",
+    "CCACHE_DISABLE",
+    "CC",
+    "CXX",
+    "CPP",
+    "AR",
+    "LD",
+    "NM",
+    "RANLIB",
+    "PKG_CONFIG_PATH",
+    "PKG_CONFIG_LIBDIR",
+    "PKG_CONFIG_SYSROOT_DIR",
+    "TARGET_CC",
+    "TARGET_CXX",
+    "TARGET_AR",
+    "HOST_CC",
+    "HOST_CXX",
+    "HOST_AR",
+    "CMAKE_ARGS",
+    "CARGO_ENCODED_RUSTFLAGS",
+    "CARGO_BUILD_TARGET",
+    "CARGO_TARGET_DIR",
+    "CARGO_INCREMENTAL",
+    "RUSTC",
+    "RUSTDOC",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+)
+
+
+def child_cpu_s() -> float:
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
+
+
+def shipped_sources() -> list[Path]:
+    return sorted(_ROOT.glob("src/**/*.c"))
+
+
+def measure(source: Path, mode: str, tmp: Path) -> dict[str, Any]:
+    cc = shutil.which("cc")
+    if cc is None:
+        raise SystemExit("c_compile_cost: cc not on PATH")
+    pkg = subprocess.run(
+        ["pkg-config", "--cflags", "json-c"], capture_output=True, text=True, check=False
+    )
+    if pkg.returncode != 0:
+        raise SystemExit("c_compile_cost: pkg-config json-c missing (install libjson-c-dev)")
+    env = {k: v for k, v in os.environ.items() if k not in _ENV_STRIP}
+    env.update({"LC_ALL": "C", "TZ": "UTC"})
+    obj = tmp / f"{source.stem}-{mode}.o"
+    rel = source.relative_to(_ROOT).as_posix()
+    cmd = [
+        cc,
+        mode,
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-c",
+        str(source),
+        "-o",
+        str(obj),
+        *pkg.stdout.split(),
+    ]
+    cpu0, wall0 = child_cpu_s(), time.perf_counter()
+    result = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
+    cpu_s = child_cpu_s() - cpu0
+    wall_s = time.perf_counter() - wall0
+    if result.returncode != 0:
+        raise SystemExit(f"c_compile_cost: {mode} compile failed for {rel}:\n{result.stderr}")
+    return {
+        "source": rel,
+        "mode": mode,
+        "cpu_seconds": round(cpu_s, 6),
+        "wall_seconds": round(wall_s, 6),
+        "object_bytes": obj.stat().st_size if obj.is_file() else None,
+    }
+
+
+def collect() -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="c-compile-cost-") as raw:
+        tmp = Path(raw)
+        for source in shipped_sources():
+            for mode in ("-O0", "-O2"):
+                rows.append(measure(source, mode, tmp))
+    return rows
+
+
+def growth_report(rows: list[dict[str, Any]], baseline: list[dict[str, Any]]) -> list[str]:
+    base = {(r["source"], r["mode"]): float(r["cpu_seconds"]) for r in baseline}
+    current = {(r["source"], r["mode"]): float(r["cpu_seconds"]) for r in rows}
+    problems: list[str] = []
+    for key in sorted(set(base) | set(current)):
+        if key not in base:
+            problems.append(f"new: {key[0]} @ {key[1]} (listed, not blocked)")
+            continue
+        if key not in current:
+            problems.append(f"removed: {key[0]} @ {key[1]} (listed, not blocked)")
+            continue
+        if base[key] > 0 and current[key] > base[key] * 1.25:
+            pct = (current[key] / base[key] - 1) * 100
+            problems.append(
+                f"growth: {key[0]} @ {key[1]} cpu {base[key]:.3f}s -> {current[key]:.3f}s (+{pct:.1f}%)"
+            )
+    return problems
+
+
+def main() -> int:
+    if sys.flags.optimize:
+        print("refusing to measure under -O (optimized mode figures)", file=sys.stderr)
+        return 2
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--json", action="store_true", help="emit one JSON document")
+    parser.add_argument("--check", type=Path, default=None, help="baseline JSON to compare against")
+    parser.add_argument("--output", type=Path, default=None, help="write rows JSON here")
+    args = parser.parse_args()
+    rows = collect()
+    if args.output is not None:
+        args.output.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+    if args.check is not None:
+        baseline = json.loads(args.check.read_text(encoding="utf-8"))
+        problems = growth_report(rows, baseline)
+        blocked = [p for p in problems if p.startswith("growth:")]
+        listed = [p for p in problems if not p.startswith("growth:")]
+        for line in listed:
+            print(line)
+        if blocked:
+            for line in blocked:
+                print(line, file=sys.stderr)
+            return 1
+        print("c-compile-cost: within 25% CPU budget vs baseline")
+        return 0
+    if args.json:
+        print(json.dumps(rows, indent=2))
+    else:
+        for row in rows:
+            print(
+                f"{row['source']} {row['mode']} cpu={row['cpu_seconds']:.3f}s wall={row['wall_seconds']:.3f}s"
+            )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

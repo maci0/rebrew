@@ -134,6 +134,12 @@ jobs:
         run: |
           set -euo pipefail
           make c-sanitizer-check
+      - name: C compile cost check
+        shell: bash
+        run: |
+          set -euo pipefail
+          make c-compile-cost
+          make c-compile-cost C_COMPILE_BASELINE=build/c-compile-baseline.json
       - name: Mypy type check
         shell: bash
         run: |
