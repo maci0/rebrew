@@ -1521,7 +1521,9 @@ class TestCompileViaRecompile:
 
 
 class TestCallDeadline:
-    def test_remaining_companion_anchors_to_the_monotonic_clock(self) -> None:
+    def test_remaining_companion_anchors_to_the_monotonic_clock(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Seconds-remaining wins over the Unix spelling: a wall step between
         the parent's compute and this read cannot shift the budget."""
         import os
@@ -1539,9 +1541,13 @@ class TestCallDeadline:
             # Unix spelling an hour in the past (a +1h step after the parent
             # computed it); the companion still grants the intended budget.
             os.environ[CALL_DEADLINE_ENV] = repr(time.time() - 3600)
+            # Freeze monotonic: exact budget, no >1s-scheduling flake.
+            frozen = 1_000_000.0
+            import time as _time_mod
+            monkeypatch.setattr(_time_mod, "monotonic", lambda: frozen)
             os.environ[CALL_REMAINING_ENV] = "270"
             deadline = call_deadline()
-            assert deadline is not None and 269.0 < deadline - time.monotonic() <= 270.0
+            assert deadline == frozen + 270.0
             os.environ[CALL_REMAINING_ENV] = "inf"
             with pytest.raises(ConfigError, match="REBREW_CALL_REMAINING"):
                 call_deadline()
@@ -1633,16 +1639,26 @@ class TestServicePacing:
         assert caught.value.retry_after is None
         assert caught.value.cost == "unknown"
 
-    def test_retry_after_http_date_unknown_zone_reads_as_gmt(self) -> None:
+    def test_retry_after_http_date_unknown_zone_reads_as_gmt(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """``-0000`` parses naive; an HTTP-date is GMT, so the wait stands."""
-        from datetime import UTC, datetime, timedelta
+        from datetime import UTC, datetime
 
+        # Freeze time.time() in the client module: the date is 120s ahead
+        # of frozen now, so the wait is exactly 120.0 for every zone
+        # spelling. A real-clock bound admits any wait in (100, 120]
+        # and cannot tell a GMT-reading bug (off by the local offset)
+        # from scheduling delay.
+        import rebrew.compiler.recompile_client as rc
         from rebrew.compiler.recompile_client import _retry_after
 
-        when = (datetime.now(UTC) + timedelta(seconds=120)).strftime("%a, %d %b %Y %H:%M:%S")
+        fixed_now = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC).timestamp()
+        monkeypatch.setattr(rc.time, "time", lambda: fixed_now)
+        when = (datetime.fromtimestamp(fixed_now + 120, UTC)).strftime("%a, %d %b %Y %H:%M:%S")
         for zone in ("-0000", "GMT", "+0000"):
             wait = _retry_after(f"{when} {zone}")
-            assert wait is not None and 100.0 < wait <= 120.0
+            assert wait == 120.0, zone
 
     def test_holdoff_applies_to_an_attempt_already_queued(
         self, monkeypatch: pytest.MonkeyPatch

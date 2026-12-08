@@ -294,6 +294,20 @@ def test_detect_threshold_not_met() -> None:
     assert lang == "C"
 
 
+def test_detect_threshold_exactly_met() -> None:
+    """Exactly 3 mangled symbols meet the threshold → C++.
+
+    Paired with test_detect_threshold_not_met (2 symbols → C), this pins the
+    boundary: lowering the threshold to 2 or raising it to 4 flips one side.
+    """
+    mock = SimpleNamespace(
+        sections=[],
+        symbols=[SimpleNamespace(name=f"?func{i}@@YAXXZ") for i in range(3)],
+    )
+    lang, ext = _detect_with_mock(mock)
+    assert (lang, ext) == ("C++", ".cpp")
+
+
 # ---------------------------------------------------------------------------
 # source_glob() tests
 # ---------------------------------------------------------------------------

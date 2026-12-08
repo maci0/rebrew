@@ -259,7 +259,23 @@ def test_dispatch_tables_random_bytes_no_crash(blob: bytes) -> None:
     }
     for table in find_dispatch_tables(blob, sections, {}, min_entries=1):
         assert table.num_entries >= 1
-        table.to_dict()
+        assert table.num_entries == len(table.entries)
+        assert table.section in (".data", ".rdata")
+        assert 0 <= table.resolved <= table.num_entries
+        assert 0.0 <= table.coverage <= 1.0
+        d = table.to_dict()
+        assert d["num_entries"] == table.num_entries
+        assert d["section"] == table.section
+        assert len(d["entries"]) == table.num_entries
+        assert d["va"] == f"0x{table.va:08x}"
+        for raw, entry in zip(d["entries"], table.entries, strict=True):
+            assert raw["target_va"] == f"0x{entry.target_va:08x}"
+            assert raw["name"] == entry.name
+            assert raw["status"] == entry.status
+            assert 0x1000 <= entry.target_va < 0x1000 + 0x400
+            assert entry.name == "" and entry.status == ""
+        assert d["resolved"] == table.resolved
+        assert d["coverage"].endswith("%")
 
 
 # ---------------------------------------------------------------------------
