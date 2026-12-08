@@ -2922,6 +2922,49 @@ class TestInterruptiblePool:
                     assert sorted(seen) == jobs
                     assert len(seen) == size
 
+    def test_submit_bands_really_run_on_workers_and_cover_noise(self) -> None:
+        """Banded submits must use workers and overwrite every pre-filled lane.
+
+        ``interruptible_pool`` backs ``submit``+``as_completed`` callers
+        (batch compile, verify) that collect per-item results into a
+        destination.  Sizes span fewer jobs than workers and more; the
+        destination starts as noise, so a band starting one job late or a
+        job never run leaves a noise lane (or a short write tally) instead
+        of passing silently.  A serial fallback fails the worker-thread
+        check, so this never compares one-thread code with itself; the
+        pool is reused across batches to catch stale batch state.
+        """
+        import threading
+        import time
+
+        from rebrew.utils import interruptible_pool
+
+        main_thread = threading.get_ident()
+        lock = threading.Lock()
+        writes: dict[int, int] = {}
+        worker_threads: set[int] = set()
+
+        def _job(i: int) -> int:
+            time.sleep(0.01)
+            with lock:
+                writes[i] = writes.get(i, 0) + 1
+                worker_threads.add(threading.get_ident())
+            return i * 2
+
+        with interruptible_pool(4) as ex:
+            for size in (1, 3, 5, 12):
+                writes.clear()
+                worker_threads.clear()
+                dest = dict.fromkeys(range(size), -1)
+                futures = [ex.submit(_job, i) for i in range(size)]
+                for i, fut in enumerate(futures):
+                    dest[i] = fut.result(timeout=10)
+                assert dest == {i: i * 2 for i in range(size)}, size
+                assert writes == dict.fromkeys(range(size), 1), size
+                assert main_thread not in worker_threads, size
+                if size > 1:
+                    assert len(worker_threads) >= 2, size
+
 
 class TestSweepStaleTempDirs:
     """A hard-killed run strands its sandbox; the next run must reclaim it."""
