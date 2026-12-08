@@ -205,6 +205,7 @@
 - **Fixed:** the decomp.dev coverage report skips and names a function record whose address anchor names another function again, instead of counting the contradicted record (`skipped_records`). The inventory-only binding read it switched to left `skip_contradicted` off.
 - **Fixed:** the retained decomp.dev coverage report reads the function store once again. Its trusted-bind path asked for the slim `.slim.json` projection while the same op also loads the full store, so it parsed the sidecar on top of the full table (86 file opens against the 85 the op budget allows).
 - **Fixed:** `is_mz` no longer calls a file plain DOS MZ when it ends right after the 2-byte `NE`/`PE`/`LE`/`LX` signature at `e_lfanew`; it read the signature only when 4 bytes fit, while `is_ne` needs 2, so such a file sniffed as both.
+- **Fixed:** `make mypy` passes again: the `evidence` dict in `tests/test_alignment.py` is annotated `dict[str, object]`, since `record_alignment` writes a float `similarity` into it and 9fc464f25's float assertion read it as `dict[str, str]`.
 
 ## [6.118.0] - 2026-12-08
 

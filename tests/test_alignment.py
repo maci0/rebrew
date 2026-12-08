@@ -44,7 +44,7 @@ class TestAlignment:
             full_obj_bytes=b"\x90\x50\x58\xc3",
             full_obj_size=4,
         )
-        evidence = {"input_hash": "unchanged"}
+        evidence: dict[str, object] = {"input_hash": "unchanged"}
         record_alignment(
             cast("ProjectConfig", SimpleNamespace()), cmp, b"\x50\x58\xc3", 0x401000, evidence
         )
