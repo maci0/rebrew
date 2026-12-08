@@ -154,8 +154,8 @@ RICH_STYLES: dict[str, str] = {
 #: leather (the ``ink`` token, so the tab and the page cannot drift apart).
 #: One source for both surfaces.  Both link it rather than inlining it: the
 #: dashboard as a same-origin route, the report as a ``favicon.svg`` beside the
-#: pages, so neither document carries 443 bytes of percent-encoded payload the
-#: browser cannot cache or compress.
+#: pages, so neither document carries the percent-encoded payload a data-URI
+#: favicon would need, which the browser cannot cache or compress.
 FAVICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="16" height="16" viewBox="0 0 16 16">'
     "<title>Rebrew</title>"
@@ -164,10 +164,12 @@ FAVICON_SVG = (
     ' text-anchor="middle" letter-spacing="-0.6" fill="' + TOKENS["mark"] + '">0x</text></svg>'
 )
 
-#: The share card both HTML surfaces name: the title band at card size, so a
-#: link preview is painted by the same tokens instead of crawlers falling
-#: back to a blank or auto-generated image. ``font-family="monospace"`` keeps
-#: the card legible on a crawler with no ``JetBrains Mono`` installed.
+#: The share card: the title band at card size, painted by the same tokens.
+#: Both surfaces serve the file (the dashboard at ``/og.svg``, the report as
+#: ``og.svg`` beside the pages) but neither head carries an ``og:image``
+#: meta naming it, so no crawler fetches it unprompted and the cold flight
+#: pays no bytes for a preview. ``font-family="monospace"`` keeps the card
+#: legible on a crawler with no ``JetBrains Mono`` installed.
 SOCIAL_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="1200" height="630" viewBox="0 0 1200 630">'
     "<title>Rebrew coverage</title>"
