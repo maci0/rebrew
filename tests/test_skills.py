@@ -117,6 +117,18 @@ class TestCLISkillsList:
         assert "showing 1 of" in result.stderr
         assert first not in result.stderr
 
+    def test_list_json_members_are_documented(self) -> None:
+        """docs/CLI.md names every member `skills list --json` prints."""
+        from pathlib import Path
+
+        result = runner.invoke(skills_app, ["list", "--json", "--limit", "1"])
+        assert result.exit_code == 0, result.output
+        payload = cli_payload(result)
+        assert payload["truncated"] is (payload["total"] > 1)
+        cli_md = (Path(__file__).resolve().parents[1] / "docs" / "CLI.md").read_text("utf-8")
+        section = cli_md.split("### `rebrew skills list`\n", 1)[1].split("\n### ", 1)[0]
+        assert [key for key in payload if f'"{key}"' not in section] == []
+
     def test_list_shows_known_skills(self) -> None:
         result = runner.invoke(skills_app, ["list"])
         assert result.exit_code == 0, result.output

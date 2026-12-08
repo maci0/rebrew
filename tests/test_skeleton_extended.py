@@ -385,6 +385,15 @@ class TestSkeletonCliModes:
         assert second.exit_code == 0, second.output
         assert cli_payload(second)["action"] == "already_present"
         assert target.read_bytes() == after_first
+        # docs/CLI.md names every member of the reply.
+        cli_md = (Path(__file__).resolve().parents[1] / "docs" / "CLI.md").read_text("utf-8")
+        section = cli_md.split("### `rebrew skeleton`\n", 1)[1].split("\n### ", 1)[0]
+        assert "already_present" in section
+        assert [
+            key
+            for key in cli_payload(second)
+            if f"`{key}`" not in section and f'"{key}"' not in section
+        ] == []
         target.write_text("hand edited\n", encoding="utf-8")
         third = CliRunner().invoke(app, ["--json", "0x1000"])
         assert third.exit_code != 0

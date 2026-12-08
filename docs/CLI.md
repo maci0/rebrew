@@ -641,6 +641,16 @@ disassembly extent runs past it; a truncated discovery entry),
 skeleton warns with the real extent and suggests `rebrew binary asm show --size <extent>` /
 `rebrew test --fix-sizes`; JSON output carries `size_warning`.
 
+A rerun that would write what is already there writes nothing, prints
+`PRESENT` and exits 0: a single VA whose generated file is byte-equal to the
+existing one, or an `--append` whose block is already in the file. Its JSON
+reply has `"action": "already_present"` with `dry_run`, `file`, `va`, `size`
+and `symbol`; the single-VA form adds `size_warning`, `test_command`,
+`diff_command` and `replaced_backup` (`null`). An existing file with other
+content still exits 2 without `--force`. In `--batch` mode, a VA whose name
+sanitizes to a file this batch already wrote is skipped with a `SKIP` line,
+even under `--force`.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `VA` | str | none | Function VA in hex (e.g. 0x10003da0). Excludes --batch |
@@ -7581,8 +7591,10 @@ there are no `install`/`remove` subcommands.
 `rebrew skills list [OPTIONS]`
 
 List all available agent skills with a short description. JSON output is
-`{"items":[{"name","description","origin"}],"total":N}`.
-`total` counts all available skills before paging. The text table is
+`{"items":[{"name","description","origin"}],"total":N,"offset":N,"limit":N,"truncated":bool}`.
+`total` counts all available skills before paging; `offset` and `limit` echo
+the request (`limit` is `null` when unset), and `truncated` is true when
+skills remain after the page. The text table is
 command output on stdout; the note that a page was truncated goes to stderr.
 
 | Argument or option | Type | Default | Meaning |
