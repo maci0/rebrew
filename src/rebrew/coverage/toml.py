@@ -1435,7 +1435,9 @@ _ALL_CACHE_LOCK = threading.Lock()
 #: Directories retained at once.  A dashboard process serves one project, and a
 #: batch that walks several still reuses each until the oldest falls out.
 _ALL_CACHE_MAX = 8
-_ALL_CACHE: LRUCache[_CoverageKey, Mapping[str, CoverageSnapshot]] = LRUCache(maxsize=_ALL_CACHE_MAX)
+_ALL_CACHE: LRUCache[_CoverageKey, Mapping[str, CoverageSnapshot]] = LRUCache(
+    maxsize=_ALL_CACHE_MAX
+)
 #: In-flight directory scans, keyed the same way as ``_ALL_CACHE``.  A miss
 #: parses outside the lock, so without this every request that misses together
 #: re-reads and re-parses the same documents; the dashboard is a

@@ -302,8 +302,9 @@ ensure-resembl: ensure-uv
 	@set -eu; \
 	if [ ! -e "$(RESEMBL_DIR)/pyproject.toml" ]; then \
 	  echo "ERROR: sibling resembl checkout missing at $(RESEMBL_DIR)"; \
-	  echo "uv sync needs it even when you are not using the similarity group,"; \
-	  echo "and uv audit (make audit) resolves the same path dependency."; \
+	  echo "A locked uv sync (make setup) needs it even without the similarity"; \
+	  echo "group, and make audit gates on the same checkout; only frozen syncs"; \
+	  echo "(bare 'uv sync --frozen', day-to-day test-one/lint) run without it."; \
 	  echo "(pyproject.toml [tool.uv.sources] pins path = \"../resembl\")."; \
 	  echo "Run 'make clone-resembl' or clone manually, then re-run make setup:"; \
 	  echo "  git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git $(RESEMBL_DIR)"; \
