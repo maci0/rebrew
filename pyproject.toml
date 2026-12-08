@@ -722,6 +722,8 @@ files = [
     "tests/test_fuzz_pdb_export.py",
     "tests/test_fuzz_rich_header.py",
     "tests/test_fuzz_pascal_syntax.py",
+    "tests/fuzz_metadata_sqlite.py",
+    "tests/test_fuzz_metadata_sqlite.py",
     "tests/test_property_binary_loader.py",
 ]
 exclude = ["venv", ".venv"]
