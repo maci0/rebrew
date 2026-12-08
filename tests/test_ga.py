@@ -853,6 +853,96 @@ class TestRunAllParallel:
         payload = json.loads(capsys.readouterr().out)
         assert [r["symbol"] for r in payload["results"]] == ["_s0", "_s1", "_s2"]
 
+    def test_banded_batch_matches_serial_and_runs_each_stub_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        """Banded ``run_all`` must equal the serial batch, stub for stub.
+
+        ``run_all`` fans stubs over ``interruptible_pool`` (order preserved
+        by ``executor.map``) when ``jobs > 1``.  The order test above runs
+        ``jobs=2`` over three stubs but never compares against ``jobs=1``,
+        never proves worker threads ran, and uses an even split-ish count:
+        a banded path that silently fell back to the serial loop, dropped
+        the odd tail stub, or ran one twice would stay green there.  Five
+        stubs (odd tail past ``jobs``) on two workers; completion order is
+        forced to reverse submission order; the full JSON payload, the
+        per-stub run list, and the return counts must match the serial run
+        exactly, and the banded run must really use worker threads.
+        """
+        import threading
+        import time
+
+        from rebrew.matching.batch import StubInfo
+        from rebrew.matching.cli import run_all
+
+        stubs = [
+            StubInfo(
+                filepath=tmp_path / f"s{i}.c",
+                va=f"0x2000{i}000",
+                size=64,
+                symbol=f"_t{i}",
+                cflags="/O2",
+                status="STUB",
+                module="SERVER",
+            )
+            for i in range(5)
+        ]
+        monkeypatch.setattr("rebrew.matching.run.find_all_stubs", lambda *a, **k: stubs)
+        seen: list[str] = []
+        worker_threads: set[int] = set()
+        lock = threading.Lock()
+        main_thread = threading.get_ident()
+
+        def _fake_run(stub, cfg, generations, pop, jobs, timeout, *args, **kwargs):
+            with lock:
+                seen.append(stub.symbol)
+                worker_threads.add(threading.get_ident())
+            # Later stubs finish first: completion order != submission order.
+            idx = int(stub.symbol.removeprefix("_t"))
+            time.sleep(max(0, len(stubs) - 1 - idx) * 0.005)
+            matched = idx % 2 == 0
+            return matched, f"best_score={float(idx)}", float(idx), 2, None
+
+        monkeypatch.setattr("rebrew.matching.run._run_one_stub_ga", _fake_run)
+
+        def _run(jobs: int) -> tuple[dict[str, Any], list[str]]:
+            seen.clear()
+            worker_threads.clear()
+            counts = run_all(
+                self._cfg(tmp_path),
+                jobs=jobs,
+                generations=1,
+                pop_size=1,
+                timeout_min=1,
+                dry_run=False,
+                min_size=0,
+                max_size=9999,
+                filter_str="",
+                near_miss=False,
+                improve=False,
+                threshold=10,
+                flag_sweep=False,
+                fix_cflags=False,
+                max_stubs=0,
+                seed_from_solved=False,
+                json_output=True,
+                tier="targeted",
+            )
+            payload = json.loads(capsys.readouterr().out)
+            payload["counts"] = list(counts)
+            return payload, list(seen)
+
+        banded_payload, banded_seen = _run(jobs=2)
+        assert worker_threads - {main_thread}, "banded batch used no worker threads"
+        serial_payload, serial_seen = _run(jobs=1)
+
+        expected = [f"_t{i}" for i in range(5)]
+        assert sorted(banded_seen) == expected
+        assert len(banded_seen) == len(expected)
+        assert sorted(serial_seen) == expected
+        assert banded_payload == serial_payload
+        assert [r["symbol"] for r in banded_payload["results"]] == expected
+
     def test_write_pair_dedups_across_reruns(self, tmp_path: Path) -> None:
         """Re-appending the same source/bytes/cflags/symbol must be a no-op."""
         from rebrew.matching.ga import BinaryMatchingGA
