@@ -14,6 +14,7 @@ lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.document import stamp_now
 lazy from rebrew.utils import (
     atomic_write_text,
+    file_bytes_equal,
     file_lock,
     parse_int_literal,
     replace_lone_surrogates,
@@ -518,7 +519,7 @@ def repair_inventory_extents(
         # Fresh hash here, not the memo: this check must catch a same-tick
         # rewrite that restored the stat identity during prepare.
         if (
-            inventory.read_bytes() != raw
+            not file_bytes_equal(inventory, raw)
             or sha256_file(cfg.target_binary) != binary_hash
             or identity(inventory.stat()) != identity(inventory_stat)
             or identity(cfg.target_binary.stat()) != identity(binary_stat)

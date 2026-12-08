@@ -75,7 +75,7 @@ lazy from rebrew.config import (
 )
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.pe_headers import find_section, pe_layout, pe_lfanew, sections_at
-lazy from rebrew.utils import atomic_write_bytes
+lazy from rebrew.utils import atomic_write_bytes, file_bytes_equal
 lazy from rebrew.workspace import walk_up_to_root
 
 # ---------------------------------------------------------------------------
@@ -1064,7 +1064,7 @@ def main(
         elif not (
             target.is_file()
             and target.stat().st_size == len(patched)
-            and target.read_bytes() == patched
+            and file_bytes_equal(target, patched)
         ):
             error_exit(
                 f"refusing to overwrite configured raw_link for target {owner!r}: {target}",

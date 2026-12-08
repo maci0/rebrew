@@ -84,23 +84,31 @@ SOURCE_LAYOUTS: dict[str, SourceLayout] = {
 }
 
 
+@lru_cache(maxsize=8)
+def _toolchains_manifest(path: Path) -> dict[str, Any]:  # type: ignore[misc]
+    """Parsed manifest at *path*; cached so per-profile lookups stop re-reading,
+    re-hashing and re-parsing the 280 KB file on every call. Keyed on the path
+    so a swapped file (tests monkeypatch :data:`TOOLCHAINS_MANIFEST`) re-verifies."""
+    from rebrew.compiler.toolchain import ToolchainError
+
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != TOOLCHAINS_MANIFEST_SHA256:
+        raise ToolchainError(
+            f"{path.name} is not the recompile-toolchains "
+            f"{TOOLCHAINS_RELEASE} manifest (sha256 differs); re-vendor it",
+            kind="validation",
+        )
+    manifest: dict[str, Any] = json.loads(data)
+    return manifest
+
+
 def toolchains_manifest() -> dict[str, Any]:
     """The vendored recompile-toolchains manifest, checked against its pinned sha256.
 
     Raises :class:`rebrew.compiler.toolchain.ToolchainError` (``kind
     "validation"``) when the file holds other bytes than the vendored release.
     """
-    from rebrew.compiler.toolchain import ToolchainError
-
-    data = TOOLCHAINS_MANIFEST.read_bytes()
-    if hashlib.sha256(data).hexdigest() != TOOLCHAINS_MANIFEST_SHA256:
-        raise ToolchainError(
-            f"{TOOLCHAINS_MANIFEST.name} is not the recompile-toolchains "
-            f"{TOOLCHAINS_RELEASE} manifest (sha256 differs); re-vendor it",
-            kind="validation",
-        )
-    manifest: dict[str, Any] = json.loads(data)
-    return manifest
+    return _toolchains_manifest(TOOLCHAINS_MANIFEST)
 
 
 @lru_cache(maxsize=1)

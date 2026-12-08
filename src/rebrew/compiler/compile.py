@@ -199,6 +199,7 @@ lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.utils import (
     CONTAINERD_SHIMS,
     atomic_write_bytes,
+    file_bytes_equal,
     fold_ident,
     interruptible_pool,
     is_racy_stat,
@@ -2408,7 +2409,7 @@ def compile_to_obj(
         if not in_place:
             return False
         try:
-            return source_path.read_bytes() != source_bytes
+            return not file_bytes_equal(source_path, source_bytes)
         except OSError:
             return True
 
