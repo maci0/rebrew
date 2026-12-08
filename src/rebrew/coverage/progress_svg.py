@@ -231,8 +231,12 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         text(675, y, f"{percent:.1f}%" if percent is not None else "N/A", _HEADING, color, "end")
         parts.append(f'<rect x="40" y="{y + 9}" width="635" height="10" fill="{_TRACK}"/>')
         if total and count:
+            # Floor in integer hundredths so a near-full share rounds
+            # down, not up to the full 635 track (999999/1000000 drew
+            # width="635.00" beside a floored "99.9%" label).
+            hundredths = 63500 * count // total
             parts.append(
-                f'<rect x="40" y="{y + 9}" width="{635 * count / total:.2f}" '
+                f'<rect x="40" y="{y + 9}" width="{hundredths // 100}.{hundredths % 100:02d}" '
                 f'height="10" fill="{color}"/>'
             )
 

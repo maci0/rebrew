@@ -40,6 +40,7 @@ Usage:
 """
 
 import re
+from fractions import Fraction
 from functools import lru_cache
 lazy import json
 lazy import logging
@@ -2004,19 +2005,28 @@ def decomp_dev_report(
             record = trusted_by_va.get(va)
             # record.size is validated > 0 on the trusted path, but a
             # zero-size record must read as unmeasured, not ZeroDivisionError.
-            return 100.0 * record.match_count / record.size if record and record.size else 0.0
+            # Exact integer percent: ``100.0 * match_count`` raises
+            # OverflowError on a huge-int count from a corrupt cache before
+            # the division can shrink it back into float range.
+            if not record or not record.size:
+                return 0.0
+            try:
+                hundredths = (10_000 * record.match_count) // record.size
+            except TypeError, ValueError, ZeroDivisionError:
+                return 0.0
+            return float(min(10_000, max(0, hundredths))) / 100
         if status in FUZZY_STATUSES:
             return cached_pct.get(va, 0.0)
         return 0.0
 
     matched_statuses = set(MATCHED_STATUSES)
     units: list[dict[str, Any]] = []
-    fuzzy_code = 0.0
+    fuzzy_code_frac = Fraction(0)
     for file_rel, annos in annos_by_file:
         items: list[dict[str, Any]] = []
         unit_code = 0
         unit_matched = 0
-        unit_fuzzy = 0.0
+        unit_fuzzy_frac = Fraction(0)
         unit_fns = 0
         unit_matched_fns = 0
         for a in annos:
@@ -2036,7 +2046,12 @@ def decomp_dev_report(
                 }
             )
             unit_code += size
-            unit_fuzzy += size * fuzzy / 100.0
+            # Exact share: ``size * fuzzy`` raises OverflowError on a
+            # huge-int annotation size (corrupt metadata), and an inf
+            # term read as 0.0% through floor_pct. Fraction keeps the
+            # term exact for any int size; floor_pct floors the ratio
+            # back to a float percent at the end.
+            unit_fuzzy_frac += Fraction(size) * Fraction(str(fuzzy)) / 100
             unit_fns += 1
             if a.status in matched_statuses:
                 unit_matched += size
@@ -2049,7 +2064,7 @@ def decomp_dev_report(
                 "measures": {
                     "total_code": unit_code,
                     "matched_code": unit_matched,
-                    "fuzzy_match_percent": floor_pct(unit_fuzzy, unit_code, 2)
+                    "fuzzy_match_percent": float((unit_fuzzy_frac * 10_000) // unit_code) / 100
                     if unit_code
                     else 0.0,
                     "total_functions": unit_fns,
@@ -2060,7 +2075,7 @@ def decomp_dev_report(
                 "functions": items,
             }
         )
-        fuzzy_code += unit_fuzzy
+        fuzzy_code_frac += unit_fuzzy_frac
 
     # Top-level measures come from the SHARED progress model
     # (rebrew.status.collect_status) so the decomp.dev report, `rebrew
@@ -2092,7 +2107,7 @@ def decomp_dev_report(
     # binary and the consumer renders a progress bar above 100%. The HTML
     # report already special-cases that overflow; cap it so both agree.
     if text_size:
-        fuzzy_code = min(fuzzy_code, float(text_size))
+        fuzzy_code_frac = min(fuzzy_code_frac, Fraction(text_size))
 
     # Data measures: rebrew places data rather than "matching" it, so report
     # the totals honestly and leave matched/complete data at 0.
@@ -2109,7 +2124,9 @@ def decomp_dev_report(
         logging.getLogger(__name__).debug("data section size unavailable: %s", exc)
 
     measures = {
-        "fuzzy_match_percent": floor_pct(fuzzy_code, text_size, 2),
+        "fuzzy_match_percent": float((fuzzy_code_frac * 10_000) // text_size) / 100
+        if text_size
+        else 0.0,
         "total_code": text_size,
         "matched_code": matched_code,
         "matched_code_percent": floor_pct(matched_code, text_size, 2),

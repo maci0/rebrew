@@ -192,6 +192,23 @@ def test_data_chart_separates_bytes_symbols_and_exact_placement() -> None:
     assert "Verified records (incl. BSS/views) · 4 / 10 records" in chart
 
 
+def test_progress_bar_width_floors_instead_of_rounding_to_full_track() -> None:
+    chart = render(
+        {
+            "targets": {
+                "game": {
+                    "functions": {"total": 1000000},
+                    "status": {"EXACT": 999999, "STUB": 1},
+                    "naked_matched": 0,
+                }
+            }
+        },
+        "today",
+    )
+    assert 'width="634.99"' in chart
+    assert 'width="635.00"' not in chart
+
+
 def test_data_chart_without_data_reports_unavailable_percentages() -> None:
     chart = render({"targets": {"game": {}}}, "today", data=True)
     assert chart.count("(N/A)") == 3  # once per bar in <desc>, plus the printed percent
