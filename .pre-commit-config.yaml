@@ -331,6 +331,10 @@ repos:
       # parses, and the findings surface only in CI. The fuzz seed the
       # yamllint hook excludes crashes this run on decode too, so the
       # tree is linted file by file minus that seed.
+      # .pre-commit-config.yaml is in files: this hook lints it plus the
+      # whole tree, so an edit breaking its own YAML (a bad scalar a
+      # stricter load rejects) must re-run this gate, not slip past the
+      # commit stage untouched until CI.
       - id: yamllint-config
         name: yamllint config (.yamllint.yml)
         entry: >-
@@ -341,7 +345,7 @@ repos:
           xargs -r yamllint --strict -c .yamllint.yml' --
         language: system
         pass_filenames: false
-        files: ^(Makefile|\.yamllint\.yml)$
+        files: ^(Makefile|\.yamllint\.yml|\.pre-commit-config\.yaml)$
 
       # Dashboard interaction tests' .mjs files are the only JS biome
       # lints; biome is the de-facto linter/formatter for that tree.

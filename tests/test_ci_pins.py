@@ -4933,9 +4933,10 @@ unshare() {
         # yamllint-config hook names the file and runs yamllint with it as
         # config; this pin fails if the pattern or the -c run drops out.
         yml_hook = text.split("- id: yamllint-config\n", 1)[1].split("- id:", 1)[0]
-        assert r"files: ^(Makefile|\.yamllint\.yml)$" in yml_hook, (
-            "yamllint-config hook files must name .yamllint.yml (the rule set lives there)"
-            " and Makefile (make check's SKIPPED-yaml scanners read the recipes there)"
+        assert r"files: ^(Makefile|\.yamllint\.yml|\.pre-commit-config\.yaml)$" in yml_hook, (
+            "yamllint-config hook files must name .yamllint.yml (the rule set lives there),"
+            " Makefile (make check's SKIPPED-yaml scanners read the recipes there), and"
+            " .pre-commit-config.yaml (this hook lints it plus the whole tree)"
         )
         assert "yamllint --strict -c .yamllint.yml .yamllint.yml" in yml_hook, (
             "yamllint-config must run yamllint with the config as config, on itself"
