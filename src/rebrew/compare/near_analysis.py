@@ -361,7 +361,9 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
         key=lambda k: counts[k],
         default=None,
     )
-    if secondary is not None and counts[secondary] / non_match >= 0.25:
+    # Exact integer cross-multiply: float division can round a share just
+    # below 1/4 up to 0.25 at huge counts, claiming a secondary hint.
+    if secondary is not None and non_match > 0 and 4 * counts[secondary] >= non_match:
         hint = suggestions[secondary].split("—")[0].strip()
         if hint:
             hint = hint[0].lower() + hint[1:]
@@ -538,7 +540,9 @@ def analyze(
             key=lambda k: counts[k],
             default=None,
         )
-        if secondary and counts[secondary] / non_match >= 0.15:
+        # Exact integer cross-multiply (100 * n >= 15 * non_match): a
+        # float ratio rounds a just-below 15% share up to 0.15 at scale.
+        if secondary and 100 * counts[secondary] >= 15 * non_match:
             for op in mutation_suggestions(secondary):
                 if op not in mutations:
                     mutations.append(op)

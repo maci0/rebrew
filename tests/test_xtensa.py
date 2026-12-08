@@ -69,6 +69,8 @@ class TestXtensa:
             # L32R: one word below the -262144 floor.
             (20, "310000", 0x3200BB64 - 262148),
             (20, "1df000", 0x320143A0),
+            # Mixed L32R+CALL low bits (0x11): neither form, must reject.
+            (20, "110000", 0x3200BB64 - 200000),
             (21, "e50000", 0x320143A0),
             (35, "e50000", 0x320143A0),
             (1, "000000", 0x320143A0),

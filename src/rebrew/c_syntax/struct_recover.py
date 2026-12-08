@@ -792,6 +792,10 @@ def synthesize_struct(name: str, offsets: dict[int, dict[int, int]]) -> str:
 def _field_line(offset: int, width: int) -> str:
     """Render one field line.  Known widths get typed fields; everything
     else stays an opaque byte array (safe for C89)."""
+    # Guard before the modulo: width 0 divides by zero, and a negative
+    # offset (corrupt evidence) must not render a typed field either.
+    if width <= 0 or offset < 0:
+        return f"\tchar field_{offset:X}[0x{width:x}];"
     t = _FIELD_TYPE_FOR.get(width) if offset % width == 0 else None
     if t is None:
         return f"\tchar field_{offset:X}[0x{width:x}];"

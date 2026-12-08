@@ -1693,6 +1693,53 @@ class TestCalculateRoiEdges:
         assert calculate_roi(1100, 0.0, None) < calculate_roi(600, 0.0, None)
 
 
+class TestNumericEdges:
+    """Numeric-edge guards: huge-int / NaN scores must not crash or misrank."""
+
+    def test_huge_int_roi_serializes_and_ranks(self) -> None:
+        from rebrew.todo import TodoItem, rank_by_impact
+
+        huge = TodoItem(
+            category="improve-match",
+            roi_score=10**400,  # type: ignore[arg-type]
+            va=0x1000,
+            name="f",
+            size=10,
+            filename="f.c",
+            description="d",
+            command="c",
+        )
+        assert huge.to_dict()["roi_score"] == 0.0
+        nan_item = TodoItem(
+            category="improve-match",
+            roi_score=float("nan"),
+            va=0x2000,
+            name="g",
+            size=10,
+            filename="g.c",
+            description="d",
+            command="c",
+        )
+        good = TodoItem(
+            category="improve-match",
+            roi_score=50.0,
+            va=0x3000,
+            name="h",
+            size=10,
+            filename="h.c",
+            description="d",
+            command="c",
+        )
+        ranked = rank_by_impact([nan_item, good])
+        assert ranked[0] is good
+
+    def test_caller_boost_huge_count_saturates(self) -> None:
+        from rebrew.todo.models import caller_boost
+
+        assert caller_boost("x", {"x": 10**400}) == 15.0
+        assert caller_boost("x", {"x": 1}) == 5.0
+
+
 class TestSetupStepsExtended:
     def test_ghidra_json_without_funcs_returns_empty(self, tmp_path: Path) -> None:
         from rebrew.config import FUNCTION_STRUCTURE_JSON

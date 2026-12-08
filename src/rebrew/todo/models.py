@@ -98,8 +98,25 @@ class TodoItem:
         # VerifyCacheEntry.from_dict's type check into this row; emit 0.0
         # (unmeasured) instead of a NaN that json_print(allow_nan=False)
         # rejects and ranking treats as a perfect score. roi_score gets
-        # the same guard: round(inf, 1) would emit bare Infinity.
-        roi_score = round(self.roi_score, 1) if math.isfinite(self.roi_score) else 0.0
+        # the same guard: round(inf, 1) would emit bare Infinity. A huge
+        # int score overflows isfinite's float conversion; compare first
+        # (sign saturates like the ranking key below), then round.
+        if isinstance(self.roi_score, bool) or (
+            isinstance(self.roi_score, float) and not math.isfinite(self.roi_score)
+        ):
+            roi_score = 0.0
+        elif isinstance(self.roi_score, int) and not isinstance(self.roi_score, bool):
+            roi_score = (
+                float(self.roi_score)
+                if -(10**308) < self.roi_score < 10**308
+                else (math.inf if self.roi_score > 0 else -math.inf if self.roi_score < 0 else 0.0)
+            )
+            roi_score = round(roi_score, 1) if math.isfinite(roi_score) else 0.0
+        else:
+            try:
+                roi_score = round(self.roi_score, 1) if math.isfinite(self.roi_score) else 0.0
+            except OverflowError, TypeError:
+                roi_score = 0.0
         d: dict[str, Any] = {
             "category": self.category,
             "roi_score": roi_score,
@@ -119,7 +136,17 @@ class TodoItem:
         if self.status:
             d["status"] = self.status
         if self.match_percent is not None:
-            d["match_percent"] = self.match_percent if math.isfinite(self.match_percent) else 0.0
+            # Same huge-int guard as roi_score: isfinite(huge int) raises.
+            mp = self.match_percent
+            if isinstance(mp, bool) or (isinstance(mp, float) and not math.isfinite(mp)):
+                d["match_percent"] = 0.0
+            elif isinstance(mp, int):
+                d["match_percent"] = float(mp) if -(10**308) < mp < 10**308 else 0.0
+            else:
+                try:
+                    d["match_percent"] = mp if math.isfinite(mp) else 0.0
+                except OverflowError, TypeError:
+                    d["match_percent"] = 0.0
         if self.mutations:
             d["mutations"] = self.mutations
         if self.blocker:
@@ -281,7 +308,25 @@ def rank_by_impact(items: list[TodoItem]) -> list[TodoItem]:
             if item.category in audits
             else 1
         )
-        return tier, -item.impact_bytes, -item.roi_score, item.va
+        # NaN compares false against every score, so a bare -roi_score key
+        # leaves a NaN row's rank input-order-dependent (it can sort ahead
+        # of a real 50.0). Read non-finite/huge scores as 0.0 (unmeasured),
+        # matching to_dict; compare before float() so huge ints saturate.
+        score = item.roi_score
+        if isinstance(score, bool) or (isinstance(score, float) and not math.isfinite(score)):
+            key_score = 0.0
+        elif isinstance(score, int):
+            key_score = (
+                float(score)
+                if -(10**308) < score < 10**308
+                else (1e308 if score > 0 else -1e308 if score < 0 else 0.0)
+            )
+        else:
+            try:
+                key_score = float(score) if math.isfinite(score) else 0.0
+            except OverflowError, TypeError:
+                key_score = 0.0
+        return tier, -item.impact_bytes, -key_score, item.va
 
     return sorted((item for item in items if id(item) not in suppressed), key=order)
 
@@ -521,7 +566,17 @@ def caller_boost(name: str, caller_counts_map: dict[str, int] | None) -> float:
     if not caller_counts_map:
         return 0.0
     callers = caller_counts_map.get(name, 0) + caller_counts_map.get("_" + name, 0)
-    return min(15.0, 5.0 * callers)
+    # Integer compare before scaling: 5 callers already hit the 15.0 cap.
+    # ``5.0 * callers`` raises OverflowError on a huge-int count.
+    if isinstance(callers, bool) or not isinstance(callers, int):
+        try:
+            callers_f = float(callers)
+        except OverflowError, TypeError, ValueError:
+            return 0.0
+        return min(15.0, 5.0 * callers_f) if math.isfinite(callers_f) else 0.0
+    if callers <= 0:
+        return 0.0
+    return 15.0 if callers >= 3 else 5.0 * callers
 
 
 def caller_suffix(desc: str, name: str, caller_counts_map: dict[str, int] | None) -> str:
