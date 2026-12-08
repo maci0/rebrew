@@ -48,7 +48,9 @@
 				"noUselessFragments": "error",
 				"noUselessEmptyExport": "error",
 				"noUselessThisAlias": "error",
-				"useDateNow": "error"
+				"useDateNow": "error",
+				"useArrayFind": "error",
+				"useWhile": "error"
 			},
 			"style": {
 				"useTemplate": "error",
@@ -64,7 +66,17 @@
 				"useEnumInitializers": "error",
 				"useLiteralEnumMembers": "error",
 				"useObjectSpread": "error",
-				"useBlockStatements": "error"
+				"useBlockStatements": "error",
+				"useNumberNamespace": "error",
+				"useGlobalThis": "error",
+				"useNodeAssertStrict": "error",
+				"useForOf": "error",
+				"useCollapsedIf": "error",
+				"useShorthandAssign": "error",
+				"noYodaExpression": "error",
+				"useThrowNewError": "error",
+				"useTrimStartEnd": "error",
+				"noParameterAssign": "error"
 			},
 			"suspicious": {
 				"noVar": "error",
@@ -77,12 +89,25 @@
 				"noDebugger": "error",
 				"noEmptyInterface": "error",
 				"noExplicitAny": "error",
-				"noSparseArray": "error"
+				"noSparseArray": "error",
+				"noLoopFunc": "error",
+				"noConstantBinaryExpressions": "error"
 			},
 			"performance": {
 				"noDelete": "error",
 				"noAccumulatingSpread": "error",
-				"noReExportAll": "error"
+				"noReExportAll": "error",
+				"noBarrelFile": "error",
+				"noDynamicNamespaceImportAccess": "error",
+				"noImgElement": "error",
+				"noJsxPropsBind": "error",
+				"noNamespaceImport": "error",
+				"noSyncScripts": "error",
+				"noUnwantedPolyfillio": "error",
+				"useDomNodeTextContent": "error",
+				"useGoogleFontPreconnect": "error",
+				"useSolidForComponent": "error",
+				"useVueVapor": "error"
 			},
 			"a11y": "error"
 		}

@@ -25,6 +25,12 @@
 # misc-overloaded-operator, misc-unconventional-assign-operator,
 # misc-use-anonymous-namespace, cppcoreguidelines-avoid-goto and
 # cppcoreguidelines-avoid-c-arrays verified zero-finding (2026-12).
+# cert-*-c tail (except cert-dcl37-c/_GNU_SOURCE and cert-err33-c unchecked
+# fprintf returns, still firing) and the readability-* tail below verified
+# zero-finding with clang-tidy --checks=<check> on this file: a CERT C
+# defect or these readability defects must not merge unseen. Checks that
+# still fire (readability-magic-numbers/-isolate-declaration/
+# -identifier-length, readability-function-cognitive-complexity) stay off.
 # - clang-analyzer-security.insecureAPI.*: snprintf/memcpy/fprintf are the
 #   bounded idiom here (sizes are sizeof buffers / checked returns);
 #   the analyzer's C11 _s replacements do not exist on glibc/Linux.
@@ -63,7 +69,33 @@ Checks: >
   readability-redundant-declaration,
   readability-simplify-boolean-expr,
   readability-named-parameter,
-  readability-braces-around-statements
+  readability-braces-around-statements,
+  cert-*-c,-cert-dcl37-c,-cert-err33-c,
+  misc-confusable-identifiers,
+  misc-definitions-in-headers,
+  misc-misleading-bidirectional,
+  misc-misplaced-const,
+  misc-no-recursion,
+  misc-static-assert,
+  misc-unused-alias-decls,
+  readability-avoid-const-params-in-decls,
+  readability-avoid-nested-conditional-operator,
+  readability-avoid-return-with-void-value,
+  readability-avoid-unconditional-preprocessor-if,
+  readability-delete-null-pointer,
+  readability-else-after-return,
+  readability-implicit-bool-conversion,
+  readability-misplaced-array-index,
+  readability-non-const-parameter,
+  readability-operators-representation,
+  readability-redundant-casting,
+  readability-redundant-control-flow,
+  readability-redundant-function-ptr-dereference,
+  readability-redundant-inline-specifier,
+  readability-redundant-preprocessor,
+  readability-simplify-subscript-expr,
+  readability-string-compare,
+  readability-suspicious-call-argument
 WarningsAsErrors: '*'
 # The gate derives its file set from `find src -name '*.c'` (Makefile), so a
 # second shipped .c must be analysed too: filter on the src/ tree, not on
