@@ -180,8 +180,9 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
-      # The ten steps below are gated to the pinned 3.15.2 leg (nine plain
-      # gates plus the timings upload's `always() &&` gate). On any other
+      # The eleven steps below are gated to the pinned 3.15.2 leg (ten
+      # plain gates, including the vnu cache-result report, plus the
+      # timings upload's `always() &&` gate). On any other
       # leg they are skipped by the runner before a job starts, which prints
       # nothing: name the skip and its reason here so a widened matrix cannot
       # read as having run the coverage gate.
@@ -191,13 +192,14 @@ jobs:
           MATRIX_PYTHON_VERSION: ${{ matrix.python-version }}
         run: |
           set -euo pipefail
-          echo "SKIPPED-CI-COVERAGE-GATE: ten steps gated to python 3.15.2"
-          echo "(vnu cache and install, jq install and per-test timings lookup,"
+          echo "SKIPPED-CI-COVERAGE-GATE: eleven steps gated to python 3.15.2"
+          echo "(vnu cache, its report and install, jq install and per-test timings lookup,"
           echo "timings restore and its report, make coverage, per-test timings"
           echo "upload, fixture freshness, idempotency sweep)"
           echo "do not run on python"
           echo "${MATRIX_PYTHON_VERSION}; the 3.15.2 leg runs them"
       - name: Cache vnu
+        id: cache-vnu
         # The archive is ~66 MB and the helper is idempotent, so a warm cache
         # turns the install step into a no-op.  Keyed on the helper rather
         # than the workflow: the pin lives in the script, and a key that
@@ -214,6 +216,20 @@ jobs:
           # keeps the fallback on this OS only.
           restore-keys: |
             vnu-${{ runner.os }}-
+      - name: Report vnu cache result
+        # actions/cache prints hit/miss only as a post-job notice; name it in
+        # the step log so a never-hit cache (key drift) reads as a miss here,
+        # not as a warm install that skipped the download check.
+        if: matrix.python-version == '3.15.2'
+        env:
+          CACHE_HIT: ${{ steps.cache-vnu.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "CACHE-HIT-vnu: restored ~/.cache/rebrew/vnu (exact key); install step re-verifies version+sha256"
+          else
+            echo "CACHE-MISS-vnu: no exact cache entry; install step downloads or replaces a stale restore"
+          fi
       - name: Install vnu (W3C validation of the HTML surfaces)
         # tests/html_validate.py skips when `vnu` is absent, and the runner
         # image does not ship it, so without this step the dashboard shell and
@@ -484,12 +500,28 @@ jobs:
         # checks that pyproject.toml and uv.lock agree.
         run: bash tools/ci_uv_sync.sh --locked
       - name: Cache pre-commit hook environments
+        id: cache-pre-commit
         # Remote hook repos (pre-commit-hooks) are cloned and installed on
-        # first use; the key changes whenever a `rev:` pin does.
+        # first use; the key changes whenever a `rev:` pin does.  It also
+        # hashes .python-version: hook envs embed the interpreter that
+        # built them, so a Python bump must miss instead of restoring
+        # venvs for the previous interpreter.
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pre-commit
-          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml', '.python-version') }}
+      - name: Report pre-commit cache result
+        # Name hit/miss in the step log: actions/cache alone leaves a
+        # never-hit env cache indistinguishable from a warm restore.
+        env:
+          CACHE_HIT: ${{ steps.cache-pre-commit.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "CACHE-HIT-pre-commit: restored ~/.cache/pre-commit (exact key)"
+          else
+            echo "CACHE-MISS-pre-commit: no exact cache entry; hook environments rebuild on first use"
+          fi
       - name: Install shellcheck
         # The shellcheck hook exits 0 when the binary is absent, so the gate
         # only exists if this step runs. Install explicitly rather than
@@ -515,6 +547,7 @@ jobs:
         # `make check` reports green having never run the C format gate.
         run: bash tools/ci_apt_install.sh clang-format
       - name: Cache biome
+        id: cache-biome
         # The binary is ~92 MB and the helper is idempotent, so a warm cache
         # turns the install step into a no-op.  Keyed on the helper rather
         # than the workflow: the pin lives in the script, and a key that
@@ -532,6 +565,18 @@ jobs:
           # The prefix keeps the fallback on this OS only.
           restore-keys: |
             biome-${{ runner.os }}-
+      - name: Report biome cache result
+        # Name hit/miss in the step log: a never-hit biome cache would
+        # otherwise read as a verified no-op install every run.
+        env:
+          CACHE_HIT: ${{ steps.cache-biome.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "CACHE-HIT-biome: restored ~/.cache/rebrew/biome (exact key); install step re-verifies version+sha256"
+          else
+            echo "CACHE-MISS-biome: no exact cache entry; install step downloads or replaces a stale restore"
+          fi
       - name: Install biome
         # Same reason as shellcheck/yamllint: the biome hook skips itself
         # when the binary is missing, so the dashboard-JS gate exists only

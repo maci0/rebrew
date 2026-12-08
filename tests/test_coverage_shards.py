@@ -722,3 +722,91 @@ def test_coverage_shards_refuses_optimize(monkeypatch: pytest.MonkeyPatch) -> No
     with pytest.raises(SystemExit) as excinfo:
         shards_mod.main()
     assert excinfo.value.code == 2
+
+
+def test_main_prints_shards_in_completion_order_with_own_elapsed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Shards run in parallel: a slow shard 0 must not stamp its duration
+    # on shard 1 or withhold shard 1's log.  Each shard prints as it
+    # ends, in completion order, with its own elapsed time.
+    import tools.coverage_shards as shards_mod
+
+    root = tmp_path
+    (root / "tests").mkdir()
+    for name in ("test_alpha.py", "test_beta.py"):
+        (root / "tests" / name).write_text("x = 1\n", encoding="utf-8")
+    out_dir = root / "build" / "coverage"
+    out_dir.mkdir(parents=True)
+    monkeypatch.setattr(shards_mod, "_project_root", lambda: root)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "coverage_shards.py",
+            "--fail-under",
+            "0",
+            "--shards",
+            "2",
+            "--out-dir",
+            str(out_dir),
+        ],
+    )
+    clock = {"now": 100.0}
+
+    class _FakeClock:
+        @staticmethod
+        def monotonic() -> float:
+            return clock["now"]
+
+        @staticmethod
+        def sleep(_s: float) -> None:
+            clock["now"] += 5.0
+
+    monkeypatch.setattr(shards_mod.time, "monotonic", _FakeClock.monotonic)
+    monkeypatch.setattr(shards_mod.time, "sleep", _FakeClock.sleep)
+    procs: list[object] = []
+
+    class _Proc:
+        def __init__(self, index: int) -> None:
+            self.index = index
+
+        def poll(self) -> int | None:
+            # Shard 1 finishes at once; shard 0 only after the poll
+            # loop sleeps (the fake clock then reads 105).
+            if self.index == 1 or clock["now"] >= 105.0:
+                return 0
+            return None
+
+    def fake_popen(command: list[str], **_kwargs: object) -> _Proc:
+        junit = next(arg for arg in command if arg.startswith("--junitxml="))
+        index = int(Path(junit.split("=", 1)[1]).stem.removeprefix("junit-"))
+        ran = [arg for arg in command if arg.endswith((".py",))]
+        cases = "".join(
+            '<testcase classname="tests.' + Path(arg).stem + '" name="test_a" time="1"/>'
+            for arg in ran
+        )
+        Path(junit.split("=", 1)[1]).write_text(
+            f"<testsuites><testsuite>{cases}</testsuite></testsuites>",
+            encoding="utf-8",
+        )
+        proc = _Proc(index)
+        procs.append(proc)
+        return proc
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **k: type("R", (), {"returncode": 0})(),
+    )
+    monkeypatch.setattr(
+        shards_mod,
+        "discover_test_files",
+        lambda _d: [root / "tests" / "test_alpha.py", root / "tests" / "test_beta.py"],
+    )
+    assert shards_mod.main() == 0
+    out = capsys.readouterr().out
+    assert out.index("--- shard 1") < out.index("--- shard 0")
+    assert "shard 1 (1 files, 0.0s)" in out
+    assert "shard 0 (1 files, 5.0s)" in out

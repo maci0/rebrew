@@ -1021,6 +1021,55 @@ class TestCiPins:
         assert "print 2>/dev/null" in report["run"]
         assert "-print -quit" not in report["run"]
 
+    def test_cache_steps_name_hit_or_miss(self) -> None:
+        """A cache that never hits must read as a miss in the step log.
+
+        actions/cache reports hit/miss only as a post-job notice, so a
+        key that stopped matching (drifted pin file, interpreter bump)
+        read as a warm restore while every run re-downloaded.  Each
+        cache step carries an id and the next step names CACHE-HIT- or
+        CACHE-MISS- with what the miss costs.  The pre-commit key also
+        hashes .python-version: its saved envs embed the interpreter,
+        so restoring them across a Python bump is a stale reuse, not a
+        hit.
+        """
+        import yaml
+
+        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        expectations = (
+            (
+                "test",
+                "cache-vnu",
+                "CACHE-HIT-vnu:",
+                "CACHE-MISS-vnu:",
+                "matrix.python-version == '3.15.2'",
+            ),
+            (
+                "pre-commit",
+                "cache-pre-commit",
+                "CACHE-HIT-pre-commit:",
+                "CACHE-MISS-pre-commit:",
+                None,
+            ),
+            ("pre-commit", "cache-biome", "CACHE-HIT-biome:", "CACHE-MISS-biome:", None),
+        )
+        for job_name, cache_id, hit, miss, leg_gate in expectations:
+            steps = ci["jobs"][job_name]["steps"]
+            cache = next(step for step in steps if step.get("id") == cache_id)
+            report = steps[steps.index(cache) + 1]
+            assert hit in report["run"], cache_id
+            assert miss in report["run"], cache_id
+            assert f"steps.{cache_id}.outputs.cache-hit" in report["env"]["CACHE_HIT"], cache_id
+            if leg_gate is not None:
+                assert cache.get("if") == leg_gate, cache_id
+                assert report.get("if") == leg_gate, cache_id
+        pre_commit = next(
+            step
+            for step in ci["jobs"]["pre-commit"]["steps"]
+            if step.get("id") == "cache-pre-commit"
+        )
+        assert ".python-version" in pre_commit["with"]["key"]
+
     def test_uv_env_names_the_resembl_clone_skip(self) -> None:
         """``clone-resembl: false`` must print its skip, like the matrix legs.
 
@@ -1045,7 +1094,8 @@ class TestCiPins:
     def test_other_matrix_legs_name_the_coverage_gate_they_skip(self) -> None:
         """A leg other than the pinned 3.15.2 must say what it skipped.
 
-        Ten test-job steps carry a ``3.15.2`` leg gate (nine plain, plus
+        Eleven test-job steps carry a ``3.15.2`` leg gate (ten plain,
+        # including the vnu cache report, plus
         the timings upload combined with ``always()``);
         the runner applies that filter before the job starts and prints
         nothing for it, so widening the matrix would let a leg read green
@@ -1062,7 +1112,7 @@ class TestCiPins:
             step for step in steps if step["name"].startswith("Report coverage steps skipped")
         )
         assert notice["if"] == "matrix.python-version != '3.15.2'"
-        assert "SKIPPED-CI-COVERAGE-GATE: ten steps" in notice["run"]
+        assert "SKIPPED-CI-COVERAGE-GATE: eleven steps" in notice["run"]
         # The notice must name the restore steps too: a lookup-only list
         # reads as if the restore/report ran on this leg.
         assert "timings restore and its report" in notice["run"]
@@ -1071,10 +1121,10 @@ class TestCiPins:
         gated = [
             step for step in steps if "matrix.python-version == '3.15.2'" in str(step.get("if", ""))
         ]
-        # Nine plain gates plus the timings upload (`always() &&`): the
+        # Ten plain gates plus the timings upload (`always() &&`): the
         # upload writes the same fixed-name artifact the gated coverage
         # step produces, so it carries the leg gate too.
-        assert len(gated) == 10, [step["name"] for step in gated]
+        assert len(gated) == 11, [step["name"] for step in gated]
         assert steps.index(notice) < steps.index(gated[0])
 
     def test_html_surfaces_are_validated_in_ci(self) -> None:

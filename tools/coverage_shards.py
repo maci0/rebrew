@@ -403,7 +403,6 @@ def main() -> int:
     # A separate interpreter per shard: slipcover instruments the process it
     # starts, so in-process parallelism would not be measured.
     runs = []
-    started = time.monotonic()
     try:
         for index, files in enumerate(shards):
             log = (out_dir / f"shard-{index}.log").open("wb")
@@ -418,11 +417,11 @@ def main() -> int:
             except BaseException:
                 log.close()
                 raise
-            runs.append((index, log, proc))
+            runs.append((index, log, proc, time.monotonic()))
     except BaseException:
         # A spawn failure or Ctrl+C mid-launch: kill already-spawned shards
         # and close their log handles instead of orphaning them.
-        for _index, log, proc in runs:
+        for _index, log, proc, _t0 in runs:
             with contextlib.suppress(OSError):
                 proc.kill()
             log.close()
@@ -433,38 +432,73 @@ def main() -> int:
     # shards consume four bounds, past the CI job timeout, and the job
     # kill would land unnamed with no log tail kept.
     shard_deadline = time.monotonic() + SHARD_TIMEOUT_S
+
+    def finish(index: int, log: object, rc: int, t0: float) -> None:
+        # Print each shard as it ends, with its own elapsed time: waiting
+        # in index order and stamping one shared clock at print time
+        # reported every later shard at the slowest shard's duration and
+        # withheld a failed shard's log behind a hung earlier shard.
+        if rc != 0:
+            failed.append(index)
+        log.close()  # type: ignore[attr-defined]
+        sys.stdout.write(
+            f"--- shard {index} ({len(shards[index])} files, {time.monotonic() - t0:.1f}s) ---\n"
+        )
+        sys.stdout.write(
+            (out_dir / f"shard-{index}.log").read_text(encoding="utf-8", errors="replace")
+        )
+
+    def kill_timed_out(index: int, process: subprocess.Popen[bytes]) -> int:
+        print(
+            f"coverage_shards.py: shard {index} exceeded {SHARD_TIMEOUT_S}s "
+            f"({len(shards[index])} files); killing it",
+            file=sys.stderr,
+        )
+        process.kill()
+        try:
+            return _wait_bounded(process, 30)
+        except subprocess.TimeoutExpired:
+            return -1
+
     try:
-        for index, log, process in runs:
-            try:
-                try:
-                    rc = _wait_bounded(
-                        process, shard_wait_timeout(shard_deadline, time.monotonic())
-                    )
-                except subprocess.TimeoutExpired:
-                    print(
-                        f"coverage_shards.py: shard {index} exceeded {SHARD_TIMEOUT_S}s "
-                        f"({len(shards[index])} files); killing it",
-                        file=sys.stderr,
-                    )
-                    process.kill()
+        pending = list(runs)
+        while pending:
+            progressed = False
+            for entry in list(pending):
+                index, log, process, t0 = entry
+                poll = getattr(process, "poll", None)
+                if poll is None:
+                    # Stand-in processes without poll (tests): fall back to
+                    # the bounded wait in index order, as before.
                     try:
-                        rc = _wait_bounded(process, 30)
-                    except subprocess.TimeoutExpired:
-                        rc = -1
-                if rc != 0:
-                    failed.append(index)
-            finally:
-                log.close()
-            elapsed = time.monotonic() - started
-            sys.stdout.write(
-                f"--- shard {index} ({len(shards[index])} files, {elapsed:.1f}s) ---\n"
-            )
-            sys.stdout.write(
-                (out_dir / f"shard-{index}.log").read_text(encoding="utf-8", errors="replace")
-            )
+                        rc = _wait_bounded(
+                            process, shard_wait_timeout(shard_deadline, time.monotonic())
+                        )
+                    except subprocess.TimeoutExpired:  # pragma: no cover - stand-in path
+                        rc = kill_timed_out(index, process)  # type: ignore[arg-type]
+                    finish(index, log, rc, t0)
+                    pending.remove(entry)
+                    progressed = True
+                    continue
+                rc = poll()
+                if rc is None:
+                    continue
+                finish(index, log, rc, t0)
+                pending.remove(entry)
+                progressed = True
+            if not pending:
+                break
+            if not progressed:
+                if time.monotonic() >= shard_deadline:
+                    for entry in list(pending):
+                        index, log, process, t0 = entry
+                        finish(index, log, kill_timed_out(index, process), t0)  # type: ignore[arg-type]
+                        pending.remove(entry)
+                else:
+                    time.sleep(0.1)
     except BaseException:
         # Ctrl+C: terminate siblings still running, close every log handle.
-        for _index, log, proc in runs:
+        for _index, log, proc, _t0 in runs:
             try:
                 poll = getattr(proc, "poll", None)
                 if poll is None or poll() is None:
