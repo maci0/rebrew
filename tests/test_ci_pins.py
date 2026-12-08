@@ -5630,11 +5630,22 @@ unshare() {
             # Shell ``time`` timing a python/pytest/rebrew command, and
             # ``python -m timeit``: same figure, same silent mix. The
             # ``time`` keyword only counts at command position (line
-            # start, after a backtick, ``;``, ``|`` or ``$(``) so prose
-            # about holding time stays exempt. Wrappers (``uv run``,
-            # ``env``, ``taskset``) between ``time`` and the timed
-            # command count too, as does a versioned interpreter.
+            # start, after a backtick, ``;``, ``|`` or ``$(``, optionally
+            # behind a bare wrapper word such as ``command``/``nice`` or
+            # an ``env``/wrapper assignment chain before ``time``) so
+            # prose about holding time stays exempt.
+            # ``command``/``nice``/``env FOO=1`` themselves wrap a shell
+            # ``time`` keyword the same way they wrap executables, so
+            # ``command time rebrew …``/``nice time rebrew …``/
+            # ``env FOO=1 time rebrew …`` timed shipped code unpinned
+            # while the keyword-only shape never matched. ``command
+            # -v`` prints a path and runs nothing, so it stays clean.
+            # Wrappers (``uv run``, ``env``, ``taskset``) between
+            # ``time`` and the timed command count too, as does a
+            # versioned interpreter.
             r"|(?:^|[`;(]|[*+\-|]\s*|\$\()\s*(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
+            r"(?:(?:command|nice)\s+(?![-]\S+\s+)(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*)"
+            r"|env\s+(?:(?:-\S+|[\w.=]+)\s+)*?(?:(?:[\w]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*))?"
             r"(?:time\s+(?:-p\s+)?|(?:\S*/)?time\s+(?:-\S+\s+)*?)"
             r"(?:(?:\S*/)?time\s+(?:-\S+\s+)*?)?"
             r"(?:(?:\S*/)?(?:python3?(?:\.\d+)*|pytest|rebrew)\b"
@@ -8187,6 +8198,77 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 3, offenders
+
+    def test_profiling_gate_catches_wrapper_wrapped_shell_time(self, tmp_path: Path) -> None:
+        # A bare wrapper word (``command``/``nice``) or an ``env``
+        # assignment chain ahead of a shell ``time`` keyword timed
+        # shipped code unpinned: ``command time rebrew …``,
+        # ``nice time python …`` and ``env FOO=1 time rebrew …`` read
+        # clean in the profiling-recipes gate (its ``time`` shape only
+        # matched at the prefix itself), so an exported
+        # ``PYTHONOPTIMIZE=1`` silently optimized the timed command.
+        # Pinned spellings and ``command -v`` (prints a path, runs
+        # nothing) stay clean. The gate's regexes are the ones its own
+        # scan builds: recover their literal pattern from the gate's
+        # AST instead of asserting only against the checked-in
+        # surfaces (the pattern is an implicit concatenation of string
+        # literals, which ``ast.literal_eval`` folds to one string).
+        import ast
+        import inspect
+
+        tree = ast.parse(
+            textwrap.dedent(
+                inspect.getsource(TestCiPins.test_profiling_recipes_use_shipped_standard_mode)
+            )
+        )
+
+        def _compiled(name: str) -> re.Pattern[str]:
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Assign)
+                    and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id == name
+                    and isinstance(node.value, ast.Call)
+                    and isinstance(node.value.func, ast.Attribute)
+                    and node.value.func.attr == "compile"
+                ):
+                    pattern = node.value.args[0]
+                    literal = ast.literal_eval(pattern)
+                    assert isinstance(literal, str)
+                    return re.compile(literal, re.IGNORECASE)
+            raise AssertionError(f"no _{name} pattern in profiling gate")
+
+        recipe = _compiled("recipe")
+        timed = _compiled("timed")
+        standard_pin = re.compile(r"env\s+(?:(?:-\S+|[\w.=]+)\s+)*?-u\s+PYTHONOPTIMIZE\b")
+
+        def _offender(line: str) -> bool:
+            if recipe.search(line):
+                return True
+            return bool(timed.search(line)) and not (
+                standard_pin.search(line) or _pythonoptimize_mode(line) == "standard"
+            )
+
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "command time rebrew status --json\n"
+            "command time .venv/bin/rebrew status --json\n"
+            "nice time rebrew status --json\n"
+            "env FOO=1 time rebrew status --json\n"
+            "command time python tools/bench_hotpaths.py --json\n"
+            "nice time python x.py\n"
+            "env time pytest -q\n"
+            "time rebrew status --json\n"
+            "env -u PYTHONOPTIMIZE command time rebrew status --json\n"
+            "PYTHONOPTIMIZE=0 command time rebrew status --json\n"
+            "command -v time rebrew status\n"
+            "time is a shell keyword\n",
+            encoding="utf-8",
+        )
+        offenders = [
+            line for line in probe.read_text(encoding="utf-8").splitlines() if _offender(line)
+        ]
+        assert len(offenders) == 8, offenders
 
     def test_offenders_catch_gnu_time_wrapped_optimized_figures(self, tmp_path: Path) -> None:
         # GNU time (``/usr/bin/time -v``) and a nested timer
