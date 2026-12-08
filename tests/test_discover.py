@@ -1211,5 +1211,57 @@ class TestDiscoveryCliInputs:
         monkeypatch.setattr(discover, "discover_functions", _unexpected)
         result = CliRunner().invoke(discover.app, ["--output", str(output), "--json"])
         assert result.exit_code == 2, result.output
-        assert "target binary missing" in cli_payload(result)["error"]
+        # The refused run writes no functions file.
         assert not output.exists()
+        assert "target binary missing" in cli_payload(result)["error"]
+
+
+class TestRunProvidersStartedFutures:
+    """Concurrent providers run once; results bind by name, not completion."""
+
+    def test_started_futures_run_exactly_once(self, tmp_path: Path) -> None:
+        import threading
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        from rebrew.binary.discover import Discovery, _run_providers
+
+        binary = tmp_path / "x.bin"
+        binary.write_bytes(b"\x90" * 16)
+        lock = threading.Lock()
+        calls: list[str] = []
+
+        def _provider(name: str, rows: list[tuple[int, int, str]], delay: float):
+            def _fn(_binary: Path) -> list[tuple[int, int, str]]:
+                with lock:
+                    calls.append(name)
+                time.sleep(delay)
+                return rows
+
+            return _fn
+
+        providers = {
+            "rizin aaa": _provider("rizin aaa", [(0x1000, 16, "_a")], 0.05),
+            "rizin aa;aap": _provider("rizin aa;aap", [(0x2000, 16, "_b")], 0.0),
+            "eh_frame": _provider("eh_frame", [(0x3000, 16, "_c")], 0.0),
+        }
+        names = ["rizin aaa", "rizin aa;aap", "eh_frame"]
+        pool = ThreadPoolExecutor(max_workers=2)
+        try:
+            started = {
+                name: pool.submit(providers[name], binary)
+                for name in ("rizin aaa", "rizin aa;aap")
+            }
+            d = Discovery()
+            out = _run_providers(names, binary, d, providers=providers, started=started)
+        finally:
+            pool.shutdown(wait=True)
+        # The slow first provider still binds to its own name; the serial
+        # provider runs inline once; nobody runs twice.
+        assert out == {
+            "rizin aaa": [(0x1000, 16, "_a")],
+            "rizin aa;aap": [(0x2000, 16, "_b")],
+            "eh_frame": [(0x3000, 16, "_c")],
+        }
+        assert sorted(calls) == sorted(names)
+        assert d.sources == {"rizin aaa": 1, "rizin aa;aap": 1, "eh_frame": 1}

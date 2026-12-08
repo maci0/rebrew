@@ -270,6 +270,45 @@ class TestZeroSpanDetection:
         assert valid == []
 
 
+class TestRelocWidthMask:
+    """Typed records narrower/wider than the 4-byte default mask only their span.
+
+    ELF parsers attach ``width`` (``reloc.size // 8``) for sub-word fixups;
+    the vectorized mask must cover exactly ``width`` bytes per valid record,
+    not the default 4 — a diff just past a width-1 span is a real mismatch,
+    and a diff inside a width-8 span is masked.  Scalar recompute over the
+    returned valid offsets, keyed by each record's width.
+    """
+
+    def test_width_spans_match_scalar_mask(self) -> None:
+        base = bytes([0xAA] * 12)
+        catalog = {"foo": 0x1000}
+        for width, inside, outside in ((1, 2, 3), (2, 3, 4), (8, 9, 10)):
+            rec = CoffRelocRecord(2, 1, "foo", "elf-i386", width=width)
+            for flip, want_matched, want_count in ((inside, True, 12), (outside, False, 11)):
+                mutated = bytearray(base)
+                mutated[flip] ^= 0xFF
+                matched, count, total, valid, invalid = smart_reloc_compare(
+                    bytes(mutated),
+                    base,
+                    [rec],
+                    catalog,
+                    reloc_table="elf-i386",
+                )
+                mask = [False] * len(base)
+                for off in valid:
+                    for i in range(off, min(off + width, len(base))):
+                        mask[i] = True
+                expected = sum(
+                    1 for i in range(len(base)) if mask[i] or mutated[i] == base[i]
+                )
+                assert expected == want_count, (width, flip)
+                assert count == expected, (width, flip)
+                assert matched is want_matched, (width, flip)
+                assert total == len(base)
+                assert invalid == [], (width, flip)
+
+
 class TestReturnedRelocBounds:
     @given(st.binary(min_size=4, max_size=64), st.lists(st.integers(min_value=0, max_value=200)))
     def test_valid_relocs_within_prefix(self, base: bytes, offsets: list[int]) -> None:
