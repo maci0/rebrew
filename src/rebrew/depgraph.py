@@ -35,7 +35,6 @@ from rebrew.cli import (
 )
 from rebrew.theme import TOKENS
 lazy from rebrew.config import ProjectConfig, target_module
-lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_HEX
@@ -245,6 +244,8 @@ def build_graph(
     reversed_dir: Path,
     cfg: ProjectConfig | None = None,
     dispatch_tables: list[Any] | None = None,
+    *,
+    scanned: list[Path] | None = None,
 ) -> tuple[dict[str, NodeInfo], list[tuple[str, str]], list[tuple[str, str]]]:
     """Build a call graph from reversed source files.
 
@@ -262,6 +263,8 @@ def build_graph(
             ``rebrew.data.scan.find_dispatch_tables``).  When provided, a virtual
             ``dispatch_0x<VA>`` node is created per table and connected to each
             entry function target via dispatch edges.
+        scanned: Optional pre-walked file list from
+            :func:`rebrew.source.discovery.scan_files` to share across passes.
 
     Returns a ``(nodes, edges, dispatch_edges)`` tuple: *nodes* maps
     node keys to ``NodeInfo`` (``status``, ``va`` — ``None`` when unknown —
@@ -278,8 +281,17 @@ def build_graph(
     file_callers: list[tuple[str, list[str]]] = []
 
     # Single pass: collect all reversed functions and cache file text.
-    # Uses read_source_bindings to capture every annotation in multi-function files.
-    from rebrew.utils import rel_display_path
+    # Uses iter_source_bindings(inventory_only=True) first so files belonging to
+    # other targets in a multi-target tree are skipped without disk reads or AST parses.
+    from rebrew.c_syntax.parser import find_c_function_definitions, find_variable_roles
+    from rebrew.metadata.bindings import (
+        iter_source_bindings,
+        library_bindings_for_file,
+        library_inventory_bindings,
+        min_valid_va_for,
+    )
+    from rebrew.source.discovery import iter_library_headers
+    from rebrew.utils import read_source_text, rel_display_path
 
     # Both loops below visit a whole tree; resolve the store root and module
     # once instead of per source and per library header.
@@ -292,38 +304,34 @@ def build_graph(
 
         function_entries = load_metadata(metadata_dir, deepcopy=False)
 
-    from rebrew.c_syntax.parser import find_c_function_definitions, find_variable_roles
-    from rebrew.utils import read_source_text
-
-    for cfile in iter_sources(reversed_dir, cfg):
+    sources = iter_sources(reversed_dir, cfg, scanned=scanned)
+    for cfile, annos in iter_source_bindings(
+        sources,
+        target=target,
+        metadata_dir=metadata_dir,
+        project_root=project_root,
+        inventory_only=True,
+        function_entries=function_entries,
+    ):
+        fn_annos = [entry for entry in annos if not entry.is_data]
+        if not fn_annos:
+            continue
         rel_name = rel_display_path(cfile, reversed_dir)
-        # Read file once; read_source_text already caches recently-read file
-        # text process-wide, so a second read for annotation parsing below
-        # does not re-read from disk.  A per-call dict here would retain
-        # every source's text until build_graph returned, which for a large
-        # reversed tree duplicates the process cache and peaks at ~2x the tree.
         try:
             text = read_source_text(cfile)[0]
         except OSError as exc:
             log.warning("skipping unreadable source %s: %s", cfile, exc)
             continue
 
-        lines_by_name = dict(find_c_function_definitions(text))
         externs = _extract_callees(cfile, text)
+        lines_by_name: dict[str, int] = {}
         function_uses: dict[int, set[str]] = {}
         global_uses: set[str] = set()
-        find_variable_roles(text, function_uses=function_uses, global_uses=global_uses)
-        for entry in read_source_bindings(
-            cfile,
-            target_name=target,
-            metadata_dir=metadata_dir,
-            project_root=project_root,
-            with_prototypes=False,
-            function_entries=function_entries,
-        ):
-            if entry.is_data:
-                continue
+        if externs:
+            lines_by_name = dict(find_c_function_definitions(text))
+            find_variable_roles(text, function_uses=function_uses, global_uses=global_uses)
 
+        for entry in fn_annos:
             key = _func_key(entry, cfile.stem)
             label = _func_label(entry, cfile.stem)
             nodes[key] = {
@@ -335,15 +343,20 @@ def build_graph(
             }
             # Every spelling of the symbol resolves to this node
             _register_spellings(name_lookup, label, key)
-            line = lines_by_name.get(entry.name)
-            if line is not None:
-                fn_uses = function_uses.get(line)
-                if fn_uses:
-                    callees = [name for name in externs if name in global_uses or name in fn_uses]
-                else:
-                    callees = [name for name in externs if name in global_uses]
+            if not externs:
+                callees: list[str] = []
             else:
-                callees = externs
+                line = lines_by_name.get(entry.name)
+                if line is not None:
+                    fn_uses = function_uses.get(line)
+                    if fn_uses:
+                        callees = [
+                            name for name in externs if name in global_uses or name in fn_uses
+                        ]
+                    else:
+                        callees = [name for name in externs if name in global_uses]
+                else:
+                    callees = externs
             file_callers.append((key, callees))
 
     # library_*.h entries (rebrew library identify / rebrew library crt-match --fix-source) are
@@ -351,15 +364,8 @@ def build_graph(
     # must show them too.  Library rows need library_bindings_for_file with no
     # target filter (the source binding reader scopes rows to the active
     # target's module), and headers carry no bodies, so only nodes are added.
-    from rebrew.metadata.bindings import (
-        library_bindings_for_file,
-        library_inventory_bindings,
-        min_valid_va_for,
-    )
-    from rebrew.source.discovery import iter_library_headers
-
     min_va = min_valid_va_for(cfg)
-    for header in iter_library_headers(reversed_dir, cfg):
+    for header in iter_library_headers(reversed_dir, cfg, scanned=scanned):
         header_rel = rel_display_path(header, reversed_dir)
         for entry in library_bindings_for_file(header, metadata_dir=metadata_dir):
             if entry.va < min_va:

@@ -809,7 +809,12 @@ def _display_name(ann: SourceBinding, src: Path) -> str:
     return src.stem
 
 
-def _collect_functions(cfg: ProjectConfig, *, trusted: Any = None) -> list[dict[str, Any]]:
+def _collect_functions(
+    cfg: ProjectConfig,
+    *,
+    trusted: Any = None,
+    scanned: list[Path] | None = None,
+) -> list[dict[str, Any]]:
     """Return per-function rows (name, va, file, status, size, cflags, blocker) sorted by VA.
 
     Mirrors the aggregation done by :func:`rebrew.status.collect_status` so
@@ -829,11 +834,12 @@ def _collect_functions(cfg: ProjectConfig, *, trusted: Any = None) -> list[dict[
         return []
     functions: list[dict[str, Any]] = []
     sizes: dict[int, int] = {}
+    tree = scanned if scanned is not None else scan_files(reversed_path)
     if trusted is not None:
         from rebrew.catalog.loaders import scan_reversed_dir, trusted_function_list
 
         inventory = trusted_function_list(cfg)
-        trusted.bind(cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg), inventory)
+        trusted.bind(cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=tree), inventory)
         sizes = {int(item["va"]): int(item["size"]) for item in inventory}
     metadata_dir = getattr(cfg, "metadata_dir", None)
     entries: dict[tuple[str, int], dict[str, Any]] = {}
@@ -853,18 +859,20 @@ def _collect_functions(cfg: ProjectConfig, *, trusted: Any = None) -> list[dict[
             entries = {}
     # One traversal feeds both halves below: the source scan and the library
     # header scan used to walk the same tree separately.
-    tree = scan_files(reversed_path)
     sources = iter_sources(reversed_path, cfg, scanned=tree)
+    min_va = min_valid_va_for(cfg)
     for src, annos in iter_source_bindings(
         sources,
         target=target_module(cfg),
         metadata_dir=metadata_dir,
         project_root=getattr(cfg, "root", None),
+        inventory_only=True,
+        function_entries=entries or None,
     ):
         for ann in annos:
             if ann.is_data:
                 continue
-            if ann.va < min_valid_va_for(cfg):
+            if ann.va < min_va:
                 continue
             if trusted is not None and ann.va not in sizes:
                 continue
@@ -890,7 +898,7 @@ def _collect_functions(cfg: ProjectConfig, *, trusted: Any = None) -> list[dict[
     # their rows need library_bindings_for_file.
     for header in iter_library_headers(reversed_path, cfg, scanned=tree):
         for ann in library_bindings_for_file(header, metadata_dir=metadata_dir):
-            if ann.va < min_valid_va_for(cfg):
+            if ann.va < min_va:
                 continue
             if trusted is not None and ann.va not in sizes:
                 continue
@@ -1545,7 +1553,12 @@ def _graph_body(mermaid: str, *, spilled: bool, nodes: int, edges: int, dispatch
     )
 
 
-def _render_graph(cfg: ProjectConfig, *, trusted: Any = None) -> tuple[str, str | None, str | None]:
+def _render_graph(
+    cfg: ProjectConfig,
+    *,
+    trusted: Any = None,
+    scanned: list[Path] | None = None,
+) -> tuple[str, str | None, str | None]:
     """Render graph.html, optional adjacency.txt, and optional spilled Mermaid.
 
     Returns ``(html_page, adjacency_text_or_none, mermaid_or_none)``.  The
@@ -1571,12 +1584,18 @@ def _render_graph(cfg: ProjectConfig, *, trusted: Any = None) -> tuple[str, str 
             None,
         )
     try:
-        nodes, edges, dispatch_edges = build_graph(Path(reversed_dir), cfg=cfg)
+        nodes, edges, dispatch_edges = (
+            build_graph(Path(reversed_dir), cfg=cfg, scanned=scanned)
+            if scanned is not None
+            else build_graph(Path(reversed_dir), cfg=cfg)
+        )
         if trusted is not None:
             from rebrew.catalog.loaders import scan_reversed_dir, trusted_function_list
 
             inventory = trusted_function_list(cfg)
-            entries = trusted.bind(cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg), inventory)
+            entries = trusted.bind(
+                cfg, scan_reversed_dir(cfg.reversed_dir, cfg=cfg, scanned=scanned), inventory
+            )
             sizes = {int(item["va"]): int(item["size"]) for item in inventory}
             allowed = {
                 (entry.va, (cfg.reversed_dir / entry.filepath).resolve())
@@ -1738,12 +1757,17 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
     Owned files this run did not write are removed.
     """
     out.mkdir(parents=True, exist_ok=True)
-    report = collect_status(cfg, trusted=trusted)
-    functions = _collect_functions(cfg, trusted=trusted)
-    target = _target_name(cfg)
     reversed_dir = getattr(cfg, "reversed_dir", None)
+    scanned: list[Path] | None = None
+    if reversed_dir is not None:
+        reversed_path = Path(reversed_dir)
+        if reversed_path.exists():
+            scanned = scan_files(reversed_path)
+    report = collect_status(cfg, tree=scanned, trusted=trusted)
+    functions = _collect_functions(cfg, trusted=trusted, scanned=scanned)
+    target = _target_name(cfg)
 
-    graph_html, adjacency, spilled_mermaid = _render_graph(cfg, trusted=trusted)
+    graph_html, adjacency, spilled_mermaid = _render_graph(cfg, trusted=trusted, scanned=scanned)
     # Each renderer declares its output content kinds (SiteDataKind),
     # read from its renderer: the function index lists names, addresses, files,
     # statuses, flags and blocker notes; the strings pages list each string's
