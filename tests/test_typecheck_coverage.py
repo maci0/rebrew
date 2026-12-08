@@ -173,6 +173,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "fake_runtime.py",
         "fork_server_preempted.py",
         "fuzz_coverage_toml.py",
+        "fuzz_harness.py",
         "fuzz_metadata_doc.py",
         "fuzz_project_archive.py",
         "hash_seeds.py",
