@@ -62,7 +62,7 @@ def test_arbitrary_bytes(data: bytes) -> None:  # type: ignore[misc]
 
 def test_seed_corpus_passes() -> None:
     """Every committed seed runs clean through the harness (both views)."""
-    assert _SEEDS, "rendered-TOML seed corpus must not be empty"
+    assert _SEEDS, "rendered-TOML seed corpus must not be empty"  # ty: ignore[redundant-condition]
     for seed in _SEEDS:
         assert seed, "rendered-TOML seed must not be empty"
         _run_one_input(seed)

@@ -162,7 +162,7 @@ def test_arbitrary_store_bytes_drive_shared_harness(data: bytes) -> None:  # typ
     """Raw/mutated store bytes through the shared Atheris body."""
     _drive(data)
     # Mutated seed text (structure-aware): keep the seed shape, flip bytes.
-    if _SEED:
+    if _SEED:  # ty: ignore[redundant-condition]
         mutated = bytearray(_SEED)
         for index, value in enumerate(data[:8]):
             mutated[(value * 7 + index) % len(mutated)] = value

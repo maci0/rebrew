@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 lazy from pathlib import Path
-lazy from typing import Any
+lazy from typing import TYPE_CHECKING, Any
 
 import typer
 lazy import tomlkit
@@ -43,7 +43,10 @@ lazy from rebrew.binsync.state import (
 )
 lazy from rebrew.catalog import scan_reversed_dir
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.metadata.bindings import SourceBinding, span_contains_factory
+lazy from rebrew.metadata.bindings import span_contains_factory
+
+if TYPE_CHECKING:
+    from rebrew.metadata.bindings import SourceBinding
 lazy from rebrew.utils import (
     is_safe_c_ident,
     md5_file,

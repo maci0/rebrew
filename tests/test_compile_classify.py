@@ -497,7 +497,7 @@ class TestIsMatched:
     def test_unmatched_statuses(self) -> None:
         # PROVEN bytes differ from the target: not matched.
         unmatched = ("STUB", "NEAR_MATCHING", "SIZE_MISMATCH", "", "COMPILE_ERROR", "PROVEN")
-        assert unmatched, "empty unmatched list would be vacuous"
+        assert unmatched, "empty unmatched list would be vacuous"  # ty: ignore[redundant-condition]
         for status in unmatched:
             assert is_matched(status) is False, status
 

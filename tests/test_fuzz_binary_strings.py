@@ -56,7 +56,7 @@ def test_arbitrary_bytes(data: bytes) -> None:  # type: ignore[misc]
 
 def test_seed_corpus_passes() -> None:
     """Every committed seed runs clean through the harness."""
-    assert _SEEDS, "binary-strings seed corpus must not be empty"
+    assert _SEEDS, "binary-strings seed corpus must not be empty"  # ty: ignore[redundant-condition]
     for seed in _SEEDS:
         assert seed, "binary-strings seed must not be empty"
         _run_one_input(b"\x04" + seed)

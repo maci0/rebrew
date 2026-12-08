@@ -21,7 +21,7 @@ lazy import time
 lazy import warnings
 lazy from collections.abc import Callable
 lazy from pathlib import Path
-lazy from typing import Any, cast
+lazy from typing import TYPE_CHECKING, Any, cast
 
 from rebrew.flag_data import (
     BORLAND_FLAGS,
@@ -38,7 +38,10 @@ from rebrew.flag_data import (
 )
 lazy from rebrew.compiler.cache import CacheBackend, compile_cache_key
 lazy from rebrew.compiler.toolchain_spec import FlagsStyle
-lazy from rebrew.config import ProjectConfig, profile_flags_style
+lazy from rebrew.config import profile_flags_style
+
+if TYPE_CHECKING:
+    from rebrew.config import ProjectConfig
 lazy from rebrew.flags import Checkbox, Flags, FlagSet
 lazy from rebrew.utils import (
     interruptible_pool,
