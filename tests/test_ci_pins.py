@@ -6551,6 +6551,51 @@ class TestCiUvSync:
         assert channel is not None
         assert calls.read_text(encoding="utf-8").strip() == (f"toolchain={channel.group(1)} auto=0")
 
+    def test_ambient_uv_python_git_and_c_env_cannot_reach_the_sync(self, tmp_path: Path) -> None:
+        """Ambient UV_*/PYTHON*/GIT_*/C vars must not reach `uv sync`.
+
+        CI steps invoke the helper directly, bypassing the Makefile scrub,
+        so the helper owns the full cut: an exported UV_INDEX_URL or
+        PYTHONPATH would change what resolves while the step records only
+        the pin. UV_PROJECT_ENVIRONMENT stays (smoke-wheel sets it).
+        """
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        calls = tmp_path / "calls"
+        fake = bindir / "uv"
+        fake.write_text(
+            "#!/bin/sh\n"
+            f'echo "index=${{UV_INDEX_URL:-unset}} python=${{UV_PYTHON:-unset}} '
+            f"path=${{PYTHONPATH:-unset}} git=${{GIT_DIR:-unset}} "
+            f'cflags=${{CFLAGS:-unset}} projenv=${{UV_PROJECT_ENVIRONMENT:-unset}}" >> "{calls}"\n',
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        env = {
+            **os.environ,
+            "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}",
+            "UV_INDEX_URL": "https://evil.example/simple",
+            "UV_PYTHON": "3.11",
+            "PYTHONPATH": "/evil",
+            "GIT_DIR": "/evil/.git",
+            "CFLAGS": "-O0",
+            "UV_PROJECT_ENVIRONMENT": ".venv-pkg",
+        }
+        result = subprocess.run(
+            ["bash", str(self.HELPER), "--locked"],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert calls.read_text(encoding="utf-8").strip() == (
+            "index=unset python=unset path=unset git=unset cflags=unset projenv=.venv-pkg"
+        )
+
     def test_every_workflow_sync_goes_through_the_helper_with_the_apt_policy(self) -> None:
         for path in (CI_YML, SYNC_YML):
             text = path.read_text(encoding="utf-8")
