@@ -1605,6 +1605,8 @@ def serve_command(
 
     Operation, health and metrics requests require the configured bearer
     token. The required --workspace confines all project paths in requests.
+    REBREW_OTLP_ENDPOINT must be https, or http to loopback; plain http to
+    another host needs REBREW_OTLP_ALLOW_HTTP=1 and is warned once at start.
     """
     token = os.environ.get(TOKEN_ENV, "").strip()
     if not token:

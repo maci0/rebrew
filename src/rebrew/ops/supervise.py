@@ -73,7 +73,7 @@ lazy from rebrew.compiler.compile import (
     counting_remote_compiles,
     current_remote_compiles,
 )
-lazy from rebrew.config.constants import OTLP_ENDPOINT_ENV
+lazy from rebrew.config.constants import OTLP_ALLOW_HTTP_ENV, OTLP_ENDPOINT_ENV
 lazy from rebrew.utils import remove_tree
 
 if TYPE_CHECKING:
@@ -106,6 +106,7 @@ FORK_SERVER_WITHOUT_PRELOAD = (
 #: it runs no op and starts no command.
 CHILD_ENVIRONMENT = frozenset(
     {
+        OTLP_ALLOW_HTTP_ENV,
         OTLP_ENDPOINT_ENV,
         telemetry.TRACEPARENT_ENV,
         "HOME",
@@ -686,8 +687,9 @@ def _answer_in_child(
     # under the call's trace: the endpoint rides the scrubbed environment and
     # the open span's traceparent is passed explicitly, because the fork
     # server's child never sees the worker's contextvars.
-    if OTLP_ENDPOINT_ENV in os.environ:
-        environment[OTLP_ENDPOINT_ENV] = os.environ[OTLP_ENDPOINT_ENV]
+    for knob in (OTLP_ENDPOINT_ENV, OTLP_ALLOW_HTTP_ENV):
+        if knob in os.environ:
+            environment[knob] = os.environ[knob]
     environment.update(telemetry.child_environment())
     context = _context()
     receiver, sender = context.Pipe(duplex=False)
@@ -976,7 +978,7 @@ def _child_main(
     from rebrew import __version__
 
     try:
-        stop_telemetry = telemetry.configure_from_env("relumea-rebrew", __version__)
+        stop_telemetry = telemetry.configure_from_env("relumea-rebrew", __version__, warn=False)
     except ValueError:
         # The worker validated the endpoint at serve; a direct dispatch
         # caller may not have.  Export nothing rather than lose the reply.

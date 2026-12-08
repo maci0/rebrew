@@ -149,7 +149,15 @@ OTLP_ENDPOINT_ENV = "REBREW_OTLP_ENDPOINT"
 
 Unset/empty leaves export off.  A set value must be an ``http(s)`` URL with a
 host and no credentials; validated by :func:`validate_http_url` at telemetry
-setup and in ``env_knob_errors``."""
+setup and in ``env_knob_errors``.  Plain ``http://`` to a non-loopback host is
+refused unless :data:`OTLP_ALLOW_HTTP_ENV` is set."""
+
+OTLP_ALLOW_HTTP_ENV = "REBREW_OTLP_ALLOW_HTTP"
+"""Env var letting :data:`OTLP_ENDPOINT_ENV` be plain ``http://`` to a non-loopback host.
+
+For an in-cluster collector behind a network policy.  Unset/empty keeps the
+refusal; parsed strictly by :func:`parse_env_bool`.  When it lets an endpoint
+through, the process logs one warning naming it at telemetry setup."""
 
 #: A local X display, the only form :mod:`rebrew.compiler.headless` can resolve: the
 #: socket probe and the ``/proc`` scan both key on ``/tmp/.X11-unix/X<n>``.

@@ -8341,6 +8341,11 @@ Requests with an unlisted HTTP `Host` authority get 403. `--allowed-hosts`
 Host allow-list; wildcard entries are refused. Include the port when the
 client's `Host` header carries it.
 
+With `REBREW_OTLP_ENDPOINT` set, spans export to that collector. It must be
+`https`, or `http` to loopback; plain `http` to another host exits 2 at start
+unless `REBREW_OTLP_ALLOW_HTTP=1`, which serves and logs one warning naming the
+endpoint ([CONFIG](CONFIG.md)).
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--port` | int | required | TCP port; 0 picks a free one |

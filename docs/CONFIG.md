@@ -735,11 +735,18 @@ rebrew receives.
   download a presigned `url` binary from a private/loopback host.  Unset or
   `0`/`false`/`no`/`off` keeps the SSRF refusal; any other value is a
   `ConfigError` reported by `rebrew cfg effective` before a request runs.
-- `REBREW_OTLP_ENDPOINT`: OTLP/HTTP collector base URL (`http(s)://host:4318`, no
-  credentials). `rebrew ops serve` exports one server span per POST, named
-  `POST /<op>`, continuing the caller's `traceparent`, plus a client span
-  `recompile.compile` whose `traceparent` the recompile request carries. Unset
-  exports nothing; an invalid value stops `serve` at start.
+- `REBREW_OTLP_ENDPOINT`: OTLP/HTTP collector base URL (`https://host:4318`, or
+  `http://` to `localhost`, `127.0.0.1` or `::1`; no credentials). `rebrew ops
+  serve` exports one server span per POST, named `POST /<op>`, continuing the
+  caller's `traceparent`, plus a client span `recompile.compile` whose
+  `traceparent` the recompile request carries. Unset exports nothing; an invalid
+  value, or plain `http://` to any other host without
+  `REBREW_OTLP_ALLOW_HTTP`, stops `serve` at start (exit 2).
+- `REBREW_OTLP_ALLOW_HTTP`: set to `1` to accept `REBREW_OTLP_ENDPOINT` as plain
+  `http://` to a non-loopback host, for an in-cluster collector behind a network
+  policy (`http://otelcol:4318`). Spans then travel unencrypted; `serve` logs one
+  warning naming the endpoint at start. Unset or `0`/`false`/`no`/`off` keeps
+  the refusal; any other value is a `ConfigError`.
 - `TRACEPARENT`: W3C trace-context header (`00-<32 hex>-<16 hex>-<2 hex>`,
   non-zero ids) a caller sets so `rebrew ops serve` continues its trace.
   `rebrew cfg effective` reports a malformed value the runtime would

@@ -164,6 +164,9 @@ from rebrew.config.constants import (
     METADATA_FILENAME as METADATA_FILENAME,
 )
 from rebrew.config.constants import (
+    OTLP_ALLOW_HTTP_ENV as OTLP_ALLOW_HTTP_ENV,
+)
+from rebrew.config.constants import (
     OTLP_ENDPOINT_ENV as OTLP_ENDPOINT_ENV,
 )
 from rebrew.config.constants import (
@@ -521,6 +524,7 @@ __all__ = [
     "KUNA_SPECS_ENV",
     "LLM_PROJECT_ENDPOINT_TRUST_ENV",
     "METADATA_FILENAME",
+    "OTLP_ALLOW_HTTP_ENV",
     "OTLP_ENDPOINT_ENV",
     "PE_RUNNERS",
     "REBREW_FLIRT_SIGS_DIR_ENV",

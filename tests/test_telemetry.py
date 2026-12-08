@@ -155,7 +155,8 @@ def test_export_ignores_ambient_proxy_env(
     assert wire["name"] == "proxy-bypass" and wire.get("traceId") not in (None, "0" * 32)
 
 
-def test_configure_refuses_a_bad_endpoint() -> None:
+def test_configure_refuses_a_bad_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("REBREW_OTLP_ALLOW_HTTP", raising=False)
     for bad in (
         "file:///x",
         "collector:4318",
@@ -166,6 +167,23 @@ def test_configure_refuses_a_bad_endpoint() -> None:
     ):
         with pytest.raises(ValueError, match="REBREW_OTLP_ENDPOINT"):
             telemetry.configure(bad, "s", "v")
+
+
+def test_configure_takes_plain_http_to_a_remote_collector_on_opt_in(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An engine calling configure directly (recoverage) honours the same opt-in."""
+    monkeypatch.setenv("REBREW_OTLP_ALLOW_HTTP", "1")
+    with caplog.at_level("WARNING", logger="rebrew.telemetry"):
+        stop = telemetry.configure("http://otelcol.invalid:4318", "s", "v")
+    stop()
+    assert [r.getMessage() for r in caplog.records] == [
+        "OTLP endpoint http://otelcol.invalid:4318 is plain http: spans travel unencrypted "
+        "(allowed by REBREW_OTLP_ALLOW_HTTP)"
+    ]
+    monkeypatch.setenv("REBREW_OTLP_ALLOW_HTTP", "maybe")
+    with pytest.raises(ValueError, match="REBREW_OTLP_ALLOW_HTTP"):
+        telemetry.configure("http://otelcol.invalid:4318", "s", "v")
 
 
 def test_export_worker_survives_http_protocol_errors(
@@ -404,6 +422,67 @@ def test_serve_refuses_an_invalid_endpoint_at_start(tmp_path: Path) -> None:
     )
     assert done.returncode != 0
     assert "REBREW_OTLP_ENDPOINT must be an http(s) URL" in done.stdout + done.stderr
+
+
+class TestServePlainHttpCollector:
+    """An in-cluster collector on plain http (``http://otelcol:4318``) needs an explicit opt-in."""
+
+    ENDPOINT = "http://otelcol.invalid:4318"
+
+    def _serve(self, tmp_path: Path, extra: dict[str, str]) -> tuple[subprocess.Popen[str], int]:
+        filestore, workspace = _worker_dirs(tmp_path)
+        port = _free_port()
+        process = subprocess.Popen(
+            _rebrew(
+                "ops",
+                "serve",
+                "--port",
+                str(port),
+                "--filestore",
+                str(filestore),
+                "--workspace",
+                str(workspace),
+            ),
+            env={
+                **os.environ,
+                "REBREW_OPS_TOKEN": TOKEN,
+                "REBREW_OTLP_ENDPOINT": self.ENDPOINT,
+                **extra,
+            },
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        return process, port
+
+    def test_refused_without_the_opt_in(self, tmp_path: Path) -> None:
+        process, _ = self._serve(tmp_path, {})
+        _, stderr = process.communicate(timeout=WAIT_SECONDS)
+        assert process.returncode == 2
+        assert "plain http is refused" in stderr
+        assert "REBREW_OTLP_ALLOW_HTTP=1" in stderr
+
+    def test_served_with_the_opt_in_and_one_warning(self, tmp_path: Path) -> None:
+        process, port = self._serve(tmp_path, {"REBREW_OTLP_ALLOW_HTTP": "1"})
+        try:
+            deadline = time.monotonic() + WAIT_SECONDS
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+            while True:
+                assert process.poll() is None, "rebrew ops serve exited"
+                assert time.monotonic() < deadline, "rebrew ops serve did not start"
+                try:
+                    connection.connect()
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            connection.request("GET", "/health", headers={"Authorization": f"Bearer {TOKEN}"})
+            assert connection.getresponse().status == 200
+            connection.close()
+        finally:
+            process.terminate()
+            _, stderr = process.communicate(timeout=WAIT_SECONDS)
+        assert stderr.count(self.ENDPOINT) == 1, stderr
+        assert "unencrypted" in stderr
 
 
 def _command(env: dict[str, str]) -> subprocess.CompletedProcess[str]:

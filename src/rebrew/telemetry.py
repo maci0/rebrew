@@ -29,7 +29,9 @@ lazy from urllib.parse import urlsplit
 
 lazy import httpx
 
+from rebrew.config import OTLP_ALLOW_HTTP_ENV as ALLOW_HTTP_ENV
 from rebrew.config import OTLP_ENDPOINT_ENV as ENDPOINT_ENV
+from rebrew.config import parse_env_bool
 lazy from rebrew.utils import escape_log_text
 
 logger = logging.getLogger(__name__)
@@ -40,6 +42,9 @@ logger = logging.getLogger(__name__)
 
 #: Environment variable that hands the open span to a child process (the W3C trace context variable).
 TRACEPARENT_ENV = "TRACEPARENT"
+
+#: Hosts a plain ``http://`` endpoint may name without :data:`ALLOW_HTTP_ENV`.
+_LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 #: Finished spans waiting for the exporter before new ones are dropped.
 QUEUE_SIZE = 4096
@@ -446,8 +451,14 @@ def configure(endpoint: str, service: str, version: str) -> Callable[[], None]:
 
     Raises :class:`ValueError` for an endpoint that is not an ``http(s)`` URL
     with a host, or that carries userinfo credentials, or that is plain
-    ``http://`` to a non-loopback host.
+    ``http://`` to a non-loopback host while :data:`ALLOW_HTTP_ENV` is unset
+    (``ConfigError`` when it is malformed).  When the opt-in lets such an
+    endpoint through, one warning naming it is logged.
     """
+    return _configure(endpoint, service, version, warn=True)
+
+
+def _configure(endpoint: str, service: str, version: str, *, warn: bool) -> Callable[[], None]:
     parts = urlsplit(endpoint)
     if (
         parts.scheme not in ("http", "https")
@@ -456,15 +467,23 @@ def configure(endpoint: str, service: str, version: str) -> Callable[[], None]:
         or parts.password
     ):
         raise ValueError(f"{ENDPOINT_ENV} must be an http(s) URL without credentials")
-    if parts.scheme == "http" and parts.hostname not in ("localhost", "127.0.0.1", "::1"):
+    if parts.scheme == "http" and parts.hostname not in _LOOPBACK_HOSTS:
         # Spans carry op names, sizes and trace ids; plaintext to a remote
         # collector exposes them on the wire. Refuse, like the LLM and
         # recompile endpoint gates: loopback http stays allowed (local dev
-        # collector), anything else must be https.
-        raise ValueError(
-            f"{ENDPOINT_ENV} must use https for a non-loopback host "
-            f"(got http://{parts.hostname}); plain http is refused"
-        )
+        # collector), anything else must be https or opted in.
+        if not parse_env_bool(ALLOW_HTTP_ENV, os.environ.get(ALLOW_HTTP_ENV, ""), default=False):
+            raise ValueError(
+                f"{ENDPOINT_ENV} must use https for a non-loopback host "
+                f"(got http://{parts.hostname}); plain http is refused unless "
+                f"{ALLOW_HTTP_ENV}=1"
+            )
+        if warn:
+            logger.warning(
+                "OTLP endpoint %s is plain http: spans travel unencrypted (allowed by %s)",
+                endpoint,
+                ALLOW_HTTP_ENV,
+            )
     exporter = _Exporter(endpoint.rstrip("/"), service, version)
     old: _Exporter | None
     with _exporter_lock:
@@ -486,12 +505,16 @@ def configure(endpoint: str, service: str, version: str) -> Callable[[], None]:
     return shutdown
 
 
-def configure_from_env(service: str, version: str) -> Callable[[], None]:
-    """:func:`configure` from :data:`ENDPOINT_ENV`; a no-op shutdown when it is unset."""
+def configure_from_env(service: str, version: str, *, warn: bool = True) -> Callable[[], None]:
+    """:func:`configure` from :data:`ENDPOINT_ENV`; a no-op shutdown when it is unset.
+
+    ``warn`` false skips the opt-in warning (a supervised child, whose worker
+    warned at start).
+    """
     endpoint = os.environ.get(ENDPOINT_ENV, "").strip()
     if not endpoint:
         return lambda: None
-    return configure(endpoint, service, version)
+    return _configure(endpoint, service, version, warn=warn)
 
 
 # ---------------------------------------------------------------------------
