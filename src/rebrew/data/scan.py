@@ -1104,7 +1104,9 @@ def scan_globals(
     # joins against it: each store read fingerprints the store, which opens a
     # SQLite database.
     data_entries = load_data_metadata(metadata_dir, deepcopy=False)
-    data_index = data_file_index(metadata_dir)
+    # Read-only whole-tree snapshot: rows join per file below without
+    # mutation, and the copy=True default would clone every data row.
+    data_index = data_file_index(metadata_dir, copy=False, data_entries=data_entries)
     function_entries = load_metadata(metadata_dir, deepcopy=False) if metadata_dir else {}
     from rebrew.metadata.binding_history import historical_source_files
     from rebrew.workspace.config import walk_up_to_root

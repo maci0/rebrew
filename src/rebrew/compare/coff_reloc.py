@@ -569,7 +569,9 @@ def build_name_to_va(
             from rebrew.metadata.bindings import read_source_bindings
             from rebrew.metadata.data import data_file_index, data_rows_for_path
 
-            index = data_file_index(metadata_dir)
+            # Read-only per-file join below (data_rows_for_path): copy=False
+            # avoids cloning every data row for the whole-tree walk.
+            index = data_file_index(metadata_dir, copy=False, data_entries=meta)
             annotations = []
             for path in iter_sources(cfg.reversed_dir, cfg):
                 try:

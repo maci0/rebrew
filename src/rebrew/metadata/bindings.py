@@ -830,11 +830,14 @@ def _module_index_copy(
 
 def _metadata_module_index(
     entries: dict[tuple[str, int], dict[str, Any]],
+    *,
+    copy: bool = True,
 ) -> dict[tuple[str, int], list[tuple[str, dict[str, Any]]]]:
     key = id(entries)
     with _METADATA_FILE_INDEX_LOCK:
         if _METADATA_MODULE_INDEX_OWNER.get(key) is entries:
-            return _module_index_copy(_METADATA_MODULE_INDEX[key])
+            cached = _METADATA_MODULE_INDEX[key]
+            return _module_index_copy(cached) if copy else cached
     index: dict[tuple[str, int], list[tuple[str, dict[str, Any]]]] = {}
     for (module, va), entry in entries.items():
         index.setdefault((preset_module_key(module), va), []).append((module, entry))
@@ -844,14 +847,15 @@ def _metadata_module_index(
         # this one walked the table would overwrite a newer index.  Keep the
         # stored one, and evict the oldest entries past the cap.
         if _METADATA_MODULE_INDEX_OWNER.get(key) is entries:
-            return _module_index_copy(_METADATA_MODULE_INDEX[key])
+            cached = _METADATA_MODULE_INDEX[key]
+            return _module_index_copy(cached) if copy else cached
         _METADATA_MODULE_INDEX[key] = index
         _METADATA_MODULE_INDEX_OWNER[key] = entries
         while len(_METADATA_MODULE_INDEX) > _METADATA_FILE_INDEX_MAX:
             oldest = next(iter(_METADATA_MODULE_INDEX))
             del _METADATA_MODULE_INDEX[oldest]
             _METADATA_MODULE_INDEX_OWNER.pop(oldest, None)
-    return _module_index_copy(index)
+    return _module_index_copy(index) if copy else index
 
 
 def _module_index_rows(
@@ -869,7 +873,10 @@ def _module_index_rows(
             cached = _METADATA_MODULE_INDEX.get(ident)
             if cached is not None:
                 return [(module, dict(entry)) for module, entry in cached.get(key, ())]
-    return [(module, dict(entry)) for module, entry in _metadata_module_index(entries).get(key, ())]
+    return [
+        (module, dict(entry))
+        for module, entry in _metadata_module_index(entries, copy=False).get(key, ())
+    ]
 
 
 def _file_index_rows(
