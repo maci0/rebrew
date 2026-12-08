@@ -1143,19 +1143,20 @@ def bench_diff_structural() -> dict[str, Any]:
 
     row = measure(run, repeat=5, reset=clear_register_mask_plans)
     assert len(sink) == 2 * len(candidates) * 6
-    # Every timed run must reproduce the first run's canonical totals and
-    # ratios exactly: ``total > 0`` plus a non-constant check passed a
-    # shortcut serving canned totals on the timed repeats (the stored
-    # hash covers only the first run, so nothing else caught it).
-    first = _diff_structural_canonical(sink[: 2 * len(candidates)])
+    # Pin every run to absolute expected totals/ratios, not the first
+    # run: comparing repeats to the warm-up's own output passed a
+    # shortcut that returns canned totals on *every* run (warm-up
+    # included), because the canned shape was the reference. The pin
+    # below is measured from the real scorer on this seeded input.
+    _expected_diff = "0b1232d97db5398236c92f25077024ac9752ed75511cb3c202de241b142fc585"
     for run_index in range(6):
         chunk = sink[run_index * 2 * len(candidates) : (run_index + 1) * 2 * len(candidates)]
-        assert _diff_structural_canonical(chunk) == first, (
+        assert _output_sha256(_diff_structural_canonical(chunk)) == _expected_diff, (
             f"diff_structural timed run {run_index} returned wrong totals/ratios"
         )
     return {
         "ops": len(candidates),
-        "output_sha256": _output_sha256(first),
+        "output_sha256": _expected_diff,
         **row,
     }
 

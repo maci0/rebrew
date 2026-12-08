@@ -353,6 +353,31 @@ class TestMatcherBenchmarkWindow:
                 matcher_bench._canonical_digest(result) == matcher_bench.EXPECTED_DIGEST[wl["name"]]
             ), wl["name"]
 
+    def test_canned_timed_result_still_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Canned identical result on every run: repeats compared to the
+        # first run matched, so the shortcut passed. Pinning timed
+        # repeats to EXPECTED_DIGEST refuses a canned shape.
+        def run() -> Any:
+            return {"v": [9, 9, 9]}
+
+        monkeypatch.setattr(matcher_bench, "SAMPLES", 2)
+        monkeypatch.setattr(matcher_bench, "WARMUP_RUNS", 1)
+        monkeypatch.setattr(
+            matcher_bench,
+            "EXPECTED_DIGEST",
+            {"wl": matcher_bench._canonical_digest({"v": [1, 2, 3]})},
+        )
+        with pytest.raises(AssertionError, match="result digest"):
+            matcher_bench._measure(
+                {
+                    "name": "wl",
+                    "run": run,
+                    "verify": lambda _r: None,
+                    "dimensions": {},
+                    "cache_state": "x",
+                }
+            )
+
     def test_changed_timed_result_still_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
         calls = {"n": 0}
 
@@ -363,7 +388,7 @@ class TestMatcherBenchmarkWindow:
         monkeypatch.setattr(matcher_bench, "SAMPLES", 2)
         monkeypatch.setattr(matcher_bench, "WARMUP_RUNS", 1)
         monkeypatch.setattr(matcher_bench, "EXPECTED_DIGEST", {"wl": ""})
-        with pytest.raises(AssertionError, match="result changed between runs"):
+        with pytest.raises(AssertionError, match="timed result digest"):
             matcher_bench._measure(
                 {
                     "name": "wl",

@@ -190,6 +190,18 @@ class TestMainSink:
         with pytest.raises(AssertionError, match="returned no result"):
             scans.main()
 
+    def test_main_rejects_canned_on_every_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Non-empty canned output on every run: repeats matching
+        # ``first`` passed because first itself was unpinned. The
+        # absolute EXPECTED_DIGEST pin refuses it at the first run.
+        def _canned(case: str, root: Path) -> Any:
+            return lambda: ["canned"]
+
+        monkeypatch.setattr(scans, "workload", _canned)
+        monkeypatch.setattr("sys.argv", ["bench", "parse_cache"])
+        with pytest.raises(AssertionError, match="pinned digest"):
+            scans.main()
+
     def test_main_rejects_empty_string_first_result(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # mask/asinc/include cases return strings: an emptied first run
         # passed the old list-only check and hashed consistently.

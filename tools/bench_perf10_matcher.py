@@ -344,8 +344,15 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
         # digest while timing no work (verify pins shape/spread on the
         # first run only). Re-verifying here, outside the window, refuses
         # an emptied timed repeat instead of reading it as a speedup.
+        # Pin to the absolute EXPECTED_DIGEST, not ``digest`` (the first
+        # run's): a shortcut returning a canned result on every run --
+        # warm-up included -- made the first run the reference, so the
+        # repeats compared equal to the canned shape.
         wl["verify"](result)
-        assert _canonical_digest(result) == digest, f"{wl['name']}: result changed between runs"
+        _d = _canonical_digest(result)
+        # ``expected`` empty only in tests stubbing the pin off; the
+        # real workloads always pin. Fall back to the first run then.
+        assert _d == (expected or digest), f"{wl['name']}: timed result digest != pinned expected"
     # No ``int()`` cast: with an even sample count the median is the mean
     # of the two middle samples, and truncating it would disagree with
     # ``statistics.median(samples)`` -- the stored median must recompute

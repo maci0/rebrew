@@ -283,6 +283,26 @@ class TestBenchmarkInputs:
         with pytest.raises(AssertionError, match="timed repeat ranking differs"):
             bench.bench_todo_rank()
 
+    def test_todo_rank_rejects_canned_on_every_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Canned from call 1: repeats compared to the pre-check run's own
+        # summary made the canned ranking the reference; pinning timed
+        # repeats to EXPECTED refuses it.
+        import rebrew.todo as todo_mod
+
+        monkeypatch.setattr(bench, "REPEAT", 1)
+        monkeypatch.setattr(bench, "measure", _measure_once)
+        orig = todo_mod.rank_by_impact
+
+        def fake(items: Any, *args: Any, **kwargs: Any) -> Any:
+            result = orig(items, *args, **kwargs)
+            for item in result:
+                item.description = "canned"
+            return result
+
+        monkeypatch.setattr(todo_mod, "rank_by_impact", fake)
+        with pytest.raises(AssertionError):
+            bench.bench_todo_rank()
+
     def test_data_inventory_rejects_shortcut_on_timed_repeats_only(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

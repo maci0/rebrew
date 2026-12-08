@@ -307,9 +307,13 @@ def bench_todo_rank() -> dict[str, Any]:
     # themselves unverified, so a shortcut serving stale/empty items on
     # exactly those repeats read as a speedup.
     assert len(sink) == REPEAT + 2, "every timed run must reach rank_by_impact"
-    assert all(summarize(ranked) == (items, categories, digest) for ranked in sink), (
-        "timed repeat ranking differs"
-    )
+    # Pin to EXPECTED, not the pre-check run's summary: a shortcut
+    # returning a canned ranking on every run made the first run the
+    # reference and every repeat matched it.
+    assert all(
+        summarize(ranked) == (expected["items"], expected["categories"], expected["digest"])
+        for ranked in sink
+    ), "timed repeat ranking differs"
     out["output_sha256"] = expected["digest"]
     out["dimensions"] = {
         "metadata_rows": len(existing),
@@ -479,7 +483,17 @@ def bench_data_inventory() -> dict[str, Any]:
     # timed repeats alone must fail here, not read as a speedup. Raw results
     # are summarized here, outside the timed window (see run()).
     assert len(sink) == REPEAT + 2, "every timed run must produce the full inventory"
-    assert all(summarize(entry) == got for entry in sink), (
+    # Pin to EXPECTED, not the pre-check run (``got``): a canned-always
+    # shortcut made the first run the reference for every repeat.
+    _pinned = (
+        expected["sections"],
+        expected["out_of_range"],
+        expected["bss_entries"],
+        expected["bss_gaps"],
+        expected["bss_coverage_bytes"],
+        expected["digest"],
+    )
+    assert all(summarize(entry) == _pinned for entry in sink), (
         "timed run inventory differs from pinned result"
     )
     out["output_sha256"] = expected["digest"]

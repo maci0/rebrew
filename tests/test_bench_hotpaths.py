@@ -1678,6 +1678,27 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="wrong classification"):
             bench.bench_near_diag()
 
+    def test_diff_structural_rejects_canned_totals_on_every_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Canned on every run, warm-up included: comparing repeats to the
+        # first run's own output made the canned shape the reference, so
+        # every run matched and the shortcut read as a speedup. Pinning
+        # to the absolute digest refuses it from run 0.
+        import rebrew.matcher.scoring as scoring_mod
+
+        orig = scoring_mod.diff_functions
+
+        def fake(*args: Any, **kwargs: Any) -> Any:
+            result = orig(*args, **kwargs)
+            result = dict(result or {})
+            result["summary"] = {**result["summary"], "total": 1}
+            return result
+
+        monkeypatch.setattr(scoring_mod, "diff_functions", fake)
+        with pytest.raises(AssertionError, match="returned wrong totals"):
+            bench.bench_diff_structural()
+
     def test_near_diag_output_hash_covers_cfg_frame_and_mutations(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -39,6 +39,27 @@ for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[_var] = "1"
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 
+# Absolute output pins (sha256 of the canonical first-run output):
+# timed repeats used to compare only against the first run, so a
+# workload canned on every run -- first included -- was its own
+# reference and read as a speedup. Re-pin deliberately on a semantics
+# change (see EXPECTED_DIGEST in bench_perf10_matcher).
+EXPECTED_DIGEST = {
+    "parse_cache": "42816293a11623c8a16b2a2ebe6ac764f3db8318005423467f03741135ab1346",
+    "signature_walk": "2d68398c0b707dce7e868b8ff2e1976f9e7918a1091289cb868a5a319a913c95",
+    "mask_conventions": "467245689c47bf0553a196a735703698682f2c49342c3a402296c5ec97781951",
+    "variable_text": "316586bcaae69bd6e92ff8913b7c6e7f3effdd2867429ee0e4b33d78c41c82ff",
+    "anchor_comments": "f06680f97650a9327791c18d14f315cfae13cd365c1a1bf23b0ee71bcb003b6d",
+    "data_bindings": "57281b6b3e91b5cd1918866a6331d03298e8b2f4bb5801180f6b1b97a437f7dd",
+    "prototype_lines": "90cabfb8a95a17d03a931f0f2c100e978efafc94522e61962ef794a9fc341cfd",
+    "variable_lines": "ecc24e9b7ca4bd1154644ae32b357f108a8ec8202fff2738f0e26212ed464f26",
+    "asm_tokens": "5c663b98f09de9861e5d89466e8c69e57e1f189b401336f28d415338bd6a4318",
+    "pointer_names": "5c5126fcb51d5bf97b7aaca39b06f0dac420c7ff91b8d149ad21975d98c9d83d",
+    "include_scan": "ea09914292f486dac557aa93acdefdb9bf2e54d05c9c8628f14caf185c7d31f1",
+    "struct_scan": "18b568eef4bc38f54e17691e3ffd12c5342fdb679b86396de0331d42ced2ac8e",
+    "named_string_reuse": "7d342fb5d5be70e800436519c0d971e91c5bdcc6f6a9cf901fc136ec49a24318",
+}
+
 CASES = (
     "parse_cache",
     "signature_walk",
@@ -355,6 +376,10 @@ def main() -> int:
             f"{args.case}: workload returned no result; refusing to time an empty path"
         )
         output = json.dumps(first, sort_keys=True, default=_serialize).encode()
+        assert hashlib.sha256(output).hexdigest() == EXPECTED_DIGEST[args.case], (
+            f"{args.case}: first-run output differs from the pinned digest; "
+            "refusing to time different work (re-pin on a semantics change)"
+        )
         # Sink every run so timed repeats themselves are verified: checking
         # one extra run after measure verified none of them, so a workload
         # emptied on exactly the timed repeats passed as a speedup.
@@ -386,6 +411,17 @@ def main() -> int:
         assert all(seen == first for seen in observed), (
             f"{args.case}: timed repeat output differs from first run"
         )
+        # Repeats also pin to the absolute digest, not only the first
+        # run: the first-run check above already refuses a canned
+        # everywhere workload, this refuses a repeat drifting to a
+        # different (but self-consistent) shape."""
+        assert all(
+            hashlib.sha256(
+                json.dumps(seen, sort_keys=True, default=_serialize).encode()
+            ).hexdigest()
+            == EXPECTED_DIGEST[args.case]
+            for seen in observed
+        ), f"{args.case}: timed repeat output differs from pinned digest"
         cpu_median = timing["cpu_seconds"]
         # A compare baseline from a different input edition measures a
         # different workload, not a speedup: refuse before printing one.
