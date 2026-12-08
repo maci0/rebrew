@@ -76,6 +76,8 @@ _ADVANCE_EM = 1233 / 2048
 #: Footer notes run from the left margin to the right one the date aligns to.
 _NOTE_LEFT, _NOTE_RIGHT = 24, 691
 _NOTE_LEADING = 20
+#: Line step of a target name that wraps.
+_NAME_LEADING = 18
 
 
 #: Panel text runs from x=40 to the bars' right end; a bar label stops this
@@ -141,7 +143,20 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
     *date* is the snapshot label printed in the corner. Block area is a
     function count, not byte coverage.
     """
-    heights = {name: 56 + 5 * ((len(items) + 132) // 133) for name, items in rows.items()}
+    counts = {name: f"{len(items):,} blocks, including libraries" for name, items in rows.items()}
+    # A name wraps short of its right-aligned count; each extra line lowers the blocks.
+    names = {
+        name: _wrap(
+            name,
+            _VALUE,
+            _NOTE_RIGHT - len(count) * _CAPTION * _ADVANCE_EM - _PERCENT_GAP - _NOTE_LEFT,
+        )
+        for name, count in counts.items()
+    }
+    heights = {
+        name: 56 + _NAME_LEADING * (len(names[name]) - 1) + 5 * ((len(items) + 132) // 133)
+        for name, items in rows.items()
+    }
     notes = _note_lines(
         [
             "Library and PROVEN blocks do not count as C byte matches.",
@@ -182,17 +197,20 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
     ]
     y = 76
     for name, items in rows.items():
-        parts.append(
-            f'<text x="24" y="{y + 16}" font-size="{_VALUE}" fill="{_TEXT}">{_svg_text(name)}</text>'
-        )
+        for index, line in enumerate(names[name]):
+            parts.append(
+                f'<text x="24" y="{y + 16 + _NAME_LEADING * index}" font-size="{_VALUE}" '
+                f'fill="{_TEXT}">{_svg_text(line)}</text>'
+            )
         parts.append(
             f'<text x="691" y="{y + 16}" text-anchor="end" font-size="{_CAPTION}" '
-            f'fill="{_MUTED}">{len(items):,} blocks, including libraries</text>'
+            f'fill="{_MUTED}">{counts[name]}</text>'
         )
+        top = y + 30 + _NAME_LEADING * (len(names[name]) - 1)
         paths: dict[str, list[str]] = {state: [] for state in MAP_COLORS}
         for index, (_, state) in enumerate(sorted(items)):
             x = 24 + index % 133 * 5
-            cy = y + 30 + index // 133 * 5
+            cy = top + index // 133 * 5
             paths[state].append(f"M{x} {cy}h4v4h-4z" + ("m1 1v2h2v-2z" if state in _HOLLOW else ""))
         for state, commands in paths.items():
             if commands:
@@ -350,7 +368,11 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         parts.append("")
         alt.append(f"{name}:")
         grown = block(
-            y + 27, _wrap(name, _VALUE, _PANEL_RIGHT - _PANEL_LEFT), _VALUE, _TEXT, leading=18
+            y + 27,
+            _wrap(name, _VALUE, _PANEL_RIGHT - _PANEL_LEFT),
+            _VALUE,
+            _TEXT,
+            leading=_NAME_LEADING,
         )
         if data:
             metrics = target.get("data", {})

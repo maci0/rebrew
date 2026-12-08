@@ -222,6 +222,26 @@ class TestCliFigures:
         lines = _assert_text_fits(_figure(mode))
         assert note in " ".join(lines)
 
+    def test_long_target_names_keep_clear_of_the_block_count(self, project: Path) -> None:
+        """A target name ran under the map's right-aligned block count."""
+        name = "GAME_" + "DEDICATED_SERVER_" * 4
+        config = project / "rebrew-project.toml"
+        config.write_text(
+            config.read_text(encoding="utf-8").replace('"GAME"', f'"{name}"'), encoding="utf-8"
+        )
+        status = CliRunner().invoke(app, ["status", "--json"])
+        assert status.exit_code == 0, status.output
+        (project / "status.json").write_text(status.stdout, encoding="utf-8")
+        root = _figure("map")
+        lines = _assert_text_fits(root)
+        assert name in "".join(lines), lines
+        assert "5 blocks, including libraries" in lines
+        names = [t for t in root.iter(f"{_SVG}text") if t.attrib["font-size"] == "15"]
+        first_block = min(
+            float(path.attrib["d"][1:].split()[1].split("h")[0]) for path in _cells(root)
+        )
+        assert max(float(t.attrib["y"]) for t in names) < first_block
+
     @pytest.mark.parametrize("mode", ["summary", "data"])
     def test_big_counts_keep_bar_labels_clear_of_the_percentages(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
