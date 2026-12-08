@@ -6707,9 +6707,22 @@ class TestBenchBuildModeGate:
             buf = ""
         if buf:
             joined.append((start, buf))
+        # Mode an earlier ``export PYTHONOPTIMIZE=...`` line set for the
+        # rest of this file (``unset`` clears it to standard). The
+        # per-line scan below never saw a split assignment: ``export
+        # PYTHONOPTIMIZE=1`` on its own line above the bench recipe
+        # optimized every later figure line unseen, the mirror of the
+        # standard export the sibling profiling-recipes gate tracks.
+        exported_mode: str | None = None
         for lineno, line in joined:
             if line.lstrip().startswith("#"):
                 continue
+            if re.search(r"\bexport\b[^|;&]*?\bPYTHONOPTIMIZE\s*=", line):
+                _exported = _pythonoptimize_mode(line)
+                if _exported is not None:
+                    exported_mode = _exported
+            elif re.search(r"\bunset\s+PYTHONOPTIMIZE\b", line):
+                exported_mode = "standard"
             # Timed MSVC/CMake compile: shipped mode is ``/O2`` /
             # CMAKE_BUILD_TYPE=Release (``buildsys/cmake_tc`` defaults
             # an omitted build type to Release). A timed ``cl /Od``,
@@ -6935,12 +6948,20 @@ class TestBenchBuildModeGate:
                     continue
             # Any assignment CPython reads as optimized (not only
             # =[1-9]: yes/false/0junk/... optimize too) fails unless a
-            # standard pin (env -u / =0-value / unset) follows it.
+            # standard pin (env -u / =0-value / unset) follows it. An
+            # optimized mode exported on an earlier line inherits the
+            # same way: the figure line needs its own standard pin.
             if _pythonoptimize_mode(line) == "optimized":
                 _last = line.rfind("PYTHONOPTIMIZE")
                 pin = self._STANDARD_PIN.search(line, _last + len("PYTHONOPTIMIZE"))
                 if pin is None:
                     hits.append(f"{path}:{lineno}: {line.strip()}")
+            elif (
+                exported_mode == "optimized"
+                and _pythonoptimize_mode(line) != "standard"
+                and self._STANDARD_PIN.search(line) is None
+            ):
+                hits.append(f"{path}:{lineno}: {line.strip()}")
         return hits
 
     def test_offenders_catch_doubled_and_split_optimized_flags(self, tmp_path: Path) -> None:
@@ -6961,6 +6982,28 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 4, offenders
+
+    def test_offenders_catch_exported_optimized_assignment(self, tmp_path: Path) -> None:
+        # Regression pin for the split-assignment shape: an exported
+        # optimized assignment on its own line sets the mode for every
+        # later figure line in the file, unseen by the per-line scan.
+        # A standard pin on the figure line itself wins for that
+        # command (``=0`` prefix or ``env -u``), and ``unset`` clears
+        # the inherited mode for the lines after it.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "export PYTHONOPTIMIZE=1\n"
+            "python tools/bench_hotpaths.py --json\n"
+            "PYTHONOPTIMIZE=0 python tools/bench_hotpaths.py --json\n"
+            "env -u PYTHONOPTIMIZE python tools/bench_hotpaths.py --json\n"
+            "unset PYTHONOPTIMIZE\n"
+            "python tools/bench_hotpaths.py --json\n"
+            "export PYTHONOPTIMIZE=0\n"
+            "python tools/bench_hotpaths.py --json\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 1, offenders
 
     def test_offenders_catch_versioned_uv_and_timeit_spellings(self, tmp_path: Path) -> None:
         # A versioned interpreter, a ``uv run`` prefix, and ``-m timeit``
