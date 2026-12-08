@@ -370,24 +370,19 @@ def collect_active_functions(
             # A near-diag STRUCTURAL verdict means the diff is control-flow
             # layout, not a flag/padding quick-win, so demote it rather than
             # offering it as one.
-            if "STRUCTURAL" in blocker:
+            structural = "STRUCTURAL" in blocker
+            if structural:
                 category = CAT_IMPROVE_MATCH
                 desc = f"Needs implementation/fixing — Blocked: {truncate_text(blocker, 70)}"
-                cmd = f"rebrew diff 0x{va:08x}"
             elif blocker:
                 desc += f" — Blocked: {truncate_text(blocker, 60)}"
-                if calc_delta <= 4:
-                    # Use the VA instead of a reversed_dir-relative path: rebrew diff calls
-                    # resolve_source_arg from the project root.
-                    cmd = f"rebrew diff 0x{va:08x}"
-                else:
-                    cmd = f"rebrew match flags 0x{va:08x}"
-            elif calc_delta <= 4:
-                # Use the VA instead of a reversed_dir-relative path: rebrew diff calls
-                # resolve_source_arg from the project root.
-                cmd = f"rebrew diff 0x{va:08x}"
-            else:
-                cmd = f"rebrew match flags 0x{va:08x}"
+            # Use the VA instead of a reversed_dir-relative path: rebrew diff calls
+            # resolve_source_arg from the project root.
+            cmd = (
+                f"rebrew diff 0x{va:08x}"
+                if structural or calc_delta <= 4
+                else f"rebrew match flags 0x{va:08x}"
+            )
 
         else:
             category = CAT_IMPROVE_MATCH
