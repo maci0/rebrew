@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** `docs/PERFORMANCE.md` 6.99.0 entry again reads 217 leaf commands at `c3b9b936` (228 is the current count), marks the 6.95.0 `make jobs-check` result as baseline-only (target removed with the Go jobs service in 6.98.0), and `crossover` docs name rapidfuzz `LCSseq`, not `difflib`.
 - **Fixed:** `make fix` now also writes formatting (`ruff format`) before `ruff check --fix`, so it clears both halves of `make lint` (`ruff check` + `ruff format --check`) instead of leaving format drift to fail the next run; the documented `uv run` one-offs in `tools/` docstrings and `docs/PERFORMANCE.md`, `docs/FLIRT_SIGNATURES.md`, `docs/CORDIS.md` now pin `--managed-python --python 3.15.2` like the Makefile gates, and `test_documented_uv_run_lines_pin_the_managed_interpreter` covers those surfaces.
 - **Fixed:** `cli.require_non_negative` no longer names a `--top` flag no command defines (the row-count options are `--count` and `--limit`; `--top-strings` on `binary analyze` is distinct).
 - **Perf:** function discovery's eh_frame, ELF-symbol, and merged-inventory section probes now binary-search a sorted `(va, end)` index with prefix-max ends instead of linear `any(...)` scans per extent, symbol, and function.

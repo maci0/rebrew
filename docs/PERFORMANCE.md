@@ -26,7 +26,7 @@ and production cache hit rates are unknown.
 
 | Surface | Entry points and scale |
 | --- | --- |
-| CLI, Python libraries, and plugins | At `c3b9b936`, the CLI reference records 228 leaf commands and 34 groups, including the root. The [Guild ledger](PERFORMANCE_GUILD_COMMANDS.tsv) covers the earlier command set. This pass sampled fresh CLI startup, status, Win16 comparison, metadata storage, format parsing and coverage. It inspected the discovery, source, catalog, build, verification, matching, proof and Ghidra/BinSync boundaries. |
+| CLI, Python libraries, and plugins | At `c3b9b936`, the CLI reference records 217 leaf commands and 34 groups, including the root. The [Guild ledger](PERFORMANCE_GUILD_COMMANDS.tsv) covers the earlier command set. This pass sampled fresh CLI startup, status, Win16 comparison, metadata storage, format parsing and coverage. It inspected the discovery, source, catalog, build, verification, matching, proof and Ghidra/BinSync boundaries. |
 | Dashboard and report delivery | `coverage serve` HTML, deferred JS, favicon, bootstrap, summary, paging, filters, history, globals and health. `coverage report` renders portable, script-free HTML and compressed sidecars. The portable fixture has 6,335 functions and 8,000 globals. Browser runs start with 40 rows and append 500. |
 | Python operations | `ops call` and `ops serve` share 47 operations. Local handler replay drives `call_references` on the checked-in 129,350-byte PE and checks 198 results. The Go jobs service moved out of this repo in 6.98.0. |
 | Compilation and integrations | CMake and objdiff drivers, local compiler profiles, Docker/Podman/unshare, remote compile, metadata TOML/SQLite and optional PostgreSQL, Ghidra/BinSync, and optional model seeding. The Linux C namespace helper was built with the host compiler. There is no native GUI. |
@@ -302,8 +302,9 @@ concurrent-user distributions remain unknown.
   Fixture availability, host load and instrumentation differ between the
   baseline clone and patched worktree. Local
   `make test-one` for the new gate took 0.73 / 2.64 s and
-  `make cli-contract` 0.52 / 0.56 s (21 each). `make jobs-check` passed,
-  including Windows cross-vet/build and Linux race tests. Three warmed Go
+  `make cli-contract` 0.52 / 0.56 s (21 each). At that baseline,
+  `make jobs-check` passed, including Windows cross-vet/build and Linux
+  race tests; the target no longer exists in this tree. Three warmed Go
   race invocations took 4.92–8.13 s, median 8.12 s including the Go driver.
 - The in-process Go HTTP replay used four logical CPUs, a discarded log
   sink and 1,536 requests per route and concurrency, after 32 warm-ups.

@@ -24,7 +24,7 @@ Packaged `mut_*` ops under `mutations/` → `ALL_MUTATIONS` in `mutator.py`. New
 
 - **Keep precedence when splicing.** An operator that moves a captured subexpression into a tighter position (subscript base or index, operand of `+`/`*`, before `.`/`->`/`++`) takes it through `runtime.operand_bytes`, which parenthesizes anything that does not already bind as tightly as a postfix operator; wrap a generated `*(...)` in parentheses when `runtime.under_postfix(expr)`. Raw splicing turned `a[i + 1]` into `i + 1[a]` (= `i + a[1]`) and `*((char*)p + i)` into `(char*)p[i]`: valid C with a different value, so no validator catches it. Test each operator on a compound operand and under a postfix parent.
 - **Scope is per source, in bytes.** `BinaryMatchingGA._mutate` locates the target function in each source (`_find_function_range`) and sets the scope around that one `mutate_code` call; `mutate_code` shifts it past the preamble by the preamble's UTF-8 byte length. A range cached from another source, or measured in characters, drifts into sibling functions.
-- **Crossover cuts only where the parents align.** `difflib` matching blocks
+- **Crossover cuts only where the parents align.** RapidFuzz `LCSseq` matching blocks
   over body lines prevent accidental drops or repeats from mismatched line
   indexes. The child can inherit edits from either parent and must pass
   `quick_validate`. Identical parents return the parent.
