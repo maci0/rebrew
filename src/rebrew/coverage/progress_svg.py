@@ -3,6 +3,7 @@
 from typing import Any
 lazy import json
 lazy import sys
+lazy import textwrap
 lazy from collections import Counter
 lazy from html import escape
 lazy from pathlib import Path
@@ -65,6 +66,23 @@ _CAPTION = _px("size-caption")  # 13: chip text, dates, footnotes
 # Mono stack with quotes doubled for the attribute.
 _FONT = TOKENS["mono"].replace('"', "&quot;")
 
+#: Widest glyph advance among the mono faces ``_FONT`` names, in em: DejaVu
+#: Sans Mono's 1233/2048 (Liberation Mono and Noto Sans Mono measure 0.600).
+_ADVANCE_EM = 1233 / 2048
+#: Footer notes run from the left margin to the right one the date aligns to.
+_NOTE_LEFT, _NOTE_RIGHT = 24, 691
+_NOTE_LEADING = 20
+
+
+def _note_lines(notes: list[str]) -> list[str]:
+    """*notes* wrapped at spaces to the footer width at caption size.
+
+    Measured with the widest advance of the named faces, so a footer wraps
+    instead of running past the 715px canvas whichever face renders it.
+    """
+    columns = int((_NOTE_RIGHT - _NOTE_LEFT) / (_CAPTION * _ADVANCE_EM))
+    return [line for note in notes for line in textwrap.wrap(note, columns)]
+
 
 def collect_map(report: dict[str, Any]) -> dict[str, list[tuple[int, str]]]:
     """Use Rebrew's target selection, inventory and effective-verdict APIs."""
@@ -110,7 +128,13 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
     function count, not byte coverage.
     """
     heights = {name: 56 + 5 * ((len(items) + 132) // 133) for name, items in rows.items()}
-    height = 150 + sum(heights.values())
+    notes = _note_lines(
+        [
+            "Library and PROVEN blocks do not count as C byte matches.",
+            "Blocks do not measure code size.",
+        ]
+    )
+    height = 150 + sum(heights.values()) + _NOTE_LEADING * (len(notes) - 1)
     # role="img" hides <text> from assistive tech; counts also live in <desc>.
     detail = " ".join(
         f"{name}: {len(items):,} blocks including libraries"
@@ -169,9 +193,11 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         parts.append(
             f'<text x="{x + 15}" y="{cy + 9}" font-size="{_CAPTION}" fill="{_MUTED}">{label}</text>'
         )
-    parts.append(
-        f'<text x="24" y="{y + 55}" font-size="{_CAPTION}" fill="{_MUTED}">Library and PROVEN blocks do not count as C byte matches. Blocks do not measure code size.</text>'
-    )
+    for index, line in enumerate(notes):
+        parts.append(
+            f'<text x="{_NOTE_LEFT}" y="{y + 55 + _NOTE_LEADING * index}" '
+            f'font-size="{_CAPTION}" fill="{_MUTED}">{_svg_text(line)}</text>'
+        )
     parts.extend(["</g>", "</svg>"])
     return "\n".join(parts) + "\n"
 
@@ -185,7 +211,21 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
     in *report* raise ``ValueError`` rather than rendering a misleading bar.
     """
     targets = report["targets"]
-    height = 140 + 216 * len(targets)
+    notes = _note_lines(
+        [
+            "Byte bar covers initialized .data + .rdata; excludes BSS and copied imports.",
+            "Stored verdicts; records include BSS/views.",
+            "Content checks do not establish storage ownership.",
+            "Placement: map/COFF symbols, bounded aliases and section-relative layout spans.",
+        ]
+        if data
+        else [
+            "Code accounting includes libraries and padding.",
+            "C counts exclude whole-function assembly. PROVEN is not a byte match.",
+            "Stored verdicts and existing images; not fresh verification.",
+        ]
+    )
+    height = 100 + 216 * len(targets) + _NOTE_LEADING * len(notes)
     title = "Data verification" if data else "Reconstruction status"
     description = (
         "Three bars per target: verified initialized .data and .rdata bytes, verified "
@@ -398,30 +438,9 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             MAP_COLORS["EXACT"][0] if equal else STATUS_HEX["NEAR_MATCHING"],
         )
 
-    y = 80 + 216 * len(targets)
-    text(
-        24,
-        y + 10,
-        "Byte bar covers initialized .data + .rdata; excludes BSS and copied imports."
-        if data
-        else "Code accounting includes libraries and padding; C counts exclude whole-function assembly.",
-        _CAPTION,
-    )
-    text(
-        24,
-        y + 30,
-        "Stored verdicts; records include BSS/views. Content checks do not establish storage ownership."
-        if data
-        else "Stored verdicts and existing images; not fresh verification. PROVEN is not a byte match.",
-        _CAPTION,
-    )
-    if data:
-        text(
-            24,
-            y + 49,
-            "Placement: map/COFF symbols, bounded aliases and section-relative layout spans.",
-            _CAPTION,
-        )
+    y = 90 + 216 * len(targets)
+    for index, line in enumerate(notes):
+        text(_NOTE_LEFT, y + _NOTE_LEADING * index, line, _CAPTION)
     parts[2] = f'<desc id="description">{_svg_text(description + " " + " ".join(alt))}</desc>'
     parts.extend(["</g>", "</svg>"])
     return "\n".join(parts) + "\n"

@@ -22,6 +22,13 @@ from rebrew.theme import LIGHT, TOKENS
 
 _SVG = "{http://www.w3.org/2000/svg}"
 
+#: Widest glyph advance of the faces the figures name, in em: DejaVu Sans
+#: Mono is 1233/2048; Liberation Mono and Noto Sans Mono measure 0.600.
+_MONO_ADVANCE = 1233 / 2048
+
+#: The figure margins the header date and the panels align to.
+_LEFT, _RIGHT = 24, 691
+
 _PROJECT_TOML = """\
 [project]
 name = "svgprobe"
@@ -118,6 +125,49 @@ class TestCliFigures:
         assert len(set(legend.values())) == len(legend), legend
         cells = {path.attrib["fill"] for path in root.iter(f"{_SVG}path")}
         assert {legend["Size differs"], legend["Compile error"]} <= cells
+
+    @pytest.mark.parametrize(
+        ("mode", "note"),
+        [
+            (
+                "map",
+                "Library and PROVEN blocks do not count as C byte matches. "
+                "Blocks do not measure code size.",
+            ),
+            (
+                "summary",
+                "Code accounting includes libraries and padding. "
+                "C counts exclude whole-function assembly.",
+            ),
+            (
+                "data",
+                "Stored verdicts; records include BSS/views. "
+                "Content checks do not establish storage ownership.",
+            ),
+        ],
+    )
+    def test_every_text_line_fits_inside_the_figure(
+        self, project: Path, mode: str, note: str
+    ) -> None:
+        """Measured with the widest advance of the named mono faces, not by eye.
+
+        Each *note* ran past the 715px canvas on one line; it now spans
+        lines that fit and still reads in full.
+        """
+        root = _figure(mode)
+        assert root.attrib["width"] == "715"
+        height = float(root.attrib["height"])
+        lines = []
+        for text in root.iter(f"{_SVG}text"):
+            line = "".join(text.itertext())
+            lines.append(line)
+            width = len(line) * int(text.attrib["font-size"]) * _MONO_ADVANCE
+            x = float(text.attrib["x"])
+            anchor = text.attrib.get("text-anchor", "start")
+            left = x - width if anchor == "end" else x - width / 2 if anchor == "middle" else x
+            assert left >= _LEFT and left + width <= _RIGHT, (line, left, left + width)
+            assert float(text.attrib["y"]) < height
+        assert note in " ".join(lines)
 
 
 def test_progress_svg_stdin_is_utf8_not_locale_encoding(
