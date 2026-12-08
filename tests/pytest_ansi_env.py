@@ -265,6 +265,17 @@ _MISSING_GROUPS: tuple[tuple[str, str, str], ...] = (
     ("declib", "'binsync' extra (declib)", "SKIPPED-binsync: binsync tests not run"),
     ("resembl", "'similarity' group (resembl)", "SKIPPED-similarity: similarity tests not run"),
     ("m2c", "'m2c' group (m2c)", "SKIPPED-m2c: m2c end-to-end test not run"),
+    # Core dependency (not an extra): ``make test`` installs it with the
+    # default groups, but a bare ``uv run --no-default-groups pytest``
+    # venv lacks it and ``test_drift`` then collects zero tests. Named
+    # here so that skip prints like the extra gates instead of reading
+    # as a full green run; the fix line below still applies (``make
+    # setup`` restores the default groups).
+    (
+        "capstone",
+        "core 'capstone' (no-default-groups venv)",
+        "SKIPPED-capstone: capstone tests not run",
+    ),
 )
 
 
@@ -379,6 +390,11 @@ _GATED_FILES: dict[str, frozenset[str]] = {
     # reason naming it. The CI test job syncs the group now; a bare run
     # without it names the skip here instead.
     "m2c": frozenset({"test_decompiler"}),
+    # Whole-module ``importorskip("capstone")`` in ``test_drift`` collects
+    # zero tests without it, so ``-rs`` stays silent on a bare run;
+    # ``test_cu_map`` gates only some tests on it, named here so a bare
+    # run says so.
+    "capstone": frozenset({"test_drift", "test_cu_map"}),
 }
 
 

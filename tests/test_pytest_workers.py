@@ -290,6 +290,39 @@ class TestMissingExtrasWarning:
             f" expected={ {k: sorted(v) for k, v in expected.items()} }"
             f" actual={ {k: sorted(v) for k, v in actual.items()} }"
         )
+        # A whole-module gate on a module absent from ``_MISSING_GROUPS``
+        # derives nothing above (the probes only cover listed modules),
+        # so it would collect zero tests without its dependency and read
+        # as full green — ``test_drift`` on capstone did exactly this.
+        # Per-test ``importorskip`` calls inside a body still collect
+        # their test and ``-rs`` names them, so only column-0 calls count.
+        import ast
+
+        unlisted: set[str] = set()
+        listed = set(modules)
+        for path in sorted((_ROOT / "tests").glob("test_*.py")):
+            if path.name == Path(__file__).name:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in tree.body:
+                value: ast.expr | None = None
+                if isinstance(node, ast.Expr | ast.Assign | ast.AnnAssign):
+                    value = node.value
+                if (
+                    isinstance(value, ast.Call)
+                    and isinstance(value.func, ast.Attribute)
+                    and value.func.attr == "importorskip"
+                    and value.args
+                    and isinstance(value.args[0], ast.Constant)
+                    and isinstance(value.args[0].value, str)
+                    and value.args[0].value.split(".", 1)[0] not in listed
+                ):
+                    unlisted.add(f"{path.name}: {value.args[0].value}")
+        assert not unlisted, (
+            "whole-module importorskip gates on modules missing from "
+            "_MISSING_GROUPS (add the module there and to _GATED_FILES, "
+            f"or move the gate into the test body): {sorted(unlisted)}"
+        )
 
 
 def test_the_frozen_graph_is_released_at_session_end(tmp_path: Path) -> None:
