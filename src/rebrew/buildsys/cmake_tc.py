@@ -683,12 +683,21 @@ def _default_warm_workers() -> int:
 
     ``os.cpu_count()`` ignores affinity (taskset/cgroup cpuset), so a pinned
     process would mint sandboxes it can never run concurrently.  Prefer
-    ``os.process_cpu_count()`` (affinity and cgroup quota, Python 3.13+) and
-    fall back to ``cpu_count``.
+    ``os.process_cpu_count()`` (affinity and cgroup quota, Python 3.13+),
+    then ``sched_getaffinity``, then ``cpu_count``.
     """
     process_cpu_count = getattr(os, "process_cpu_count", None)
     count = process_cpu_count() if process_cpu_count is not None else None
-    return count or os.cpu_count() or 1
+    if count:
+        return count
+    if hasattr(os, "sched_getaffinity"):
+        try:
+            affinity = len(os.sched_getaffinity(0))
+        except OSError:
+            affinity = 0
+        if affinity:
+            return affinity
+    return os.cpu_count() or 1
 
 
 def warm_sessions_main(

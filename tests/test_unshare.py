@@ -1649,8 +1649,8 @@ class TestWarmSessions:
         ``os.cpu_count()`` ignores affinity (taskset/cgroup cpuset): a process
         pinned to fewer CPUs would mint warm sandboxes it can never run
         concurrently.  ``_default_warm_workers`` reads
-        ``os.process_cpu_count()`` first, falling back to ``cpu_count`` only
-        when it reports nothing.
+        ``os.process_cpu_count()`` first, then ``sched_getaffinity``, falling
+        back to ``cpu_count`` only when both report nothing.
         """
         from rebrew.buildsys import cmake_tc
 
@@ -1658,6 +1658,9 @@ class TestWarmSessions:
         monkeypatch.setattr(os, "process_cpu_count", lambda: 2)
         assert cmake_tc._default_warm_workers() == 2
         monkeypatch.setattr(os, "process_cpu_count", lambda: None)
+        monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1})
+        assert cmake_tc._default_warm_workers() == 2
+        monkeypatch.delattr(os, "sched_getaffinity", raising=False)
         assert cmake_tc._default_warm_workers() == 16
         monkeypatch.setattr(os, "cpu_count", lambda: None)
         assert cmake_tc._default_warm_workers() == 1
