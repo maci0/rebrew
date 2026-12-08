@@ -36,8 +36,8 @@ from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
 from tools.bench_hotpaths import _clear_parse_caches as _clear_parse_caches
+from tools.bench_hotpaths import git_provenance, refuse_optimized_mode
 from tools.bench_hotpaths import measure as _measure
-from tools.bench_hotpaths import refuse_optimized_mode
 
 SEED = 20260629
 REPEAT = 9
@@ -120,24 +120,27 @@ def bench_depgraph_build() -> dict[str, Any]:
         root = Path(d)
         funcs, _ = _make_dep_tree(root, rng)
 
-        sink: list[tuple[tuple[int, int], str]] = []
+        sink: list[tuple[tuple[int, int], Any]] = []
 
         def run() -> tuple[int, int]:
             nodes, edges, dispatch = build_graph(root)
             assert not dispatch
             got = (len(nodes), len(edges))
-            # Content digest beside the counts: a shortcut returning the
-            # right counts over wrong/placeholder edges passed counts-only
-            # pins while timing no graph build. Sorted keys/edges keep the
-            # digest order-free; pinned per run below.
-            digest = _output_sha256([sorted(nodes), sorted(map(list, edges))])
-            sink.append((got, digest))
+            # Sink raw graph only: content digest computed after timing
+            # (see struct_extract_recover). Hashing sorted nodes/edges
+            # inside the window charged harness sort+json+sha256 to
+            # every sample, so a build_graph regression sank under
+            # digest speed. Pinned per run below.
+            sink.append((got, (sorted(nodes), sorted(map(list, edges)))))
             return got
+
+        def _digest_of(entry: tuple[tuple[int, int], Any]) -> str:
+            return _output_sha256(list(entry[1]))
 
         got = run()
         expected = EXPECTED["depgraph_build"]
         assert got == tuple(expected), (got, expected)
-        assert sink[-1][1] == EXPECTED_DIGEST["depgraph_build"], sink[-1][1]
+        assert _digest_of(sink[-1]) == EXPECTED_DIGEST["depgraph_build"], sink[-1][1]
 
         def reset() -> None:
             # Cold per sample via the shared full clear: parse memos alone
@@ -163,7 +166,10 @@ def bench_depgraph_build() -> dict[str, Any]:
         # measure. ``>= 2`` passed if every timed repeat skipped the work
         # after a memo shortcut.
         assert len(sink) == REPEAT + 2, "every timed run must reach build_graph"
-        assert all(g == (tuple(expected), EXPECTED_DIGEST["depgraph_build"]) for g in sink)
+        assert all(
+            g == (tuple(expected), g[1]) and _digest_of(g) == EXPECTED_DIGEST["depgraph_build"]
+            for g in sink
+        )
         out["output_sha256"] = EXPECTED_DIGEST["depgraph_build"]
         out["dimensions"] = {
             "files": DEP_FILES,
@@ -231,7 +237,7 @@ def bench_struct_extract_recover() -> dict[str, Any]:
         header = Path(d) / "types.h"
         _make_header(header, rng)
 
-        sink: list[tuple[tuple[int, int, int, int], str]] = []
+        sink: list[tuple[tuple[int, int, int, int], list[str]]] = []
 
         def run() -> tuple[int, int, int, int]:
             structs = list(extract_structs_from_file(header))
@@ -241,6 +247,9 @@ def bench_struct_extract_recover() -> dict[str, Any]:
             # Content parts beside the counts (see depgraph_build): counts
             # alone passed a shortcut returning right-sized numbers over
             # wrong structs. Synthesized texts are the timed output.
+            # Sink parts raw only: hashing inside the window charged
+            # harness json+sha256 over every part to each sample, so an
+            # extractor regression sank under digest speed. Digest after.
             parts: list[str] = list(structs)
             for text in decomps:
                 result = parse_decomp_for_structs(text)
@@ -255,13 +264,13 @@ def bench_struct_extract_recover() -> dict[str, Any]:
                         except ValueError:
                             pass
             got = (len(structs), named, anon, rendered)
-            sink.append((got, _output_sha256(parts)))
+            sink.append((got, parts))
             return got
 
         got = run()
         expected = EXPECTED["struct_extract_recover"]
         assert got == tuple(expected), (got, expected)
-        assert sink[-1][1] == EXPECTED_DIGEST["struct_extract_recover"], sink[-1][1]
+        assert _output_sha256(sink[-1][1]) == EXPECTED_DIGEST["struct_extract_recover"]
 
         def reset() -> None:
             # Cold per sample: parse_decomp_for_structs memoizes by text, so
@@ -283,7 +292,11 @@ def bench_struct_extract_recover() -> dict[str, Any]:
         )
         # One pre-check run + one warm-up + REPEAT timed runs (see above).
         assert len(sink) == REPEAT + 2, "every timed run must reach the extractors"
-        assert all(g == (tuple(expected), EXPECTED_DIGEST["struct_extract_recover"]) for g in sink)
+        assert all(
+            g[0] == tuple(expected)
+            and _output_sha256(g[1]) == EXPECTED_DIGEST["struct_extract_recover"]
+            for g in sink
+        )
         out["output_sha256"] = EXPECTED_DIGEST["struct_extract_recover"]
         out["dimensions"] = {
             "header_structs": STRUCT_COUNT,
@@ -413,6 +426,7 @@ def main() -> int:
         "hash_seed": HASH_SEED,
         "clock": CLOCK,
         "child_cpu_counted": _child_cpu_counted(),
+        **git_provenance(),
         "workloads": results,
     }
     if args.json:

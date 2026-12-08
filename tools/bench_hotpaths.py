@@ -178,6 +178,39 @@ def _output_sha256(value: Any) -> str:
     return hashlib.sha256(blob).hexdigest()
 
 
+def git_provenance() -> dict[str, str]:
+    """Revision + working-tree diff hash for a report's provenance fields.
+
+    ``bench_hotpaths.main`` records both beside every figure (see
+    ``environment.revision``/``diff_sha256`` there); sibling runners
+    stored neither, so a saved sibling baseline could not be tied to
+    the code it timed except by its runner fingerprint alone — a
+    ``src/`` change with unchanged runner bytes compared as the same
+    build with no record of what was timed. Shared here so every
+    runner stamps the same fields the same way: tracked diff plus
+    untracked ``src``/``tools`` bytes (``git diff HEAD`` omits them).
+    """
+    revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=_REPO_ROOT, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    diff = subprocess.run(
+        ["git", "diff", "HEAD", "--", "src", "tools"],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        check=True,
+    ).stdout
+    untracked = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard", "--", "src", "tools"],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    for relpath in sorted(untracked):
+        diff += relpath.encode() + b"\0" + (_REPO_ROOT / relpath).read_bytes() + b"\0"
+    return {"revision": revision, "diff_sha256": hashlib.sha256(diff).hexdigest()}
+
+
 def compare_verdict(
     old_median: float,
     old_samples: list[float] | list[bool],

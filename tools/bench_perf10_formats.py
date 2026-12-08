@@ -45,7 +45,13 @@ from tools.bench_hotpaths import CLOCK as CLOCK
 from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
-from tools.bench_hotpaths import _cpu_total_ns, _cpu_wall_paired, _GcFrozen, refuse_optimized_mode
+from tools.bench_hotpaths import (
+    _cpu_total_ns,
+    _cpu_wall_paired,
+    _GcFrozen,
+    git_provenance,
+    refuse_optimized_mode,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _SEED = 20261029
@@ -490,6 +496,7 @@ def main() -> int:
         "hash_seed": HASH_SEED,
         "child_cpu_counted": _child_cpu_counted(),
         "rebrew_source": str(Path(rebrew.__file__).parent),
+        **git_provenance(),
         "platform": platform.platform(),
         "clock": CLOCK,
         "workloads": results,

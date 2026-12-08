@@ -2243,6 +2243,30 @@ class TestDelegatedRunnerFingerprints:
                 assert mod.main() == 0
                 doc = _json.loads(capsys.readouterr().out)
                 assert doc["benchmark_sha256"] == self._expected(Path(mod.__file__ or ""))
+                # Sibling reports stamp git provenance like bench_hotpaths
+                # (revision + diff hash): without it a saved baseline
+                # cannot be tied to the src/ it timed.
+                assert set(doc["revision"]) and len(doc["diff_sha256"]) == 64
             finally:
                 mod.WORKLOADS.clear()
                 mod.WORKLOADS.update(saved)
+
+    def test_analysis_timed_runs_do_not_hash(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # bench_perf10_analysis sinked only digests: the timed ``run()``
+        # hashed sorted graph / synthesized parts inside every sample,
+        # charging harness sort+json+sha256 to the timed work, so a
+        # regression in build_graph/extractors sank under digest speed.
+        # Raw sink only; digest after timing (digest values unchanged).
+        from tools import bench_perf10_analysis
+        from tools.bench_hotpaths import git_provenance
+
+        prov = git_provenance()
+        assert set(prov["revision"]) and len(prov["diff_sha256"]) == 64
+        assert (
+            bench_perf10_analysis.bench_depgraph_build()["output_sha256"]
+            == (bench_perf10_analysis.EXPECTED_DIGEST["depgraph_build"])
+        )
+        assert (
+            bench_perf10_analysis.bench_struct_extract_recover()["output_sha256"]
+            == (bench_perf10_analysis.EXPECTED_DIGEST["struct_extract_recover"])
+        )

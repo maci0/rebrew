@@ -39,8 +39,8 @@ from tools.bench_hotpaths import CLOCK as CLOCK
 from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
+from tools.bench_hotpaths import git_provenance, refuse_optimized_mode
 from tools.bench_hotpaths import measure as _measure
-from tools.bench_hotpaths import refuse_optimized_mode
 
 __all__ = [
     "BUILD_MODE",
@@ -617,6 +617,7 @@ def main(argv: list[str] | None = None) -> int:
         "hash_seed": HASH_SEED,
         "clock": CLOCK,
         "child_cpu_counted": _child_cpu_counted(),
+        **git_provenance(),
         "workloads": results,
     }
     if args.json:

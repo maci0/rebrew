@@ -29,7 +29,7 @@ lazy from tools.bench_hotpaths import CLOCK as CLOCK
 lazy from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 lazy from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 lazy from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
-lazy from tools.bench_hotpaths import measure, refuse_optimized_mode
+lazy from tools.bench_hotpaths import git_provenance, measure, refuse_optimized_mode
 
 # One BLAS thread: ``process_time_ns`` sums every thread, so a spinning
 # worker on a loaded host inflates the CPU figure. Forced here and printed
@@ -488,6 +488,7 @@ def main() -> int:
                     "hash_randomization": HASH_RANDOMIZATION,
                     "hash_seed": HASH_SEED,
                     "child_cpu_counted": _child_cpu_counted(),
+                    **git_provenance(),
                     "output_sha256": hashlib.sha256(output).hexdigest(),
                     "runner_sha256": fingerprint,
                     **timing,

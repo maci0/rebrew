@@ -44,7 +44,13 @@ from tools.bench_hotpaths import CLOCK as CLOCK
 from tools.bench_hotpaths import HASH_RANDOMIZATION as HASH_RANDOMIZATION
 from tools.bench_hotpaths import HASH_SEED as HASH_SEED
 from tools.bench_hotpaths import _child_cpu_counted as _child_cpu_counted
-from tools.bench_hotpaths import _cpu_total_ns, _cpu_wall_paired, _GcFrozen, refuse_optimized_mode
+from tools.bench_hotpaths import (
+    _cpu_total_ns,
+    _cpu_wall_paired,
+    _GcFrozen,
+    git_provenance,
+    refuse_optimized_mode,
+)
 
 # One BLAS thread: process_time sums every thread's CPU, and spinning workers
 # on a loaded host inflate it.  Set before numpy is first imported.
@@ -502,6 +508,7 @@ def main(argv: list[str] | None = None) -> int:
         "hash_seed": HASH_SEED,
         "clock": CLOCK,
         "child_cpu_counted": _child_cpu_counted(),
+        **git_provenance(),
         "workloads": results,
     }
     if args.json:
