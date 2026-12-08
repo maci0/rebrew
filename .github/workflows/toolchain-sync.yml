@@ -66,6 +66,15 @@ jobs:
           # set -e would kill the step before the jq gate names offenders.
           result=$(env -u PYTHONOPTIMIZE uv run --frozen --managed-python \
             --python 3.15.2 rebrew toolchain check-updates --json || true)
+          # `jq .` alone exits 0 on empty input (no output objects),
+          # turning a crashed check-updates (exit 1 swallowed above,
+          # stderr only) into a green nightly: require exactly one
+          # JSON object before the verdict gate below reads it.
+          if ! jq -e 'type == "object"' <<< "$result" >/dev/null; then
+            echo "ERROR: check-updates produced no JSON verdict object" >&2
+            echo "the command failed or emitted no stdout; see its stderr above" >&2
+            exit 1
+          fi
           jq . <<< "$result"
           # The statuses a source may report and still pass. Keep in step
           # with rebrew.toolchain_cli's STATUS_* constants:
