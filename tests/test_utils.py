@@ -909,6 +909,25 @@ class TestSafeShlexSplit:
             '-DSTR="x"',
         ]
 
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ['/DSTR="hello"'],
+            ['/DMSG="hi there"', "/O2"],
+            [r"/DQ=a\"b"],
+            [r'/DR=a\\"b'],
+            [r"/IC:\Program Files\sdk" + "\\"],
+        ],
+    )
+    def test_msvc_split_inverts_list2cmdline(self, argv: list[str]) -> None:
+        """``subprocess.list2cmdline`` quotes by the MS C runtime rules cl.exe parses with."""
+        import subprocess
+
+        from rebrew.utils import safe_shlex_split
+
+        command = r"/I..\inc " + subprocess.list2cmdline(argv)
+        assert safe_shlex_split(command) == [r"/I..\inc", *argv]
+
     def test_windows_backslash_paths_survive(self) -> None:
         """POSIX shlex treats ``\\`` as an escape and eats every separator in a
         Windows-spelled compiler path or include; those tokens stay literal."""

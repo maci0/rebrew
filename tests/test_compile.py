@@ -230,6 +230,42 @@ class TestCompileToObj:
         assert obj_path is not None
         assert any("/FImy forced.h" in a for a in captured["args"])
 
+    @pytest.mark.parametrize(
+        ("spelled", "expected"),
+        [
+            (r"/DSTR=\"hello\"", '/DSTR="hello"'),
+            (r'"/DMSG=\"hi there\""', '/DMSG="hi there"'),
+            (r'/DP=\\"x y"', r"/DP=\x y"),
+            (r"/DQ=a\\\"b", r"/DQ=a\"b"),
+        ],
+    )
+    def test_msvc_base_cflags_unescape_quotes_like_cl(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spelled: str, expected: str
+    ) -> None:
+        """cl.exe parses argv by the MS C runtime rules: 2n backslashes before ``"`` give n
+        and the quote delimits; 2n+1 give n and a literal ``"``."""
+        captured: dict[str, list[str]] = {}
+
+        def _fake_run(spec, args, *, workdir, timeout, mounts=None, image_id=None):
+            captured["args"] = args
+            (workdir / "f.obj").write_bytes(b"\x00")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr("rebrew.compiler.compile.run_toolchain", _fake_run)
+        monkeypatch.setattr("rebrew.compiler.compile.get_project_cache", lambda *a, **k: None)
+        # The ..\ include selects the MSVC (Windows path) split.
+        cfg = _compile_cfg(tmp_path, base_cflags=rf"/nologo /I..\inc {spelled}")
+        src_dir = tmp_path / "src"
+        src_dir.mkdir()
+        source = src_dir / "f.c"
+        source.write_text("int f(void){return 1;}\n", encoding="utf-8")
+        workdir = tmp_path / "work"
+        workdir.mkdir()
+
+        obj_path, err = compile_to_obj(cast("ProjectConfig", cfg), source, ["/O2"], workdir)
+        assert err == ""
+        assert expected in captured["args"]
+
     def test_cache_key_includes_extra_include_dirs(self, tmp_path: Path, monkeypatch) -> None:
         """extra_include_dirs are compile inputs (they add /I flags and bind
         mounts); two compiles differing only in them must not share a cache

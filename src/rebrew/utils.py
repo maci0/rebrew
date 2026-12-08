@@ -3100,11 +3100,15 @@ def _windows_command_split(command: str, *, comments: bool = False) -> list[str]
     backslash (``C:sdkinclude``).  The command lines rebrew splits are
     compiler commands written for the MSVC rule set (the join side already
     uses :func:`subprocess.list2cmdline`), where ``"`` groups a spaced path
-    and may follow a flag prefix (``/I"C:\\Program Files\\sdk"``).  Outside
-    double quotes a backslash never escapes; inside them ``\\\\`` halves,
-    matching the :func:`subprocess.list2cmdline` round-trip (a quoted path
-    ending in ``\\`` is emitted with the backslash doubled so the closing
-    quote is not swallowed as content).  A token-initial ``'`` also groups,
+    and may follow a flag prefix (``/I"C:\\Program Files\\sdk"``).  A run of
+    backslashes before ``"`` follows the MS C runtime rule cl.exe parses its
+    argv with ("Parsing C command-line arguments"): 2n give n backslashes and
+    the quote delimits, 2n+1 give n and a literal quote, so ``-DSTR=\\"x\\"``
+    defines ``"x"``; :func:`subprocess.list2cmdline` quotes by the same rule.
+    Any other backslash is literal outside double quotes.  Inside them
+    ``\\\\`` not before ``"`` halves, a deliberate departure from that rule
+    (the C runtime keeps both; Windows reads a doubled separator as one, and
+    tests pin it).  A token-initial ``'`` also groups,
     so a ``shlex.join``-quoted spaced path (``'C:\\My Tools\\cl.exe'``)
     survives; a mid-token apostrophe (``C:\\Bob's\\sdk``) stays literal.
     Returns ``None`` on unbalanced quotes so the caller keeps the legacy
@@ -3117,6 +3121,20 @@ def _windows_command_split(command: str, *, comments: bool = False) -> list[str]
     index = 0
     while index < len(command):
         ch = command[index]
+        run_end = index
+        while ch == "\\" and quote != "'" and command[run_end : run_end + 1] == "\\":
+            run_end += 1
+        if run_end > index and command[run_end : run_end + 1] == '"':
+            # MS C runtime rule (cl.exe's argv parse): 2n backslashes before a
+            # quote give n and the quote delimits; 2n+1 give n and a literal quote.
+            run = run_end - index
+            current.append("\\" * (run // 2))
+            started = True
+            index = run_end
+            if run % 2:
+                current.append('"')
+                index += 1
+            continue
         if quote is not None:
             if ch == quote:
                 quote = None

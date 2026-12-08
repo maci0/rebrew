@@ -362,7 +362,13 @@ profile = "msvc-7.0"
 
 `command`, `cflags` and `base_cflags` split into arguments with shell
 quoting. A string holding a Windows-style path (a drive letter, a UNC prefix,
-a `.\` or `..\` segment) splits by MSVC rules instead. Otherwise a backslash
+a `.\` or `..\` segment) splits by MSVC rules instead: the MS C runtime rule
+cl.exe parses its own arguments with, where 2n backslashes before `"` give n
+backslashes and the quote groups, 2n+1 give n and a literal `"`
+(`/I..\inc -DSTR=\"hello\"` passes `-DSTR="hello"`), and any other backslash is
+kept, with one departure from that rule: inside double quotes, `\\` not before
+`"` becomes one `\` (the C runtime keeps both; Windows reads a doubled path
+separator as one). Otherwise a backslash
 before a quote, `$`, a backtick, `\`, space or tab is an escape, as in a POSIX
 shell (`-DSTR=\"hello\"` passes `-DSTR="hello"`), and any other backslash is
 kept as a path separator (`/I inc\sub`).
