@@ -101,10 +101,16 @@ def _strip_literals(text: str) -> str:
         stack.extend(node.children)
     if not spans:
         return text
-    out = bytearray(data)
-    for s, e, repl in sorted(spans, reverse=True):
-        out[s:e] = repl
-    return bytes(out).decode("utf-8", errors="surrogateescape")
+    parts: list[bytes] = []
+    pos = 0
+    for s, e, repl in sorted(spans):
+        if s < pos:
+            continue
+        parts.append(data[pos:s])
+        parts.append(repl)
+        pos = e
+    parts.append(data[pos:])
+    return b"".join(parts).decode("utf-8", errors="surrogateescape")
 
 
 def variants(decl: str) -> list[tuple[str, str]]:

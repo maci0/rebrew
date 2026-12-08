@@ -530,10 +530,19 @@ def apply_known_names(
 
     walk_tree(tree.root_node, _collect_rewrites)
 
-    out_bytes = bytearray(raw_bytes)
-    for start, end, repl in sorted(edits, key=lambda item: item[0], reverse=True):
-        out_bytes[start:end] = repl.encode("utf-8", errors="surrogateescape")
-    code = bytes(out_bytes).decode("utf-8", errors="surrogateescape")
+    if edits:
+        parts: list[bytes] = []
+        pos = 0
+        for start, end, repl in sorted(edits, key=lambda item: item[0]):
+            if start < pos:
+                continue
+            parts.append(raw_bytes[pos:start])
+            parts.append(repl.encode("utf-8", errors="surrogateescape"))
+            pos = end
+        parts.append(raw_bytes[pos:])
+        code = b"".join(parts).decode("utf-8", errors="surrogateescape")
+    else:
+        code = raw_bytes.decode("utf-8", errors="surrogateescape")
 
     # Rewrite matched parameter types in the function signature via types.rewrite_param_type.
     if func_name is not None:

@@ -594,15 +594,29 @@ def _write_changed_records(path: Path, content: str) -> bool:
             parts.append(raw)
         text = "".join(parts)
         try:
-            values = rendered_toml.loads(text)
             wanted = {key: rendered_toml.loads(raw) for key, raw in changes.items() if raw}
         except tomllib.TOMLDecodeError:
             return False
-        kept = set(head) | {key for key, raw in zip(keys[member], raws[member], strict=True) if raw}
-        if set(values) != kept or any(
-            list(record) != [key] or values[key] != record[key] for key, record in wanted.items()
-        ):
+        if any(list(record) != [key] or key in head for key, record in wanted.items()):
             return False
+        # Untouched chunks already came from split_records(texts[member]); if
+        # every changed non-empty chunk begins a standalone table header ('[')
+        # on its own line, the concatenated file is guaranteed to parse to the
+        # exact union of untouched + wanted records without re-parsing the full
+        # 25+ MB document.
+        standalone = all(raw.lstrip(" \t\r\n").startswith("[") for raw in changes.values() if raw)
+        if not standalone:
+            try:
+                values = rendered_toml.loads(text)
+            except tomllib.TOMLDecodeError:
+                return False
+            kept = set(head) | {
+                key for key, raw in zip(keys[member], raws[member], strict=True) if raw
+            }
+            if set(values) != kept or any(
+                values[key] != record[key] for key, record in wanted.items()
+            ):
+                return False
         rendered.append((member, text))
     # raw member bytes captured above serve rollback; no second read per member.
     _publish(

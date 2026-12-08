@@ -98,8 +98,19 @@ def _extern_line(node: Any, raw: bytes) -> str | None:
         equals = next((child for child in item.children if child.type == "="), None)
         cuts.append(((equals or value).start_byte, value.end_byte))
     text = raw[node.start_byte : node.end_byte]
-    for start, end in sorted(cuts, reverse=True):
-        text = text[: start - node.start_byte] + text[end - node.start_byte :]
+    if cuts:
+        base = node.start_byte
+        parts: list[bytes] = []
+        pos = 0
+        for start, end in sorted(cuts):
+            rel_s = start - base
+            rel_e = end - base
+            if rel_s < pos:
+                continue
+            parts.append(text[pos:rel_s])
+            pos = rel_e
+        parts.append(text[pos:])
+        text = b"".join(parts)
     body = text.decode("utf-8", errors="surrogateescape").strip()
     if body.endswith(";"):
         body = body[:-1].rstrip()

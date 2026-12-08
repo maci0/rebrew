@@ -28,10 +28,19 @@ def rewrite_casts(
         for lit in pointer_cast_literals(text)
         if lit.function not in skip and lit.value in targets.get(lit.function, {})
     ]
-    for lit in sorted(edits, key=lambda item: item.start, reverse=True):
-        expression = targets[lit.function][lit.value]
-        raw = raw[: lit.start] + expression.encode("ascii") + raw[lit.end :]
-        counts[(lit.function, lit.value)] += 1
+    if edits:
+        parts: list[bytes] = []
+        pos = 0
+        for lit in sorted(edits, key=lambda item: item.start):
+            if lit.start < pos:
+                continue
+            expression = targets[lit.function][lit.value]
+            parts.append(raw[pos : lit.start])
+            parts.append(expression.encode("ascii"))
+            pos = lit.end
+            counts[(lit.function, lit.value)] += 1
+        parts.append(raw[pos:])
+        raw = b"".join(parts)
     rows = [
         {
             "function": function,

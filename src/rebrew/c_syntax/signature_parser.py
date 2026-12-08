@@ -136,10 +136,16 @@ def _normalize_signature(sig: str) -> str:
             stack.extend(node.children)
 
         if edits:
-            out = bytearray(data)
-            for start, end, repl in sorted(edits, key=lambda item: item[0], reverse=True):
-                out[start:end] = repl.encode("utf-8", errors="surrogateescape")
-            masked = bytes(out).decode("utf-8", errors="surrogateescape")
+            parts: list[bytes] = []
+            pos = 0
+            for start, end, repl in sorted(edits, key=lambda item: item[0]):
+                if start < pos:
+                    continue
+                parts.append(data[pos:start])
+                parts.append(repl.encode("utf-8", errors="surrogateescape"))
+                pos = end
+            parts.append(data[pos:])
+            masked = b"".join(parts).decode("utf-8", errors="surrogateescape")
         else:
             masked = probe
 
