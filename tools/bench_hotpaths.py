@@ -108,6 +108,29 @@ HASH_SEED: str = (os.environ.get("PYTHONHASHSEED") or "random") if HASH_RANDOMIZ
 MIN_COMPARE_SAMPLES = 3
 
 
+def _samples_recompute_median(median: Any, samples: Any) -> bool:
+    """True when *samples* is a non-empty list of finite positive numbers
+    (bools excluded) whose median is *median*.
+
+    Every stored report owes this recomputation: a figure no sample
+    supports (hand-edited, truncated, or non-finite/bool) would verdict
+    on a ratio invented rather than measured.
+    """
+    return (
+        isinstance(median, int | float)
+        and not isinstance(median, bool)
+        and math.isfinite(median)
+        and median > 0
+        and isinstance(samples, list)
+        and bool(samples)
+        and all(
+            isinstance(s, int | float) and not isinstance(s, bool) and math.isfinite(s) and s > 0
+            for s in samples
+        )
+        and median == statistics.median(samples)
+    )
+
+
 def _output_sha256(value: Any) -> str:
     """Hash one workload's pinned output, beside its timing row.
 
@@ -174,25 +197,10 @@ def compare_verdict(
     # in stored reports; this guards the verdict itself for direct callers.
 
     def _clean(median: float, samples: list[float] | list[bool]) -> bool:
-        # List-only, as stored reports carry: a tuple (or other sequence)
-        # with a matching median otherwise read as a clean speedup while
-        # the wall-pair check below rejects the same shape, so the verdict
-        # depended on which clock figures happened to be present.
-        return (
-            isinstance(samples, list)
-            and isinstance(median, int | float)
-            and not isinstance(median, bool)
-            and math.isfinite(median)
-            and median > 0
-            and all(
-                isinstance(s, int | float)
-                and not isinstance(s, bool)
-                and math.isfinite(s)
-                and s > 0
-                for s in samples
-            )
-            and median == statistics.median(samples)
-        )
+        # Stored reports carry lists only; an empty list fails here too
+        # (its median is undefined), where the caller's length check
+        # already refused it above.
+        return _samples_recompute_median(median, samples)
 
     if (
         not _clean(old_median, old_samples)
@@ -1831,22 +1839,7 @@ def validate_current_rows(
             ("cpu", cpu_median, cpu_samples),
             ("wall", wall_median, wall_samples),
         ):
-            if (
-                not isinstance(median, int | float)
-                or isinstance(median, bool)
-                or not math.isfinite(median)
-                or median <= 0
-                or not isinstance(samples, list)
-                or not samples
-                or not all(
-                    isinstance(s, int | float)
-                    and not isinstance(s, bool)
-                    and math.isfinite(s)
-                    and s > 0
-                    for s in samples
-                )
-                or median != statistics.median(samples)
-            ):
+            if not _samples_recompute_median(median, samples):
                 raise ValueError(
                     f"{name}: {label} samples do not recompute its median"
                     f" ({median!r}); refusing to report a rate"
@@ -2037,22 +2030,7 @@ def validate_compare_baseline(
             ("CPU", cpu_median, cpu_samples),
             ("wall", wall_median, wall_samples),
         ):
-            if (
-                not isinstance(median, int | float)
-                or isinstance(median, bool)
-                or not math.isfinite(median)
-                or median <= 0
-                or not isinstance(samples, list)
-                or not samples
-                or not all(
-                    isinstance(s, int | float)
-                    and not isinstance(s, bool)
-                    and math.isfinite(s)
-                    and s > 0
-                    for s in samples
-                )
-                or median != statistics.median(samples)
-            ):
+            if not _samples_recompute_median(median, samples):
                 raise ValueError(
                     f"{name}: baseline {label} samples do not recompute its median"
                     f" ({median!r}); refusing to compare against an unverifiable baseline"
@@ -2212,18 +2190,7 @@ def main() -> int:
             ):
                 parser.error(f"{name}: baseline CPU median is not positive ({median!r})")
             samples = old.get("cpu_samples")
-            if (
-                not isinstance(samples, list)
-                or not samples
-                or not all(
-                    isinstance(s, int | float)
-                    and not isinstance(s, bool)
-                    and math.isfinite(s)
-                    and s > 0
-                    for s in samples
-                )
-                or median != statistics.median(samples)
-            ):
+            if not _samples_recompute_median(median, samples):
                 parser.error(
                     f"{name}: baseline CPU samples do not recompute its median "
                     f"({median!r}); refusing to compare against an unverifiable baseline"
@@ -2247,18 +2214,7 @@ def main() -> int:
             ):
                 parser.error(f"{name}: baseline wall median is not positive ({wall_median!r})")
             wall_samples = old.get("wall_samples")
-            if (
-                not isinstance(wall_samples, list)
-                or not wall_samples
-                or not all(
-                    isinstance(s, int | float)
-                    and not isinstance(s, bool)
-                    and math.isfinite(s)
-                    and s > 0
-                    for s in wall_samples
-                )
-                or wall_median != statistics.median(wall_samples)
-            ):
+            if not _samples_recompute_median(wall_median, wall_samples):
                 parser.error(
                     f"{name}: baseline wall samples do not recompute its median "
                     f"({wall_median!r}); refusing to compare against an unverifiable baseline"
@@ -2349,22 +2305,7 @@ def main() -> int:
         ):
             median = row.get(clock)
             samples = row.get(samples_key)
-            if (
-                not isinstance(median, int | float)
-                or isinstance(median, bool)
-                or not math.isfinite(median)
-                or median <= 0
-                or not isinstance(samples, list)
-                or not samples
-                or not all(
-                    isinstance(s, int | float)
-                    and not isinstance(s, bool)
-                    and math.isfinite(s)
-                    and s > 0
-                    for s in samples
-                )
-                or median != statistics.median(samples)
-            ):
+            if not _samples_recompute_median(median, samples):
                 parser.error(
                     f"{name}: {clock} samples do not recompute its median "
                     f"({median!r}); refusing to report a rate"
