@@ -284,10 +284,16 @@ def _signature_version(meta: Any) -> tuple[int, int]:
 
 
 def _local_signature_path(base: Path, key: str) -> Path:
-    path = base / key
-    # ReconDB ships POSIX filenames containing literal backslashes. Validate both spellings.
-    spelling = key.replace("\\", "/") if os.sep == "/" else key
-    if not portable_path_parts(spelling) or not path.resolve().is_relative_to(base.resolve()):
+    # ReconDB ships POSIX filenames containing literal backslashes. The folded
+    # spelling is the portable relative path portable_path_parts validates
+    # (the raw key is refused there for its backslashes on every platform);
+    # the join follows the host spelling: folded parts on Windows, where a
+    # backslash is a separator, the literal-backslash name on POSIX.
+    folded = key.replace("\\", "/")
+    if not portable_path_parts(folded):
+        raise ConfigError(f"signature path {key!r} leaves {base}")
+    path = base.joinpath(*folded.split("/")) if os.sep == "\\" else base / key
+    if not path.resolve().is_relative_to(base.resolve()):
         raise ConfigError(f"signature path {key!r} leaves {base}")
     return path
 
@@ -736,11 +742,13 @@ def _index_key_inside(base: Path, key: Any) -> bool:
     """
     if not isinstance(key, str):
         return False
-    spelling = key.replace("\\", "/") if os.sep == "/" else key
-    if not portable_path_parts(spelling):
+    folded = key.replace("\\", "/")
+    if not portable_path_parts(folded):
         return False
     current = base
-    for part in Path(key).parts:
+    # The walk follows the same parts _local_signature_path joins: the folded
+    # segments on Windows, the literal-backslash name on POSIX.
+    for part in folded.split("/") if os.sep == "\\" else Path(key).parts:
         current /= part
         if current.is_symlink():
             return False

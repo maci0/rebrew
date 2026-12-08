@@ -1041,7 +1041,7 @@ def security_scan_snapshot(config: WorkerConfig, req: SecuritySnapshotRequest) -
     """Run the operation over a verified retained snapshot."""
     from rebrew.ops.named_snapshot import retained_snapshot
     from rebrew.security_scan import SEVERITY_ORDER, filter_by_severity, scan_paths
-    from rebrew.source.discovery import EXCLUDE_DIRS, iter_sources
+    from rebrew.source.discovery import dir_is_excluded, iter_sources
 
     if req.min_severity not in SEVERITY_ORDER:
         raise invalid_request(f"min_severity must be one of {', '.join(SEVERITY_ORDER)}")
@@ -1054,7 +1054,7 @@ def security_scan_snapshot(config: WorkerConfig, req: SecuritySnapshotRequest) -
             for path in retained
             if path.is_relative_to(directory)
             and path.suffix.lower() == ".c"
-            and not any(part in EXCLUDE_DIRS for part in path.relative_to(directory).parts[:-1])
+            and not any(dir_is_excluded(part) for part in path.relative_to(directory).parts[:-1])
         }
         published = {root / entry.path for entry in req.files}
         if not expected.issubset(published):

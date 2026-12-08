@@ -67,6 +67,8 @@ def source_glob(cfg: ProjectConfig | None) -> str:
 
 
 #: Directories the source walk must not descend into (see :func:`_files_matching`).
+#: Matched case-insensitively: on a case-insensitive filesystem (Windows,
+#: default macOS) ``BUILD``/``Build`` are the same excluded dir as ``build``.
 EXCLUDE_DIRS = {
     ".git",
     ".hg",
@@ -78,6 +80,18 @@ EXCLUDE_DIRS = {
     ".tox",
     "node_modules",
 }
+
+_EXCLUDE_DIRS_FOLDED = frozenset(name.casefold() for name in EXCLUDE_DIRS)
+
+
+def dir_is_excluded(name: str) -> bool:
+    """Whether a directory *name* is in :data:`EXCLUDE_DIRS`, case-insensitively.
+
+    One spelling for the walk and every consumer that re-derives the same
+    exclusion from a ``Path.parts`` slice (the security-scan handler), so the
+    two cannot drift on a case-insensitive filesystem.
+    """
+    return name.casefold() in _EXCLUDE_DIRS_FOLDED
 
 
 def scan_files(directory: Path | str) -> list[Path]:
@@ -112,7 +126,7 @@ def scan_files(directory: Path | str) -> list[Path]:
                 for entry in entries:
                     try:
                         if entry.is_dir(follow_symlinks=False):
-                            if entry.name not in EXCLUDE_DIRS:
+                            if not dir_is_excluded(entry.name):
                                 stack.append(Path(entry.path))
                             continue
                         if entry.is_symlink():
@@ -402,6 +416,7 @@ def iter_sources_and_headers(
 __all__ = [
     "EXCLUDE_DIRS",
     "contained_path",
+    "dir_is_excluded",
     "files_with_ext",
     "fold_suffix",
     "iter_headers",

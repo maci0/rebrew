@@ -39,6 +39,7 @@ def test_sources_public_all() -> None:
     assert sources.__all__ == [
         "EXCLUDE_DIRS",
         "contained_path",
+        "dir_is_excluded",
         "files_with_ext",
         "fold_suffix",
         "iter_headers",
@@ -86,6 +87,22 @@ class TestScanFiles:
             "c.cpp",
             "library_zlib.h",
         ]
+
+    def test_scan_excludes_casefolded_dir_names(self, tmp_path: Path) -> None:
+        """``BUILD`` is ``build`` on a case-insensitive filesystem (Windows, default macOS).
+
+        Exclusion folds case, so a tree spelled ``Build``/``.VENV`` by another
+        tool is still skipped rather than inventoried as project sources.
+        """
+        src = tmp_path / "src"
+        (src / "BUILD").mkdir(parents=True)
+        (src / ".VENV").mkdir()
+        (src / "keep").mkdir()
+        (src / "a.c").write_text("x", encoding="utf-8")
+        (src / "BUILD" / "skip.c").write_text("x", encoding="utf-8")
+        (src / ".VENV" / "skip.c").write_text("x", encoding="utf-8")
+        (src / "keep" / "b.c").write_text("x", encoding="utf-8")
+        assert [p.name for p in scan_files(src)] == ["a.c", "b.c"]
 
     def test_filtered_views_agree_with_scanned_passthrough(self, tmp_path: Path) -> None:
         """Passing ``scanned=`` filters the same traversal instead of redoing it.
