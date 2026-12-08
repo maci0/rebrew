@@ -185,6 +185,7 @@
 - **Fixed:** a metadata store reached through a symlinked directory is read from the directory's current target again. The memoized resolution keyed only on the store link's own `lstat`, so after the directory symlink was retargeted to a tree with a hardlinked store link (same inode), `load_metadata_doc` kept reading the old store.
 - **Breaking:** `rebrew.source.selection.SourceBinding` is removed, and with it `source.selection.SourceBinding.name` and the other fields; import `SourceBinding` from `rebrew.metadata.bindings`, which defines it.
 - **Fixed:** opening a `pgsql` metadata store works again. The settings cache passed a whole `os.stat_result` to the racy-mtime check, which raised `TypeError` whenever `rebrew-project.toml` existed.
+- **Breaking:** the precompressed dashboard asset accessors `index_html_zstd`, `index_html_gzip`, `app_js_zstd`, `app_js_gzip`, `views_js_zstd`, `views_js_gzip`, `favicon_zstd`, `favicon_gzip`, `social_zstd` and `social_gzip` in `rebrew.coverage.dashboard_assets` (re-exported by `rebrew.coverage.dashboard`) are now `Callable[[], bytes]` module attributes instead of `lru_cache`-wrapped functions. Calls are unchanged; `cache_clear()` and `cache_info()` are gone, and `__name__` is `<lambda>`.
 
 ## [6.118.0] - 2026-12-08
 
