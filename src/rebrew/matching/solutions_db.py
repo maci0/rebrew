@@ -34,20 +34,19 @@ def _collect_solutions(cfg: Any) -> list[dict[str, Any]]:
     """List winning solution fingerprints."""
     from rebrew.matcher import load_solutions
 
-    out: list[dict[str, Any]] = []
-    for e in load_solutions(cfg.root):
-        out.append(
-            {
-                "target": e.target,
-                "symbol": e.symbol,
-                "size": e.size,
-                "cflags": e.cflags,
-                "score": e.score,
-                "solved_at": e.solved_at,
-                "generations": e.generations,
-                "source_file": e.source_file,
-            }
-        )
+    out: list[dict[str, Any]] = [
+        {
+            "target": e.target,
+            "symbol": e.symbol,
+            "size": e.size,
+            "cflags": e.cflags,
+            "score": e.score,
+            "solved_at": e.solved_at,
+            "generations": e.generations,
+            "source_file": e.source_file,
+        }
+        for e in load_solutions(cfg.root)
+    ]
     return out
 
 

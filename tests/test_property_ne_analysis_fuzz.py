@@ -25,6 +25,7 @@ import struct
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from fuzz_seeds import run_seed_corpus
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -115,8 +116,4 @@ def test_window_index_starts_are_substring_truth(data: bytes, window: int) -> No
 
 def test_seed_corpus_images_pass() -> None:
     """Every committed seed parses or refuses cleanly through the harness."""
-    corpus = Path(__file__).parent / "fixtures" / "ne_analysis"
-    seeds = sorted(corpus.glob("*.exe"))
-    assert seeds, "ne_analysis seed corpus must not be empty"
-    for seed in seeds:
-        _drive(seed.read_bytes())
+    run_seed_corpus("ne_analysis", _drive, glob="*.exe")

@@ -50,12 +50,12 @@ def rewrite_code_operands(
 ) -> tuple[str, list[dict[str, Any]]]:
     """Rewrite only eligible AST sites in uniquely identified function bodies."""
     tree, masked = parse_c_source(mask_msvc_syntax(text))
-    definitions = []
-    for node in iter_c_nodes(tree.root_node):
-        if node.type == "function_definition" and (
-            declarator := node.child_by_field_name("declarator")
-        ):
-            definitions.append((find_function_name_in_node(declarator, masked), node))
+    definitions = [
+        (find_function_name_in_node(declarator, masked), node)
+        for node in iter_c_nodes(tree.root_node)
+        if node.type == "function_definition"
+        and (declarator := node.child_by_field_name("declarator"))
+    ]
     counts = Counter(name for name, _ in definitions)
     edits: list[tuple[int, int, str]] = []
     report = []

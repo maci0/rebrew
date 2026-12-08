@@ -209,10 +209,11 @@ def source_roots(cfg: ProjectConfig | None) -> tuple[Path, ...]:
     """
     if cfg is None:
         return ()
-    roots: list[Path] = []
-    for value in (getattr(cfg, "reversed_dir", None), getattr(cfg, "shared_dir", None)):
-        if value:
-            roots.append(Path(value))
+    roots: list[Path] = [
+        Path(value)
+        for value in (getattr(cfg, "reversed_dir", None), getattr(cfg, "shared_dir", None))
+        if value
+    ]
     root = getattr(cfg, "root", None)
     if root:
         roots.append(Path(root))

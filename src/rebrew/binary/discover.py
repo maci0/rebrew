@@ -566,9 +566,7 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
         if target is not None:
             starts.add(target)
 
-    funcs: list[tuple[int, int, str]] = []
-    for va in sorted(starts):
-        funcs.append((va, 0, f"fcn.{va:08x}"))
+    funcs: list[tuple[int, int, str]] = [(va, 0, f"fcn.{va:08x}") for va in sorted(starts)]
     return funcs
 
 

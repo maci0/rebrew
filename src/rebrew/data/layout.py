@@ -542,9 +542,10 @@ def owner_of(
 
 def hex_list(data: bytes) -> str:
     """A C array-initializer body for *data* (16 bytes per line, comma-separated)."""
-    out = []
-    for i in range(0, len(data), 16):
-        out.append("    " + ", ".join(f"0x{b:02x}" for b in data[i : i + 16]) + ",")
+    out = [
+        "    " + ", ".join(f"0x{b:02x}" for b in data[i : i + 16]) + ","
+        for i in range(0, len(data), 16)
+    ]
     return "{\n" + "\n".join(out) + "\n}"
 
 
@@ -1804,9 +1805,9 @@ def fix_ownership(
     }
     new_owner: dict[str, Path] = {}
     if len(data_tus) > 1:
-        gaps = []
-        for i in range(1, len(all_syms)):
-            gaps.append((toml[all_syms[i]][0] - toml[all_syms[i - 1]][0], i))
+        gaps = [
+            (toml[all_syms[i]][0] - toml[all_syms[i - 1]][0], i) for i in range(1, len(all_syms))
+        ]
         cuts = sorted(i for _, i in sorted(gaps, reverse=True)[: len(data_tus) - 1])
         seg = 0
         for i, n in enumerate(all_syms):

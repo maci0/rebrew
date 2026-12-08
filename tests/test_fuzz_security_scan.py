@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from fuzz_seeds import run_seed_corpus
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -69,8 +70,4 @@ def test_arbitrary_bytes(data: bytes) -> None:  # type: ignore[misc]
 
 def test_seed_corpus_passes() -> None:
     """Every committed seed runs clean through the harness."""
-    corpus = Path(__file__).parent / "fixtures" / "security_scan"
-    seeds = sorted(corpus.glob("*.c"))
-    assert seeds, "security_scan seed corpus must not be empty"
-    for seed in seeds:
-        _drive(seed.read_bytes())
+    run_seed_corpus("security_scan", _drive, glob="*.c")

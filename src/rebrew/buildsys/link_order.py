@@ -413,9 +413,7 @@ def render_block(text: str, block: _Block, ordered: list[str]) -> str:
             len(_quote(spans[i][2], ordered[i])) - (spans[i][1] - spans[i][0])
             for i in range(len(spans))
         )
-        extras = []
-        for k in range(len(spans), len(ordered)):
-            extras.append(_quote(spans[-1][2], ordered[k]))
+        extras = [_quote(spans[-1][2], ordered[k]) for k in range(len(spans), len(ordered))]
         out = out[:anchor] + sep.join(["", *extras]) + out[anchor:]
     return out
 

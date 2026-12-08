@@ -2966,8 +2966,7 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
                     root / rel,
                 )
         _warn_uncarried_backup_references(root)
-        for rel in target_binary_relpaths(root, required=True):
-            sources.append(root / rel)
+        sources.extend(root / rel for rel in target_binary_relpaths(root, required=True))
         for rel in binsync_state_relpaths(root, required=True):
             sources.extend(sorted(p for p in (root / rel).rglob("*") if p.is_file()))
         sources.extend(extras)
@@ -3363,15 +3362,14 @@ def prune_backup_generations(
         children = list(dest_dir.iterdir())
     except OSError:
         return []
-    generations: list[Path] = []
-    for child in children:
-        if (
-            child.name.startswith(prefix)
-            and child.is_dir()
-            and not child.is_symlink()
-            and exclude != child.resolve()
-        ):
-            generations.append(child)
+    generations: list[Path] = [
+        child
+        for child in children
+        if child.name.startswith(prefix)
+        and child.is_dir()
+        and not child.is_symlink()
+        and exclude != child.resolve()
+    ]
 
     def newest_first(path: Path) -> tuple[int, str]:
         try:

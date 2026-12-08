@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from fuzz_seeds import run_seed_corpus
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -113,8 +114,4 @@ def test_arbitrary_bytes(data: bytes) -> None:  # type: ignore[misc]
 
 def test_seed_corpus_passes() -> None:
     """Every committed seed runs clean through the harness."""
-    corpus = Path(__file__).parent / "fixtures" / "pdb_export"
-    seeds = sorted(corpus.glob("*"))
-    assert seeds, "pdb_export seed corpus must not be empty"
-    for seed in seeds:
-        _drive(b"\x00" + seed.read_bytes())
+    run_seed_corpus("pdb_export", _drive, glob="*", prefix=b"\x00")

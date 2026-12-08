@@ -441,10 +441,9 @@ def _split_definitions(
     for plan in plans:
         span = plan["span"]
         direct = _uses_at(raw, span)
-        extras: list[str] = []
-        for store in stores:
-            if store.name in direct and store.extern_line:
-                extras.append(store.extern_line)
+        extras: list[str] = [
+            store.extern_line for store in stores if store.name in direct and store.extern_line
+        ]
         for other in functions:
             if other is span or other.name not in direct or not other.proto:
                 continue

@@ -388,10 +388,11 @@ def _compute_strings(
             xrefs_at_va.sort(key=lambda x: x.from_va)
     else:
         refs = string_refs(info, strings)
-    out: list[dict[str, Any]] = []
-    for s in sorted(strings, key=lambda s: s.va):
-        if any(start <= r.from_va < end for r in refs.get(s.va, [])):
-            out.append({"va": s.va, "text": s.text})
+    out: list[dict[str, Any]] = [
+        {"va": s.va, "text": s.text}
+        for s in sorted(strings, key=lambda s: s.va)
+        if any(start <= r.from_va < end for r in refs.get(s.va, []))
+    ]
     return out
 
 

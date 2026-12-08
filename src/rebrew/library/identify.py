@@ -442,24 +442,23 @@ def _crt_candidates(cfg: Any) -> list[LibCandidate]:
     except Exception as exc:  # best-effort backend
         console.print(f"[yellow]warning:[/yellow] CRT matching skipped: {exc}")
         return []
-    out: list[LibCandidate] = []
     # Same SOURCE spelling as `rebrew library crt-match --fix-source` (file:line for a
     # parsed definition) — the two tools write the same key for the same match.
     from rebrew.library.crt_match import source_ref
 
-    for m in matches:
-        out.append(
-            LibCandidate(
-                va=m.va,
-                name=m.source.name,
-                module=m.source.module.upper(),
-                modules=(m.source.module.upper(),),
-                kind="crt",
-                confidence=m.confidence,
-                source_ref=source_ref(m.source),
-                source_line=m.source.line,
-            )
+    out: list[LibCandidate] = [
+        LibCandidate(
+            va=m.va,
+            name=m.source.name,
+            module=m.source.module.upper(),
+            modules=(m.source.module.upper(),),
+            kind="crt",
+            confidence=m.confidence,
+            source_ref=source_ref(m.source),
+            source_line=m.source.line,
         )
+        for m in matches
+    ]
     return out
 
 
