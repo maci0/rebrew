@@ -98,6 +98,7 @@
 				"noControlCharactersInRegex": "error",
 				"noDebugger": "error",
 				"noEmptyInterface": "error",
+				"noConsole": "error",
 				"noExplicitAny": "error",
 				"noSparseArray": "error",
 				"noLoopFunc": "error",

@@ -658,6 +658,7 @@ files = [
     "tests/fuzz_metadata_doc.py",
     "tests/fuzz_project_archive.py",
     "tests/hash_seeds.py",
+    "tests/fuzz_seeds.py",
     "tests/recompile_stub.py",
     "tests/session_cache.py",
     "tests/source_util.py",

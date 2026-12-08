@@ -164,6 +164,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "fuzz_metadata_doc.py",
         "fuzz_project_archive.py",
         "hash_seeds.py",
+        "fuzz_seeds.py",
         "recompile_stub.py",
         "session_cache.py",
         "source_util.py",

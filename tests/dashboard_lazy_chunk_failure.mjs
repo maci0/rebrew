@@ -114,4 +114,3 @@ assert.match(error.textContent, /History could not be loaded/);
 setView("functions");
 await new Promise((resolve) => setTimeout(resolve, 20));
 assert.match(document.getElementById("rows").innerHTML, /WinMain/);
-console.log("lazy chunk failure path ok");
