@@ -374,3 +374,59 @@ class TestResume:
         ga = _make_ga(tmp_path)
         assert ga._start_generation == 0
         assert _SOURCE in ga.population
+
+
+class TestGAConcurrentFitness:
+    def test_shared_result_no_stripped_window_failure(self, tmp_path: Path) -> None:
+        """Duplicate sources share one BuildResult across workers.
+
+        A peer must never observe the publish/strip window (fitness set,
+        obj stripped, memo not yet stored) as a 1e7 compile failure, nor
+        score the same source twice into divergent fitnesses.
+        """
+        import threading
+        import time
+
+        from rebrew.matcher.core import Score
+
+        def _score() -> Score:
+            return Score(
+                length_diff=1,
+                byte_score=1.0,
+                reloc_score=0.0,
+                mnemonic_score=0.0,
+                prologue_bonus=0.0,
+            )
+
+        ga = _make_ga(tmp_path)
+        shared = BuildResult(ok=True, score=_score(), obj_bytes=b"x" * len(_TARGET))
+        calls: list[float] = []
+        errors: list[BaseException] = []
+
+        def _worker() -> None:
+            try:
+                calls.append(ga._compute_fitness(shared, "h", _SOURCE))
+            except BaseException as exc:
+                errors.append(exc)
+
+        import rebrew.matching.ga as ga_mod
+
+        real_candidate = ga_mod.score_candidate
+
+        def _slow_candidate(*a: object, **k: object) -> object:
+            time.sleep(0.01)
+            return real_candidate(*a, **k)  # type: ignore[arg-type]
+
+        ga_mod.score_candidate = _slow_candidate  # type: ignore[assignment]
+        try:
+            threads = [threading.Thread(target=_worker) for _ in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        finally:
+            ga_mod.score_candidate = real_candidate  # type: ignore[assignment]
+        assert errors == []
+        assert len(calls) == 8
+        assert len(set(calls)) == 1
+        assert calls[0] != 10000000.0

@@ -569,6 +569,9 @@ class BinaryMatchingGA:
         # Bounded (LRU): see :data:`_GA_MEMO_MAX_FLOOR` / ``_GA_MEMO_MAX_FACTOR``.
         self._fitness_memo: dict[str, float] = {}
         self._memo_lock = threading.Lock()
+        # Serializes the fitness publish + obj strip on a BuildResult shared
+        # by duplicate sources in one generation (see _compute_fitness).
+        self._result_lock = threading.Lock()
         self._memo_max = max(_GA_MEMO_MAX_FLOOR, pop_size * _GA_MEMO_MAX_FACTOR)
         #: ``_cache_key`` memo, created here under no race: workers read it
         #: concurrently, and a lazy create-or-replace publish could orphan
@@ -898,10 +901,12 @@ class BinaryMatchingGA:
 
         if not res.ok or res.obj_bytes is None:
             # A peer scoring this same shared BuildResult (duplicate source
-            # in one generation) sets ``fitness`` then strips ``obj_bytes``:
-            # re-check fitness before reporting a compile error, or a good
-            # candidate reads as a 1e7 failure in that window.
-            peer_fitness = res.fitness
+            # in one generation) sets ``fitness`` then strips ``obj_bytes``
+            # under ``_result_lock``: re-check fitness before reporting a
+            # compile error, or a good candidate reads as a 1e7 failure in
+            # that window.
+            with self._result_lock:
+                peer_fitness = res.fitness
             if res.ok and peer_fitness is not None:
                 try:
                     peer_value = float(peer_fitness)
@@ -981,25 +986,34 @@ class BinaryMatchingGA:
         # stub, same source hash → same obj bytes → same score) skips the
         # re-disassembly + re-scoring entirely (~2.8s per
         # 300k-candidate warm batch).
-        res.fitness = total
-        # Drop the .obj payload before the in-memory store: warm hits take
-        # the fitness memo / res.fitness path and never re-read obj_bytes.
-        # Keeping every unique variant's bytes unboundedly (pop × gens)
-        # dominated long GA RSS; failures still store without bytes above.
         if self.collect_pairs_path is not None:
             self._write_pair(src, obj_bytes, total)
-        res.obj_bytes = None
         cache_key = self._cache_key(src)
-        with self._memo_lock:
-            self._lru_put(self._fitness_memo, src_hash, total)
-            # One memo store per candidate: compile_source skipped the store on
-            # a miss (it defers to the scored result here), so this put persists
-            # the scored result with fitness set — a later generation takes
-            # the warm-cache skip.  Keyed on the compile configuration
-            # (``_cache_key``), NOT the ``src_hash`` argument: the caller
-            # passes the bare source digest for memoization, and a
-            # digest-keyed entry is never read by ``compile_source``.
-            self._lru_put(self.cache, cache_key, res)
+        # Publish + strip + memo-store atomically w.r.t. a peer worker
+        # scoring this same shared BuildResult (duplicate source in one
+        # generation): the peer's obj-None re-check must see either the
+        # memo/fitness or live bytes, never the stripped-but-unpublished
+        # window where it would report a good candidate as a 1e7 failure.
+        # Lock order: ``_result_lock`` before ``_memo_lock`` (only here).
+        with self._result_lock:
+            res.fitness = total
+            # Drop the .obj payload before the in-memory store: warm hits
+            # take the fitness memo / res.fitness path and never re-read
+            # obj_bytes.  Keeping every unique variant's bytes unboundedly
+            # (pop × gens) dominated long GA RSS; failures still store
+            # without bytes above.
+            res.obj_bytes = None
+            with self._memo_lock:
+                self._lru_put(self._fitness_memo, src_hash, total)
+                # One memo store per candidate: compile_source skipped the
+                # store on a miss (it defers to the scored result here), so
+                # this put persists the scored result with fitness set — a
+                # later generation takes the warm-cache skip.  Keyed on the
+                # compile configuration (``_cache_key``), NOT the
+                # ``src_hash`` argument: the caller passes the bare source
+                # digest for memoization, and a digest-keyed entry is never
+                # read by ``compile_source``.
+                self._lru_put(self.cache, cache_key, res)
         _log(
             f"[{src_hash[:8]}] SUCCESS. Score={total:.2f} (len_bytes={len(obj_bytes)}, excess={excess})"
         )
