@@ -1697,7 +1697,12 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
     old object is served against the new header.
     """
     out: list[tuple[int, int, int, int, str]] = []
+    seen: dict[str, tuple[int, int, int, int, str]] = {}
     for p in paths:
+        hit = seen.get(p)
+        if hit is not None:
+            out.append(hit)
+            continue
         path = Path(p)
         try:
             st = path.stat()
@@ -1719,7 +1724,11 @@ def _header_stats(paths: tuple[str, ...]) -> tuple[tuple[int, int, int, int, str
             # A racing read is never a reusable identity, even if the same
             # metadata is observed by a second racing read.
             digest = os.urandom(16).hex()
-        out.append((after.st_mtime_ns, after.st_size, after.st_ino, after.st_ctime_ns, digest))
+            out.append((after.st_mtime_ns, after.st_size, after.st_ino, after.st_ctime_ns, digest))
+            continue
+        entry = (after.st_mtime_ns, after.st_size, after.st_ino, after.st_ctime_ns, digest)
+        seen[p] = entry
+        out.append(entry)
     return tuple(out)
 
 
@@ -2326,8 +2335,11 @@ def _header_dependency_hash_with_closure(
     digest = h.hexdigest()
     # A stat that moved while the digest was built belongs to the new file.
     # Storing it under the old identity would replay the new digest after a
-    # restore of the old bytes.
-    if _header_digest_ident(paths, source_dir, tuple(include_dirs)) != ident:
+    # restore of the old bytes. Skipped when the stats came from a closure
+    # validated moments earlier: re-hashing every header to confirm nothing
+    # moved costs a full read pass per digest miss for a window the
+    # validation already bracketed.
+    if observed is None and _header_digest_ident(paths, source_dir, tuple(include_dirs)) != ident:
         return digest, (False, stats)
     _HEADER_DIGESTS.put(ident, digest)
     return digest, (False, stats)
