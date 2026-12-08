@@ -299,7 +299,7 @@ help:
 		'  make gen-fixtures       # regenerate tests/fixtures/ from tools/gen_fixtures.py' \
 		'  make gen-fixtures-check # tools/gen_fixtures.py --check' \
 		'  make gen-dispatch-schema # write the closed sets rebrew enforces into the dispatch schema' \
-		'  make gen-dispatch-schema-check # verify the checked-in dispatch schema matches the code (tests/test_ops.py also gates it)' \
+		'  make gen-dispatch-schema-check # verify the checked-in dispatch schema matches the code and DISPATCH_SCHEMA_SHA256 (tests/test_ops.py also gates it)' \
 		'  make gen-skills         # regenerate .agents/skills/ from src/rebrew/agent-skills/' \
 		'  make gen-skills-check   # verify .agents/skills/ matches src/rebrew/agent-skills/' \
 		'  make gen-flags          # re-sync MSVC flag axes from decomp.me (maintainer; needs network; FLAGS_REF=<ref> required, no Commit: stamp is checked in)' \

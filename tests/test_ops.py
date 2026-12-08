@@ -877,6 +877,20 @@ class TestContract:
             "schema_sha256": hashlib.sha256(SCHEMA.read_bytes()).hexdigest(),
         }
 
+    def test_schema_check_refuses_a_stale_served_digest(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """``gen_dispatch_schema.py --check`` fails when ``DISPATCH_SCHEMA_SHA256``
+        no longer names the checked-in schema, and passes when it does."""
+        from rebrew.ops import core
+        from tools import gen_dispatch_schema
+
+        monkeypatch.setattr("sys.argv", ["gen_dispatch_schema.py", "--check"])
+        assert gen_dispatch_schema.main() == 0
+        monkeypatch.setattr(core, "DISPATCH_SCHEMA_SHA256", "0" * 64)
+        assert gen_dispatch_schema.main() == 1
+        assert "DISPATCH_SCHEMA_SHA256" in capsys.readouterr().err
+
     def test_a_compile_records_execution_is_recompiles_provenance(self) -> None:
         """``execution`` is declared as recompile states it: every field of its
         ``ExecutionProvenance``, with recompile's types and closed sets."""
