@@ -1121,6 +1121,81 @@ class TestRunAllBatch:
         kept = _filter_recently_run(stubs, self._cfg(tmp_path), 24, True)
         assert [s.symbol for s in kept] == ["b.c"]
 
+    def test_single_ga_elapsed_honors_source_date_epoch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Seed+epoch replay: the JSON payload's ``elapsed_sec`` is wall-clock
+        under the default clock, so two replays of one seed differed in that
+        field alone (stamps/checkpoint already pin). Under an epoch with no
+        injected clock it reports 0.0; without an epoch it reports the run."""
+        from rebrew.matching.run import run_single_ga
+
+        class FakeGA:
+            elapsed_sec = 12.34
+            stagnant_gens = 0
+            restarts = 0
+            rng_seed = 7
+            pairs_count = 0
+
+            def __init__(self, *a: Any, **k: Any) -> None:
+                pass
+
+            def run(self, clock: Any = None) -> tuple[str, float]:
+                return ("int f(void) { return 0; }", 0.0)
+
+            def close(self) -> None:
+                pass
+
+        monkeypatch.setattr("rebrew.matching.run.BinaryMatchingGA", FakeGA)
+        monkeypatch.setattr("rebrew.matching.run._save_solution", lambda *a, **k: None)
+        cfg = SimpleNamespace(
+            root=tmp_path,
+            metadata_dir=tmp_path,
+            target_name="T",
+            compiler_profile="",
+            compile_timeout=60,
+            posix_style=False,
+        )
+        p = SimpleNamespace(
+            cfg=cfg,
+            seed_src="int f(void) { return 0; }",
+            seed_c=tmp_path / "f.c",
+            target_bytes=b"\xc3" * 4,
+            cl="cl",
+            inc="",
+            cflags="/O2",
+            symbol="_f",
+            va_int=0x401000,
+            msvc_env=None,
+            cc=None,
+            target_size=4,
+        )
+
+        def _payload() -> dict[str, Any]:
+            import json
+
+            run_single_ga(
+                p,
+                out_dir=str(tmp_path / "out"),
+                generations=1,
+                pop_size=4,
+                jobs=1,
+                compare_obj=False,
+                lib=None,
+                ldflags=None,
+                seed=7,
+                json_output=True,
+                extra_seed=None,
+                no_seed=True,
+            )
+            out = capsys.readouterr().out
+            return json.loads(out.strip().splitlines()[-1])
+
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+        assert _payload()["elapsed_sec"] == 0.0
+        monkeypatch.delenv("SOURCE_DATE_EPOCH")
+        assert _payload()["elapsed_sec"] == 12.34
+
     def test_parallel_solutions_are_flushed_in_stub_order(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -138,7 +138,11 @@ def run_single_ga(
 
     *clock* is the time source the GA loop reads (the default is the wall
     clock), so an injected virtual clock makes ``elapsed_sec`` and the
-    generation count a function of the seed alone.  *now* is the wall-clock
+    generation count a function of the seed alone.  Without an injected
+    clock, ``SOURCE_DATE_EPOCH`` pins the reported ``elapsed_sec`` to 0.0
+    (the same reproducible-builds epoch that pins every persisted stamp),
+    so seed + epoch replays the JSON payload byte-for-byte; the loop's own
+    deadline budget still reads the wall clock.  *now* is the wall-clock
     source of every persisted stamp (the solution entry's ``solved_at`` and
     a documented GA-ceiling blocker's ``updated_at``; the default is the
     current UTC instant), so a replayed run writes the same
@@ -373,6 +377,13 @@ def run_single_ga(
         )
 
     if json_output:
+        from rebrew.config import source_date_epoch
+
+        # Wall-clock elapsed breaks seed+epoch replay (population/checkpoint
+        # already replay; stamps already pin to the epoch). Report 0.0 under
+        # an epoch with no injected clock; an injected clock's virtual
+        # elapsed is already seed-determined.
+        pinned_elapsed = clock is None and source_date_epoch() is not None
         ga_payload: dict[str, Any] = {
             "source": str(p.seed_c),
             "symbol": p.symbol,
@@ -381,7 +392,9 @@ def run_single_ga(
             "pop_size": pop_size,
             "best_score": round(best_score, 2) if math.isfinite(best_score) else None,
             "exact": best_score < EXACT_SCORE_THRESHOLD,
-            "elapsed_sec": round(ga.elapsed_sec, 2) if math.isfinite(ga.elapsed_sec) else None,
+            "elapsed_sec": 0.0
+            if pinned_elapsed
+            else (round(ga.elapsed_sec, 2) if math.isfinite(ga.elapsed_sec) else None),
             "stagnant_gens": ga.stagnant_gens,
             "restarts": ga.restarts,
             "seed": ga.rng_seed,
