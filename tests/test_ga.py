@@ -4254,3 +4254,50 @@ class TestSingleCompileSeam:
                 ):
                     offenders.append(f"{module}:{node.lineno}")
         assert offenders == [], f"second compile bindings: {offenders}"
+
+
+class TestCacheKeyMemoConcurrency:
+    """Racing ``_cache_key`` stores must not double-evict or orphan the memo."""
+
+    def _bare_engine(self) -> Any:
+        import threading
+
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        engine = BinaryMatchingGA.__new__(BinaryMatchingGA)
+        engine.compare_obj = True
+        engine.cflags = "/O2"
+        engine.symbol = "_f"
+        engine.profile = ""
+        engine.cl_cmd = "cl"
+        engine.inc_dir = ""
+        engine.extra_include_dirs = []
+        engine.cfg = SimpleNamespace(defines=[])
+        engine.lib_dir = None
+        engine.ldflags = None
+        engine.link_cmd = None
+        engine_env: Any = None
+        engine.__dict__["env"] = engine_env
+        engine._memo_lock = threading.Lock()
+        engine._memo_max = 4
+        return engine
+
+    def test_concurrent_cache_key_stays_bounded_and_consistent(self) -> None:
+        import concurrent.futures
+        import threading
+
+        ga = self._bare_engine()
+        barrier = threading.Barrier(8)
+
+        def _worker(n: int) -> None:
+            barrier.wait(timeout=10)
+            for i in range(500):
+                ga._cache_key(f"src{n}-{i % 40}")
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(_worker, range(8)))
+
+        memo = ga.__dict__["_cache_key_memo"]
+        assert len(memo) <= ga._memo_max
+        for (src, *_rest), value in list(memo.items()):
+            assert ga._cache_key(src) == value

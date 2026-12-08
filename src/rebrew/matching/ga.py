@@ -528,6 +528,10 @@ class BinaryMatchingGA:
         self._pair_keys_stat: tuple[int, int, int, int] | None = None
         # Appends since the last corpus-memo publish (see _refresh_pair_keys_memo).
         self._pair_keys_dirty = False
+        # ``pairs_count`` increments under ``_COLLECT_PAIRS_LOCK`` in
+        # ``_write_pair_locked``; ``_target_hex`` is lazily set under the
+        # same lock there, so scoring workers racing one instance share
+        # one check-then-set instead of double-hexing.
         # Lazily hexed target bytes — every pair record repeats them, and
         # re-hexing per candidate dominated --collect-pairs overhead.
         self._target_hex: str | None = None
@@ -565,6 +569,11 @@ class BinaryMatchingGA:
         self._fitness_memo: dict[str, float] = {}
         self._memo_lock = threading.Lock()
         self._memo_max = max(_GA_MEMO_MAX_FLOOR, pop_size * _GA_MEMO_MAX_FACTOR)
+        #: ``_cache_key`` memo, created here under no race: workers read it
+        #: concurrently, and a lazy create-or-replace publish could orphan
+        #: one dict and double-evict on a free-threaded interpreter.
+        #: Guarded by ``_memo_lock`` like the other memos.
+        self._cache_key_memo: dict[Any, str] = {}
 
         # Pre-compute target normalization and mnemonics once for scoring hot path
         from rebrew.matcher import precompute_target
@@ -721,13 +730,13 @@ class BinaryMatchingGA:
         )
         memo_key = (src, self.cflags, self.symbol, self.profile, link_mode)
         with self._memo_lock:
-            key_memo: dict[Any, str] | None = getattr(self, "_cache_key_memo", None)
-            if key_memo is None:
-                key_memo = {}
-                self._cache_key_memo = key_memo
+            # Instances built without ``__init__`` (pickles, test doubles)
+            # may lack the memo; ``setdefault`` publishes one dict even
+            # when two workers race the create.
+            key_memo = self.__dict__.setdefault("_cache_key_memo", {})
             hit = key_memo.get(memo_key)
             if hit is not None:
-                return hit
+                return cast("str", hit)
         computed = _ga_cache_key(
             src,
             self.cflags,
@@ -740,8 +749,15 @@ class BinaryMatchingGA:
             link_mode=link_mode,
         )
         with self._memo_lock:
+            # Re-check under the lock: a peer may have stored this key while
+            # this thread computed outside it.  Evict only for a new key, so
+            # racing stores never pop two entries for one slot.
+            key_memo = self.__dict__.setdefault("_cache_key_memo", {})
+            existing = key_memo.get(memo_key)
+            if existing is not None:
+                return cast("str", existing)
             if len(key_memo) >= self._memo_max:
-                key_memo.pop(next(iter(key_memo)))
+                key_memo.pop(next(iter(key_memo)), None)
             key_memo[memo_key] = computed
         return computed
 
