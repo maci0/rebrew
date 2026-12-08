@@ -1279,7 +1279,7 @@ __STATUS_FORCED__
 <button type="button" class="btn" id="retry-functions" hidden>Retry functions</button>
 <button type="button" class="btn" id="retry-view" hidden>Retry</button>
 </div>
-<div id="view-functions" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-functions">
+<div id="view-functions" role="tabpanel" tabindex="-1" aria-labelledby="tab-functions">
 <h2 class="visually-hidden">Functions</h2>
 <p id="results-hint" hidden></p>
 <div id="empty-fn" hidden><span id="empty-state" role="status"></span> <span id="empty-fn-action"></span></div>
@@ -1295,9 +1295,9 @@ __STATUS_FORCED__
 <button type="button" class="btn" id="show-more">Show more functions</button>
 </div>
 </div>
-<div id="view-sections" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-sections" hidden></div>
-<div id="view-globals" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-globals" hidden></div>
-<div id="view-history" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-history" hidden></div>
+<div id="view-sections" role="tabpanel" tabindex="-1" aria-labelledby="tab-sections" hidden></div>
+<div id="view-globals" role="tabpanel" tabindex="-1" aria-labelledby="tab-globals" hidden></div>
+<div id="view-history" role="tabpanel" tabindex="-1" aria-labelledby="tab-history" hidden></div>
 </main>
 <script src="__APP_JS_URL__" defer fetchpriority="high"></script>
 <script>__BOOT_GUARD_JS__</script>
