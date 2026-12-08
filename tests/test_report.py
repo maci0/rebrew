@@ -1584,7 +1584,13 @@ class TestGeneratedMarkup:
         )
 
         pages = sorted(site.glob("*.html"))
-        assert len(pages) >= 6, [page.name for page in pages]
+        page_names = {page.name for page in pages}
+        # >=6 alone passes if e.g. strings.html vanished but pagination added
+        # a page; every primary shape must be present by name.
+        assert {"index.html", "strings.html", "imports.html", "graph.html"} <= page_names, (
+            sorted(page_names)
+        )
+        assert any(name.startswith("index-p") for name in page_names), sorted(page_names)
         # The shapes the other cases only assert on, so the validator above
         # really did see them.
         index = (site / "index.html").read_text(encoding="utf-8")

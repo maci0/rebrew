@@ -1010,10 +1010,15 @@ class TestInitAgentSkills:
         skills_dir = tmp_path / ".agents" / "skills"
         assert skills_dir.is_dir()
         subdirs = sorted(d.name for d in skills_dir.iterdir() if d.is_dir())
-        assert len(subdirs) >= 5
+        from rebrew.init import _AGENT_SKILLS_SRC
+
+        expected = sorted(d.name for d in _AGENT_SKILLS_SRC.iterdir() if d.is_dir())
+        # >=5 passes if one skill stops copying but a stray dir appears;
+        # the copy must mirror the source tree exactly.
+        assert subdirs == expected
         for subdir in skills_dir.iterdir():
             if subdir.is_dir():
-                assert (subdir / "SKILL.md").exists()
+                assert (subdir / "SKILL.md").exists(), subdir
         for md_file in skills_dir.rglob("*.md"):
             content = md_file.read_text(encoding="utf-8")
             assert "<target>" not in content

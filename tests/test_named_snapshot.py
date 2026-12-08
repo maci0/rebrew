@@ -706,7 +706,10 @@ def test_exec_and_http_transport(sample: tuple[WorkerConfig, dict]) -> None:
     try:
         deadline = time.monotonic() + 30
         while True:
-            assert process.poll() is None and time.monotonic() < deadline
+            if process.poll() is not None:
+                pytest.fail(f"ops serve exited early with {process.returncode}")
+            if time.monotonic() >= deadline:
+                pytest.fail("ops serve did not start listening within 30s")
             try:
                 socket.create_connection(("127.0.0.1", port), timeout=1).close()
                 break

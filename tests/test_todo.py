@@ -1522,8 +1522,13 @@ class TestCollectAllIntegration:
         items = collect_all(cfg, ghidra_funcs, {}, {})
         setup_items = [i for i in items if i.category == CAT_SETUP]
         start_items = [i for i in items if i.category == CAT_START_FUNCTION]
-        assert len(setup_items) >= 1
+        assert [(i.command, i.description) for i in setup_items] == [
+            ("rebrew todo --json", "Run todo to survey 1 functions"),
+            ("rebrew skeleton --batch 5", "Generate first skeleton files to start reversing"),
+        ]
         assert len(start_items) == 1
+        assert start_items[0].name == "game_init"
+        assert start_items[0].va == 0x1000
         assert items[0].category == CAT_SETUP
 
 

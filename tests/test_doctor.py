@@ -446,9 +446,28 @@ class TestRunDoctor:
         report = run_doctor()
         assert report.target == "main"
         assert len(report.checks) >= 5
+        names = [c.name for c in report.checks]
+        # A missing binary must not drop the core rows run_doctor wires up;
+        # >=5 alone passes even if e.g. the toolchain row regresses out.
+        for required in ("rebrew-project.toml", "Target binary", "Toolchain", "Compiler"):
+            assert required in names, names
         d = report.to_dict()
-        assert "checks" in d
-        assert "summary" in d
+        assert d["target"] == "main"
+        assert d["checks"] == [
+            {
+                "name": c.name,
+                "status": c.status,
+                "message": c.message,
+                **({"fix": c.fix} if c.fix else {}),
+            }
+            for c in report.checks
+        ]
+        summary = d["summary"]
+        assert summary["pass"] + summary["fail"] + summary["warn"] + summary["skip"] == len(
+            report.checks
+        )
+        assert summary["fail"] == report.fail_count
+        assert summary["pass"] == report.pass_count
 
     def test_no_delphi_row_for_x86_32(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
