@@ -794,6 +794,10 @@ class OpsHandler(BaseHTTPRequestHandler):
     request_id: str = "-"
     #: Monotonic start of the request in flight, for the access line.
     _request_started: float = 0.0
+    #: Elapsed milliseconds measured once by :meth:`_record_answer`, spent
+    #: by both the metrics counter and the access line so the two never
+    #: disagree across the slow-request threshold. ``None`` until measured.
+    _answer_elapsed_ms: float | None = None
     #: This request holds one of ``OpsServer.slots``; see :meth:`_free_slot`.
     _holds_slot: bool = False
     #: The ``(key, entry)`` this request claimed, until its reply publishes it.
@@ -802,6 +806,7 @@ class OpsHandler(BaseHTTPRequestHandler):
     @override
     def handle_one_request(self) -> None:  # (http.server API)
         self._request_started = time.perf_counter()
+        self._answer_elapsed_ms = None
         self.request_id = next_request_id()
         self._idempotency_claim = None
         self.path = ""
@@ -821,9 +826,11 @@ class OpsHandler(BaseHTTPRequestHandler):
         The elapsed time is the one number that says the engine, not the
         network, is what a slow call spent its time on.
         """
-        elapsed_ms = (time.perf_counter() - self._request_started) * 1000.0
-        if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
-            elapsed_ms = 0.0
+        elapsed_ms = self._answer_elapsed_ms
+        if elapsed_ms is None:
+            elapsed_ms = (time.perf_counter() - self._request_started) * 1000.0
+            if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
+                elapsed_ms = 0.0
         route = self._route() if getattr(self, "server", None) is not None else "/unknown"
         op = escape_log_text(route.removeprefix("/")) or "-"
         logger.info(
@@ -886,7 +893,14 @@ class OpsHandler(BaseHTTPRequestHandler):
 
     def _record_answer(self, code: int) -> None:
         """Count, log and trace the answer's status; a progress stream does it when it ends."""
+        # One clock read for the metrics counter and the access line:
+        # a second read in ``log_request`` could straddle the slow
+        # threshold, warning about (or missing) a slow request the
+        # counter recorded the other way.
         elapsed_ms = (time.perf_counter() - self._request_started) * 1000.0
+        if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
+            elapsed_ms = 0.0
+        self._answer_elapsed_ms = elapsed_ms
         with contextlib.suppress(AttributeError):
             server = typing.cast("OpsServer", self.server)
             # The span route (_route) names /health and /metrics apart;

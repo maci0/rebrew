@@ -2148,7 +2148,7 @@ def main(
         console.print(f"[bold green]decomp.dev report written to:[/bold green] {result['out']}")
         console.print(
             f"  [dim]{result['matched_functions']}/{result['total_functions']} functions "
-            f"matched ({result['fuzzy_match_percent']:.1f}% fuzzy of "
+            f"matched ({result['fuzzy_match_percent']:.2f}% fuzzy of "
             f"{result['total_code']} code bytes)[/dim]"
         )
         console.print(
