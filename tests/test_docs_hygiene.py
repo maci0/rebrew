@@ -264,6 +264,33 @@ def test_cli_reference_counts_match_the_registered_tree() -> None:
         f"and {groups} groups, including the root."
     )
     assert expected in cli, f"docs/CLI.md header should say: {expected}"
+    # The Entry Points table repeats one count per top-level command
+    # (group itself plus nested operations); pin each against the tree so
+    # a new subcommand cannot leave the table summing short of the header.
+    reference = (ROOT / "docs" / "CLI.md").read_text(encoding="utf-8")
+
+    def surface_count(command: object) -> int:
+        if isinstance(command, TyperGroup):
+            return 1 + sum(surface_count(child) for child in command.commands.values())
+        return 1
+
+    documented = {
+        name: int(count)
+        for name, count in re.findall(
+            r"\| \[`rebrew (\w+)`\]\(#rebrew-\w+\) \| (\d+) \|", reference
+        )
+    }
+    actual = {name: surface_count(command) for name, command in root.commands.items()}
+    assert documented == actual, (
+        f"docs/CLI.md Entry Points counts drifted: documented={documented}, actual={actual}"
+    )
+    # The Purpose column quotes each top-level command's help first line.
+    for name, command in root.commands.items():
+        paragraph = (command.help or "").strip().split("\n\n", 1)[0].replace("\n", " ")
+        row = re.search(rf"\| \[`rebrew {name}`\]\([^)]*\) \| \d+ \| ([^|]+) \|", reference)
+        assert row is not None and row.group(1).strip() == paragraph, (
+            f"docs/CLI.md Entry Points purpose for {name!r} should quote its help: {paragraph!r}"
+        )
 
 
 #: Commands intentionally absent from the agent skills — meta/niche tooling

@@ -157,15 +157,15 @@ itself and its nested operations.
 | [`rebrew todo`](#rebrew-todo) | 1 | Prioritized actions by overall impact, then estimated effort. |
 | [`rebrew doctor`](#rebrew-doctor) | 1 | Diagnostic checks for rebrew project health. |
 | [`rebrew schema`](#rebrew-schema) | 1 | Print the clispec 0.3 JSON document for this CLI. |
-| [`rebrew ops`](#rebrew-ops) | 3 | Answer one op over stdin/stdout or serve `POST /<op>` over HTTP behind a bearer token. |
+| [`rebrew ops`](#rebrew-ops) | 3 | Answer the relumea backend's rebrew ops over stdin/stdout or HTTP. |
 | [`rebrew prove`](#rebrew-prove) | 1 | Prove semantic equivalence of eligible functions via symbolic execution. |
 | [`rebrew recommend`](#rebrew-recommend) | 1 | Deterministic project advice: TU layout, hygiene, next steps. |
 | [`rebrew sync`](#rebrew-sync) | 8 | Exchange metadata with Ghidra through BinSync and perform structural operations. |
 | [`rebrew data`](#rebrew-data) | 20 | Inspect global data, edit metadata, and generate declarations and layout repairs. |
-| [`rebrew metadata`](#rebrew-metadata) | 7 | Transfer metadata storage, reconcile replicas, and back up or restore metadata. |
+| [`rebrew metadata`](#rebrew-metadata) | 8 | Manage metadata storage and preview backend transfers. |
 | [`rebrew blocker`](#rebrew-blocker) | 4 | Record, inspect, and clear function blockers in dedicated metadata. |
 | [`rebrew orphans`](#rebrew-orphans) | 4 | List or prune metadata rows without a live source binding. |
-| [`rebrew types`](#rebrew-types) | 8 | Manage type bindings and declaration contracts, check layouts, and recover structures. |
+| [`rebrew types`](#rebrew-types) | 8 | Manage types, audit contracts, reconcile headers, and check layouts. |
 | [`rebrew cfg`](#rebrew-cfg) | 18 | Read and edit rebrew-project.toml programmatically. |
 | [`rebrew cache`](#rebrew-cache) | 3 | Manage the compile result cache (.rebrew/compile_cache/). |
 | [`rebrew skills`](#rebrew-skills) | 3 | Discover and display agent skills bundled with rebrew. |
@@ -176,7 +176,7 @@ itself and its nested operations.
 | [`rebrew build`](#rebrew-build) | 28 | Generate build inputs and inspect linked artifacts. |
 | [`rebrew diagnose`](#rebrew-diagnose) | 7 | Explain compiler configuration and locate byte mismatches. |
 | [`rebrew binary`](#rebrew-binary) | 33 | Inspect binaries and extract functions or resources. |
-| [`rebrew coverage`](#rebrew-coverage) | 7 | Inspect live coverage, manage portable exports/history, and serve reports. |
+| [`rebrew coverage`](#rebrew-coverage) | 7 | View live project coverage, export portable snapshots, and serve reports. |
 | [`rebrew match`](#rebrew-match) | 10 | Search source mutations, compiler flags, and toolchains for byte matches. |
 | [`rebrew similarity`](#rebrew-similarity) | 3 | Compare function structure within or between binaries. |
 | [`rebrew dev`](#rebrew-dev) | 2 | Inspect the Python repository for contributor maintenance. |
