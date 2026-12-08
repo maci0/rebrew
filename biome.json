@@ -238,28 +238,28 @@
 					"style": {
 						"useTemplate": "off",
 						"useConst": "off",
-						"useDestructuring": "off",
+						"useDestructuring": "error",
 						"useDomQuerySelector": "off",
 						"useExplicitLengthCheck": "off",
-						"useNamedCaptureGroup": "off",
-						"useNamingConvention": "off",
-						"useNumericSeparators": "off",
+						"useNamedCaptureGroup": "error",
+						"useNamingConvention": "error",
+						"useNumericSeparators": "error",
 						"useUnicodeRegex": "off",
 						"noExcessiveLinesPerFile": "off",
 						"noIncrementDecrement": "off",
 						"noMagicNumbers": "off",
-						"noNestedTernary": "off",
+						"noNestedTernary": "error",
 						"noTernary": "off",
 						"useBlockStatements": "off"
 					},
 					"suspicious": {
 						"useIterableCallbackReturn": "off",
-						"noMisplacedAssertion": "off",
+						"noMisplacedAssertion": "error",
 						"noEmptyBlockStatements": "off",
-						"useAwait": "off",
-						"noShadow": "off",
+						"useAwait": "error",
+						"noShadow": "error",
 						"noUnnecessaryConditions": "off",
-						"noArrayIndexKey": "off"
+						"noArrayIndexKey": "error"
 					},
 					"performance": {
 						"noAwaitInLoops": "off",
