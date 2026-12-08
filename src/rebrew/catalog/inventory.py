@@ -214,13 +214,32 @@ def repair_inventory_extents(
     if not isinstance(add_missing, bool):
         raise ValueError("add_missing must be a Boolean")
     inventory = inventory_path_for(cfg.reversed_dir, cfg)
+    # ``prepare`` runs twice on the write path (preview, then under the lock);
+    # reuse the hash across those calls only while the stat identity holds.
+    # The end-of-prepare check below always re-hashes fresh, so a same-tick
+    # rewrite restoring mtime/ctime cannot slip past on the memo alone.
+    binary_hash_memo: list[tuple[tuple[int, int, int, int], str]] = []
+
+    def _binary_hash(stat_identity: tuple[int, int, int, int]) -> str:
+        if binary_hash_memo and binary_hash_memo[0][0] == stat_identity:
+            return binary_hash_memo[0][1]
+        # Streamed: read_bytes() pinned the whole image in memory only to hash it.
+        digest = sha256_file(cfg.target_binary)
+        binary_hash_memo[:] = [(stat_identity, digest)]
+        return digest
 
     def prepare() -> tuple[list[dict[str, Any]], dict[str, Any]]:
         inventory_stat = inventory.stat()
         binary_stat = cfg.target_binary.stat()
         raw = inventory.read_bytes()
-        # Streamed: read_bytes() pinned the whole image in memory only to hash it.
-        binary_hash = sha256_file(cfg.target_binary)
+        binary_hash = _binary_hash(
+            (
+                binary_stat.st_ino,
+                binary_stat.st_size,
+                binary_stat.st_mtime_ns,
+                binary_stat.st_ctime_ns,
+            )
+        )
         inventory_hash = hashlib.sha256(raw).hexdigest()
         # ``replace_lone_surrogates``: a non-UTF-8 path component arrives as
         # surrogateescape code points that ``msgspec`` refuses; the digest
@@ -496,6 +515,8 @@ def repair_inventory_extents(
         def identity(stat: Any) -> tuple[int, int, int, int]:
             return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
+        # Fresh hash here, not the memo: this check must catch a same-tick
+        # rewrite that restored the stat identity during prepare.
         if (
             inventory.read_bytes() != raw
             or sha256_file(cfg.target_binary) != binary_hash
