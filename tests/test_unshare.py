@@ -1404,6 +1404,61 @@ class TestSessionPoolReleaseRace:
             assert evicted not in pool._idle
             assert evicted not in pool._busy
 
+    def test_close_during_start_stops_the_started_worker(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import threading
+        import time
+
+        pool = unshare._SessionPool(1)
+        stopped: list[str] = []
+        started = threading.Event()
+        finish = threading.Event()
+        worker = unshare._SessionWorker.__new__(unshare._SessionWorker)
+        worker.key = object()  # type: ignore[assignment]
+        worker.stop = lambda: stopped.append("stop")  # type: ignore[method-assign]
+
+        def _construct(_key: object) -> unshare._SessionWorker:
+            started.set()
+            assert finish.wait(timeout=5)
+            return worker
+
+        monkeypatch.setattr(unshare, "_SessionWorker", _construct)
+        outcome: dict[str, Any] = {}
+
+        def _acquire() -> None:
+            try:
+                pool.acquire(object(), time.monotonic() + 30)  # type: ignore[arg-type]
+            except BaseException as exc:
+                outcome["error"] = exc
+
+        thread = threading.Thread(target=_acquire)
+        thread.start()
+        assert started.wait(timeout=5)
+        # close() runs while the worker is still being constructed: it must
+        # not return leaving that worker registered busy but never stopped
+        # (its helper process and bundle would outlive the pool).
+        close_done = threading.Event()
+
+        def _close() -> None:
+            pool.close()
+            close_done.set()
+
+        closer = threading.Thread(target=_close)
+        closer.start()
+        # close() waits out the in-flight start, so it cannot finish first.
+        assert not close_done.wait(timeout=0.2)
+        finish.set()
+        thread.join(timeout=5)
+        closer.join(timeout=5)
+        assert not thread.is_alive()
+        assert not closer.is_alive()
+        assert isinstance(outcome.get("error"), unshare.UnshareError)
+        assert stopped == ["stop"]
+        with pool._changed:
+            assert worker not in pool._busy
+            assert worker not in pool._idle
+
 
 class TestDecodeRequestTimeout:
     """A warm-session peer must not pin a worker with an unbounded timeout."""

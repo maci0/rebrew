@@ -1176,9 +1176,23 @@ class _SessionPool:
         finally:
             with self._changed:
                 self._starting -= 1
-                if started is not None:
-                    self._busy.add(started)
+                if started is not None and self._closed:
+                    # close() ran while this worker was being built: it is
+                    # past its interrupt sweep, so handing the worker out
+                    # would strand it busy forever (close() already returned,
+                    # or waits out _starting and never sees it). Stop it
+                    # outside the lock and refuse the acquire instead.
+                    refused = started
+                    started = None
+                else:
+                    refused = None
+                    if started is not None:
+                        self._busy.add(started)
                 self._changed.notify_all()
+        if refused is not None:
+            with contextlib.suppress(BaseException):
+                refused.stop()
+            raise UnshareError("warm sessions are shutting down")
         return started
 
     def release(self, worker: _SessionWorker, *, reusable: bool) -> None:
