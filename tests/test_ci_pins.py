@@ -3910,16 +3910,21 @@ unshare() {
         Ambient leak: explicit ``-O`` is the loud case; an exported
         ``PYTHONOPTIMIZE=1`` silently optimizes any recipe that does not
         drop it. ``perf stat``/``perf record``, hyperfine of the
-        ``rebrew`` entry point, and ``-m cProfile`` inherit it with no
-        runner refusal between recipe and figure, so those lines must
-        pin standard mode on the line itself (``PYTHONOPTIMIZE=0`` /
-        ``env -u PYTHONOPTIMIZE``, in any position of an ``env`` chain
-        or assignment list, or inside hyperfine's quoted command).
+        ``rebrew`` entry point, shell ``time`` of a python/pytest/rebrew
+        command, ``python -m timeit``, and ``-m cProfile`` inherit it
+        with no runner refusal between recipe and figure, so those
+        lines must pin standard mode on the line itself
+        (``PYTHONOPTIMIZE=0`` / ``env -u PYTHONOPTIMIZE``, in any
+        position of an ``env`` chain or assignment list, or inside
+        hyperfine's quoted command).
         Bench and pytest runners refuse ``-O`` fail-closed, so their
         lines need no pin; prose mentions of ``perf stat`` naming no
-        command are not recipes. An ``export ... PYTHONOPTIMIZE=0``
-        above a loop counts for the loop body only until a later
-        ``export ... PYTHONOPTIMIZE=[12]`` assignment replaces it.
+        command are not recipes, and prose about holding time is not a
+        ``time`` recipe (only command-position ``time`` counts). An
+        ``export ... PYTHONOPTIMIZE=0`` above a loop counts for the
+        loop body only until a later ``export ... PYTHONOPTIMIZE=[12]``
+        assignment replaces it. Packaged skills join the scanned
+        surfaces: they ship recipes other projects copy verbatim.
         """
         surfaces = [
             MAKEFILE,
@@ -3931,6 +3936,7 @@ unshare() {
             *(ROOT / "docs").rglob("*.md"),
             *(ROOT / "tools").glob("bench_*.py"),
             *(ROOT / "tools").glob("ci_*.sh"),
+            *(ROOT / "src/rebrew/agent-skills").rglob("*.md"),
         ]
         # A recipe is a command line: ``python -O`` / ``python3 -O`` /
         # ``PYTHONOPTIMIZE=1 python`` before ``-m cProfile``, a bench
@@ -3956,6 +3962,15 @@ unshare() {
             r"(?:\S*/(?:python3?|pytest|rebrew)\b|rebrew\b|python3?\b))"
             r"|\bhyperfine\b[^`]*?(?:rebrew|python)"
             r"|-m\s+cProfile\b"
+            # Shell ``time`` timing a python/pytest/rebrew command, and
+            # ``python -m timeit``: same figure, same silent mix. The
+            # ``time`` keyword only counts at command position (line
+            # start, after a backtick, ``;``, ``|`` or ``$(``) so prose
+            # about holding time stays exempt.
+            r"|(?:^|[`;(]|[*+\-|]\s*|\$\()\s*(?:time\s+(?:-p\s+)?)(?:\S*/)?"
+            r"(?:python3?|pytest|rebrew)\b"
+            r"|\bpython3?\s+-m\s+timeit\b"
+            r"|\btimeit\b[^`\n]*?(?:rebrew|python)"
         )
         # A pin in any ``env`` chain slot (``env -u FOO -u PYTHONOPTIMIZE``,
         # ``env FOO=1 PYTHONOPTIMIZE=0``), any assignment position, or
