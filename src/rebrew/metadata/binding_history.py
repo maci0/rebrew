@@ -106,7 +106,7 @@ def historical_source_files(
 ) -> set[Path]:
     """Former source claims in reviewed events; active bindings still take priority."""
     paths: set[Path] = set()
-    for event in validate_binding_history(entry.get("binding_history", [])):
+    for event in validated_history(entry):
         claim = event["previous"]
         if claim.get("file"):
             root = project_root if claim.get("kind") == "LIBRARY" else metadata_dir

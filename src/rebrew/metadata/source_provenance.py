@@ -124,6 +124,97 @@ def clear_source_read_cache() -> None:
         _PATHS_CACHE.clear()
 
 
+_SOURCE_CACHE_VERSION = 1
+_SOURCE_CACHE_PAYLOAD_TYPE: Any = None
+
+
+def _source_cache_file(path: Path) -> Path:
+    """Validated source-section sidecar beside the project metadata cache."""
+    return path.parent / ".rebrew" / "metadata-doc" / f"{path.name}.source.json"
+
+
+def _source_cache_payload_type() -> Any:
+    global _SOURCE_CACHE_PAYLOAD_TYPE
+    cached = _SOURCE_CACHE_PAYLOAD_TYPE
+    if cached is not None:
+        return cached
+    import msgspec
+
+    class _SourceCachePayload(msgspec.Struct):
+        version: int
+        store_name: str
+        store_root: str
+        fingerprint: list[Any]
+        digest: str
+        definitions: list[tuple[str, str, str, str, str]]
+        files: list[tuple[str, str, str]]
+
+    with _READ_CACHE_LOCK:
+        if _SOURCE_CACHE_PAYLOAD_TYPE is None:
+            _SOURCE_CACHE_PAYLOAD_TYPE = _SourceCachePayload
+        return _SOURCE_CACHE_PAYLOAD_TYPE
+
+
+def _read_source_sidecar(
+    store: MetadataStore,
+    fingerprint: Fingerprint,
+    digest: str | None,
+) -> tuple[tuple[AssemblyProvenance, ...], tuple[SourceFilePurpose, ...]] | None:
+    if digest is None:
+        return None
+    cache_path = _source_cache_file(store.path)
+    try:
+        raw = cache_path.read_bytes()
+    except OSError:
+        return None
+    import msgspec
+
+    try:
+        payload = msgspec.json.decode(raw, type=_source_cache_payload_type())
+    except ValueError, TypeError, msgspec.DecodeError:
+        return None
+    if (
+        payload.version != _SOURCE_CACHE_VERSION
+        or payload.store_name != store.name
+        or payload.store_root != str(store.root)
+        or payload.digest != digest
+        or payload.fingerprint != [list(part) for part in fingerprint]
+    ):
+        return None
+    defs = tuple(AssemblyProvenance(*row) for row in payload.definitions)
+    files = tuple(SourceFilePurpose(*row) for row in payload.files)
+    return defs, files
+
+
+def _write_source_sidecar(
+    store: MetadataStore,
+    fingerprint: Fingerprint,
+    digest: str | None,
+    result: tuple[tuple[AssemblyProvenance, ...], tuple[SourceFilePurpose, ...]],
+) -> None:
+    if digest is None:
+        return
+    import msgspec
+
+    from rebrew.utils import atomic_write_bytes
+
+    cache_path = _source_cache_file(store.path)
+    defs, files = result
+    payload = {
+        "version": _SOURCE_CACHE_VERSION,
+        "store_name": store.name,
+        "store_root": str(store.root),
+        "fingerprint": [list(part) for part in fingerprint],
+        "digest": digest,
+        "definitions": [[r.file, r.symbol, r.module, r.source_hash, r.evidence] for r in defs],
+        "files": [[r.file, r.module, r.purpose] for r in files],
+    }
+    try:
+        atomic_write_bytes(cache_path, msgspec.json.encode(payload), durable=False)
+    except OSError:
+        return
+
+
 def _read(
     store: MetadataStore, fingerprint: Fingerprint
 ) -> tuple[tuple[AssemblyProvenance, ...], tuple[SourceFilePurpose, ...]]:
@@ -132,6 +223,14 @@ def _read(
         cached = _READ_CACHE.get(key)
     if cached is not None:
         return cached
+    digest = store.digest()
+    sidecar = _read_source_sidecar(store, fingerprint, digest)
+    if sidecar is not None:
+        with _READ_CACHE_LOCK:
+            if key not in _READ_CACHE and len(_READ_CACHE) >= 16:
+                _READ_CACHE.pop(next(iter(_READ_CACHE)))
+            _READ_CACHE[key] = sidecar
+        return sidecar
     document = store.read("source metadata")
     parse_metadata_doc(
         document,
@@ -143,6 +242,7 @@ def _read(
     )
     source = document.get("source", {"definitions": {}, "files": {}})
     result = validate_source_document(source)
+    _write_source_sidecar(store, fingerprint, digest, result)
     with _READ_CACHE_LOCK:
         if key not in _READ_CACHE and len(_READ_CACHE) >= 16:
             _READ_CACHE.pop(next(iter(_READ_CACHE)))

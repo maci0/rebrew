@@ -46,26 +46,47 @@ def collect_target_sources(
     # One read for the whole tree: read_source_bindings otherwise re-resolves
     # and re-fingerprints the store once per source below.
     function_entries = load_metadata(metadata_dir, deepcopy=False)
+    compiled_suffixes = frozenset({".c", ".cpp", ".cc", ".cxx"})
+    compiled_kinds = frozenset({"FUNCTION", "LIBRARY"})
+    # Cache (is_library, stored) -> (resolved_source, rel_filepath): thousands
+    # of functions share the same translation units, so resolving and statting
+    # once per unique file avoids tens of thousands of realpath/lstat calls.
+    resolved_cache: dict[tuple[bool, str], tuple[Path, str]] = {}
     for (module, va), row in function_entries.items():
         if row.get("binding_history"):
             retired_sources.update(historical_source_files(row, metadata_dir, cfg.root))
-        stored = str(row.get("file", ""))
-        if row.get("kind") not in {"FUNCTION", "LIBRARY"} or Path(stored).suffix.casefold() not in {
-            ".c",
-            ".cpp",
-            ".cc",
-            ".cxx",
-        }:
+        kind = row.get("kind")
+        if kind not in compiled_kinds:
             continue
-        bound = bind_compiled_source(
-            cfg,
-            SourceBinding(module=module, va=va, kind=str(row["kind"])),
-            row,
-            metadata_dir=metadata_dir,
-        )
-        source = resolved_path(cfg.reversed_dir / bound.filepath)
-        if not source.is_file():
-            raise ValueError(f"compiled source is missing: {source}")
+        stored = row.get("file") or ""
+        if not isinstance(stored, str):
+            stored = str(stored)
+        dot = stored.rfind(".")
+        if dot < 0 or stored[dot:].lower() not in compiled_suffixes:
+            continue
+        cache_key = (kind == "LIBRARY", stored)
+        cached_loc = resolved_cache.get(cache_key)
+        if cached_loc is None:
+            bound = bind_compiled_source(
+                cfg,
+                SourceBinding(module=module, va=va, kind=str(kind)),
+                row,
+                metadata_dir=metadata_dir,
+            )
+            source = resolved_path(cfg.reversed_dir / bound.filepath)
+            if not source.is_file():
+                raise ValueError(f"compiled source is missing: {source}")
+            resolved_cache[cache_key] = (source, bound.filepath)
+        else:
+            source, rel_filepath = cached_loc
+            bound = SourceBinding(
+                module=module,
+                va=va,
+                kind=str(kind),
+                filepath=rel_filepath,
+                symbol=str(row.get("symbol") or ""),
+                status=str(row.get("status") or "STUB"),
+            )
         library_entries.setdefault(source, []).append(bound)
     # One store read for the whole tree: probing it per unbound source made the
     # walk stat and glob the metadata collection once per file. Loaded only

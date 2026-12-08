@@ -854,6 +854,9 @@ class RoutedStore:
     def read(
         self, _description: str, *, validate: Validator | None = None, roundtrip: bool = False
     ) -> dict[str, Any]:
+        direct = self._untracked_store()
+        if direct is not None:
+            return direct.read(_description, validate=validate, roundtrip=roundtrip)
         record = self._view()
         if record is None or record.deleted:
             return {}
