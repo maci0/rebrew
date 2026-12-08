@@ -500,15 +500,19 @@ def effective_compile_flags(
     shared = getattr(cfg, "shared_dir", None)
     if shared is not None:
         try:
+            # Resolve the shared root once: this runs per compile, and
+            # resolve() stats every path component.
+            shared_resolved = Path(shared).resolve()
             is_shared = any(
-                Path(directory).resolve().is_relative_to(Path(shared).resolve())
+                Path(directory).resolve().is_relative_to(shared_resolved)
                 for directory in [str(src_parent), *(extra_include_dirs or [])]
             )
         except OSError, ValueError:
             is_shared = False
-        if is_shared:
+            shared_resolved = None
+        if is_shared and shared_resolved is not None:
             prefix = "-I" if (spec is not None and spec.flags_style == "posix") else "/I"
-            flags.append(f"{prefix}{Path(shared).resolve()}")
+            flags.append(f"{prefix}{shared_resolved}")
     if spec is not None and getattr(spec, "flags_style", None) == "posix":
         flags = _without_msvc_switches(flags)
     return flags

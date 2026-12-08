@@ -2625,7 +2625,16 @@ def _metrics_text(totals: dict[str, Any]) -> str:
     along: a dead collector is invisible in request totals, and the gauge
     on the health body has no scrape to alert on.
     """
-    _export_stats = telemetry.export_stats()
+    # served_totals() already snapshots export stats into the totals dict;
+    # reuse it instead of a second telemetry call per scrape when present.
+    if "trace_spans_queued" in totals:
+        _export_stats = {
+            "queued": totals["trace_spans_queued"],
+            "dropped": totals.get("trace_spans_dropped", 0),
+            "failed": totals.get("trace_spans_failed", 0),
+        }
+    else:
+        _export_stats = telemetry.export_stats()
     _per_route = sorted(totals["per_route"].items())
     _cumulative: list[int] = []
     _running = 0

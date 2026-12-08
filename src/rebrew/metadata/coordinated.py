@@ -278,14 +278,17 @@ def coordinated_transaction(
         raise ValueError("staged files must be included in selected source inputs")
     base = [directory / name for name in sorted(managed_metadata_filenames())]
     project_root = metadata_store(base[0]).root
+    # Resolve each watched path once: the filter and the value both need
+    # it, and the comprehension otherwise stats the same path twice.
     store_paths = sorted(
         {
             *base,
             *(
-                p.resolve()
+                resolved
                 for p in watched or []
                 if p.name in managed_metadata_filenames()
-                and p.resolve().is_relative_to(project_root)
+                for resolved in (p.resolve(),)
+                if resolved.is_relative_to(project_root)
             ),
         }
     )
