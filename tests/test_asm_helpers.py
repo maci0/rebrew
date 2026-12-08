@@ -82,24 +82,50 @@ class TestVerifyRoundtrip:
     def test_verified_roundtrip(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import rebrew.binary.asm as asm_mod
 
+        monkeypatch.setattr(asm_mod, "_nasm_on_path", lambda: True)
         monkeypatch.setattr(asm_mod, "_run_nasm", lambda _src, tmpdir=None: b"\x55\x89\xe5")
         ok, msg = verify_roundtrip("push ebp\nmov ebp, esp\n", b"\x55\x89\xe5")
         assert ok
-        assert "pass" in msg.lower()
+        assert msg == "PASS: 3 bytes identical"
 
     def test_mismatch_reported(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import rebrew.binary.asm as asm_mod
 
+        monkeypatch.setattr(asm_mod, "_nasm_on_path", lambda: True)
         monkeypatch.setattr(asm_mod, "_run_nasm", lambda _src, tmpdir=None: b"\x55\x90\x90")
-        ok, _msg = verify_roundtrip("push ebp\n", b"\x55\x89\xe5")
+        ok, msg = verify_roundtrip("push ebp\n", b"\x55\x89\xe5")
         assert not ok
+        assert msg == "FAIL: 2 byte diffs at offsets [1, 2]"
+
+    def test_size_mismatch_reported(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import rebrew.binary.asm as asm_mod
+
+        monkeypatch.setattr(asm_mod, "_nasm_on_path", lambda: True)
+        monkeypatch.setattr(asm_mod, "_run_nasm", lambda _src, tmpdir=None: b"\x55")
+        ok, msg = verify_roundtrip("push ebp\n", b"\x55\x89\xe5")
+        assert not ok
+        assert msg == "FAIL: size mismatch (nasm=1, original=3)"
 
     def test_nasm_unavailable(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import rebrew.binary.asm as asm_mod
 
+        monkeypatch.setattr(asm_mod, "_nasm_on_path", lambda: True)
         monkeypatch.setattr(asm_mod, "_run_nasm", lambda _src, tmpdir=None: None)
-        ok, _msg = verify_roundtrip("push ebp\n", b"\x55")
+        ok, msg = verify_roundtrip("push ebp\n", b"\x55")
         assert not ok
+        assert msg == "NASM assembly failed"
+
+    def test_nasm_not_on_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import rebrew.binary.asm as asm_mod
+
+        def _explode(_src: object, tmpdir: object = None) -> None:
+            raise AssertionError("_run_nasm must not run when nasm is absent from PATH")
+
+        monkeypatch.setattr(asm_mod, "_nasm_on_path", lambda: False)
+        monkeypatch.setattr(asm_mod, "_run_nasm", _explode)
+        ok, msg = verify_roundtrip("push ebp\n", b"\x55")
+        assert not ok
+        assert msg.startswith("nasm not on PATH")
 
 
 class TestListSizeFor:

@@ -598,10 +598,12 @@ class TestGhidraBackend:
             ),
             patch("httpx.Client", return_value=mock_client),
         ):
-            fetch_ghidra(Path("/fake/target.dll"), 0x1000, endpoint=custom_ep)
+            result = fetch_ghidra(Path("/fake/target.dll"), 0x1000, endpoint=custom_ep)
 
+        assert result == "int x;"
         post_calls = mock_client.post.call_args_list
-        assert any(custom_ep in str(call) for call in post_calls)
+        assert post_calls
+        assert all(custom_ep in str(call) for call in post_calls)
 
     def test_uses_default_endpoint(self) -> None:
         import json
@@ -615,10 +617,12 @@ class TestGhidraBackend:
             ),
             patch("httpx.Client", return_value=mock_client),
         ):
-            fetch_ghidra(Path("/fake/target.dll"), 0x1000)
+            result = fetch_ghidra(Path("/fake/target.dll"), 0x1000)
 
+        assert result == "int x;"
         post_calls = mock_client.post.call_args_list
-        assert any(DEFAULT_MCP_ENDPOINT in str(call) for call in post_calls)
+        assert post_calls
+        assert all(DEFAULT_MCP_ENDPOINT in str(call) for call in post_calls)
 
     def test_sends_correct_program_path(self) -> None:
         import json
@@ -632,11 +636,12 @@ class TestGhidraBackend:
             ),
             patch("httpx.Client", return_value=mock_client),
         ):
-            fetch_ghidra(Path("/some/dir/LEGO1.DLL"), 0xABCD)
+            result = fetch_ghidra(Path("/some/dir/LEGO1.DLL"), 0xABCD)
 
+        assert result == "int x;"
         post_calls = mock_client.post.call_args_list
         tool_call = [c for c in post_calls if "get-decompilation" in str(c)]
-        assert len(tool_call) >= 1
+        assert len(tool_call) == 1
         payload = tool_call[0][1]["json"] if "json" in tool_call[0][1] else tool_call[0][0][1]
         assert payload["params"]["arguments"]["programPath"] == "/LEGO1.DLL"
         assert payload["params"]["arguments"]["functionNameOrAddress"] == "0x0000ABCD"
