@@ -49,6 +49,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import math
+import os
 import statistics
 import subprocess
 import sys
@@ -369,15 +370,19 @@ def main() -> int:
     )
     args = parser.parse_args()
     if sys.flags.optimize:
-        # Shards spawn a bare ``sys.executable -m slipcover`` (standard mode,
-        # asserts live) regardless of this parent's flag, but the parent
-        # strips its own asserts and any timing record it writes would mix
-        # modes silently. Refuse like the bench tools and pytest_ansi_env.
+        # The parent strips its own asserts under -O, so shard timing
+        # records it balances by would mix modes silently. Refuse like
+        # the bench tools and pytest_ansi_env. The shards/merge below
+        # still pin PYTHONOPTIMIZE=0: the parent flag never reaches
+        # them (bare ``sys.executable``), but an ambient
+        # ``PYTHONOPTIMIZE=1`` export does, and would strip asserts in
+        # the shipped code whose coverage the floor gate reads.
         parser.error(
             "refusing to run coverage under -O: asserts are stripped, so "
             "shard timings and coverage cannot stand in for the shipped "
             "(standard) interpreter; re-run without -O"
         )
+    shard_env = {**os.environ, "PYTHONOPTIMIZE": "0"}
     if args.shards < 1:
         parser.error("--shards must be at least 1")
     root = _project_root()
@@ -432,7 +437,7 @@ def main() -> int:
                 f"--junitxml={out_dir / f'junit-{index}.xml'}",
             ]  # fmt: skip
             try:
-                proc = subprocess.Popen(command, cwd=root, stdout=log, stderr=log)
+                proc = subprocess.Popen(command, cwd=root, stdout=log, stderr=log, env=shard_env)
             except BaseException:
                 log.close()
                 raise
@@ -557,7 +562,9 @@ def main() -> int:
         "--out", str(out_dir / "coverage.txt"), "--fail-under", str(args.fail_under),
     ]  # fmt: skip
     try:
-        return subprocess.run(merge, cwd=root, check=False, timeout=MERGE_TIMEOUT_S).returncode
+        return subprocess.run(
+            merge, cwd=root, check=False, timeout=MERGE_TIMEOUT_S, env=shard_env
+        ).returncode
     except subprocess.TimeoutExpired:
         print(
             f"coverage_shards.py: slipcover merge exceeded {MERGE_TIMEOUT_S}s",

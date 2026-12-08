@@ -803,6 +803,59 @@ def test_coverage_shards_refuses_optimize(monkeypatch: pytest.MonkeyPatch) -> No
     assert excinfo.value.code == 2
 
 
+def test_shards_and_merge_pin_standard_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The parent refuses -O itself but an ambient PYTHONOPTIMIZE=1 export
+    # reaches the bare ``sys.executable`` shard/merge subprocesses, where
+    # it strips asserts in the shipped code the floor gate reads. Both
+    # spawns pin PYTHONOPTIMIZE=0 in their env.
+    import tools.coverage_shards as shards_mod
+
+    root = tmp_path
+    (root / "tests").mkdir()
+    (root / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    out_dir = root / "build" / "coverage"
+    out_dir.mkdir(parents=True)
+    monkeypatch.setattr(shards_mod, "_project_root", lambda: root)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["coverage_shards.py", "--fail-under", "0", "--shards", "1", "--out-dir", str(out_dir)],
+    )
+    monkeypatch.setenv("PYTHONOPTIMIZE", "1")
+    seen: list[dict[str, str]] = []
+
+    class _Proc:
+        returncode = 0
+
+        def wait(self) -> int:
+            return 0
+
+        def poll(self) -> int:
+            return 0
+
+    def fake_popen(command: list[str], **kwargs: object) -> _Proc:
+        seen.append(kwargs["env"])  # type: ignore[arg-type]
+        junit = next(arg for arg in command if arg.startswith("--junitxml="))
+        Path(junit.split("=", 1)[1]).write_text(
+            "<testsuites><testsuite>"
+            '<testcase classname="tests.test_alpha" name="test_a" time="1"/>'
+            "</testsuite></testsuites>",
+            encoding="utf-8",
+        )
+        return _Proc()
+
+    def fake_run(*_args: object, **kwargs: object) -> object:
+        seen.append(kwargs["env"])  # type: ignore[arg-type]
+        return type("R", (), {"returncode": 0})()
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert shards_mod.main() == 0
+    assert seen and all(env.get("PYTHONOPTIMIZE") == "0" for env in seen)
+
+
 def test_main_prints_shards_in_completion_order_with_own_elapsed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
