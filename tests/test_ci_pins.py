@@ -6422,9 +6422,19 @@ class TestBenchBuildModeGate:
             # the Python ``-O`` scans below must not re-read a shipped
             # ``-O2`` as ``python -O``.
             _cfig = figure.group(0)
-            _is_c_line = _cfig.startswith(("unshare_runner", "c-")) or (
-                re.search(r"\bunshare_runner\b", line) is not None
-                and re.search(r"\b(?:cc|gcc|clang)\b", line) is not None
+            _is_c_line = (
+                _cfig.startswith(("unshare_runner", "c-"))
+                or (
+                    re.search(r"\bunshare_runner\b", line) is not None
+                    and re.search(r"\b(?:cc|gcc|clang)\b", line) is not None
+                )
+                # A wrapper-first gate target (``hyperfine 'make
+                # c-unoptimized-check'``, ``perf stat -- make
+                # c-sanitizer-check``) matches the wrapper figure
+                # first, never the gate target, so the shapes above
+                # never classified it as a C line and the timed
+                # wrong-mode compile read clean.
+                or re.search(r"\b(?:c-unoptimized-check|c-sanitizer-check)\b", line) is not None
             )
             if _is_c_line:
                 if re.search(
@@ -6763,6 +6773,30 @@ class TestBenchBuildModeGate:
         )
         offenders = self._offenders(probe)
         assert len(offenders) == 9, offenders
+
+    def test_offenders_catch_wrapped_wrong_mode_gate_targets(self, tmp_path: Path) -> None:
+        # A wrapper-first timing (``hyperfine 'make
+        # c-unoptimized-check'``, ``perf stat -- make
+        # c-sanitizer-check``) matched the ``hyperfine``/``perf``
+        # figure first, never the gate target, so the C-line
+        # classification (first figure token / ``cc`` + source) missed
+        # it and a wrong-mode compile cost read clean. The shipped
+        # ``c-optimized-check`` wrapper and the untimed gate runs
+        # stay clean.
+        probe = tmp_path / "probe.sh"
+        probe.write_text(
+            "hyperfine --runs 1 'make c-unoptimized-check'\n"
+            "hyperfine --runs 1 make c-unoptimized-check\n"
+            "perf stat -e instructions:u -- make c-unoptimized-check\n"
+            "hyperfine 'make c-sanitizer-check'\n"
+            "hyperfine 'make c-optimized-check'\n"
+            "perf stat -- make c-optimized-check\n"
+            "make c-unoptimized-check\n"
+            "make c-sanitizer-check\n",
+            encoding="utf-8",
+        )
+        offenders = self._offenders(probe)
+        assert len(offenders) == 4, offenders
 
     def test_no_figure_command_runs_optimized(self) -> None:
         paths = [
