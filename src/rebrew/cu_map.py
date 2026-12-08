@@ -29,7 +29,7 @@ lazy from rebrew.catalog import (
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import capstone_config_for, extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
-lazy from rebrew.utils import try_parse_int
+lazy from rebrew.utils import floor_places, try_parse_int
 
 
 def _canonical_size(entry: Any) -> int:
@@ -355,12 +355,13 @@ def cluster_functions(
             # Floor to hundredths, not round-half-even: ``round`` on the
             # float product banker's-rounds a half-hundredth up (0.995 ->
             # 1.0) or down by operand parity/dust (0.985 -> 0.98), so a
-            # just-below-1.0 share reads as perfect confidence. ``int``
-            # truncates the product toward zero; both addends are
-            # non-negative exact hundredths (score from integer penalties,
-            # boost in 0.05 steps), so truncation is flooring here and
-            # never exceeds the parts.
-            hundredths = int(score * 100) + int(boost * 100)
+            # just-below-1.0 share reads as perfect confidence. Floor in
+            # decimal via ``floor_places``: a bare ``int(score * 100)``
+            # drops an exact hundredth whose binary product lands a hair
+            # low (0.57 * 100 == 56.999..., 0.29 * 100 == 28.999...),
+            # understating confidence by a full point. Non-finite parts
+            # read as 0.0 through ``floor_places`` instead of raising.
+            hundredths = round(floor_places(score, 2) * 100) + round(floor_places(boost, 2) * 100)
             score = min(hundredths, 100) / 100
             evidence.extend(call_evidence)
 

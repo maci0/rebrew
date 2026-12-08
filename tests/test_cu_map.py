@@ -673,3 +673,28 @@ class TestClusterFunctionsEdge:
         clusters = cluster_functions(registry, info, None)  # type: ignore[arg-type]
         assert len(clusters) == 1
         assert clusters[0].confidence == 0.99
+
+    def test_boost_combination_keeps_exact_hundredths(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """0.57/0.58/0.29 must not drop a point via ``int(score * 100)``.
+
+        ``int(0.57 * 100)`` is 56 and ``int(0.29 * 100)`` is 28: the binary
+        products land a hair below the exact hundredth. Flooring in decimal
+        keeps the exact value while 0.995 still floors to 0.99.
+        """
+        import rebrew.cu_map as cu_map
+
+        text_va = 0x1000
+        info = _make_binary_info(text_va, 16, b"\x90" * 16)
+        registry = {
+            0x1000: _make_entry(0x1000, 4, "A"),
+            0x1004: _make_entry(0x1004, 4, "B"),
+        }
+        monkeypatch.setattr(cu_map, "scan_call_targets", lambda *a, **k: {0x1000: {0x1004}})
+
+        for score, expected in [(0.57, 0.57), (0.58, 0.58), (0.29, 0.29), (0.995, 0.99)]:
+            monkeypatch.setattr(cu_map, "_contiguity_score", lambda gaps, s=score: (s, []))
+            monkeypatch.setattr(cu_map, "_call_graph_boost", lambda vas, caller_map: (0.0, []))
+            clusters = cluster_functions(registry, info, None)  # type: ignore[arg-type]
+            assert clusters[0].confidence == expected

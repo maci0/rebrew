@@ -38,6 +38,12 @@ lazy from rebrew.binary.jump_table import (
 )
 lazy from rebrew.utils import floor_pct
 
+#: A cosine this close to 1.0 is float noise from identical histograms
+#: (a few ulp: ``8 * eps``). An absolute 1e-12 snap instead credited a
+#: one-instruction swap in a million-instruction block (true cosine
+#: 1 - 5e-13) as a perfect 100.0 node match.
+_COSINE_ONE_EPS = 8 * 2.220446049250313e-16
+
 #: Terminators that end a basic block.
 _BLOCK_END_MNEMONICS = frozenset(
     {"jmp", "ret", "retf", "iret", "hlt", "int3", "ud2", "jecxz", "jcxz"}
@@ -881,7 +887,7 @@ def cfg_similarity(
                     # histograms whose sqrt norms do not multiply back
                     # exactly) to 1.0: floor_pct floors exact values
                     # now, so 0.9999999999999999 read 99.9.
-                    if sc > 1.0 - 1e-12:
+                    if sc > 1.0 - _COSINE_ONE_EPS:
                         sc = 1.0
                     if sc > best_score:
                         best_score = sc
@@ -943,7 +949,7 @@ def cfg_similarity(
             sim_mat[~(denom > 0)] = 0.0
             np.clip(sim_mat, 0.0, 1.0, out=sim_mat)
             # Same few-ulp snap to 1.0 as the scalar lane.
-            sim_mat[sim_mat > 1.0 - 1e-12] = 1.0
+            sim_mat[sim_mat > 1.0 - _COSINE_ONE_EPS] = 1.0
 
         # 1D contiguous mask avoids strided sim_mat[:, best_c] = 0.0 column writes.
         avail = np.ones(n_c, dtype=np.float64)

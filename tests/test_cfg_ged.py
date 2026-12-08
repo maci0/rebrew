@@ -279,7 +279,7 @@ def _scalar(target_code: bytes, candidate_code: bytes, va: int) -> dict[str, Any
             return 0.0
         cosine = min(1.0, max(0.0, dot / (lnorm * rnorm)))
         # Mirror the production few-ulp snap to 1.0.
-        return 1.0 if cosine > 1.0 - 1e-12 else cosine
+        return 1.0 if cosine > 1.0 - 8 * 2.220446049250313e-16 else cosine
 
     target = build_cfg(target_code, va, capstone.CS_MODE_32)
     cand = build_cfg(candidate_code, va, capstone.CS_MODE_32)
@@ -504,6 +504,17 @@ class TestCfgSimilarity:
         same = cfg_similarity(IFELSE, IFELSE, 0x1000)["overall"]
         other = cfg_similarity(IFELSE, LOOP, 0x1000)["overall"]
         assert other < same
+
+    def test_one_swap_in_million_block_is_not_perfect(self) -> None:
+        # True cosine of a one-instruction swap in a million-instruction
+        # block is 1 - 5e-13; an absolute 1e-12 snap floored it to a perfect
+        # 100.0. The few-ulp snap keeps the imperfect 99.9.
+        block = b"\x90" * 1_000_000
+        swapped = b"\x90" * 999_999 + b"\x31\xc0"
+        r = cfg_similarity(block, swapped)
+        assert r["node_sim"] == 99.9
+        assert r["overall"] == 99.9
+        assert cfg_similarity(block, block)["node_sim"] == 100.0
 
     def test_loop_vs_straight_low(self) -> None:
         r = cfg_similarity(LOOP, STRAIGHT, 0x1000)
