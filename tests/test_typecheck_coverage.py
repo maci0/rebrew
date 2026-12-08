@@ -147,6 +147,8 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_symbol_addrs.py",
         "test_sqlite_capture.py",
         "test_sync_validate.py",
+        "test_sync_pull_data.py",
+        "test_wibo.py",
         "test_target_defaults.py",
         "test_temp_dir_prefixes.py",
         "test_text_audit.py",

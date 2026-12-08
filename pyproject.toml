@@ -835,6 +835,8 @@ files = [
     "tests/test_property_pe_info.py",
     "tests/test_property_unshare_tar.py",
     "tests/test_sync_validate.py",
+    "tests/test_sync_pull_data.py",
+    "tests/test_wibo.py",
     "tests/typer_command_cache.py",
     "tests/reply_paths.py",
     "tests/hypothesis_profile.py",

@@ -5,7 +5,7 @@ import json
 import stat
 import sys
 from types import SimpleNamespace
-from typing import Self
+from typing import Self, cast
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
@@ -15,6 +15,7 @@ import rebrew.wibo as wibo_mod
 from rebrew.doctor import check_runner
 from rebrew.doctor.checks import OK, WARN
 from rebrew.wibo import _WIBO_API_URL, _wibo_asset_name, download_wibo, find_wibo
+lazy from rebrew.config import ProjectConfig
 
 
 class _FakeHTTPResponse:
@@ -31,8 +32,9 @@ class _FakeHTTPResponse:
         self.headers: dict[str, str] = {}
         self.closed = False
 
-    def json(self) -> dict:  # type: ignore[type-arg]
-        return json.loads(self.text)
+    def json(self) -> dict[str, object]:
+        parsed: dict[str, object] = json.loads(self.text)
+        return parsed
 
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
@@ -297,7 +299,7 @@ class TestDownloadWibo:
 
 class TestDoctorCheckRunner:
     def test_no_runner_passes(self, tmp_path: Path) -> None:
-        cfg = SimpleNamespace(compiler_runner="", root=tmp_path)
+        cfg = cast("ProjectConfig", SimpleNamespace(compiler_runner="", root=tmp_path))
         result = check_runner(cfg)
         assert result.status == OK
         assert "No runner configured" in result.message
@@ -306,7 +308,7 @@ class TestDoctorCheckRunner:
         found = tmp_path / "tools" / "wibo"
         monkeypatch.setattr("rebrew.doctor.shutil.which", lambda _name: None)
         monkeypatch.setattr("rebrew.wibo.find_wibo", lambda _root: found)
-        cfg = SimpleNamespace(compiler_runner="wibo", root=tmp_path)
+        cfg = cast("ProjectConfig", SimpleNamespace(compiler_runner="wibo", root=tmp_path))
         result = check_runner(cfg)
         assert result.status == OK
         assert str(found) in result.message
@@ -314,14 +316,14 @@ class TestDoctorCheckRunner:
     def test_wibo_missing_warns(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.setattr("rebrew.doctor.shutil.which", lambda _name: None)
         monkeypatch.setattr("rebrew.wibo.find_wibo", lambda _root: None)
-        cfg = SimpleNamespace(compiler_runner="wibo", root=tmp_path)
+        cfg = cast("ProjectConfig", SimpleNamespace(compiler_runner="wibo", root=tmp_path))
         result = check_runner(cfg)
         assert result.status == WARN
         assert "install-wibo" in result.fix
 
     def test_wine_passes(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.setattr("rebrew.doctor.shutil.which", lambda _name: None)
-        cfg = SimpleNamespace(compiler_runner="wine", root=tmp_path)
+        cfg = cast("ProjectConfig", SimpleNamespace(compiler_runner="wine", root=tmp_path))
         result = check_runner(cfg)
         assert result.status == OK
         assert "checked by compiler check" in result.message
