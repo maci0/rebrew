@@ -1113,6 +1113,34 @@ def test_obj_table_same_tick_rewrite_reparses(
     assert layout._obj_table(obj)[0][1] == "BBBB"
 
 
+def test_obj_table_returned_dicts_do_not_alias_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mutating a returned table must not poison the shared stat-keyed cache.
+
+    Verify workers share ``_OBJ_TABLE_CACHE``; handing out its dicts let one
+    caller's in-place write change every later worker's section map.
+    """
+    import rebrew.data.layout as layout
+
+    monkeypatch.setattr(
+        layout,
+        "_parse_obj_sections_and_symbols",
+        lambda p: ({1: ".data"}, {".data": 16}, ((1, 0, "g"),)),
+    )
+    monkeypatch.setattr(layout, "is_racy_stat", lambda _ns: False)
+    obj = tmp_path / "x.obj"
+    obj.write_bytes(b"object-bytes")
+    first = layout._obj_table(obj)
+    first[0][1] = ".text"
+    first[1][".data"] = 999
+    second = layout._obj_table(obj)
+    assert second[0] == {1: ".data"}
+    assert second[1] == {".data": 16}
+    assert second[0] is not first[0]
+    assert second[1] is not first[1]
+
+
 def test_obj_section_symbols_raises_on_bad_object(tmp_path: Path) -> None:
     from rebrew.data.layout import obj_section_symbols
 

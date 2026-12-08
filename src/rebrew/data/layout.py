@@ -258,13 +258,17 @@ def _obj_table(
         with _OBJ_TABLE_LOCK:
             hit = _OBJ_TABLE_CACHE.get(key)
             if hit is not None:
-                return hit
+                # Hand out copies: the cached dicts are shared across verify
+                # workers, so a caller's in-place write would poison every
+                # later lookup (the omf16 memo copies for the same reason).
+                return dict(hit[0]), dict(hit[1]), hit[2]
     parsed = _parse_obj_sections_and_symbols(obj)
     if not racy:
         with _OBJ_TABLE_LOCK:
             if len(_OBJ_TABLE_CACHE) >= 1024:
                 _OBJ_TABLE_CACHE.clear()
             _OBJ_TABLE_CACHE[key] = parsed
+        return dict(parsed[0]), dict(parsed[1]), parsed[2]
     return parsed
 
 
