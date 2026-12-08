@@ -13,6 +13,7 @@ from typing import Any, override
 lazy from collections.abc import Generator
 
 import pytest
+from ops_in_process import install_in_process_rebrew
 from recompile_stub import serve_recompile
 from source_util import write_source
 
@@ -21,6 +22,12 @@ from rebrew.metadata.data import set_data_fields_batch
 from rebrew.ops import snapshot_mutations as ops_snapshot
 
 pytestmark = pytest.mark.usefixtures("compiling_ops_in_process")
+
+
+@pytest.fixture(autouse=True)
+def _in_process_rebrew(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_rebrew(monkeypatch)
+
 
 _VARIANT_RESULT = {
     "source": "src/add.c",

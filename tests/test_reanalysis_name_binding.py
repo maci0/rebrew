@@ -22,6 +22,7 @@ lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
 import pytest
+from ops_in_process import install_in_process_rebrew
 from test_ops import _analyse_request, _copy_analysed
 from test_ops import fresh_analysis as fresh_analysis
 
@@ -39,6 +40,12 @@ from rebrew.metadata_transfer import migrate_metadata, migration_input_digest
 from rebrew.ops import BINDING_CONFLICT_DETAIL, OPS, SKIPPED_RECORD_OPS, WorkerConfig, dispatch
 
 pytestmark = pytest.mark.usefixtures("compiling_ops_in_process")
+
+
+@pytest.fixture(autouse=True)
+def _in_process_rebrew(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_in_process_rebrew(monkeypatch)
+
 
 MODULE = "MINI"
 VA = 0x401010

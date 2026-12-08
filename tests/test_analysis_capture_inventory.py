@@ -173,12 +173,17 @@ def test_default_inventory_and_real_worker_dispatch(
     assert [row["name"] for row in normalized["functions"]] == ["fcn_00401000", "fcn_00401010"]
 
 
-def test_elf_symbol_names_are_bound_to_normalized_report(tmp_path: Path) -> None:
+def test_elf_symbol_names_are_bound_to_normalized_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import lief
+    from ops_in_process import install_in_process_rebrew
 
     compiler = shutil.which("cc")
     if compiler is None:
         pytest.skip("needs a C compiler")
+    install_in_process_rebrew(monkeypatch)
+    _first_intake_copied(monkeypatch)
     source = tmp_path / "fixture.c"
     source.write_text(
         "__attribute__((noinline)) int checksum(int x) { return x*17+3; }\nint main(void) { return checksum(2); }\n"

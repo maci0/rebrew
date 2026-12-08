@@ -8,7 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from rebrew.app.main import app
-from rebrew.metadata.data import set_data_field
+from rebrew.metadata.data import set_data_field, set_data_fields_batch
 
 
 def test_data_status_tracks_current_names_by_target(
@@ -45,11 +45,18 @@ def test_data_status_tracks_current_names_by_target(
         "dword_count",
         "g_player_00401010",
     )
-    for index, name in enumerate(names):
-        set_data_field(tmp_path, 0x401000 + index * 4, "name", name, "GAME")
-    set_data_field(tmp_path, 0x401100, "size", 4, "GAME")
-    set_data_field(tmp_path, 0x401000, "name", "serverPort", "SERVER")
-    set_data_field(tmp_path, 0x500000, "name", "errno", "CRT")
+    set_data_fields_batch(
+        tmp_path,
+        [
+            *[
+                {"module": "GAME", "va": 0x401000 + index * 4, "fields": {"name": name}}
+                for index, name in enumerate(names)
+            ],
+            {"module": "GAME", "va": 0x401100, "fields": {"size": 4}},
+            {"module": "SERVER", "va": 0x401000, "fields": {"name": "serverPort"}},
+            {"module": "CRT", "va": 0x500000, "fields": {"name": "errno"}},
+        ],
+    )
 
     targets = status("--all-targets")["targets"]
     assert targets["game"] == {
@@ -70,8 +77,13 @@ def test_data_status_tracks_current_names_by_target(
     }
 
     # Floor, not round-to-nearest: 595/600 would read 100.0% under round().
-    for index in range(592):
-        set_data_field(tmp_path, 0x402000 + index * 4, "name", f"g_player_{index}", "GAME")
+    set_data_fields_batch(
+        tmp_path,
+        [
+            {"module": "GAME", "va": 0x402000 + index * 4, "fields": {"name": f"g_player_{index}"}}
+            for index in range(592)
+        ],
+    )
     assert status("--target", "game")["meaningful_percent"] == 99.1
 
     set_data_field(tmp_path, 0x401000, "name", "playerScore", "GAME")
