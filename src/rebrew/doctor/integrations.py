@@ -290,7 +290,8 @@ def check_ghidra_sync(cfg: ProjectConfig) -> CheckResult:
                 status=WARN,
                 message="ghidra_backend = 'cli' but no ghidra-cli binary found",
                 fix=(
-                    "Install ghidra-cli (cargo install ghidra-cli) or place the "
+                    "Install the pinned ghidra-cli 0.2.1 "
+                    "(cargo install ghidra-cli --version 0.2.1 --locked) or place the "
                     "binary at tools/ghidra-cli."
                 ),
             )

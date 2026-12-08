@@ -179,7 +179,11 @@ snapshot="$(
   ' /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources 2>/dev/null || true
 )"
 if [[ -n "${snapshot}" ]]; then
-  echo "apt snapshot: ${snapshot} (floating; package versions may drift between runs)"
+  # The Release Date stamps the lists apt resolves against, so two runs
+  # installing the same pins from different list dates name their drift
+  # instead of reading as the same snapshot.
+  release_date="$(awk '/^Date:/ {print substr($0, 7); exit}' /var/lib/apt/lists/*_Release 2>/dev/null || true)"
+  echo "apt snapshot: ${snapshot} release-date=${release_date:-unknown} (floating; package versions may drift between runs)"
 fi
 # A job that installs in several steps refreshes the lists once per step,
 # while the pinned versions it resolves do not move mid-job: lists younger
