@@ -6,6 +6,7 @@ a ``source`` table. Only qualified tables such as ``SERVER.0x01006364`` become
 Writes go through the storage API.
 """
 
+import contextlib
 import logging
 import os
 import threading
@@ -21,11 +22,13 @@ lazy import msgspec
 lazy import tomlkit
 lazy from tomlkit import TOMLDocument
 
+lazy from rebrew.metadata.files import TomlStore
 lazy from rebrew.metadata.replication import RoutedStore
 lazy from rebrew.metadata.source_schema import validate_source_metadata
 lazy from rebrew.metadata.sqlite import SqliteStore
+lazy from rebrew.metadata.sqlite import reading as sqlite_reading
 lazy from rebrew.metadata.storage import Fingerprint, metadata_store
-lazy from rebrew.utils import atomic_write_bytes, clone_plain
+lazy from rebrew.utils import atomic_write_bytes, clone_plain, resolved_path
 
 FORMAT_KEY = "format"
 FORMAT_VERSION = 2
@@ -331,7 +334,8 @@ def _read_doc_cache(
     try:
         with cache_path.open("rb") as fh:
             head = fh.read(len(expected_prefix) + 64)
-            if head.startswith(b"\xef\xbb\xbf"):
+            has_bom = head.startswith(b"\xef\xbb\xbf")
+            if has_bom:
                 head = head[3:]
             # Fast-reject compact stale sidecars written by msgspec.json.encode
             # in <0.05 ms without reading/decoding 30+ MiB.
@@ -341,7 +345,8 @@ def _read_doc_cache(
                 and not head.startswith(expected_prefix)
             ):
                 return None
-            raw = head + fh.read()
+            fh.seek(3 if has_bom else 0)
+            raw = fh.read()
         payload = msgspec.json.decode(raw, type=_doc_cache_payload_type())
     except FileNotFoundError:
         return None
@@ -497,49 +502,54 @@ def load_metadata_doc(
     in memory.
     """
     if not resolved:
-        path = path.resolve()
+        path = resolved_path(path)
     version = metadata_format(path)
     store = metadata_store(path)
-    try:
-        current_fp = store.fingerprint()
-    except OSError:
-        pop_metadata_doc_cache(cache, path)
-        raise
-    if not current_fp:
-        pop_metadata_doc_cache(cache, path)
-        return {}
-    # An aged file's stat cannot tell a same-size rewrite with a restored
-    # mtime from the bytes a cached parse was made from (the fingerprint
-    # only hashes racy files), so both cache layers key on the store digest
-    # beside the fingerprint.  A fingerprint whose parts already carry a
-    # content hash (every member racy) keys cache layers on those hashes
-    # instead of re-hashing the whole store on every cached read; hashing
-    # again there measured ~half the cost of a cache hit on a large store.
-    # A missing digest (the store could not be read) leaves both layers
-    # cold for this read.
-
-    def _fp_digest() -> str | None:
-        hashes: list[str] = []
-        for part in current_fp:
-            if len(part) < 6:
-                return None
-            hashes.append(part[5])
-        if not hashes or "unreadable" in hashes:
-            return None
-        return "\0".join(hashes)
-
-    digest = _fp_digest()
-    if digest is None:
+    # Reuse a single read-only SQLite connection across fingerprint() ->
+    # digest() -> read() when the store (or a routed reader) uses SQLite,
+    # avoiding 2 extra sqlite3.connect() + PRAGMA + sqlite_master cycles.
+    use_sqlite_scope = isinstance(store, (SqliteStore, RoutedStore))
+    with sqlite_reading() if use_sqlite_scope else contextlib.nullcontext():
         try:
-            digest = store.digest()
-        except Exception as exc:  # a digest failure must not break the read
-            logger.warning(
-                "metadata digest failed for %s; doc caches bypassed for this read: %s: %s",
-                path,
-                type(exc).__name__,
-                exc,
-            )
-            digest = None
+            current_fp = store.fingerprint()
+        except OSError:
+            pop_metadata_doc_cache(cache, path)
+            raise
+        if not current_fp:
+            pop_metadata_doc_cache(cache, path)
+            return {}
+        # An aged file's stat cannot tell a same-size rewrite with a restored
+        # mtime from the bytes a cached parse was made from (the fingerprint
+        # only hashes racy files), so both cache layers key on the store digest
+        # beside the fingerprint.  A fingerprint whose parts already carry a
+        # content hash (every member racy) keys cache layers on those hashes
+        # instead of re-hashing the whole store on every cached read; hashing
+        # again there measured ~half the cost of a cache hit on a large store.
+        # A missing digest (the store could not be read) leaves both layers
+        # cold for this read.
+
+        def _fp_digest() -> str | None:
+            hashes: list[str] = []
+            for part in current_fp:
+                if len(part) < 6:
+                    return None
+                hashes.append(part[5])
+            if not hashes or "unreadable" in hashes:
+                return None
+            return "\0".join(hashes)
+
+        digest = _fp_digest()
+        if digest is None:
+            try:
+                digest = store.cache_digest() if type(store) is TomlStore else store.digest()
+            except Exception as exc:  # a digest failure must not break the read
+                logger.warning(
+                    "metadata digest failed for %s; doc caches bypassed for this read: %s: %s",
+                    path,
+                    type(exc).__name__,
+                    exc,
+                )
+                digest = None
     # Cache entries are keyed on the fingerprint plus the digest part (see
     # the store below), so the hit test builds the same composite key.  The
     # digest rides as a one-str part; the cast admits it past the element

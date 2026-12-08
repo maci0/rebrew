@@ -167,6 +167,35 @@ def metadata_digest(path: Path) -> str | None:
     return digest.hexdigest()
 
 
+def metadata_cache_digest(path: Path) -> str | None:
+    """Fast internal content token for cache/sidecar validation (blake2b-128).
+
+    Public :func:`metadata_digest` stays SHA-256; cache layers only need a
+    collision-resistant token to detect same-stat rewrites of an aged store.
+    ``hashlib.file_digest`` hashes directly in C without pinning the file.
+    """
+    paths = metadata_paths(path)
+    if not paths:
+        return None
+    if paths == (path,):
+        with path.open("rb") as fh:
+            return hashlib.file_digest(fh, lambda: hashlib.blake2b(digest_size=16)).hexdigest()
+    digest = hashlib.blake2b(digest_size=16)
+    digest.update(b"rebrew metadata collection\0")
+    for member in paths:
+        name = member.relative_to(path.parent).as_posix().encode("utf-8", errors="surrogateescape")
+        digest.update(str(len(name)).encode())
+        digest.update(b":")
+        digest.update(name)
+        size = member.stat().st_size
+        digest.update(str(size).encode())
+        digest.update(b":")
+        with member.open("rb") as fh:
+            while chunk := fh.read(1024 * 1024):
+                digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _set_record(doc: Any, keys: tuple[str, ...], value: Any) -> None:
     if not keys:
         raise ValueError("metadata record key path must not be empty")
@@ -809,6 +838,10 @@ class TomlStore:
     def digest(self) -> str | None:
         """Hash the complete input snapshot."""
         return metadata_digest(self.path)
+
+    def cache_digest(self) -> str | None:
+        """Fast internal content token for cache/sidecar validation."""
+        return metadata_cache_digest(self.path)
 
     @contextlib.contextmanager
     def transaction(self) -> Generator[None]:

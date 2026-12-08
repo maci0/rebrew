@@ -814,11 +814,13 @@ _METADATA_FILE_INDEX_LOCK = threading.Lock()
 
 def clear_metadata_indexes() -> None:
     """Drop the file/module indexes; next lookups re-index the cached stores."""
+    global _LAST_FILE_INDEX
     with _METADATA_FILE_INDEX_LOCK:
         _METADATA_FILE_INDEX.clear()
         _METADATA_FILE_INDEX_OWNER.clear()
         _METADATA_MODULE_INDEX.clear()
         _METADATA_MODULE_INDEX_OWNER.clear()
+        _LAST_FILE_INDEX = (None, {})
 
 
 def _module_index_copy(
@@ -892,6 +894,9 @@ def _file_index_rows(
     return [(module, va, dict(entry)) for module, va, entry in index.get(rel, ())]
 
 
+_LAST_FILE_INDEX: tuple[Any, dict[str, list[tuple[str, int, dict[str, Any]]]]] = (None, {})
+
+
 def _metadata_file_index(
     entries_by_key: dict[tuple[str, int], dict[str, Any]],
     *,
@@ -907,11 +912,16 @@ def _metadata_file_index(
     Read-only batch callers may pass ``copy=False`` to avoid cloning every
     row dict in the store.
     """
+    global _LAST_FILE_INDEX
+    last_owner, last_index = _LAST_FILE_INDEX
+    if last_owner is entries_by_key:
+        return copy_file_index(last_index) if copy else last_index
     key = id(entries_by_key)
     with _METADATA_FILE_INDEX_LOCK:
         if _METADATA_FILE_INDEX_OWNER.get(key) is entries_by_key:
             cached = _METADATA_FILE_INDEX.get(key)
             if cached is not None:
+                _LAST_FILE_INDEX = (entries_by_key, cached)
                 return copy_file_index(cached) if copy else cached
     index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     for (module, va), entry in entries_by_key.items():
@@ -924,9 +934,11 @@ def _metadata_file_index(
     with _METADATA_FILE_INDEX_LOCK:
         existing_index = _METADATA_FILE_INDEX.get(key)
         if existing_index is not None and _METADATA_FILE_INDEX_OWNER.get(key) is entries_by_key:
+            _LAST_FILE_INDEX = (entries_by_key, existing_index)
             return copy_file_index(existing_index) if copy else existing_index
         _METADATA_FILE_INDEX[key] = index
         _METADATA_FILE_INDEX_OWNER[key] = entries_by_key
+        _LAST_FILE_INDEX = (entries_by_key, index)
         while len(_METADATA_FILE_INDEX) > _METADATA_FILE_INDEX_MAX:
             oldest = next(iter(_METADATA_FILE_INDEX))
             del _METADATA_FILE_INDEX[oldest]
