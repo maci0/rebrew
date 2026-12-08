@@ -1816,7 +1816,7 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
             function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
         except OSError, ValueError, KeyError:
             function_entries = None
-    report = collect_status(cfg, tree=scanned, trusted=trusted)
+    report = collect_status(cfg, tree=scanned, metadata=function_entries, trusted=trusted)
     functions = _collect_functions(
         cfg, trusted=trusted, scanned=scanned, function_entries=function_entries
     )

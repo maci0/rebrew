@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 lazy import json
 lazy import math
-lazy import os
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
@@ -518,7 +517,7 @@ def caller_counts(
     """
     from rebrew.c_syntax.parser import find_extern_function_names
     from rebrew.source.discovery import iter_sources
-    from rebrew.utils import read_source_text
+    from rebrew.utils import posix_child, read_source_text, rel_display_path
 
     counts: dict[str, int] = {}
     try:
@@ -526,15 +525,16 @@ def caller_counts(
     except OSError:
         return counts
     cache = begin_extern_cache(extern_cache_dir(cfg))
+    with cache["lock"]:
+        files_snapshot = dict(cache["files"])
     base = Path(cfg.reversed_dir)
     # The trailing separator is the host's: rstrip("/") leaves a Windows
     # drive path untouched and the child slice then never matches.
-    base_text = str(base).rstrip("/\\") + os.sep
+    base_root = str(base).rstrip("/\\")
     for path in files:
         key = extern_path_key(path)
         stamp = extern_source_stamp(path)
-        with cache["lock"]:
-            entry = cache["files"].get(key)
+        entry = files_snapshot.get(key)
         if (
             stamp is not None
             and entry is not None
@@ -553,8 +553,15 @@ def caller_counts(
             names = [] if "extern" not in text else find_extern_function_names(text)
             if stamp is not None:
                 extern_cache_remember(cache, path, stamp, names)
-        if matched_files and display_path(path, base, base_text) in matched_files:
-            continue
+        if matched_files:
+            relative = posix_child(str(path), base_root)
+            rel = (
+                relative
+                if relative and "//" not in relative and "/./" not in relative
+                else rel_display_path(path, base)
+            )
+            if rel in matched_files:
+                continue
         for callee in names:
             counts[callee] = counts.get(callee, 0) + 1
     flush_extern_cache(cache)

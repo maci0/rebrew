@@ -923,12 +923,13 @@ def zero_fill_tail_checker(cfg: ProjectConfig) -> Callable[[dict[str, Any]], boo
     load failure degrades to "not in a tail" -- the conservative answer, since
     wrongly skipping a symbol would hide real work.
     """
+    from rebrew.data.layout import data_symbol_size
+
+    arch = getattr(cfg, "arch", "x86_32")
     cache: dict[str, Any] = {}
     missing = object()
 
-    def in_tail(fields: dict[str, Any]) -> bool:
-        from rebrew.data.layout import data_symbol_size
-
+    def in_tail(fields: dict[str, Any], va: int | None = None, size: int | None = None) -> bool:
         section = str(fields.get("section") or "")
         if section in ("", ".idata", ".bss"):
             return section == ".bss"
@@ -946,16 +947,16 @@ def zero_fill_tail_checker(cfg: ProjectConfig) -> Callable[[dict[str, Any]], boo
         sec = sections.get(section)
         if sec is None:
             return False
-        size = data_symbol_size(fields, arch=getattr(cfg, "arch", "x86_32"))
-        if size <= 0:
+        sym_size = data_symbol_size(fields, arch=arch) if size is None else size
+        if sym_size <= 0:
             return False
-        address = fields.get("va")
+        address = fields.get("va") if va is None else va
         if address is None:
             return False
         offset = int(address) - int(sec.va)
         if offset < 0 or offset >= int(sec.size or sec.raw_size):
             return False
-        return offset + size > int(sec.raw_size)
+        return offset + sym_size > int(sec.raw_size)
 
     return in_tail
 
@@ -992,11 +993,12 @@ def collect_start_data(
         target_scope,
     )
 
-    in_zero_fill_tail = zero_fill_tail_checker(cfg)
+    in_zero_fill_tail: Any = zero_fill_tail_checker(cfg)
     items: list[TodoItem] = []
     if data_entries is None:
         data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     scope = target_scope(cfg)
+    arch = getattr(cfg, "arch", "x86_32")
     for (module, va), fields in data_entries.items():
         # Scope the shared store to modules visible to the selected target.
         if not module_visible_in_scope(module, scope):
@@ -1005,14 +1007,14 @@ def collect_start_data(
         # spelling the writer would have rejected.
         if data_status_bucket(fields.get("status")) != "unchecked":
             continue
-        name = str(fields.get("name") or "")
+        raw_name = str(fields.get("name") or "")
         section = str(fields.get("section") or "").lower()
-        if name.startswith("__imp_") or section in (".idata", ".bss"):
+        if raw_name.startswith("__imp_") or section in (".idata", ".bss"):
             continue
-        if in_zero_fill_tail({**fields, "va": va}):
+        size = data_symbol_size(fields, arch=arch)
+        if in_zero_fill_tail(fields, va, size):
             continue
-        name = str(fields.get("name") or f"DAT_{va:08x}")
-        size = data_symbol_size(fields, arch=getattr(cfg, "arch", "x86_32"))
+        name = raw_name or f"DAT_{va:08x}"
         items.append(
             TodoItem(
                 category=CAT_START_DATA,
@@ -1178,7 +1180,7 @@ def collect_missing_bindings(
             or preset_module_key(module) != target_module_name
             or row.get("kind") not in {"FUNCTION", "STUB"}
             or row.get("status") == "SKIP"
-            or Path(stored).suffix.casefold() not in {".c", ".cpp", ".cc", ".cxx"}
+            or not stored.lower().endswith((".c", ".cpp", ".cc", ".cxx"))
         ):
             continue
         path = cfg.root / stored.replace("\\", "/")

@@ -107,13 +107,16 @@ _META_INPUTS_TLS = threading.local()
 
 @contextlib.contextmanager
 def _meta_inputs_scope() -> Generator[None]:
-    """Memoize ``metadata_inputs(meta_dir)`` within one coverage poll on this thread."""
-    prev = getattr(_META_INPUTS_TLS, "cache", None)
+    """Memoize ``metadata_inputs`` and ``stat_identity`` within one coverage poll on this thread."""
+    prev_meta = getattr(_META_INPUTS_TLS, "cache", None)
+    prev_stat = getattr(_META_INPUTS_TLS, "stat_cache", None)
     _META_INPUTS_TLS.cache = {}
+    _META_INPUTS_TLS.stat_cache = {}
     try:
         yield
     finally:
-        _META_INPUTS_TLS.cache = prev
+        _META_INPUTS_TLS.cache = prev_meta
+        _META_INPUTS_TLS.stat_cache = prev_stat
 
 
 def coverage_inputs(
@@ -189,8 +192,31 @@ def coverage_inputs(
                 store = metadata_store(path)
                 if store.name == "pgsql":
                     remote[path] = store
-    return tuple((str(path), *stat_identity(path)) for path in sorted(paths)) + tuple(
-        part for path in sorted(remote) for part in remote[path].fingerprint()
+    # Sorting by ``p.parts`` matches ``Path.__lt__`` order while calling
+    # ``parts`` once per path instead of O(N log N) ``Path.__lt__`` comparisons.
+    ordered_paths = sorted(paths, key=lambda p: p.parts)
+    stat_cache: dict[Path, tuple[int, int, int, int]] | None = getattr(
+        _META_INPUTS_TLS, "stat_cache", None
+    )
+    if stat_cache is not None and scans is not None:
+        local_rows: list[tuple[str, int, int, int, int]] = []
+        for path in ordered_paths:
+            ident = stat_cache.get(path)
+            if ident is None:
+                ident = stat_identity(path)
+                stat_cache[path] = ident
+            local_rows.append((str(path), *ident))
+        local_fp = tuple(local_rows)
+    else:
+        if stat_cache is not None:
+            stat_cache.clear()
+        local_fp = tuple((str(path), *stat_identity(path)) for path in ordered_paths)
+    if not remote:
+        return local_fp
+    return local_fp + tuple(
+        part
+        for path in sorted(remote, key=lambda p: p.parts)
+        for part in remote[path].fingerprint()
     )
 
 

@@ -545,23 +545,22 @@ def _merge_history(
     # before it (mirrors metadata status history); carried rows themselves
     # are already-recorded facts and stay even when close together, and a
     # genuine return to an earlier status after the window is a new event.
+    seen = set(carried_unique)
+    merged_indexed = list(carried_indexed)
     for delta in fresh:
         triple = (delta["va"], delta["old_status"], delta["new_status"], delta["updated_by"])
         replay = any(
             0 <= (now_instant - instant).total_seconds() <= HISTORY_REPLAY_WINDOW_SECONDS
             for instant in carried_by_triple.get(triple, [])
         )
-        if not replay:
-            carried.append(delta)
-    seen: set[tuple[tuple[str, Any], ...]] = set()
-    unique: list[dict[str, Any]] = []
-    for history_row in carried:
-        row_key = tuple(sorted(history_row.items()))
+        if replay:
+            continue
+        row_key = tuple(sorted(delta.items()))
         if row_key not in seen:
             seen.add(row_key)
-            unique.append(history_row)
-    unique.sort(key=_changed_at_instant)
-    return unique[-HISTORY_RETENTION:]
+            merged_indexed.append((_changed_at_instant(delta), delta))
+    merged_indexed.sort(key=lambda item: item[0])
+    return [row for _sort_key, row in merged_indexed[-HISTORY_RETENTION:]]
 
 
 def _changed_at_instant(row: dict[str, Any]) -> tuple[int, Any]:

@@ -1303,6 +1303,7 @@ def collect_status(
     *,
     tree: list[Path] | None = None,
     data: SourceData | None = None,
+    metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
     trusted: Any = None,
     bound_inventory: list[dict[str, Any]] | None = None,
 ) -> StatusReport:
@@ -1341,7 +1342,7 @@ def collect_status(
 
     try:
         ghidra_funcs, existing, _covered_vas = (
-            data if data is not None else load_data(cfg, tree=tree)
+            data if data is not None else load_data(cfg, tree=tree, metadata=metadata)
         )
         from rebrew.naming import external_vas, inside_annotated_vas, scope_to_target
 
