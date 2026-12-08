@@ -248,7 +248,7 @@ help:
 		'     git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git ../resembl' \
 		'     setup fails unless that checkout HEAD is $(RESEMBL_SHA) (CI resembl-sha)' \
 		'  3. make setup && make test-one T=tests/test_annotation_roundtrip.py' \
-		'  Before a PR: make all && make check && make build (or make pr-check)'
+		'  Before a PR: make pr-check  # full local CI mirror (all + check + platforms + package gates)'
 
 # Every recipe below shells out to ``uv run``; without this preflight a
 # contributor who has not run ``make setup`` yet gets ``uv: not found`` from

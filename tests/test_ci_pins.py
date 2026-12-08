@@ -2889,7 +2889,7 @@ class TestCiPins:
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "warn-nasm" in text
         assert {"ensure-resembl", "warn-nasm"} <= _makefile_prereqs("setup")
-        assert "Before a PR: make all && make check && make build" in text
+        assert "Before a PR: make pr-check" in text
 
     def test_makefile_add_dep_caps_new_floors(self) -> None:
         """`uv add` default writes an uncapped floor (`name>=X`), which
