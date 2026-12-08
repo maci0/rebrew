@@ -305,6 +305,86 @@ def test_section_diffs_clips_span_to_available_bytes() -> None:
     }
 
 
+def test_section_diffs_differing_matches_scalar_scan() -> None:
+    """The vector differing count equals a lane-for-lane scalar scan.
+
+    ``_section_diffs`` counts mismatches with ``count_nonzero`` over the
+    clipped span; the scalar oracle recomputes the span and every lane
+    from the section tuples, so an off-by-one span, a lane read at the
+    wrong offset, or swapped ref/built extents fails here instead of
+    quietly misreporting how far a build is from byte identity. Offsets
+    span negative, mid-buffer and at-the-end; sizes span negative,
+    zero and overrunning; sections go missing on one side.
+    """
+    import random
+
+    rng = random.Random(29)
+
+    def _scalar(
+        built: bytes,
+        reference: bytes,
+        sp: dict[str, tuple[int, int, int, int]],
+        sr: dict[str, tuple[int, int, int, int]],
+    ) -> dict[str, dict[str, object]]:
+        out: dict[str, dict[str, object]] = {}
+        for name in sorted(set(sr) | set(sp)):
+            if name not in sr or name not in sp:
+                out[name] = {"status": "missing-on-one-side"}
+                continue
+            _, _, pr_r, rs_r = sr[name]
+            _, _, pr_p, rs_p = sp[name]
+            span = max(0, min(rs_r, rs_p, len(reference) - pr_r, len(built) - pr_p))
+            diff = sum(reference[max(pr_r, 0) + i] != built[max(pr_p, 0) + i] for i in range(span))
+            out[name] = {"ref_raw": rs_r, "built_raw": rs_p, "differing": diff, "span": span}
+        return out
+
+    cases: list[
+        tuple[
+            bytes, bytes, dict[str, tuple[int, int, int, int]], dict[str, tuple[int, int, int, int]]
+        ]
+    ] = [
+        # First and last lanes differ; interior lanes agree.
+        (
+            b"\xaa" + b"\x00" * 6 + b"\xbb",
+            b"\x55" + b"\x00" * 6 + b"\x66",
+            {".text": (0, 0, 0, 8)},
+            {".text": (0, 0, 0, 8)},
+        ),
+        # Every lane differs, at a nonzero offset on both sides.
+        (
+            b"hdr" + b"\xaa" * 5,
+            b"hdr" + b"\x55" * 5,
+            {".text": (0, 0, 3, 5)},
+            {".text": (0, 0, 3, 5)},
+        ),
+        # Offset at the end: span clips to nothing.
+        (b"abc", b"abc", {".text": (0, 0, 3, 4)}, {".text": (0, 0, 3, 4)}),
+        # Negative offset reads from the buffer start, span bounded by size.
+        (b"abcd", b"abce", {".text": (0, 0, -2, 4)}, {".text": (0, 0, -1, 3)}),
+        # Section present on one side only.
+        (b"abcd", b"abcd", {".text": (0, 0, 0, 4), ".data": (0, 0, 0, 2)}, {".text": (0, 0, 0, 4)}),
+        # Empty buffers.
+        (b"", b"", {".text": (0, 0, 0, 0)}, {".text": (0, 0, 0, 5)}),
+    ]
+    for _ in range(200):
+        n_b, n_r = rng.randint(0, 48), rng.randint(0, 48)
+        built = bytes(rng.randrange(256) for _ in range(n_b))
+        reference = bytes(rng.randrange(256) for _ in range(n_r))
+
+        def _section(size: int) -> tuple[int, int, int, int]:
+            ptr = rng.randint(-2, size)
+            # A negative pointer reads from 0, so its size must fit the buffer.
+            raw = rng.randint(-2, size if ptr < 0 else size + 3)
+            return (0, 0, ptr, raw)
+
+        sp = {name: _section(n_b) for name in (".text", ".data") if rng.random() < 0.85}
+        sr = {name: _section(n_r) for name in (".text", ".data") if rng.random() < 0.85}
+        cases.append((built, reference, sp, sr))
+
+    for built, reference, sp, sr in cases:
+        assert _section_diffs(built, reference, sp, sr) == _scalar(built, reference, sp, sr)
+
+
 def test_residue_report_attribution_matches_scalar_scan() -> None:
     """Vector diff attribution equals a lane-for-lane scalar scan.
 
