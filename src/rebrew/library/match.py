@@ -154,6 +154,41 @@ def _equal_under_mask(data: bytes, body: bytes, masked: set[int]) -> bool:
     return all(i in masked for i in compress(count(), map(ne, data, body, strict=False)))
 
 
+def _record_match(
+    matches: list[tuple[str, str]],
+    seen: set[tuple[str, str]],
+    candidate: tuple[str, str],
+) -> None:
+    if candidate not in seen:
+        seen.add(candidate)
+        matches.append(candidate)
+
+
+def _matches_fixed(
+    body: bytes,
+    relocs: set[int],
+    data: bytes,
+    d0: int,
+    d1: int,
+    min_fixed: float,
+) -> bool:
+    """True when *data* equals *body* under *relocs* with enough fixed bytes.
+
+    Only reloc offsets inside the compared window mask a byte here; relocs
+    past ``len(data)`` (a longer library body) must not make the
+    mostly-relocation guard stricter than the comparison itself.
+    """
+    if (d0 >= 0 and body[0] != d0 and 0 not in relocs) or (
+        d1 >= 0 and body[1] != d1 and 1 not in relocs
+    ):
+        return False
+    if not _equal_under_mask(data, body, relocs):
+        return False
+    fixed_count = len(data) - sum(1 for i in relocs if 0 <= i < len(data))
+    # A mostly-relocation table trivially matches anything.
+    return fixed_count >= min_fixed
+
+
 def match_bytes(
     index: Index,
     data: bytes,
@@ -179,26 +214,11 @@ def match_bytes(
             if len(body) < n_data:
                 continue
             if not relocs:
-                if body[:n_data] == data and (sym, obj_name) not in seen:
-                    seen.add((sym, obj_name))
-                    matches.append((sym, obj_name))
+                if body[:n_data] == data:
+                    _record_match(matches, seen, (sym, obj_name))
                 continue
-            if (d0 >= 0 and body[0] != d0 and 0 not in relocs) or (
-                d1 >= 0 and body[1] != d1 and 1 not in relocs
-            ):
-                continue
-            # Only reloc offsets inside the compared window mask a byte here;
-            # relocs past len(data) (a longer library body) must not make the
-            # mostly-relocation guard stricter than the comparison itself.
-            if not _equal_under_mask(data, body, relocs):
-                continue
-            fixed_count = n_data - sum(1 for i in relocs if 0 <= i < n_data)
-            if fixed_count < min_fixed:
-                continue  # a mostly-relocation table trivially matches anything
-            candidate = (sym, obj_name)
-            if candidate not in seen:
-                seen.add(candidate)
-                matches.append(candidate)
+            if _matches_fixed(body, relocs, data, d0, d1, min_fixed):
+                _record_match(matches, seen, (sym, obj_name))
     return matches
 
 
@@ -228,23 +248,11 @@ def match_complete_body(
             if relocs and any(i >= n_data for i in relocs):
                 continue
             if not relocs:
-                if body[:n_data] == data and (sym, obj) not in seen:
-                    seen.add((sym, obj))
-                    matches.append((sym, obj))
+                if body[:n_data] == data:
+                    _record_match(matches, seen, (sym, obj))
                 continue
-            if (d0 >= 0 and body[0] != d0 and 0 not in relocs) or (
-                d1 >= 0 and body[1] != d1 and 1 not in relocs
-            ):
-                continue
-            if not _equal_under_mask(data, body, relocs):
-                continue
-            fixed_count = n_data - sum(1 for i in relocs if 0 <= i < n_data)
-            if fixed_count < min_fixed:
-                continue
-            candidate = (sym, obj)
-            if candidate not in seen:
-                seen.add(candidate)
-                matches.append(candidate)
+            if _matches_fixed(body, relocs, data, d0, d1, min_fixed):
+                _record_match(matches, seen, (sym, obj))
     return matches
 
 
