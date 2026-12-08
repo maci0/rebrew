@@ -111,6 +111,8 @@ def _latency_ms_from_ns(ns: float) -> float:
     inf: both read as the largest finite ms instead of crashing the
     scrape or emitting a bare ``inf`` Prometheus gauge.
     """
+    if isinstance(ns, bool):
+        return 0.0
     if isinstance(ns, float) and not math.isfinite(ns):
         return sys.float_info.max if ns > 0 else 0.0
     try:

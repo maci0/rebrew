@@ -457,13 +457,14 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
                 "commit with a correct date.",
             )
         if age > _BINSYNC_STALE_AFTER:
-            # ``age.days`` truncates a 14d23h age to "14 days"; report the
-            # whole elapsed days so the message never understates the lag.
+            # Whole days flat-truncate the lag (``age.days`` and
+            # ``total_seconds() // 86400`` both floor a 14d23h age to
+            # 14); report fractional days, like the backup-receipt age.
             return CheckResult(
                 name="BinSync sync",
                 status=WARN,
                 message=f"BinSync state dir {state} has not been committed in "
-                f"{int(age.total_seconds() // 86400)} days — the BinSync Ghidra plugin may not be "
+                f"{age.total_seconds() / 86400:.1f} days — the BinSync Ghidra plugin may not be "
                 "relaying (Ghidra will not see exports)",
                 fix="Check that the BinSync Ghidra plugin is installed and "
                 "watching this state dir.",

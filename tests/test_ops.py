@@ -9523,6 +9523,12 @@ def test_record_request_huge_finite_latency_saturates_ns_finite(tmp_path: Path) 
         assert metrics["latency_ms_total"] == 0.0
         assert metrics["latency_ms_avg"] == 0.0
         assert per_op["/ping"]["latency_ms"] == 0.0
+        # A bool ns total is corrupt too, not 1ns of latency.
+        server._latency_ns_total = True
+        server._per_op["/ping"]["latency_ns"] = True
+        metrics, _buckets, per_op = server.metrics_snapshot()
+        assert metrics["latency_ms_total"] == 0.0
+        assert per_op["/ping"]["latency_ms"] == 0.0
     finally:
         server.server_close()
 

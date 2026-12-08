@@ -202,7 +202,9 @@ def verify_data_bytes(
         "total": total,
         "compared": compared,
         "not_comparable": total - compared,
-        "coverage": (compared / total) if total else 0.0,
+        # Floored in integers like every stored percent: a float share
+        # can round up to 1.0 (full coverage) below the true ratio.
+        "coverage": (compared * 1_000_000 // total) / 1_000_000 if total else 0.0,
         "exact": exact,
         "displaced": displaced,
         "unplaced": unplaced,
