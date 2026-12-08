@@ -2636,6 +2636,135 @@ class TestBatchGroupKey:
         assert _batch_group_key("", "/O2 /I ../Units") != _batch_group_key("", "/O2 /O1")
 
 
+class TestPrecompileBatchParallel:
+    def test_banded_groups_match_serial_and_run_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Banded batch groups must equal the serial run, group for group.
+
+        ``precompile_batch`` fans flag groups over ``interruptible_pool``
+        and merges in completion order; a group dropped, run twice, or
+        merged under a sibling's flags would hand verify the wrong
+        object (or none) for its entries.  The banded run must really
+        use worker threads (else it compares the serial path with
+        itself), every entry of every batchable group must come back
+        exactly once with its own group's bytes, and the result keys
+        must match the ``default_jobs=1`` run.
+        """
+        import threading
+
+        from rebrew.compiler.compile import cleanup_batch_obj_dirs, precompile_batch
+
+        rev = tmp_path / "src"
+        rev.mkdir()
+        names = ["a1.c", "a2.c", "b1.c", "b2.c", "solo.c"]
+        for name in names:
+            (rev / name).write_text(f"int {Path(name).stem}(void){{return 1;}}\n", encoding="utf-8")
+
+        def _fake_batch(spec, src_names, flags, workdir, mounts, timeout, image_id=None):
+            out = {}
+            for src in src_names:
+                obj = workdir / (Path(src).stem + ".o")
+                # Bytes carry the flags this group was compiled with, so a
+                # sibling's flags on this group's object fail below.
+                obj.write_bytes(b" ".join(f.encode() for f in flags) or b"noflags")
+                out[src] = str(obj)
+            return out, ""
+
+        monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _fake_batch)
+        monkeypatch.setattr(
+            "rebrew.compiler.compile.toolchain_registry",
+            SimpleNamespace(
+                TOOLCHAINS={
+                    "mingw-16.2.0": SimpleNamespace(
+                        name="mingw-16.2.0",
+                        image="rebrew/mingw:16.2.0-win32",
+                        effective_arg_style="posix",
+                        flags_style="posix",
+                    )
+                }
+            ),
+        )
+        monkeypatch.setattr("rebrew.compiler.compile.recompile_url", lambda cfg: None)
+        monkeypatch.setattr(
+            "rebrew.compiler.overrides.resolve_compile_overrides",
+            lambda _cfg, _dir, _tc, cflags, _mod: ("mingw-16.2.0", cflags),
+        )
+
+        def _entry(name: str, cflags: str):
+            return SimpleNamespace(filepath=name, toolchain="", cflags=cflags, module="")
+
+        entries = [
+            _entry("a1.c", "-O1"),
+            _entry("a2.c", "-O1"),
+            _entry("b1.c", "-O2"),
+            _entry("b2.c", "-O2"),
+            _entry("solo.c", "-Os"),
+        ]
+        main_thread = threading.get_ident()
+        serial_keys: set[int] | None = None
+        for jobs in (2, 1):
+            worker_threads: set[int] = set()
+            seen_groups: list[tuple[str, ...]] = []
+            lock = threading.Lock()
+            real_batch = _fake_batch
+
+            def _spy(
+                spec,
+                src_names,
+                flags,
+                workdir,
+                mounts,
+                timeout,
+                image_id=None,
+                *,
+                _threads=worker_threads,
+                _seen=seen_groups,
+                _lock=lock,
+                _real=real_batch,
+            ):
+                with _lock:
+                    _threads.add(threading.get_ident())
+                    _seen.append(tuple(src_names))
+                return _real(spec, src_names, flags, workdir, mounts, timeout, image_id)
+
+            monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _spy)
+            cfg = SimpleNamespace(
+                reversed_dir=rev,
+                root=tmp_path,
+                compiler_profile="mingw-16.2.0",
+                compiler_includes="",
+                base_cflags="",
+                compile_timeout=60,
+                default_jobs=jobs,
+            )
+            reported: list[Path] = []
+            out = precompile_batch(cfg, entries, lasting=reported)
+            try:
+                assert sorted(seen_groups) == [("a1.c", "a2.c"), ("b1.c", "b2.c")]
+                if jobs > 1:
+                    assert worker_threads - {main_thread}, "banded run used no worker threads"
+                assert set(out) == {
+                    id(entries[0]),
+                    id(entries[1]),
+                    id(entries[2]),
+                    id(entries[3]),
+                }
+                for e in entries[:2]:
+                    assert b"O1" in Path(out[id(e)]).read_bytes()
+                    assert b"O2" not in Path(out[id(e)]).read_bytes()
+                for e in entries[2:4]:
+                    assert b"O2" in Path(out[id(e)]).read_bytes()
+                    assert b"O1" not in Path(out[id(e)]).read_bytes()
+                if jobs > 1:
+                    serial_keys = set(out)
+                else:
+                    assert set(out) == serial_keys
+            finally:
+                cleanup_batch_obj_dirs(only=reported)
+        assert serial_keys is not None
+
+
 class TestPrecompileBatchCleanup:
     def test_partial_batch_returns_only_objects_emitted_by_this_run(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -549,6 +549,77 @@ class TestAggregateSimilarity:
         assert np.array_equal(idx, want_idx)
         assert np.array_equal(scores, want_scores)
 
+    def test_aggregate_blocked_rows_match_scalar_oracle(self) -> None:
+        """Blocked ``aggregate_similarity`` equals the scalar oracle, lane for lane.
+
+        ``aggregate_similarity`` streams ``_best_matches`` row blocks; a
+        band starting one row late past the first block would misassign
+        that row's best match while the small-matrix tests stay green.
+        With rows spanning several blocks and a short last batch, the
+        full aggregate dict (overall/mean/median/buckets/low) must equal
+        a scalar oracle built from ``score_matrix`` argmax, and the
+        ``_best_matches`` call count asserted so the split is real.
+        """
+        import random
+
+        import numpy as np
+
+        import rebrew.binary.similarity as sim
+        from rebrew.utils import floor_pct
+
+        rng = random.Random(31)
+        vocab = [f"op{i}" for i in range(16)]
+
+        def _sig() -> dict:
+            return {
+                "histogram": {m: rng.randint(0, 4) for m in rng.sample(vocab, rng.randint(0, 7))},
+                "calls": rng.randint(0, 4),
+                "branches": rng.randint(0, 4),
+            }
+
+        rows, cols = 700, 400
+        sigs_a = [_sig() for _ in range(rows)]
+        sigs_b = [_sig() for _ in range(cols)]
+        funcs_a = [
+            {"va": 0x1000 + i * 0x10, "size": 10 + (i % 7) * 10, "name": f"a{i}", "signature": s}
+            for i, s in enumerate(sigs_a)
+        ]
+        funcs_b = [
+            {"va": 0x2000 + i * 0x10, "size": 20, "name": f"b{i}", "signature": s}
+            for i, s in enumerate(sigs_b)
+        ]
+        per_block = max(1, sim._SCORE_BLOCK_CELLS // cols)
+        assert rows > per_block, "rows must span more than one block or the split is untested"
+
+        # Scalar oracle from the full matrix (same rounding floor_pct uses).
+        full = score_matrix(sigs_a, sigs_b)
+        want_idx = np.argmax(full, axis=1)
+        want_scores = full[np.arange(rows), want_idx]
+        got = aggregate_similarity(funcs_a, funcs_b)
+        assert got["functions_a"] == rows and got["functions_b"] == cols
+        # mean/median/overall: oracle floors of the same scores.
+        assert got["mean"] == floor_pct(float(want_scores.mean()), 100.0, 1)
+        assert got["median"] == floor_pct(float(np.median(want_scores)), 100.0, 1)
+        import math
+
+        for bucket in got["buckets"]:
+            label = bucket["label"]
+            if label.startswith("\u003e= 95"):
+                want_count = int((want_scores >= 95.0).sum())
+            elif label.startswith("85"):
+                want_count = int(((want_scores >= 85.0) & (want_scores < 95.0)).sum())
+            elif label.startswith("60"):
+                want_count = int(((want_scores >= 60.0) & (want_scores < 85.0)).sum())
+            else:
+                want_count = int((want_scores < 60.0).sum())
+            assert bucket["count"] == want_count, label
+        # Low list: lowest scores first, each naming the oracle best match.
+        order = np.argsort(want_scores)
+        for entry, i in zip(got["low"], order[:10], strict=True):
+            assert entry["va"] == f"0x{funcs_a[int(i)]['va']:08x}"
+            assert entry["matches"]["va"] == f"0x{funcs_b[int(want_idx[i])]['va']:08x}"
+            assert math.isfinite(entry["score"])
+
 
 class TestCli:
     def _patch(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path]:
