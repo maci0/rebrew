@@ -58,7 +58,9 @@ def plan_registration(
     for is_data, entries in ((False, functions), (True, data)):
         for (module, va), entry in entries.items():
             stored.setdefault((preset_module_key(module), va, is_data), []).append((module, entry))
+    resolved_root = cfg.root.resolve()
     for path in paths:
+        resolved_path = path.resolve()
         text, _ = read_source_text(path)
         syntax = getattr(cfg, "address_comments", None)
         forbidden = metadata_comments(text, syntax=syntax)
@@ -76,7 +78,7 @@ def plan_registration(
                 raise ValueError(f"{path}:{anchor.line}: unknown target module {anchor.module!r}")
             is_data = anchor.kind == "DATA"
             key = (module_key, anchor.va, is_data)
-            owner = (path.resolve(), anchor.name)
+            owner = (resolved_path, anchor.name)
             if key in seen:
                 if seen[key] != owner:
                     raise ValueError(f"{anchor.module}.{anchor.va:#x} binds several declarations")
@@ -93,7 +95,7 @@ def plan_registration(
             if is_data:
                 kind = validate_data_field("kind", kind)
             relative = validate_identity_file(
-                path.resolve().relative_to(cfg.root.resolve()).as_posix()
+                resolved_path.relative_to(resolved_root).as_posix()
                 if kind == "LIBRARY"
                 else identity_file(path, metadata_dir)
             )

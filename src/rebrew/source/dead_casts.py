@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import dataclass
 lazy import hashlib
 lazy import itertools
@@ -1088,9 +1089,16 @@ def _review(
                 elif edits:
                     atomic_write_bytes(source, candidate, mode=source.stat().st_mode & 0o777)
                 applied = bool(edits)
+        # Line numbers: one newline-offset scan answers every cast/copy
+        # instead of rescanning ``raw`` from byte zero per item.
+        newline_offsets = [i for i, byte in enumerate(raw) if byte == 0x0A]
+
+        def _line_at(offset: int) -> int:
+            return bisect_left(newline_offsets, offset) + 1
+
         items = [
             {
-                "line": raw.count(b"\n", 0, cast.start) + 1,
+                "line": _line_at(cast.start),
                 "offset": cast.start,
                 "reason": cast.reason,
                 **({"function": cast.function} if cast.function else {}),
@@ -1101,8 +1109,8 @@ def _review(
         if copies:
             items = [
                 {
-                    "line": raw.count(b"\n", 0, copy.declaration) + 1,
-                    "use_line": raw.count(b"\n", 0, copy.use) + 1,
+                    "line": _line_at(copy.declaration),
+                    "use_line": _line_at(copy.use),
                     "name": copy.name,
                     "source_name": copy.original,
                     "reason": "single-read local copy",

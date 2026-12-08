@@ -44,8 +44,9 @@ def materialize_anchors(
 ) -> dict[str, Any]:
     """Plan all selected files before publishing, retaining encoding and provenance."""
     paths = sorted({(cfg.root / path).resolve() for path in files})
+    resolved_root = cfg.root.resolve()
     if not paths or any(
-        not path.is_relative_to(cfg.root.resolve())
+        not path.is_relative_to(resolved_root)
         or not path.is_file()
         or path.suffix.lower() not in {".c", ".cc", ".cpp", ".cxx"}
         for path in paths
