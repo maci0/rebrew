@@ -265,7 +265,10 @@ class TestRound2Lanes:
         )
         assert len(recs) == 1
         assert recs[0].kind == "matched-orphans"
-        assert "never --include-matched" in recs[0].command
+        assert recs[0].command == "repair source binding for m 0x1000 (never --include-matched)"
+        assert recs[0].evidence == ["m 0x1000 claims EXACT with no binding"]
+        assert recs[0].functions == []
+        assert recs[0].applyable is False
 
     def test_matched_orphans_silent_for_prunable(self) -> None:
         assert recommend_matched_orphans([{"module": "m", "va": "0x1", "status": "STUB"}]) == []
@@ -275,6 +278,8 @@ class TestRound2Lanes:
         assert rec is not None
         assert rec.kind == "data-drift"
         assert rec.command == "rebrew verify --data"
+        assert rec.functions == [0x2000]
+        assert rec.evidence == ["1 data symbols drift (g_flag)"]
 
     def test_data_drift_empty_is_silent(self) -> None:
         assert recommend_data_drift([]) is None
@@ -416,7 +421,8 @@ class TestRound4Lanes:
         recs = recommend_duplicate_globals([("a.c", "g_x"), ("b.c", "g_x"), ("a.c", "g_y")])
         assert len(recs) == 1
         assert recs[0].files == ["a.c", "b.c"]
-        assert "g_x" in recs[0].evidence[0]
+        assert recs[0].evidence == ["global 'g_x' annotated in 2 files"]
+        assert recs[0].command == "keep one definition of g_x, extern elsewhere"
 
     def test_duplicate_globals_silent_when_unique(self) -> None:
         assert recommend_duplicate_globals([("a.c", "g_x")]) == []
@@ -425,6 +431,8 @@ class TestRound4Lanes:
         recs = recommend_stale_addresses([("a.c", "0x1000"), ("a.c", "0x1100")])
         assert len(recs) == 1
         assert recs[0].command == "rebrew lint a.c"
+        assert recs[0].files == ["a.c"]
+        assert recs[0].evidence == ["2 stale address(es): ['0x1000', '0x1100']"]
 
     def test_stale_markers_empty_is_silent(self) -> None:
         assert recommend_stale_addresses([]) == []
@@ -442,6 +450,9 @@ class TestRound4Lanes:
         rec = recommend_backfill_blockers(3)
         assert rec is not None
         assert rec.command == "rebrew source document-unmatched --backfill-blockers"
+        assert rec.kind == "backfill-blockers"
+        assert rec.evidence == ["3 STUBs without BLOCKER text"]
+        assert rec.functions == []
 
     def test_backfill_blockers_zero_is_silent(self) -> None:
         assert recommend_backfill_blockers(0) is None

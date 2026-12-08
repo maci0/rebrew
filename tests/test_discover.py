@@ -393,14 +393,15 @@ class TestDiscoverMZ:
 
         fixture = Path(__file__).parent / "fixtures" / "tc16_hello.exe"
         d = discover_functions(fixture)
-        assert "mz sweep" in d.sources
-        assert len(d.functions) > 0
+        assert d.sources == {"mz sweep": 43}
+        assert len(d.functions) == 43
         vas = {va for va, _size, _name in d.functions}
         # The CS:IP entry is always a candidate — the fixture's tiny-model
         # header has e_cs=0 (entry at image start), so its entry VA is 0.
         assert 0 in vas
-        # The cdecl prologue pattern (push bp; mov bp,sp) must fire somewhere.
-        assert len(vas) > 3
+        assert (0, 348, "fcn.0000") in d.functions
+        assert all(size > 0 for _va, size, _name in d.functions)
+        assert len(vas) == 43
 
 
 class TestInteriorFalsePositiveDrop:

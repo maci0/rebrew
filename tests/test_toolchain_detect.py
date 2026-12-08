@@ -227,6 +227,9 @@ class TestDetectWithDie:
         info = detect_with_die(Path("x.exe"))
         assert info is not None
         assert info.family == "delphi"
+        assert info.confidence == "high"
+        assert info.version_hint == "Borland Delphi 2"
+        assert info.detected_by == "die"
 
     def test_no_signature_stays_unknown(self, monkeypatch) -> None:
         dets = [
@@ -237,6 +240,9 @@ class TestDetectWithDie:
         info = detect_with_die(Path("x.exe"))
         assert info is not None
         assert info.family == "unknown"
+        assert info.confidence == "low"
+        assert info.version_hint == ""
+        assert info.detected_by == "die"
 
 
 class TestDetectWithPdb:
@@ -264,6 +270,9 @@ class TestDetectWithPdb:
         info = detect_with_pdb(tmp_path / "prog.exe")
         assert info is not None
         assert info.family == "zig"
+        assert info.confidence == "high"
+        assert info.version_hint == "Zig/LLVM 20.1.2.0"
+        assert info.detected_by == "pdb"
 
     def test_msvc_pdb_with_flags(self, monkeypatch, tmp_path: Path) -> None:
         self._mock_pdbutil(
@@ -273,8 +282,10 @@ class TestDetectWithPdb:
         info = detect_with_pdb(tmp_path / "prog.exe")
         assert info is not None
         assert info.family == "msvc"
-        assert "/O1" in info.flags
-        assert "/MT" in info.flags
+        assert info.confidence == "medium"
+        assert info.version_hint == "MSVC frontend 14.00.24210"
+        assert info.flags == ["/O1", "/MT", "/Gd"]
+        assert info.detected_by == "pdb"
 
     def test_no_pdb_returns_none(self, monkeypatch, tmp_path: Path) -> None:
         monkeypatch.setattr("shutil.which", lambda name: None)

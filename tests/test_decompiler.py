@@ -949,7 +949,7 @@ class TestKunaBackend:
             return _R()
 
         monkeypatch.setattr(dc, "run_process_group", _run)
-        assert dc.fetch_kuna(binary, 0x401000, tmp_path) is not None
+        assert dc.fetch_kuna(binary, 0x401000, tmp_path) == "int f(void) { return 0; }"
         assert seen["env"] is None
 
     def test_fetch_kuna_drops_a_blank_specs_override(
@@ -974,7 +974,7 @@ class TestKunaBackend:
             return _R()
 
         monkeypatch.setattr(dc, "run_process_group", _run)
-        assert dc.fetch_kuna(binary, 0x401000, tmp_path) is not None
+        assert dc.fetch_kuna(binary, 0x401000, tmp_path) == "int f(void) { return 0; }"
         assert "KUNA_SPECS" not in seen["env"]
         assert seen["env"]["PATH"]
 
@@ -1001,7 +1001,7 @@ class TestKunaBackend:
             return _R()
 
         monkeypatch.setattr(dc, "run_process_group", _run)
-        assert dc.fetch_kuna(binary, 0x401000, tmp_path) is not None
+        assert dc.fetch_kuna(binary, 0x401000, tmp_path) == "int f(void) { return 0; }"
         assert seen.get("env") is None
 
     def test_fetch_kuna_drops_a_specs_override_that_is_not_a_directory(
@@ -1032,7 +1032,7 @@ class TestKunaBackend:
 
         monkeypatch.setattr(dc, "run_process_group", _run)
         with pytest.warns(ConfigWarning, match="KUNA_SPECS"):
-            assert dc.fetch_kuna(binary, 0x401000, tmp_path) is not None
+            assert dc.fetch_kuna(binary, 0x401000, tmp_path) == "int f(void) { return 0; }"
         assert "KUNA_SPECS" not in seen["env"]
 
     def test_warned_kuna_specs_registry_is_bounded(self, tmp_path: Path, monkeypatch) -> None:

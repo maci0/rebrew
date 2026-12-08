@@ -171,8 +171,13 @@ class TestFunctionMatching:
 
         matches = match_function("_malloc", 64, "MSVCRT", index)
 
-        assert matches
+        assert len(matches) == 1
         assert matches[0].source.file == "MALLOC.C"
+        assert matches[0].confidence == 0.90
+        assert matches[0].binary_name == "_malloc"
+        assert matches[0].binary_size == 64
+        assert matches[0].is_asm_only is False
+        assert matches[0].va == 0
 
     def test_match_filename_based(self) -> None:
         index = [
@@ -181,8 +186,11 @@ class TestFunctionMatching:
 
         matches = match_function("_qsort", 80, "MSVCRT", index)
 
-        assert matches
+        assert len(matches) == 1
         assert matches[0].confidence == 0.85
+        assert matches[0].source.file == "QSORT.C"
+        assert matches[0].source.line == 0
+        assert matches[0].reason == "filename-based source match"
 
     def test_match_asm_function(self) -> None:
         index = [
@@ -191,8 +199,10 @@ class TestFunctionMatching:
 
         matches = match_function("strlen", 25, "MSVCRT", index)
 
-        assert matches
+        assert len(matches) == 1
         assert matches[0].is_asm_only is True
+        assert matches[0].confidence == 0.95
+        assert matches[0].source.file == "STRLEN.ASM"
 
     def test_match_no_match(self) -> None:
         index = [
@@ -215,9 +225,8 @@ class TestFunctionMatching:
         matches = match_function("_malloc", 64, "MSVCRT", index)
         confidences = [match.confidence for match in matches]
 
-        assert confidences[0] == 0.95
-        assert 0.90 in confidences
-        assert 0.85 in confidences
+        assert confidences == [0.95, 0.90, 0.85]
+        assert [m.source.file for m in matches] == ["EXACT.C", "NORMALIZED.C", "FILENAME.C"]
 
     def test_match_filename_does_not_shadow_exact(self) -> None:
         index = [
@@ -227,8 +236,11 @@ class TestFunctionMatching:
 
         matches = match_function("malloc", 64, "MSVCRT", index)
 
+        assert len(matches) == 2
         assert matches[0].confidence == 0.95
         assert matches[0].source.line == 42
+        assert matches[1].confidence == 0.85
+        assert matches[1].source.line == 0
 
     def test_match_filters_by_origin(self) -> None:
         index = [
@@ -248,7 +260,9 @@ class TestFunctionMatching:
 
         matches = match_function("malloc", 64, "MSVCRT", index, va=0x10006C00)
 
+        assert len(matches) == 1
         assert matches[0].va == 0x10006C00
+        assert matches[0].confidence == 0.95
 
     def test_match_stdcall_decorated(self) -> None:
         index = [
@@ -257,8 +271,10 @@ class TestFunctionMatching:
 
         matches = match_function("_foo@8", 32, "MSVCRT", index)
 
-        assert matches
+        assert len(matches) == 1
         assert matches[0].confidence == 0.90
+        assert matches[0].source.file == "FOO.C"
+        assert matches[0].binary_name == "_foo@8"
 
 
 class TestSourceRef:

@@ -855,8 +855,9 @@ class TestPrecomputedTarget:
         code = bytes(range(0x90, 0x90 + 64))  # NOPs + count
         norm, mnems = precompute_target(code)
         assert norm == _normalize_reloc_x86_32(code)
-        assert isinstance(mnems, list)
-        assert len(mnems) >= 1
+        assert mnems[:3] == ["nop", "xchg", "xchg"]
+        assert mnems[-1] == "ret"
+        assert len(mnems) == 28
 
     def test_precomputed_equals_fresh_no_relocs(self) -> None:
         target = b"\x55\x8b\xec\x83\xec\x10\xa1\x00\x00\x40\x00\x5d\xc3"
