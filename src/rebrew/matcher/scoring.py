@@ -679,7 +679,6 @@ def score_candidate(
             if idx.size:
                 reloc_mask[idx] = True
 
-    # 1. Byte similarity (weighted towards prologue) — reloc sites excluded
     if min_len > 0:
         byte_diff = diff_mask & ~reloc_mask if reloc_mask is not None else diff_mask
         prologue_len = min(_PROLOGUE_LEN, min_len)
@@ -710,7 +709,6 @@ def score_candidate(
         )
         return Score(0, 0.0, 0.0, 0.0, prologue_bonus)
 
-    # 2. Relocation-aware similarity
     reloc_score = 0.0
     cand_mnems: list[str] | None = None
     target_mnems: list[str] | None = None
@@ -736,7 +734,6 @@ def score_candidate(
             nc_arr = np.frombuffer(norm_cand[:min_len], dtype=np.uint8)
             reloc_score = float(np.count_nonzero(nt_arr != nc_arr))
 
-    # 3. Mnemonic similarity rewards contiguous matches and penalizes gaps.
     md = get_cs(cs_arch, cs_mode)
     # Reuse pre-computed target mnemonics if available (GA hot path); the
     # candidate mnemonics may already exist from the merged reloc-fallback
@@ -779,7 +776,6 @@ def score_candidate(
     mnemonic_score = (total_diffed / total_insns) * 100.0 - continuity_bonus
     mnemonic_score = max(0.0, mnemonic_score)  # floor at 0
 
-    # 4. Prologue bonus
     prologue_bonus = 0.0
     if min_len >= _PROLOGUE_LEN and target_bytes[:_PROLOGUE_LEN] == candidate_bytes[:_PROLOGUE_LEN]:
         prologue_bonus = _PROLOGUE_BONUS

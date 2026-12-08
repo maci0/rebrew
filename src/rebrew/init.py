@@ -1549,7 +1549,6 @@ def main(
                 f"(target {target_name!r}, binary {binary_name!r}, profile {compiler_profile!r})"
             )
         return
-    # 2. Write AGENTS.md (for LLM agents)
     agents_path = cwd / "AGENTS.md"
     agents_content = _render_agents_md(
         cwd.name,
@@ -1564,7 +1563,6 @@ def main(
     atomic_write_text(agents_path, agents_content, encoding="utf-8")
     console.print(f"[green]Created {agents_path.name}[/] (project instructions)")
 
-    # 3. Create directories
     original_dir = cwd / "original"
     original_dir.mkdir(exist_ok=True)
     console.print(f"[green]Created {original_dir.name}/[/] (Place your original binaries here)")
@@ -1580,7 +1578,6 @@ def main(
     # 4. Discovery inventory is written by intake/discover as
     # src/<target>/function_structure.json — no functions.txt scaffold.
 
-    # 5. Create metadata TOML files one level above src/, at the project root.
     from rebrew.metadata.data import save_data_metadata
     from rebrew.metadata.functions import save_metadata
 
@@ -1591,10 +1588,8 @@ def main(
     console.print("[green]Created rebrew-functions.toml[/]")
     console.print("[green]Created rebrew-data.toml[/]")
 
-    # 6. Copy agent-skills directory (bundled with the package)
     _copy_agent_skills(cwd, target_name)
 
-    # 7. Copy PRINCIPLES.md to project root
     principles_src = _require_packaged_asset(_PRINCIPLES_SRC)
     principles_dest = cwd / "PRINCIPLES.md"
     if not principles_dest.exists():
@@ -1608,7 +1603,6 @@ def main(
         )
         console.print("[green]Created PRINCIPLES.md[/] (Project design principles)")
 
-    # 8. Optionally download wibo runner
     if install_wibo:
         from rebrew.wibo import download_wibo
 
@@ -1616,12 +1610,10 @@ def main(
         tag_name = download_wibo(wibo_path)
         console.print(f"[green]Downloaded wibo {untrusted_ident(tag_name)} to {wibo_path}[/]")
 
-    # 9. Optionally symlink the profile toolchain from a master directory
     linked_toolchain: Path | None = None
     if toolchain_dir is not None:
         linked_toolchain = _link_toolchain(cwd, compiler_profile, toolchain_dir, json_output)
 
-    # 10. Optionally write shell completion scripts
     completion_paths: list[Path] = []
     if write_completion_scripts:
         completion_paths = _write_completion_scripts(cwd)

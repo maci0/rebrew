@@ -99,16 +99,23 @@ def dispatch_operand_insn(insn: Any, entry_width: int) -> tuple[str | None, int]
     return None
 
 
-def _insn_reg_imm(insn: Any) -> tuple[str, int] | None:
-    """``(reg_name, imm)`` from Capstone detail operands when available."""
+def _insn_operands(insn: Any) -> list[Any] | None:
+    """``insn.operands`` or ``None`` when Capstone detail operands are unreadable."""
     try:
-        ops = insn.operands
+        return list(insn.operands)
     except Exception:
         logging.getLogger(__name__).debug(
             "capstone operands unreadable for insn at %s; dispatch unrecognized",
             getattr(insn, "address", "?"),
             exc_info=True,
         )
+        return None
+
+
+def _insn_reg_imm(insn: Any) -> tuple[str, int] | None:
+    """``(reg_name, imm)`` from Capstone detail operands when available."""
+    ops = _insn_operands(insn)
+    if ops is None:
         return None
     from capstone.x86 import X86_OP_IMM, X86_OP_REG
 
@@ -119,14 +126,8 @@ def _insn_reg_imm(insn: Any) -> tuple[str, int] | None:
 
 def _insn_reg_reg(insn: Any) -> tuple[str, str] | None:
     """``(dst_reg, src_reg)`` from Capstone detail operands when available."""
-    try:
-        ops = insn.operands
-    except Exception:
-        logging.getLogger(__name__).debug(
-            "capstone operands unreadable for insn at %s; dispatch unrecognized",
-            getattr(insn, "address", "?"),
-            exc_info=True,
-        )
+    ops = _insn_operands(insn)
+    if ops is None:
         return None
     from capstone.x86 import X86_OP_REG
 

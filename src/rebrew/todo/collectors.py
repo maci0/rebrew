@@ -152,7 +152,6 @@ def collect_active_functions(
     items: list[TodoItem] = []
     prover_available: bool | None = None  # one angr probe per call, taken on first need
 
-    # 1. Gather all unique VAs between metadata and verify cache
     # Keep the historical lookup semantics: only the zero-padded spelling
     # ``0x%08x`` was ever consulted, so short-spelling verify rows were
     # visible in the VA union but never joined. Building an int map would
@@ -1191,7 +1190,6 @@ def collect_all(
     name_by_va: dict[int, str] = {f.va: f.name or "" for f in ghidra_funcs}
     verify_entries = load_verify_entries(cfg)
 
-    # 1. Collect all active functions tracked in the project
     # A caller whose own function is already byte-matched does not need its
     # callees implemented, so it must not boost them (the caller-count
     # docstring's "unresolved caller" contract).
@@ -1212,7 +1210,6 @@ def collect_all(
         )
     )
 
-    # 2. Collect specialized candidates
     items.extend(
         collect_prover_candidates(
             existing,

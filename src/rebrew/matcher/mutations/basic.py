@@ -747,28 +747,25 @@ def mut_accum_to_early_return(s: str, rng: random.Random) -> str | None:
     return decode_source(res) if res else None
 
 
-def mut_pointer_to_int_param(s: str, rng: random.Random) -> str | None:
-    """Change a pointer parameter to int or vice versa."""
+def _retarget_param(s: str, rng: random.Random, query: LazyQuery, new_type: bytes) -> str | None:
     b_source = encode_source(s)
 
     def _repl(captures: dict[str, ts.Node]) -> bytes:
         var = cap_bytes(b_source, captures, "var")
-        return b"int " + var
+        return new_type + var
 
-    res = apply_query_once(b_source, QUERY_PTR_PARAM, _repl, rng)
+    res = apply_query_once(b_source, query, _repl, rng)
     return decode_source(res) if res else None
+
+
+def mut_pointer_to_int_param(s: str, rng: random.Random) -> str | None:
+    """Change a pointer parameter to int or vice versa."""
+    return _retarget_param(s, rng, QUERY_PTR_PARAM, b"int ")
 
 
 def mut_int_to_pointer_param(s: str, rng: random.Random) -> str | None:
     """Change an int parameter to char* (for pointer-based access)."""
-    b_source = encode_source(s)
-
-    def _repl(captures: dict[str, ts.Node]) -> bytes:
-        var = cap_bytes(b_source, captures, "var")
-        return b"char *" + var
-
-    res = apply_query_once(b_source, QUERY_INT_PARAM, _repl, rng)
-    return decode_source(res) if res else None
+    return _retarget_param(s, rng, QUERY_INT_PARAM, b"char *")
 
 
 def mut_duplicate_loop_body(s: str, rng: random.Random) -> str | None:

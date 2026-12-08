@@ -89,11 +89,9 @@ def detect_unmatchable(
     Returns a reason string if unmatchable, or None if it appears normal.
     The byte patterns are x86; for another *cs_arch* only the config lists apply.
     """
-    # 1. Explicit IAT thunk list from config
     if iat_thunks and va in iat_thunks:
         return "IAT thunk (config)"
 
-    # 2. Known ignored symbols (ASM builtins)
     if ignored_symbols and name in ignored_symbols:
         return f"ignored symbol: {name}"
 

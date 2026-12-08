@@ -297,6 +297,16 @@ def _check_env_absolute_path(raw: str, *, name: str) -> None:
         raise ConfigError(f"{name}={value!r} must be an absolute path")
 
 
+def _check_env_existing_path(raw: str, *, name: str, is_dir: bool, message: str) -> None:
+    """Raise when present *raw* is not an existing absolute file (or directory)."""
+    value = raw.strip()
+    if not value:
+        return
+    path = Path(value).expanduser()
+    if not path.is_absolute() or not (path.is_dir() if is_dir else path.is_file()):
+        raise ConfigError(f"{name}={value!r} {message}")
+
+
 check_env_file_path = _check_env_absolute_path
 check_env_file_path.__doc__ = """Raise when present *raw* is not an absolute file path.
 
@@ -541,14 +551,12 @@ def check_env_rebrew_executable(raw: str) -> None:
     rebrew than the operator named. Blank is valid: CMake's ``find_program``
     takes over.
     """
-    value = raw.strip()
-    if not value:
-        return
-    path = Path(value).expanduser()
-    if not path.is_absolute() or not path.is_file():
-        raise ConfigError(
-            f"REBREW_EXECUTABLE={value!r} must name an existing absolute executable path"
-        )
+    _check_env_existing_path(
+        raw,
+        name="REBREW_EXECUTABLE",
+        is_dir=False,
+        message="must name an existing absolute executable path",
+    )
 
 
 def check_env_positive_int(raw: str, *, name: str, maximum: int | None = None) -> None:
@@ -758,12 +766,12 @@ def check_env_ssl_cert_file(raw: str) -> None:
     with an ``ssl.SSLError`` naming neither knob.  Blank is valid:
     ``create_default_context`` then uses the system store.
     """
-    value = raw.strip()
-    if not value:
-        return
-    path = Path(value).expanduser()
-    if not path.is_absolute() or not path.is_file():
-        raise ConfigError(f"SSL_CERT_FILE={value!r} must be an absolute path to an existing file")
+    _check_env_existing_path(
+        raw,
+        name="SSL_CERT_FILE",
+        is_dir=False,
+        message="must be an absolute path to an existing file",
+    )
 
 
 def check_env_ssl_cert_dir(raw: str) -> None:
@@ -772,14 +780,12 @@ def check_env_ssl_cert_dir(raw: str) -> None:
     Sibling of :func:`check_env_ssl_cert_file` for the ``capath=`` half of
     ``ops.staging.download_file``.
     """
-    value = raw.strip()
-    if not value:
-        return
-    path = Path(value).expanduser()
-    if not path.is_absolute() or not path.is_dir():
-        raise ConfigError(
-            f"SSL_CERT_DIR={value!r} must be an absolute path to an existing directory"
-        )
+    _check_env_existing_path(
+        raw,
+        name="SSL_CERT_DIR",
+        is_dir=True,
+        message="must be an absolute path to an existing directory",
+    )
 
 
 def check_env_xvfb_auth(raw: str) -> None:
@@ -801,9 +807,7 @@ def check_env_wineprefix(raw: str) -> None:
     reach ``docker -v`` as a named volume instead of a bind mount, so the
     value is only ever usable as an absolute path.
     """
-    value = raw.strip()
-    if value and not Path(value).expanduser().is_absolute():
-        raise ConfigError(f"REBREW_WINEPREFIX={value!r} must be an absolute path")
+    _check_env_absolute_path(raw, name="REBREW_WINEPREFIX")
 
 
 PE_RUNNERS = ("wine", "wibo", "zine")

@@ -1286,8 +1286,6 @@ def main(
     if flirt is None:
         error_exit(FLIRT_MISSING_MSG, json_mode=json_output)
 
-    # 1. Identify the target first: its architecture decides which signatures
-    # are worth loading (the full library does not fit in one matcher).
     console.print(f"Analyzing {final_exe}...")
     info = load_binary(final_exe)
     # Two arch strings, deliberately: the *family* ("mips") selects which
@@ -1297,8 +1295,6 @@ def main(
     native_endian = getattr(info, "endian", "") or ""
     arch = ARCH_FAMILIES.get(native_arch, "")
 
-    # 2. Load FLIRT signatures: an explicit dir, else the project flirt_sigs/
-    # merged with the recondb checkout (standard library sigs).
     try:
         sig_roots = [Path(sig_dir)] if sig_dir is not None else signature_roots(cfg.root)
         unstated: list[tuple[Path, str]] = []
@@ -1325,8 +1321,6 @@ def main(
             matchers += unstated_matchers(unstated)
     except SignatureFileError as exc:
         error_exit(str(exc), json_mode=json_output)
-
-    # 3. Extract function bytes from the binary
 
     # Every code section, not only `.text`: linkers with -ffunction-sections
     # leave `.text` itself nearly empty (U-Boot's is 376 bytes of 489 KB).

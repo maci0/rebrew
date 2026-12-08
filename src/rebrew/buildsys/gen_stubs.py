@@ -2091,7 +2091,6 @@ def main(
             json_mode=json_output,
         )
 
-    # 1. Collect linker output.
     if build_cmd:
         console.print(f"[dim]building: {build_cmd}[/dim]")
         if exclude_file is not None and not exclude_file.is_absolute():
@@ -2124,7 +2123,6 @@ def main(
         except (OSError, ValueError) as exc:
             error_exit(str(exc), json_mode=json_output)
 
-    # 2. Filter CRT library symbols (provided by the static lib).
     if library_csv is not None:
         library_symbols = load_library_symbols(library_csv)
         exceptions = set(spec_dict.get("keep_stub_exceptions", []))
@@ -2144,7 +2142,6 @@ def main(
         if not unresolved:
             error_exit("all unresolved symbols are library symbols", json_mode=json_output)
 
-    # 3. Derive stub types from the sources' extern declarations.
     src = (root / source_dir) if source_dir is not None else root / "src"
     if not src.is_dir():
         error_exit(f"source directory not found: {src}", json_mode=json_output)
@@ -2160,7 +2157,6 @@ def main(
     written_symbols = collect_written_symbols(src, extern_info)
     const_symbols = rdata_symbols - written_symbols
 
-    # 4. Generate.
     footer_text = read_source_text(footer)[0] if footer is not None else ""
     try:
         content = generate_stubs(
