@@ -1222,6 +1222,21 @@ class TestBackupReadiness:
         )
         assert backup_receipt_age(tmp_path) is None
 
+    def test_huge_receipt_stamp_is_no_receipt(self, tmp_path: Path) -> None:
+        # A JSON int past float range passes the int type check but the
+        # ns-to-seconds division raises OverflowError; it reads as absent.
+        import json
+
+        from rebrew.metadata.sqlite import backup_receipt_age
+
+        receipt = tmp_path / ".rebrew" / "backup-receipt.json"
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_text(
+            json.dumps({"backend": "toml", "files": 2, "recorded_at_ns": 10**400}),
+            encoding="utf-8",
+        )
+        assert backup_receipt_age(tmp_path) is None
+
     def test_stale_receipt_warns(self, tmp_path: Path) -> None:
         import json
         import time
