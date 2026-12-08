@@ -65,7 +65,7 @@ TOKEN = secrets.token_hex(16)
 #: Bound on any child process or HTTP wait, so a wedged worker fails the test.
 WAIT_SECONDS = 120
 #: Longest a stub recompile holds its first compile waiting for a concurrent one.
-_HOLD_SECONDS = 5
+_HOLD_SECONDS = 0.5
 #: The `remote_compile` of a compiling op that called no recompile service.
 NO_REMOTE_COMPILES = {"count": 0, "billed_undelivered": 0, "unsettled": 0, "wait_ms": 0}
 
@@ -4068,7 +4068,9 @@ class TestReconstructionOps:
                 return
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Recompile)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
         thread.start()
         try:
             monkeypatch.setenv("REBREW_RECOMPILE_URL", f"http://127.0.0.1:{server.server_port}")
@@ -10120,7 +10122,9 @@ def test_ops_auth_throttle_refuses_burst(tmp_path: Path) -> None:
         ops={"ping"},
         answer=lambda cfg, name, body: (200, b'{"ok":true}'),
     )
-    serve = threading.Thread(target=server.serve_forever, daemon=True)
+    serve = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     serve.start()
     try:
 
@@ -10169,7 +10173,9 @@ def test_ops_auth_success_does_not_reset_failure_budget(tmp_path: Path) -> None:
         ops={"ping"},
         answer=lambda cfg, name, body: (200, b'{"ok":true}'),
     )
-    serve = threading.Thread(target=server.serve_forever, daemon=True)
+    serve = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     serve.start()
     try:
 
@@ -10218,7 +10224,9 @@ def test_access_line_reports_response_size(tmp_path: Path, caplog: Any) -> None:
         ops={"ping"},
         answer=lambda cfg, name, body: (200, b'{"ok":true}'),
     )
-    serve = threading.Thread(target=server.serve_forever, daemon=True)
+    serve = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     serve.start()
     try:
         with caplog.at_level(logging.INFO, logger="rebrew.ops"):
@@ -10263,7 +10271,9 @@ def test_access_line_buckets_unknown_path(tmp_path: Path, caplog: Any) -> None:
         ops={"ping"},
         answer=lambda cfg, name, body: (200, b'{"ok":true}'),
     )
-    serve = threading.Thread(target=server.serve_forever, daemon=True)
+    serve = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     serve.start()
     try:
         with caplog.at_level(logging.INFO, logger="rebrew.ops"):
@@ -10307,7 +10317,9 @@ def test_parse_refusal_for_a_compiling_op_carries_remote_compile_totals(
 
     config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
     server = OpsServer(("127.0.0.1", 0), config, "t" * 32, 1)
-    serve = threading.Thread(target=server.serve_forever, daemon=True)
+    serve = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     serve.start()
     try:
         port = server.server_address[1]

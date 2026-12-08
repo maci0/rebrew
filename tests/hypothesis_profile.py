@@ -3,9 +3,67 @@
 The suite runs on shared, loaded hosts, where hypothesis's per-example ``deadline`` and its
 ``too_slow`` health check (input generation timed against wall clock) pass or fail by the
 neighbours' load, not by the code.  Example counts stay what each test sets.
+
+Defers importing ``hypothesis`` until a test actually imports it (~330 ms saved on every
+non-Hypothesis pytest process) while registering and loading the ``rebrew`` profile before
+any test or ``@given`` decorator runs.
 """
 
-from hypothesis import HealthCheck, settings
+from __future__ import annotations
 
-settings.register_profile("rebrew", deadline=None, suppress_health_check=[HealthCheck.too_slow])
-settings.load_profile("rebrew")
+import importlib.abc
+import importlib.util
+import sys
+from typing import Any, override
+
+_CONFIGURED = False
+
+
+def _configure_hypothesis(hypothesis: Any) -> None:
+    global _CONFIGURED
+    if _CONFIGURED:
+        return
+    _CONFIGURED = True
+    hypothesis.settings.register_profile(
+        "rebrew",
+        deadline=None,
+        suppress_health_check=[hypothesis.HealthCheck.too_slow],
+    )
+    hypothesis.settings.load_profile("rebrew")
+
+
+def _install_hook() -> None:
+    loaded = sys.modules.get("hypothesis")
+    if loaded is not None:
+        _configure_hypothesis(loaded)
+        return
+
+    class _HypothesisProfileFinder(importlib.abc.MetaPathFinder):
+        @override
+        def find_spec(self, fullname: str, path: Any = None, target: Any = None) -> Any:
+            if fullname != "hypothesis":
+                return None
+            sys.meta_path.remove(self)
+            spec = importlib.util.find_spec(fullname)
+            if spec is None or spec.loader is None:
+                return spec
+            orig_loader = spec.loader
+
+            class _ProfileLoader(importlib.abc.Loader):
+                @override
+                def create_module(self, spec: Any) -> Any:
+                    return orig_loader.create_module(spec)
+
+                @override
+                def exec_module(self, module: Any) -> None:
+                    orig_loader.exec_module(module)
+                    _configure_hypothesis(module)
+
+            spec.loader = _ProfileLoader()
+            return spec
+
+    if not any(type(f).__name__ == "_HypothesisProfileFinder" for f in sys.meta_path):
+        sys.meta_path.insert(0, _HypothesisProfileFinder())
+
+
+_install_hook()

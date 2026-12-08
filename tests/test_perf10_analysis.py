@@ -166,11 +166,13 @@ class TestBenchmarkInputs:
             orig()
 
         monkeypatch.setattr(anchors_mod, "clear_anchor_cache", counting)
+        monkeypatch.setattr(bench, "REPEAT", 2)
         monkeypatch.setattr(bench, "measure", _once)
         bench.bench_depgraph_build()
         assert calls["n"] == bench.REPEAT
 
     def test_workloads_hit_expected_results(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(bench, "REPEAT", 1)
         monkeypatch.setattr(bench, "measure", _once)
         dep = bench.bench_depgraph_build()
         assert (dep["dimensions"]["nodes"], dep["dimensions"]["edges"]) == bench.EXPECTED[
@@ -201,6 +203,7 @@ class TestBenchmarkInputs:
             return fake_nodes, fake_edges, dispatch
 
         monkeypatch.setattr(depgraph_mod, "build_graph", fake)
+        monkeypatch.setattr(bench, "REPEAT", 1)
         monkeypatch.setattr(bench, "measure", _once)
         with pytest.raises(AssertionError):
             bench.bench_depgraph_build()
@@ -212,6 +215,7 @@ class TestBenchmarkInputs:
         import rebrew.c_syntax.struct_recover as recover_mod
 
         monkeypatch.setattr(recover_mod, "synthesize_struct", lambda name, offsets: "struct {};\n")
+        monkeypatch.setattr(bench, "REPEAT", 1)
         monkeypatch.setattr(bench, "measure", _once)
         with pytest.raises(AssertionError):
             bench.bench_struct_extract_recover()
@@ -219,12 +223,14 @@ class TestBenchmarkInputs:
     def test_json_document(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
+        assert bench.REPEAT >= 7
+        monkeypatch.setattr(bench, "REPEAT", 3)
         monkeypatch.setattr(bench, "measure", _once)
         monkeypatch.setattr("sys.argv", ["bench_perf10_analysis.py", "--json"])
         bench.main()
         doc = json.loads(capsys.readouterr().out)
         assert set(doc["workloads"]) == {"depgraph_build", "struct_extract_recover"}
-        assert doc["repeat"] >= 7
+        assert doc["repeat"] == 3
 
 
 class TestBuildGraphEdges:
