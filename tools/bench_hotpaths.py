@@ -1431,13 +1431,39 @@ def validate_current_rows(
     median: ``compare_verdict`` reads such a row as inconclusive, so a CPU
     regression hid behind exit 0 and the saved report poisoned later
     baselines. Timing fields absent entirely are left alone (test doubles
-    in this repo return timing-free rows); a present field must be clean.
+    in this repo return timing-free rows in fingerprint tests); a present
+    field must be clean, carry at least ``MIN_COMPARE_SAMPLES`` samples,
+    and pair CPU/wall counts equal — the same refusals
+    ``validate_compare_baseline`` makes of a saved baseline, mirrored
+    here so a short or unpaired current row cannot verdict
+    ``inconclusive`` (exit 0) over a real regression nor become a
+    baseline a later ``--compare`` refuses whole. A present CPU figure
+    without its wall pair likewise decides nothing (the wall veto
+    cannot run), so it is refused rather than left to read inconclusive.
     *outputs*, when given, maps each name to its pinned ``output_sha256``.
     """
     for name, row in results.items():
         if outputs is not None and row.get("output_sha256") != outputs.get(name):
             raise ValueError(f"{name}: workload carries no pinned output_sha256 proof")
         cpu_median, cpu_samples, wall_median, wall_samples = rows[name]
+        cpu_present = cpu_median is not None or cpu_samples is not None
+        wall_present = wall_median is not None or wall_samples is not None
+        if cpu_present != wall_present:
+            raise ValueError(
+                f"{name}: cpu/wall figures present unpaired"
+                f" (cpu={cpu_median!r}, wall={wall_median!r});"
+                " refusing to report a rate the wall veto cannot check"
+            )
+        if (
+            isinstance(cpu_samples, list)
+            and isinstance(wall_samples, list)
+            and len(cpu_samples) != len(wall_samples)
+        ):
+            raise ValueError(
+                f"{name}: cpu/wall sample counts differ"
+                f" ({len(cpu_samples)} != {len(wall_samples)});"
+                " refusing to report a rate"
+            )
         for label, median, samples in (
             ("cpu", cpu_median, cpu_samples),
             ("wall", wall_median, wall_samples),
@@ -1463,6 +1489,13 @@ def validate_current_rows(
                 raise ValueError(
                     f"{name}: {label} samples do not recompute its median"
                     f" ({median!r}); refusing to report a rate"
+                )
+            if len(samples) < MIN_COMPARE_SAMPLES:
+                raise ValueError(
+                    f"{name}: {label} carries too few samples"
+                    f" ({len(samples)} < {MIN_COMPARE_SAMPLES});"
+                    " a median over fewer samples has no spread and cannot"
+                    " verdict a change over noise; refusing to report a rate"
                 )
 
 
@@ -1825,6 +1858,13 @@ def main() -> int:
                     f" ({saved_output!r} != {output_sha!r}); refusing to compare"
                     " timings of different work; re-measure the baseline"
                 )
+        _cpu_n = row.get("cpu_samples")
+        _wall_n = row.get("wall_samples")
+        if isinstance(_cpu_n, list) and isinstance(_wall_n, list) and len(_cpu_n) != len(_wall_n):
+            parser.error(
+                f"{name}: CPU/wall sample counts differ "
+                f"({len(_cpu_n)} != {len(_wall_n)}); refusing to report a rate"
+            )
         for clock, samples_key in (
             ("cpu_seconds", "cpu_samples"),
             ("wall_seconds", "wall_samples"),
@@ -1850,6 +1890,13 @@ def main() -> int:
                 parser.error(
                     f"{name}: {clock} samples do not recompute its median "
                     f"({median!r}); refusing to report a rate"
+                )
+            if len(samples) < MIN_COMPARE_SAMPLES:
+                parser.error(
+                    f"{name}: {clock} carries too few samples "
+                    f"({len(samples)} < {MIN_COMPARE_SAMPLES}); "
+                    "a median over fewer samples has no spread and cannot "
+                    "verdict a change over noise; refusing to report a rate"
                 )
         row["ops_per_cpu_second"] = round(row["ops"] / cpu, 1)
         if before is not None:

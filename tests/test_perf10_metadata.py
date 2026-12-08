@@ -286,7 +286,8 @@ class TestBenchmarkWorkloads:
     def test_cli_emits_one_document_with_both_workloads(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setattr(bench, "SAMPLES", 2)
+        # ``MIN_COMPARE_SAMPLES`` (3) is the smallest verdictable spread.
+        monkeypatch.setattr(bench, "SAMPLES", 3)
         monkeypatch.setattr(bench, "LOAD_MAIN_ROWS", 60)
         monkeypatch.setattr(bench, "LOAD_DROPIN_ROWS", 10)
         monkeypatch.setattr(bench, "LOAD_SOURCE_DEFINITIONS", 5)
@@ -299,7 +300,7 @@ class TestBenchmarkWorkloads:
             "binding_resolution_inventory",
         }
         for row in report["workloads"].values():
-            assert len(row["cpu_samples"]) == len(row["wall_samples"]) == 2
+            assert len(row["cpu_samples"]) == len(row["wall_samples"]) == 3
             assert row["cache_state"] and row["dimensions"]
 
     def test_binding_reset_clears_data_index(self, tmp_path: Path) -> None:

@@ -74,8 +74,8 @@ class TestMeasurement:
                 "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -181,8 +181,8 @@ class TestMeasurement:
                 "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -209,8 +209,8 @@ class TestMeasurement:
                 "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -267,8 +267,8 @@ class TestMeasurement:
                 "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -296,8 +296,8 @@ class TestMeasurement:
                 "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0, 3.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [2.0, 3.0, 4.0],
+                "wall_samples": [3.9, 4.0, 4.1],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -318,8 +318,8 @@ class TestMeasurement:
                 "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -598,8 +598,8 @@ class TestMeasurement:
                 "output_sha256": "unit-output",
                 "cpu_seconds": 2.0,
                 "wall_seconds": 4.0,
-                "cpu_samples": [2.0],
-                "wall_samples": [4.0],
+                "cpu_samples": [1.9, 2.0, 2.1],
+                "wall_samples": [3.9, 4.0, 4.1],
             }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
@@ -761,6 +761,48 @@ class TestSharedCompareValidator:
             bench.validate_compare_baseline(
                 before, fingerprint="fp", workload_names=("unit",), rows=rows
             )
+
+
+class TestValidateCurrentRows:
+    def test_refuses_short_unpaired_and_mismatched_current_rows(self) -> None:
+        # Baseline-side refusals mirrored on the current side: a 1-sample
+        # median recomputes but carries no spread, so ``compare_verdict``
+        # read a doubled CPU as inconclusive (exit 0) instead of a
+        # regression, and the saved report poisoned every later baseline.
+        row = {"output_sha256": "x"}
+        with pytest.raises(ValueError, match="too few samples"):
+            bench.validate_current_rows({"w": row}, rows={"w": (2.0, [2.0], 4.0, [4.0])})
+        with pytest.raises(ValueError, match="present unpaired"):
+            bench.validate_current_rows({"w": row}, rows={"w": (2.0, [1.9, 2.0, 2.1], None, None)})
+        wall = [3.9, 4.0, 4.1, 4.2]
+        with pytest.raises(ValueError, match="sample counts differ"):
+            bench.validate_current_rows({"w": row}, rows={"w": (2.0, [1.9, 2.0, 2.1], 4.05, wall)})
+        # Clean paired rows and fully absent timing (fingerprint test
+        # doubles) still pass.
+        bench.validate_current_rows(
+            {"w": row}, rows={"w": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
+        )
+        bench.validate_current_rows({"w": row}, rows={"w": (None, None, None, None)})
+
+    def test_main_refuses_current_row_with_too_few_samples(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "output_sha256": "unit-output",
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [2.0],
+                "wall_samples": [4.0],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "too few samples" in capsys.readouterr().err
 
 
 class TestCompareVerdict:
