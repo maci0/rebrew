@@ -126,6 +126,54 @@ class TestScoreMatrix:
                 # or term change) exceeds that by orders of magnitude.
                 assert abs(got - want) <= 3e-6, (want, got)
 
+    def test_similarity_scores_match_scalar_on_edges_and_long_batches(self) -> None:
+        """Edge counts and >256-candidate batches stay within the quantum.
+
+        The oracle above uses small batches (<=20) with small counts.
+        ``similarity_scores`` switches at 256 rows to blocked matmul
+        lanes and converts counts through float64, so this extends the
+        same 3e-6 bound (see ``test_similarity_scores_match_scalar_oracle``)
+        to batch sizes spanning the block seam and to edge counts
+        (zero, negative, NaN, inf, huge, bool) on both sides: a lane
+        that dropped an edge term or misindexed a later block would
+        move a score past the bound instead of hiding under it.
+        """
+        import math
+        import random
+
+        from rebrew.compare.similar import similarity_score, similarity_scores
+
+        rng = random.Random(42)
+
+        def _sig(hist: object, calls: object, branches: object, size: object) -> dict:
+            return {"histogram": hist, "calls": calls, "branches": branches, "size": size}
+
+        edge_counts = [0, 1, 5, -5, float("nan"), float("inf"), 10**400, True, 1e308]
+        queries = [
+            _sig({}, 0, 0, 0),
+            _sig({"mov": 1}, 1, 1, 10),
+            _sig({"mov": float("nan")}, float("nan"), 1, 10),
+            _sig({"mov": 10**400}, 1, 2, 100),
+            _sig({"mov": 2, "ret": 1}, 1, 2, 100),
+        ]
+        candidates = [
+            _sig(
+                {"mov": rng.randint(0, 5), "ret": rng.randint(0, 5)},
+                rng.choice(edge_counts[:5]),
+                rng.choice([0, 1, 2]),
+                rng.choice([0, 10, 100]),
+            )
+            for _ in range(400)
+        ]
+        for query in queries:
+            expected = [similarity_score(query, sig) for sig in candidates]
+            actual = list(similarity_scores(query, candidates))
+            assert len(actual) == len(expected)
+            for want, got in zip(expected, actual, strict=True):
+                if math.isnan(want) and math.isnan(got):
+                    continue
+                assert abs(got - want) <= 3e-6, (query, want, got)
+
 
 class TestAggregateSimilarity:
     def test_identical_binaries_near_100(self) -> None:

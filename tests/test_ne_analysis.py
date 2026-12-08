@@ -101,6 +101,32 @@ class TestNeComparison:
         assert _count_matching_bytes(left, bytes(right)) == want
         assert _count_matching_bytes(left, bytes(right) + b"extra") == want
 
+    @pytest.mark.parametrize(
+        "length",
+        [16 * 1024 * 1024 - 1, 16 * 1024 * 1024, 16 * 1024 * 1024 + 1, 32 * 1024 * 1024 + 7],
+    )
+    def test_count_matching_bytes_matches_scalar_across_chunk_seams(self, length: int) -> None:
+        """Chunked lanes agree with the scalar count at every seam.
+
+        ``_count_matching_bytes`` counts in 16 MiB chunks; a seam
+        off-by-one (``range(0, n, _MATCH_CHUNK)`` with a short final
+        chunk) would double-count or drop the boundary lane.  Flips
+        sit on the seam lanes themselves so either drift changes
+        the count.
+        """
+        import random
+
+        from rebrew.binary.ne_compare import _count_matching_bytes
+
+        rng = random.Random(1)
+        left = bytes(rng.randrange(256) for _ in range(length))
+        right = bytearray(left)
+        for i in (0, 16 * 1024 * 1024 - 1, length - 1):
+            if 0 <= i < length:
+                right[i] ^= 0xFF
+        want = sum(x == y for x, y in zip(left, right, strict=False))
+        assert _count_matching_bytes(left, bytes(right)) == want
+
     def test_empty_image_and_short_batch_never_match(self) -> None:
         """An empty image indexes nothing; a data batch shorter than the
         window has no starts — both lanes stay zero length / all-zero."""
