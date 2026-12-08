@@ -1856,20 +1856,103 @@ class TestCiPins:
         resolution override (UV_PYTHON, UV_NO_SOURCES, UV_RESOLUTION)
         would silently change what resolves.  Every `env -u` neutralization
         and the buildinfo unset loop must carry the config vars, not only
-        the artifact recipes.  UV_PROJECT_ENVIRONMENT and UV_OFFLINE stay
-        live on purpose: smoke-wheel exports the former and every uv line
-        passes ``--offline`` explicitly.
+        the artifact recipes.  UV_PROJECT_ENVIRONMENT stays live on
+        purpose: smoke-wheel exports it.  The scrub was incomplete:
+        resolution-affecting knobs (UV_NO_SYNC, UV_FROZEN, UV_OVERRIDE,
+        UV_EXCLUDE, UV_ONLY_INSTALL_*, UV_NO_DEV, UV_NO_EDITABLE,
+        UV_ENV_FILE, UV_ISOLATED, UV_PYTHON_INSTALL_DIR,
+        UV_VENV_CLEAR/SEED, ...) still leaked, so the buildinfo's
+        ``ambient-env=neutralized`` claim was false for them.
         """
+        scrubbed = (
+            "UV_BUILD_CONSTRAINT",
+            "UV_CACHE_DIR",
+            "UV_CONFIG_FILE",
+            "UV_CONSTRAINT",
+            "UV_DEFAULT_INDEX",
+            "UV_EXCLUDE_NEWER",
+            "UV_EXTRA_INDEX_URL",
+            "UV_FIND_LINKS",
+            "UV_FORK_STRATEGY",
+            "UV_INDEX",
+            "UV_INDEX_STRATEGY",
+            "UV_INDEX_URL",
+            "UV_LINK_MODE",
+            "UV_MANAGED_PYTHON",
+            "UV_NO_BINARY",
+            "UV_NO_BINARY_PACKAGE",
+            "UV_NO_BUILD",
+            "UV_NO_BUILD_ISOLATION",
+            "UV_NO_BUILD_PACKAGE",
+            "UV_NO_CACHE",
+            "UV_NO_CONFIG",
+            "UV_NO_MANAGED_PYTHON",
+            "UV_NO_SOURCES",
+            "UV_NO_SOURCES_PACKAGE",
+            "UV_NO_VERIFY_HASHES",
+            "UV_PRERELEASE",
+            "UV_PROJECT",
+            "UV_PYTHON",
+            "UV_PYTHON_DOWNLOADS",
+            "UV_REQUIRE_HASHES",
+            "UV_RESOLUTION",
+            "UV_SYSTEM_CERTS",
+            "UV_WORKING_DIR",
+            "UV_BREAK_SYSTEM_PACKAGES",
+            "UV_COMPILE_BYTECODE",
+            "UV_ENV_FILE",
+            "UV_EXCLUDE",
+            "UV_FROZEN",
+            "UV_INSECURE_HOST",
+            "UV_ISOLATED",
+            "UV_KEYRING_PROVIDER",
+            "UV_LOCKED",
+            "UV_NO_DEV",
+            "UV_NO_EDITABLE",
+            "UV_NO_ENV_FILE",
+            "UV_NO_GROUP",
+            "UV_NO_INSTALL_LOCAL",
+            "UV_NO_INSTALL_PROJECT",
+            "UV_NO_INSTALL_WORKSPACE",
+            "UV_NO_PROGRESS",
+            "UV_NO_PROJECT",
+            "UV_NO_SYNC",
+            "UV_OVERRIDE",
+            "UV_PYTHON_INSTALL_DIR",
+            "UV_SYSTEM_PYTHON",
+            "UV_TORCH_BACKEND",
+            "UV_VENV_CLEAR",
+            "UV_VENV_SEED",
+            "UV_DEV",
+            "UV_NO_DEFAULT_GROUPS",
+            "UV_PYTHON_PREFERENCE",
+            "UV_VENV_RELOCATABLE",
+        )
         text = MAKEFILE.read_text(encoding="utf-8")
         for line in text.splitlines():
             stripped = line.strip()
             if "env -u PYTHONPATH" in line and not stripped.startswith(("echo ", "#")):
-                for name in ("UV_CACHE_DIR", "UV_INDEX_URL", "UV_PYTHON", "UV_BUILD_CONSTRAINT"):
+                for name in scrubbed:
                     assert f"-u {name}" in line, (name, line.strip())
         build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         head = build.split("git status --porcelain")[0]
-        for name in ("UV_CACHE_DIR", "UV_INDEX_URL", "UV_PYTHON", "UV_BUILD_CONSTRAINT"):
+        for name in scrubbed:
             assert name in head, name
+        # cli-contract unsets inline instead of via `env -u`; same list.
+        cli = text.split("\ncli-contract:", 1)[1].split("\n\n", 1)[0]
+        for name in scrubbed:
+            assert name in cli, name
+        # Every bare `uv run --frozen` that SYNCs pins the managed
+        # interpreter; a discovery-based pick (ambient UV_PYTHON /
+        # system python) made the gate's interpreter host-dependent.
+        # The `--no-sync` extras probes are exempt: the venv they probe
+        # is the subject, and --managed-python would reject a venv
+        # built on the pinned interpreter under a different layout.
+        for line in text.splitlines():
+            stripped = line.strip()
+            if "uv run --frozen" in stripped and "--no-sync" not in stripped:
+                assert "--managed-python" in stripped, stripped
+                assert "--python $(PYTHON_PIN)" in stripped, stripped
 
     def test_package_job_exports_pinned_locale_timezone_and_hash_seed(self) -> None:
         """The package steps exported only SOURCE_DATE_EPOCH.
@@ -2094,6 +2177,11 @@ class TestCiPins:
             # shipped byte, so dist/ must rebuild rather than stay current.
             "tools/ci_uv_sync.sh",
             "tools/ci_apt_install.sh",
+            "tools/ci_install_biome.sh",
+            "tools/ci_install_bun.sh",
+            "tools/ci_install_vnu.sh",
+            "tools/ci_clone_resembl.sh",
+            ".shellcheckrc",
         ):
             assert pin in build_inputs, f"{pin} pins the build but is not a build input"
 
@@ -2656,7 +2744,7 @@ class TestCiPins:
         sbom = text.split("\nsbom: warn-uv-version\n", 1)[1].split("\n\n", 1)[0]
         assert "\t@umask 022 && mkdir -p dist" in sbom
         assert (
-            "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_CONFIG -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json"
+            "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_CONFIG -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_REQUIRE_HASHES -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/generate_sbom.py -o dist/rebrew.cdx.json"
             in sbom
         )
 
@@ -3670,7 +3758,8 @@ unshare() {
         # The validator's argparse takes no positional arguments, so a hook
         # that passed filenames would fail on every run.
         assert re.search(
-            r"(?m)^\s*entry: uv run --frozen python tools/validate_skill_commands\.py\s*$", hook
+            r"(?m)^\s*entry: uv run --frozen --managed-python --python 3\.15\.2 python tools/validate_skill_commands\.py\s*$",
+            hook,
         )
         config = yaml.safe_load(text)
         validator = next(
@@ -4392,6 +4481,7 @@ unshare() {
             if not line.lstrip().startswith("#")
             for match in re.finditer(r"\buv run\s+(\S+)", line)
         ]
+        # leading flag scan: --managed-python/--python may follow --frozen
         # A workflow delegates to the Makefile / tools/ and may legitimately
         # carry no `uv run` at all; the guard is that none is lock-unsafe.
         if path.suffix == ".yml":
