@@ -1264,7 +1264,7 @@ build: warn-uv-version
 	  echo "PYTHONDONTWRITEBYTECODE=1"; \
 	  echo "PYTHONNOUSERSITE=1"; \
 	  echo "BUILD_PATH_PREFIX_MAP=<build-dir>=."; \
-	  echo "ambient-env=neutralized (env -u PYTHONPATH PYTHONHOME PYTHONSTARTUP GIT_*)"; \
+	  echo "ambient-env=neutralized (env -u PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONOPTIMIZE GIT_*)"; \
 	  echo "uv=$$uv_ver"; \
 	  echo "uv-version=$(UV_VERSION)"; \
 	  echo "python=$$py_ver"; \

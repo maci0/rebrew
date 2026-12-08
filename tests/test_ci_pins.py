@@ -1704,10 +1704,10 @@ class TestCiPins:
         ambient shadow there is worse than a wrong verdict in `test`.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        ambient = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
-        # Timing-figure recipes (test/test-one/coverage) also drop
-        # PYTHONOPTIMIZE: their --durations/junit figures must be the
-        # shipped (standard) interpreter's, never an ambient -O run's.
+        # Every recipe drops PYTHONOPTIMIZE: timing-figure recipes
+        # (test/test-one/coverage) also drop it, so their --durations/junit
+        # figures must be the shipped (standard) interpreter's, never an
+        # ambient -O run's.
         timing_ambient = (
             "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
         )
@@ -1716,11 +1716,30 @@ class TestCiPins:
             assert timing_ambient in recipe, target
         for target in ("lint:", "format:", "format-check:"):
             recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
-            assert ambient in recipe, target
+            assert timing_ambient in recipe, target
             assert (
                 "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0" in recipe
             ), target
             assert "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1" in recipe, target
+
+    def test_every_make_recipe_drops_ambient_pythonoptimize(self) -> None:
+        """Every ``env -u`` recipe drops PYTHONOPTIMIZE, not only timing ones.
+
+        Generator and gate recipes (gen-*, cycles/layering/idempotency,
+        build/sbom/sdist/smoke-wheel, release-check, audit, mypy) run
+        shipped code whose asserts and ``__debug__`` branches the
+        standard interpreter keeps; an ambient ``PYTHONOPTIMIZE=1``
+        silently stripped them, so a generator could write optimized-mode
+        output no gate reproduced.  The buildinfo ``ambient-env`` line
+        records the neutralization; keep it in step.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        plain = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR"
+        assert plain not in text, "recipe still inherits ambient PYTHONOPTIMIZE"
+        assert (
+            'echo "ambient-env=neutralized (env -u PYTHONPATH PYTHONHOME PYTHONSTARTUP '
+            'PYTHONOPTIMIZE GIT_*)"' in text
+        )
 
     def test_setup_check_and_extras_probes_pin_reproducible_env(self) -> None:
         """`setup`/`check`/extras probes ran `uv` bare like `test` once did.
@@ -1732,9 +1751,7 @@ class TestCiPins:
         that launched them while every other recipe neutralized it.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        ambient = (
-            "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
-        )
+        ambient = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR"
         pinned = "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0"
         for target in (
             "setup:",
@@ -4170,7 +4187,7 @@ class TestCiAptInstall:
                 f"{path.name}: call tools/ci_apt_install.sh instead"
             )
         ci = CI_YML.read_text(encoding="utf-8")
-        assert ci.count("bash tools/ci_apt_install.sh") == 12, ci
+        assert ci.count("bash tools/ci_apt_install.sh") == 13, ci
         for pkg in (
             "nasm",
             "shellcheck",
