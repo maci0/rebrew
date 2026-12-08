@@ -42,9 +42,10 @@ affects the result. A reloc call to a stdcall `_Name@N` symbol returns one
 value shared by the two functions' paired calls when their N bytes of stack
 arguments are equal and so is the memory each function stored that the callee
 could read: every store outside the stack, and the live frame when an argument
-points into it or memory outside the stack was stored to. Two calls passing
-the same buffer address with different contents get different values. Any
-other reloc call returns a fresh value per call, like an import.
+may point into it (an input pointer counts) or memory outside the stack was
+stored to. Two calls passing the same buffer address with different contents
+get different values, and so does a call after a store whose targets cannot be
+bounded. Any other reloc call returns a fresh value per call, like an import.
 
 Integer returns compare AL, AX, EAX or EDX:EAX according to width.
 `long long` / `__int64` / `int64_t` / `uint64_t` use EDX:EAX.

@@ -913,12 +913,11 @@ def _fingerprint_memory(state: Any, args: tuple[Any, ...]) -> str | None:
     Memory nothing stored to is the initial state, the same in both
     functions, so only stored bytes can differ: every store outside the
     stack, and the live frame above the return address when an argument
-    points into it or a store outside the stack could hold such a pointer.
-    The dead stack below the call is never read. None when a store could
-    not be bounded or ``esp`` is symbolic.
+    may point into it (a symbolic one counts when any of its values may)
+    or a store outside the stack could hold such a pointer. The dead stack
+    below the call is never read. None when a store could not be bounded
+    or ``esp`` is symbolic.
     """
-    from angr import claripy
-
     written = state.globals.get(_WRITTEN_KEY, ())
     if written is None or state.regs.esp.symbolic:
         return None
@@ -926,20 +925,8 @@ def _fingerprint_memory(state: Any, args: tuple[Any, ...]) -> str | None:
     stored = {(address + i) & 0xFFFFFFFF for address, width in written for i in range(width)}
     outside = [b for b in stored if b < _STACK_FLOOR]
 
-    def into_frame(arg: Any) -> bool:
-        # A concrete subterm at or above the frame may be its address
-        # (``esp`` is concrete, so ``&buf[i]`` keeps one).
-        pending = [arg]
-        while pending:
-            node = pending.pop()
-            if not node.symbolic:
-                if state.solver.eval(node) >= live:
-                    return True
-            else:
-                pending.extend(child for child in node.args if isinstance(child, claripy.ast.BV))
-        return False
-
-    frame = [b for b in stored if b >= live] if outside or any(map(into_frame, args)) else []
+    may_reach_frame = any(state.solver.max(arg) >= live for arg in args)
+    frame = [b for b in stored if b >= live] if outside or may_reach_frame else []
     runs: list[tuple[int, int]] = []
     for b in sorted(outside + frame):
         if runs and runs[-1][0] + runs[-1][1] == b:

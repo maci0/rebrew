@@ -489,6 +489,54 @@ class TestRelocCallReturnsFollowTheArguments:
         )
         assert not proven and "EAX differs" in message, message
 
+    @pytest.mark.parametrize("unbounded", ["address", "width"])
+    def test_an_unbounded_store_leaves_no_memory_key(self, unbounded: str) -> None:
+        """A store with more targets than ``_MAX_WRITE_TARGETS``, or a
+        symbolic width, leaves the readable memory unknown: the fingerprint
+        is None, and the stdcall stub then returns a fresh value per side."""
+        angr = pytest.importorskip("angr")
+        from angr import claripy
+
+        p = angr.load_shellcode(b"\xc3", arch="x86")
+        state = p.factory.call_state(0, ret_addr=prove_mod._RETURN_SENTINEL)
+        state.inspect.b(
+            angr.state_plugins.inspect.EventType.MEM_WRITE,
+            when=angr.BP_BEFORE,
+            action=prove_mod._record_write,
+        )
+        state.memory.store(0x3000, claripy.BVV(1, 32))
+        assert prove_mod._fingerprint_memory(state, ()) is not None
+        if unbounded == "address":
+            ptr = claripy.BVS("ptr", 32)
+            state.solver.add(claripy.UGE(ptr, 0x4000), claripy.ULE(ptr, 0x4000 + 99))
+            state.memory.store(ptr, claripy.BVV(1, 8))
+        else:
+            width = claripy.BVS("width", 32)
+            state.solver.add(claripy.ULE(width, 8))
+            state.memory.store(0x4000, claripy.BVV(0, 64), size=width)
+        assert prove_mod._fingerprint_memory(state, ()) is None
+
+    @pytest.mark.parametrize(("first", "second"), [(1, 2), (1, 1)])
+    def test_a_symbolic_argument_that_may_alias_the_frame_keys_on_it(
+        self, first: int, second: int
+    ) -> None:
+        """An input pointer has no concrete stack subterm but may equal the
+        local's address, so ``_g@4`` may read the local through it."""
+
+        def blob(value: int) -> bytes:
+            # sub esp, 4; mov dword [esp], value; push dword [esp+8];
+            # call <external>; add esp, 8; ret
+            return (
+                bytes.fromhex("83ec04c70424")
+                + value.to_bytes(4, "little")
+                + bytes.fromhex("ff742408e80001000083c408c3")
+            )
+
+        proven, message = prove_mod.prove_equivalence(
+            blob(first), blob(second), {15: "_g@4"}, "int __cdecl f(int *p)", timeout=60
+        )
+        assert proven == (first == second), message
+
     @pytest.mark.parametrize(("first", "second"), [(1, 2), (1, 1)])
     def test_a_global_stored_before_the_call_keys_its_return(self, first: int, second: int) -> None:
         """``_g@0`` may read a global the functions stored before calling it."""
