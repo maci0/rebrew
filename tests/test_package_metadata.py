@@ -798,3 +798,90 @@ class TestTopLevelExports:
         missing = [name for name in self.PUBLIC_NAMES if name not in namespace]
         assert not missing, f"`from rebrew import *` bound none of {missing}"
         assert namespace["__version__"] == rebrew.__version__
+
+
+class TestCollectedTestFiles:
+    """Every ``tests/test_*.py`` reaches collection or names its skip.
+
+    Following imports proves a file was reached, not that its tests were
+    collected: a renamed file, a ``python_files`` narrowing, or a new
+    module-level gate drops a file's tests with the suite still green.
+    The child run is the full-suite collect (about 30 s here, once per
+    session through ``build_once``); a file missing in it is excused only
+    when ``-rs`` names it, which is how the declib/angr-gated files skip
+    whole in a venv without those extras.
+    """
+
+    def test_every_test_file_is_collected_or_named_skipped(
+        self, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
+        import subprocess
+
+        def _collect(_directory: Path) -> dict[str, list[str]]:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "tests",
+                    "--collect-only",
+                    "-q",
+                    "-rs",
+                    "-p",
+                    "no:cacheprovider",
+                    "-p",
+                    "no:xdist",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=600,
+                check=False,
+            )
+            assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+            out = result.stdout + result.stderr
+            collected = sorted(
+                {
+                    line.split("::", 1)[0]
+                    for line in out.splitlines()
+                    if line.startswith("tests/") and "::" in line
+                }
+            )
+            skipped = sorted(set(re.findall(r"SKIPPED \[\d+\] (tests/\S+?):\d+:", out)))
+            return {"collected": collected, "skipped": skipped}
+
+        _, inventory = build_once(tmp_path_factory, "test-collection-inventory", _collect)
+        accounted = set(inventory["collected"]) | set(inventory["skipped"])
+        files = {path.relative_to(ROOT).as_posix() for path in (ROOT / "tests").glob("test_*.py")}
+        assert files, "no test files found"
+        assert accounted == files, (
+            "collected-or-named-skipped test files differ from tests/test_*.py "
+            f"(never collected or named: {sorted(files - accounted)}; "
+            f"collected but not a test_*.py file: {sorted(accounted - files)})"
+        )
+
+    def test_no_stray_tests_outside_test_files(self) -> None:
+        """A pytest-shaped test in a non-``test_*.py`` module runs nowhere.
+
+        Renaming ``test_x.py`` to ``checks_x.py`` keeps the file but loses
+        every test; the glob above cannot see it. Top-level ``test_*``
+        functions and ``Test*`` classes holding ``test_*`` methods are
+        what pytest would collect if the name matched.
+        """
+        stray: list[str] = []
+        for path in sorted((ROOT / "tests").glob("*.py")):
+            if path.name.startswith("test_"):
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in tree.body:
+                if isinstance(
+                    node, (ast.FunctionDef, ast.AsyncFunctionDef)
+                ) and node.name.startswith("test_"):
+                    stray.append(f"{path.name}:{node.name}")
+                elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+                    for member in node.body:
+                        if isinstance(
+                            member, (ast.FunctionDef, ast.AsyncFunctionDef)
+                        ) and member.name.startswith("test_"):
+                            stray.append(f"{path.name}:{node.name}.{member.name}")
+        assert not stray, f"tests pytest never collects (file does not match test_*.py): {stray}"
