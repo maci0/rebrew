@@ -45,7 +45,7 @@ lazy from typing import Any
 # invocation); pytest and ``python -m`` already put it there.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools.bench_hotpaths import _cpu_total_ns, _cpu_wall_paired
+from tools.bench_hotpaths import CLOCK, _cpu_total_ns, _cpu_wall_paired
 
 SEED = 20260610
 SAMPLES = 9
@@ -461,7 +461,7 @@ def main() -> int:
         except ValueError as exc:
             parser.error(str(exc))
     report: dict[str, Any] = {
-        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, regression veto)",
+        "clock": CLOCK,
         "wall_clock": "perf_counter_ns (wall, regression veto)",
         "benchmark_sha256": fingerprint,
         "seed": SEED,

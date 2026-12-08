@@ -205,6 +205,42 @@ def compare_exit_code(verdicts: Any) -> int:
     return 1 if any(v == "regression" for v in verdict_list) else 0
 
 
+def _child_cpu_available() -> bool:
+    """True when reaped-child CPU can be charged beside the self count.
+
+    Probed once at import-shaped cost (a single ``getrusage``): runners
+    call ``_cpu_total_ns`` per sample, so the probe must not repeat.
+    Absent ``resource`` (or a refused ``RUSAGE_CHILDREN``) this is
+    False and every report must label its primary clock self-only:
+    child work then reads near zero on it (reproduced: a 150ms child
+    measured 0.3ms CPU), so a verdict over it decides nothing about
+    off-process work.
+    """
+    try:
+        import resource
+
+        resource.getrusage(resource.RUSAGE_CHILDREN)
+    except Exception:
+        return False
+    return True
+
+
+_CHILD_CPU_AVAILABLE = _child_cpu_available()
+
+#: Primary-clock label beside every figure. Names the child charge when
+#: it was counted; on the fallback it says so, instead of claiming
+#: ``process_time_ns`` covers work it never saw. ``bench_hotpaths``
+#: compares this string, so a fallback report cannot verdict against a
+#: child-counted baseline (and vice versa) — different clocks, widths
+#: of work unseen on one side.
+CLOCK = (
+    "process_time_ns+rusage_children (cpu, primary), perf_counter_ns (wall, regression veto)"
+    if _CHILD_CPU_AVAILABLE
+    else "process_time_ns self-only, child CPU NOT counted (decides nothing on off-process work), "
+    "perf_counter_ns (wall, regression veto)"
+)
+
+
 def _cpu_total_ns() -> int:
     """Process CPU plus reaped-child CPU, in ns.
 
@@ -213,16 +249,16 @@ def _cpu_total_ns() -> int:
     while its wall time stays, so moving work off-process read as a
     speedup. ``RUSAGE_CHILDREN`` charges children this process has
     waited for (``subprocess.run`` does), summed beside the self count.
-    On platforms without ``resource`` the self count alone is used:
-    callers must not claim child work was counted there.
+    Without ``resource`` the self count alone is returned and
+    ``CLOCK`` labels it self-only, so no reader credits it with child
+    work it never counted.
     """
     total = time.process_time_ns()
-    try:
-        import resource
-
-        children = resource.getrusage(resource.RUSAGE_CHILDREN)
-    except ImportError, OSError, ValueError, AttributeError:
+    if not _CHILD_CPU_AVAILABLE:
         return total
+    import resource
+
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
     return total + int((children.ru_utime + children.ru_stime) * 1e9)
 
 
@@ -1596,6 +1632,13 @@ def validate_compare_baseline(
             " in the current mode: a report without a build_mode label cannot be"
             " shown to be the shipped (standard) mode"
         )
+    if before.get("clock") != CLOCK:
+        raise ValueError(
+            "comparison requires the same primary clock"
+            f" ({before.get('clock')!r} != {CLOCK!r}); re-measure the baseline"
+            " with this runner: a self-only clock and a child-counted clock"
+            " time different widths of work, so their medians do not compare"
+        )
     if before.get("native_threads") != 1:
         raise ValueError(
             "comparison requires the same native thread count (1)"
@@ -1726,7 +1769,7 @@ def main() -> int:
         before = json.loads(args.compare.read_text(encoding="utf-8"))
         if (
             before.get("schema") != 1
-            or before.get("clock") != "process_time_ns"
+            or before.get("clock") != CLOCK
             or before.get("benchmark_sha256") != fingerprint
         ):
             parser.error("comparison requires the same benchmark workloads and measurement schema")
@@ -2014,7 +2057,7 @@ def main() -> int:
             )
     report = {
         "schema": 1,
-        "clock": "process_time_ns",
+        "clock": CLOCK,
         "benchmark_sha256": fingerprint,
         "environment": {
             "python": sys.version,

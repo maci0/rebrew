@@ -266,7 +266,7 @@ def test_main_compare_refuses_other_build_mode(
         "python": sys.version,
         "platform": platform.platform(),
         "native_threads": 1,
-        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, regression veto)",
+        "clock": scans.CLOCK,
         "output_sha256": "0" * 64,
         "runner_sha256": _fp.hexdigest(),
         "cpu_seconds": 0.001,
@@ -325,7 +325,7 @@ def test_main_compare_exits_nonzero_on_planted_slowdown(
         "python": sys.version,
         "platform": _platform.platform(),
         "native_threads": 1,
-        "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall, regression veto)",
+        "clock": scans.CLOCK,
         "output_sha256": output,
         "runner_sha256": fp.hexdigest(),
         "cpu_seconds": 1.0,
@@ -383,9 +383,9 @@ def test_main_refuses_current_row_with_unrecomputable_median(
             fn()
         return {
             "cpu_seconds": 0.001,
-            "wall_seconds": 0.001,
+            "wall_seconds": 0.002,
             "cpu_samples": [0.001, 0.002, 0.003],
-            "wall_samples": [0.001, 0.001, 0.001],
+            "wall_samples": [0.001, 0.002, 0.003],
         }
 
     monkeypatch.setattr(scans, "measure", lying_measure)

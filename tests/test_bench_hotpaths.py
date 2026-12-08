@@ -70,6 +70,7 @@ class TestMeasurement:
                 {
                     "benchmark_sha256": "fp",
                     "build_mode": bench.BUILD_MODE,
+                    "clock": bench.CLOCK,
                     "native_threads": 1,
                     "platform": _platform.platform(),
                     "python": sys.version,
@@ -79,6 +80,32 @@ class TestMeasurement:
                 workload_names=("unit",),
                 rows={"unit": (2.0, [1.9, 2.0, 2.1], 1.0, [0.9, 1.0, 1.1])},
             )
+
+    def test_clock_labels_child_charging_and_refuses_mismatched_baseline(self) -> None:
+        # Silent self-only fallback: without ``resource`` a 150ms child
+        # measured ~0ms CPU (reproduced) while the report claimed the
+        # primary clock. The label must name what was counted, and a
+        # baseline on a different clock must not verdict against it.
+        import platform as _platform
+
+        assert "rusage_children" in bench.CLOCK or "NOT counted" in bench.CLOCK
+        self_row = {"cpu_seconds_median": 2.0, "cpu_samples": [1.9, 2.0, 2.1],
+                    "wall_seconds_median": 4.0, "wall_samples": [3.9, 4.0, 4.1]}
+        rows = {"unit": (2.0, [1.9, 2.0, 2.1], 4.0, [3.9, 4.0, 4.1])}
+        for bad_clock in ("process_time_ns", "process_time_ns (cpu, primary), perf_counter_ns (wall, regression veto)", None):
+            before = {
+                "benchmark_sha256": "fp",
+                "build_mode": bench.BUILD_MODE,
+                "clock": bad_clock,
+                "native_threads": 1,
+                "platform": _platform.platform(),
+                "python": sys.version,
+                "workloads": {"unit": dict(self_row)},
+            }
+            with pytest.raises(ValueError, match="same primary clock"):
+                bench.validate_compare_baseline(
+                    before, fingerprint="fp", workload_names=("unit",), rows=rows
+                )
 
     def test_measure_refuses_negative_median(self, monkeypatch: pytest.MonkeyPatch) -> None:
         cpu = iter([100, 0])
@@ -107,7 +134,7 @@ class TestMeasurement:
         assert bench.main() == 0
         first = json.loads(capsys.readouterr().out)
         assert first == json.loads(report.read_text())
-        assert first["clock"] == "process_time_ns"
+        assert first["clock"] == bench.CLOCK
         assert first["benchmarks"]["unit"]["ops_per_cpu_second"] == 5
         monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
         assert bench.main() == 0
@@ -696,6 +723,7 @@ class TestSharedCompareValidator:
         before = {
             "benchmark_sha256": "fp",
             "build_mode": bench.BUILD_MODE,
+            "clock": bench.CLOCK,
             "native_threads": 1,
             "platform": _platform.platform(),
             "python": sys.version,
@@ -1121,7 +1149,7 @@ class TestCompareVerdict:
             }
         before = {
             "schema": 1,
-            "clock": "process_time_ns",
+            "clock": bench.CLOCK,
             "benchmark_sha256": bench._runner_fingerprint(),
             "environment": {
                 "python": sys.version,
@@ -1144,6 +1172,7 @@ class TestCompareVerdict:
         before = {
             "benchmark_sha256": "fp",
             "build_mode": bench.BUILD_MODE,
+            "clock": bench.CLOCK,
             "native_threads": 1,
             "platform": _platform.platform(),
             "python": sys.version,
@@ -1168,6 +1197,7 @@ class TestCompareVerdict:
         before = {
             "benchmark_sha256": "fp",
             "build_mode": bench.BUILD_MODE,
+            "clock": bench.CLOCK,
             "native_threads": 1,
             "platform": _platform.platform(),
             "python": sys.version,
@@ -1477,7 +1507,7 @@ class TestCompareExitCode:
         assert workloads, "no workload produced a row to fabricate a baseline from"
         before = {
             "schema": 1,
-            "clock": "process_time_ns",
+            "clock": bench.CLOCK,
             "benchmark_sha256": bench._runner_fingerprint(),
             "environment": {
                 "python": sys.version,
