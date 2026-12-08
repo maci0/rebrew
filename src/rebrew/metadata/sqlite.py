@@ -47,7 +47,9 @@ __all__ = [
     "preserve_displaced",
     "preserve_prune_snapshot",
     "preserve_sqlite_before_prune",
+    "preserved_copies",
     "prune_backup_generations",
+    "prune_snapshot_path",
     "read_metadata_database_documents",
     "reading",
     "restore_metadata_database",
@@ -1581,6 +1583,8 @@ _BEFORE_RESTORE_GLOB = DATABASE_FILENAME + ".before-restore*"
 #: prune deleted on the backends with no git history to fall back on.
 _PRUNE_SNAPSHOT_DIR_REL = Path(".rebrew") / "prune-snapshots"
 _PRUNE_SNAPSHOT_SUFFIX = ".before-prune"
+#: Numbered siblings ``rotate_preserved_copy`` may create per preserved copy.
+_PRESERVED_COPY_SLOTS = 1024
 _SNAPSHOTS_DIR_REL = Path("snapshots")
 #: GA search resume state: per-run ``<output>/ga_runs/<symbol>/checkpoints/*.json``
 #: plus the champion sources beside them (``best.c``, ``<symbol>.best.c``).
@@ -1852,6 +1856,29 @@ def preserve_displaced(dest: Path, current: bytes, mode: int) -> None:
         atomic_write_bytes(preserved, current, mode=mode)
 
 
+def prune_snapshot_path(root: Path, logical: Path) -> Path:
+    """Return where :func:`preserve_prune_snapshot` keeps *logical*'s newest copy."""
+    try:
+        rel = logical.relative_to(root)
+    except ValueError:
+        rel = logical.resolve().relative_to(Path(root).resolve())
+    return (root / _PRUNE_SNAPSHOT_DIR_REL / rel.as_posix()).with_name(
+        logical.name + _PRUNE_SNAPSHOT_SUFFIX
+    )
+
+
+def preserved_copies(target: Path) -> list[Path]:
+    """Return *target* and its :func:`rotate_preserved_copy` siblings that exist."""
+    found = [target] if target.is_file() else []
+    for index in range(1, _PRESERVED_COPY_SLOTS + 1):
+        sibling = target.with_name(f"{target.name}.{index}")
+        if not sibling.exists():
+            break
+        if sibling.is_file():
+            found.append(sibling)
+    return found
+
+
 def preserve_prune_snapshot(root: Path, logical: Path, current: bytes) -> Path:
     """Record *current*, a logical store's pre-delete bytes, for recovery.
 
@@ -1866,13 +1893,7 @@ def preserve_prune_snapshot(root: Path, logical: Path, current: bytes) -> Path:
     """
     from rebrew.utils import atomic_write_bytes, file_bytes_equal
 
-    try:
-        rel = logical.relative_to(root)
-    except ValueError:
-        rel = logical.resolve().relative_to(Path(root).resolve())
-    target = (root / _PRUNE_SNAPSHOT_DIR_REL / rel.as_posix()).with_name(
-        logical.name + _PRUNE_SNAPSHOT_SUFFIX
-    )
+    target = prune_snapshot_path(root, logical)
     target.parent.mkdir(parents=True, exist_ok=True)
     with file_transaction(target.parent, target.name):
         if target.is_file():
@@ -1933,7 +1954,7 @@ def rotate_preserved_copy(target: Path, held: bytes) -> None:
         # bound the directory holds copies no restore path will reach.
         from rebrew.utils import file_bytes_equal
 
-        for index in range(1, 1025):
+        for index in range(1, _PRESERVED_COPY_SLOTS + 1):
             sibling = target.with_name(f"{target.name}.{index}")
             if not sibling.exists():
                 break

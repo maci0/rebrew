@@ -7513,6 +7513,8 @@ Delete one VA's metadata block from rebrew-functions.toml / rebrew-data.toml.
 rebrew orphans drop 0x401000 --dry-run --json
 ```
 
+A retry of a finished drop succeeds with `dropped: 0` and "Already dropped" when a pre-delete snapshot (`.rebrew/prune-snapshots/`, or `<db>.before-prune` and its numbered siblings on SQLite) holds the block or support-file purpose. A block or purpose that no snapshot holds, such as a mistyped VA or a file under the wrong module, exits 2 with "nothing to drop".
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `FUNCTION` | str | required | Source file, symbol name, or VA (hex) |

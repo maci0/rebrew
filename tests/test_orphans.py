@@ -434,8 +434,13 @@ class TestOrphansDrop:
         _mock_cfg(tmp_path, monkeypatch)
         _write_project(tmp_path)
         res = CliRunner().invoke(app, ["drop", "0x9999"])
-        assert res.exit_code == 0, res.output
-        assert "nothing to drop" in res.output
+        assert res.exit_code == 2, res.output
+        assert "No metadata block for SERVER 0x9999" in res.output
+        # A mistyped VA next to a real drop is still an error, not a retry.
+        assert CliRunner().invoke(app, ["drop", "0x2000"]).exit_code == 0
+        typo = CliRunner().invoke(app, ["drop", "0x2001", "--json"])
+        assert typo.exit_code == 2, typo.output
+        assert "nothing to drop" in typo.output
 
     def test_drop_retry_is_noop_success(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -454,6 +459,38 @@ class TestOrphansDrop:
         retry_json = CliRunner().invoke(app, ["drop", "0x2000", "--json"])
         assert retry_json.exit_code == 0, retry_json.output
         assert cli_payload(retry_json)["dropped"] == 0
+        # A later drop rotates the snapshot; the earlier block stays evidence.
+        assert CliRunner().invoke(app, ["drop", "0x1000"]).exit_code == 0
+        again = CliRunner().invoke(app, ["drop", "0x2000"])
+        assert again.exit_code == 0, again.output
+        assert "Already dropped" in again.output
+
+    def test_drop_retry_on_sqlite_reads_the_database_snapshot(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.orphans as orph
+        from rebrew.config import load_config
+        from rebrew.metadata.storage import metadata_store
+
+        (tmp_path / "src").mkdir()
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "game"\nshared_dir = ""\n'
+            '[targets.game]\nbinary = "game.exe"\nreversed_dir = "src"\nmodule = "GAME"\n'
+            '[metadata]\nbackend = "sqlite"\n',
+            encoding="utf-8",
+        )
+        cfg = load_config(tmp_path)
+        metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path).write(
+            {"format": 3, "GAME.0x1000": {"size": 4}, "GAME.0x2000": {"size": 4}}, "test"
+        )
+        monkeypatch.setattr(orph, "require_config", lambda **kw: cfg)
+        assert CliRunner().invoke(orph.app, ["drop", "0x2000"]).exit_code == 0
+        assert CliRunner().invoke(orph.app, ["drop", "0x1000"]).exit_code == 0
+        retry = CliRunner().invoke(orph.app, ["drop", "0x2000"])
+        assert retry.exit_code == 0, retry.output
+        assert "Already dropped" in retry.output
+        typo = CliRunner().invoke(orph.app, ["drop", "0x3000"])
+        assert typo.exit_code == 2, typo.output
 
     def test_drop_dry_run_keeps_block(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -690,7 +727,7 @@ class TestSupportFileOrphans:
         assert self._purposes(tmp_path) == before - {("reversed/shim.c", "SERVER")}
         assert (tmp_path / "reversed" / "shim.c").exists()
 
-    def test_drop_support_without_purpose_in_this_module_is_noop(
+    def test_drop_support_without_purpose_in_this_module_errors(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from rebrew.orphans import app
@@ -700,8 +737,20 @@ class TestSupportFileOrphans:
         self._register(tmp_path)
         foo = str(tmp_path / "reversed" / "foo.c")
         res = CliRunner().invoke(app, ["drop", foo, "--support", "--json"])
-        assert res.exit_code == 0, res.output
-        payload = cli_payload(res)
-        assert payload["dropped"] == 0
-        assert payload["file"] == "reversed/foo.c"
+        assert res.exit_code == 2, res.output
+        assert "No support-file purpose for reversed/foo.c in SERVER" in res.output
         assert ("reversed/gone.c", "GOLD") in self._purposes(tmp_path)
+
+    def test_drop_support_retry_is_noop_success(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.orphans import app
+
+        _mock_cfg(tmp_path, monkeypatch)
+        _write_project(tmp_path)
+        self._register(tmp_path)
+        shim = str(tmp_path / "reversed" / "shim.c")
+        assert CliRunner().invoke(app, ["drop", shim, "--support"]).exit_code == 0
+        retry = CliRunner().invoke(app, ["drop", shim, "--support", "--json"])
+        assert retry.exit_code == 0, retry.output
+        assert cli_payload(retry)["dropped"] == 0
