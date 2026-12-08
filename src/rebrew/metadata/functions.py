@@ -58,6 +58,7 @@ lazy from rebrew.utils import (
     clone_plain,
     parse_int_literal,
     portable_path_parts,
+    posix_child,
     resolved_path,
     toml_safe,
 )
@@ -1182,6 +1183,17 @@ def identity_file(filepath: Path | str, metadata_dir: Path | str) -> str:
     only leaves the root lexically, because one side reaches the checkout
     through a symlink, is compared resolved.
     """
+    child = posix_child(os.fspath(filepath), os.fspath(metadata_dir))
+    if (
+        child is not None
+        and ".." not in child
+        and "//" not in child
+        and not child.startswith(("/", "./"))
+        and "/./" not in child
+        and not child.endswith(("/", "/."))
+    ):
+        rel_str = child or "."
+        return rel_str if rel_str.isascii() else unicodedata.normalize("NFC", rel_str)
     rel = Path(os.path.relpath(filepath, metadata_dir))
     if rel.parts[:1] == ("..",):
         # resolved_path memoizes the per-row resolves a batch listing pays
@@ -1190,10 +1202,12 @@ def identity_file(filepath: Path | str, metadata_dir: Path | str) -> str:
             os.path.relpath(resolved_path(Path(filepath)), resolved_path(Path(metadata_dir)))
         )
         if resolved.parts[:1] != ("..",):
-            return unicodedata.normalize("NFC", resolved.as_posix())
+            res_str = resolved.as_posix()
+            return res_str if res_str.isascii() else unicodedata.normalize("NFC", res_str)
     # NFC: an NFD filename from a decomposing volume must equal the NFC
     # spelling validate_identity_file stores; see stored_file_matches.
-    return unicodedata.normalize("NFC", rel.as_posix())
+    rel_str = rel.as_posix()
+    return rel_str if rel_str.isascii() else unicodedata.normalize("NFC", rel_str)
 
 
 def stored_file_matches(stored: str, rel: str) -> bool:

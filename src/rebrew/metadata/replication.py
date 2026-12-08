@@ -916,6 +916,14 @@ class RoutedStore:
         record = self._view()
         return record.content_sha256 if record is not None and not record.deleted else None
 
+    def cache_digest(self) -> str | None:
+        """Fast internal content token for cache/sidecar validation."""
+        direct = self._untracked_store()
+        if direct is not None:
+            return direct.cache_digest() if type(direct) is TomlStore else direct.digest()
+        record = self._view()
+        return record.content_sha256 if record is not None and not record.deleted else None
+
     def fingerprint(self) -> Fingerprint:
         """Version fingerprint; empty when the document is absent or deleted."""
         direct = self._untracked_store()

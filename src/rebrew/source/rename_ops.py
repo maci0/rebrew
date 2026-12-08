@@ -369,10 +369,12 @@ class _Project:
         from rebrew.metadata.functions import load_metadata
 
         self.cfg = cfg
+        self._metadata_dir = Path(getattr(cfg, "metadata_dir", None) or cfg.reversed_dir)
+        self._function_rows: dict[tuple[str, int], dict[str, Any]] | None = None
         library_sources: list[Path] = []
         if getattr(cfg, "root", None) is not None:
             # Include every target's providers so an independent vendor twin still collides.
-            metadata_dir = self.metadata_dir
+            metadata_dir = self._metadata_dir
             # The bound path depends only on the row's file and whether it is a
             # LIBRARY row; rows share files, so resolve each pair once.
             reused = _REUSED_BOUND.get()
@@ -383,7 +385,8 @@ class _Project:
                     (str(cfg.root), str(metadata_dir), str(cfg.reversed_dir)), {}
                 )
             )
-            for (module, va), row in load_metadata(metadata_dir, deepcopy=False).items():
+            self._function_rows = load_metadata(metadata_dir, deepcopy=False, slim=True)
+            for (module, va), row in self._function_rows.items():
                 if row.get("kind") in {"FUNCTION", "LIBRARY"}:
                     identity = (str(row.get("file", "")), row["kind"] == "LIBRARY")
                     if identity not in bound:
@@ -443,12 +446,14 @@ class _Project:
         self._parsed: dict[Path, ParsedSource] = {}
         self._annotations: dict[Path, list[SourceBinding]] = {}
         self._data_rows: dict[tuple[str, int], dict[str, Any]] | None = None
+        self._data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None
+        self._data_modules_by_file: dict[str, set[str]] | None = None
+        self._modules: dict[Path, frozenset[str] | None] = {}
         self._paths_by_stored: dict[str, Path] | None = None
-        self._function_rows: dict[tuple[str, int], dict[str, Any]] | None = None
 
     @property
     def metadata_dir(self) -> Path:
-        return Path(getattr(self.cfg, "metadata_dir", None) or self.cfg.reversed_dir)
+        return self._metadata_dir
 
     def containing(self, name: str) -> list[Path]:
         pattern = name_regex(name)
@@ -461,14 +466,29 @@ class _Project:
 
     def annotations(self, path: Path) -> list[SourceBinding]:
         if path not in self._annotations:
-            self._annotations[path] = _rename_annotations(self.cfg, path)
+            from rebrew.metadata.data import data_file_index, data_rows_for_path
+
+            data_rows = self.data_rows()
+            if self._data_index is None:
+                self._data_index = data_file_index(
+                    self._metadata_dir, data_entries=data_rows, copy=False
+                )
+            self._annotations[path] = _rename_annotations(
+                self.cfg,
+                path,
+                function_entries=self.function_rows(),
+                data_entries=data_rows,
+                preloaded_data_rows=data_rows_for_path(
+                    self._metadata_dir, path, index=self._data_index
+                ),
+            )
         return self._annotations[path]
 
     def data_rows(self) -> dict[tuple[str, int], dict[str, Any]]:
         if self._data_rows is None:
             from rebrew.metadata.data import load_data_metadata
 
-            self._data_rows = load_data_metadata(self.metadata_dir, deepcopy=False)
+            self._data_rows = load_data_metadata(self._metadata_dir, deepcopy=False)
         return self._data_rows
 
     def function_rows(self) -> dict[tuple[str, int], dict[str, Any]]:
@@ -476,13 +496,13 @@ class _Project:
         if self._function_rows is None:
             from rebrew.metadata.functions import load_metadata
 
-            self._function_rows = load_metadata(self.metadata_dir, deepcopy=False)
+            self._function_rows = load_metadata(self._metadata_dir, deepcopy=False, slim=True)
         return self._function_rows
 
     def stored_file(self, path: Path) -> str:
         from rebrew.metadata.functions import identity_file
 
-        return identity_file(path, self.metadata_dir)
+        return identity_file(path, self._metadata_dir)
 
     def path_for_stored(self, stored: str) -> Path | None:
         """The project path a row's ``file`` names, when it is one of ours."""
@@ -496,29 +516,58 @@ class _Project:
 
     def modules(self, path: Path) -> frozenset[str] | None:
         """Modules whose rows bind *path*; ``None`` for a header or a row-less file."""
-        from rebrew.metadata.functions import stored_file_matches
+        if path in self._modules:
+            return self._modules[path]
+        import unicodedata
+
         from rebrew.utils import preset_module_key
 
         if path.suffix.lower() == _HEADER_SUFFIX:
+            self._modules[path] = None
             return None
         mods = {preset_module_key(e.module) for e in self.annotations(path) if e.module}
-        rel = self.stored_file(path)
-        mods.update(
-            preset_module_key(module)
-            for (module, _va), row in self.data_rows().items()
-            if stored_file_matches(str(row.get("file") or ""), rel)
-        )
-        return frozenset(mods) or None
+        if self._data_modules_by_file is None:
+            by_file: dict[str, set[str]] = {}
+            for (module, _va), row in self.data_rows().items():
+                stored = str(row.get("file") or "")
+                if not stored:
+                    continue
+                norm = stored.replace("\\", "/")
+                if not norm.isascii():
+                    norm = unicodedata.normalize("NFC", norm)
+                by_file.setdefault(norm, set()).add(preset_module_key(module))
+            self._data_modules_by_file = by_file
+        rel = self.stored_file(path).replace("\\", "/")
+        if not rel.isascii():
+            rel = unicodedata.normalize("NFC", rel)
+        data_mods = self._data_modules_by_file.get(rel)
+        if data_mods:
+            mods.update(data_mods)
+        result = frozenset(mods) or None
+        self._modules[path] = result
+        return result
 
 
-def _rename_annotations(cfg: ProjectConfig, path: Path) -> list[SourceBinding]:
+def _rename_annotations(
+    cfg: ProjectConfig,
+    path: Path,
+    *,
+    function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
+    preloaded_data_rows: list[tuple[str, int, dict[str, Any]]] | None = None,
+) -> list[SourceBinding]:
     """Read the managed identities bound to each source across all targets."""
     metadata_dir = getattr(cfg, "metadata_dir", path.parent)
     # No target filter: one parse already returns the rows of every module
     # bound to the file. Re-reading once per module made a rename pay one
     # full annotation parse per module for every source it scanned.
     parsed = read_source_bindings(
-        path, metadata_dir=metadata_dir, project_root=getattr(cfg, "root", None)
+        path,
+        metadata_dir=metadata_dir,
+        project_root=getattr(cfg, "root", None),
+        function_entries=function_entries,
+        data_entries=data_entries,
+        preloaded_data_rows=preloaded_data_rows,
     )
     return list({(e.module, e.va, e.kind): e for e in parsed}.values())
 
@@ -1613,7 +1662,7 @@ def plan_header_row_rename(
     """Rename a metadata-only library identity; inventory comments are never state."""
     from rebrew.metadata.functions import load_metadata
 
-    rows = load_metadata(cfg.metadata_dir, deepcopy=False)
+    rows = load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
     stored = rows.get((module, va))
     if not stored or stored.get("kind") != "LIBRARY":
         return None

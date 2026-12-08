@@ -555,7 +555,11 @@ def load_metadata_doc(
         digest = _fp_digest()
         if digest is None:
             try:
-                digest = store.cache_digest() if type(store) is TomlStore else store.digest()
+                digest = (
+                    store.cache_digest()
+                    if type(store) is TomlStore or type(store) is RoutedStore
+                    else store.digest()
+                )
             except Exception as exc:  # a digest failure must not break the read
                 logger.warning(
                     "metadata digest failed for %s; doc caches bypassed for this read: %s: %s",

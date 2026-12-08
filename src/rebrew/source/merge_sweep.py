@@ -678,11 +678,12 @@ def _parse_annotations_fallback(cfg: ProjectConfig) -> dict[int, Any]:
     out: dict[int, Any] = {}
     metadata_dir = cfg.metadata_dir
     project_root = getattr(cfg, "root", None)
-    from rebrew.metadata.data import load_data_metadata
+    from rebrew.metadata.data import data_file_index, data_rows_for_path, load_data_metadata
     from rebrew.metadata.functions import load_metadata
 
     function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
     data_entries = load_data_metadata(metadata_dir, deepcopy=False)
+    data_index = data_file_index(metadata_dir, data_entries=data_entries, copy=False)
     for src in iter_sources(cfg.reversed_dir, cfg):
         try:
             anns = read_source_bindings(
@@ -692,6 +693,7 @@ def _parse_annotations_fallback(cfg: ProjectConfig) -> dict[int, Any]:
                 project_root=project_root,
                 function_entries=function_entries,
                 data_entries=data_entries,
+                preloaded_data_rows=data_rows_for_path(metadata_dir, src, index=data_index),
             )
         except (OSError, ValueError) as exc:
             # Every annotation in this file is then absent from the fallback

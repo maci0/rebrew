@@ -42,7 +42,7 @@ def plan_registration(
     function_rows: list[dict[str, Any]] = []
     data_rows: list[dict[str, Any]] = []
     metadata_dir = cfg.metadata_dir
-    functions = load_metadata(metadata_dir, deepcopy=False)
+    functions = load_metadata(metadata_dir, deepcopy=False, slim=True)
     data = load_data_metadata(metadata_dir, deepcopy=False)
     seen: dict[tuple[str, int, bool], tuple[Path, str]] = {}
     library_modules = set(getattr(cfg, "library_modules", ()) or ())

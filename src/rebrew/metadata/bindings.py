@@ -1139,9 +1139,9 @@ def _function_annotations_from_metadata(
             if function_entries is None
             else function_entries
         )
-        rows = function_rows_for_file(
-            filepath, metadata_dir, entries_by_key, project_root=project_root
-        )
+        effective_root = project_root or _binding_project_root(metadata_dir)
+        file_index = _metadata_file_index(entries_by_key, copy=False)
+        rows = _indexed_function_rows(filepath, metadata_dir, effective_root, file_index)
         if library_only and project_root is not None and Path(project_root) != Path(metadata_dir):
             # Headers carry LIBRARY rows written in both namespaces:
             # project-relative (the rebind path, the current mark writer)
@@ -1151,7 +1151,7 @@ def _function_annotations_from_metadata(
             # compiled-source namespace guard in ``function_rows_for_file``
             # is unchanged.
             seen = {(row[0], row[1]) for row in rows}
-            for row in _file_index_rows(entries_by_key, _relative_posix(filepath, metadata_dir)):
+            for row in file_index.get(_relative_posix(filepath, metadata_dir), ()):
                 if row[2].get("kind") == "LIBRARY" and (row[0], row[1]) not in seen:
                     rows.append(row)
                     seen.add((row[0], row[1]))
@@ -1375,6 +1375,7 @@ def iter_source_bindings(
     from rebrew.metadata.functions import resolve_metadata_dir
     from rebrew.utils import posix_child
 
+    data_entries: dict[tuple[str, int], dict[str, Any]] | None = None
     data_index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     function_index: dict[str, list[tuple[str, int, dict[str, Any]]]] | None = None
     # The store root does not move while the batch runs, so resolve it once.
@@ -1388,7 +1389,7 @@ def iter_source_bindings(
         try:
             # Reuse store indexes across files. Load failures reach the per-source warning handler.
             if metadata_dir is not None and not metadata_ready:
-                from rebrew.metadata.data import data_file_index
+                from rebrew.metadata.data import data_file_index, load_data_metadata
                 from rebrew.metadata.functions import load_metadata
 
                 metadata_dir = resolve_metadata_dir(metadata_dir)
@@ -1398,7 +1399,8 @@ def iter_source_bindings(
                         function_entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
                     else:
                         function_entries = load_metadata(metadata_dir, deepcopy=False)
-                data_index = data_file_index(metadata_dir, copy=False)
+                data_entries = load_data_metadata(metadata_dir, deepcopy=False)
+                data_index = data_file_index(metadata_dir, data_entries=data_entries, copy=False)
                 metadata_root = metadata_dir.resolve()
                 metadata_root_str = str(metadata_root)
                 metadata_ready = True
@@ -1406,9 +1408,12 @@ def iter_source_bindings(
                 child = posix_child(str(src), metadata_root_str)
                 if child is not None:
                     store_rel = child or "."
-                # A walked source is already absolute; resolved_path memoizes
-                # on lstat identity where bare resolve() re-walks per file.
-                store_rel = os.path.relpath(resolved_path(src), metadata_root).replace(os.sep, "/")
+                else:
+                    # A walked source is already absolute; resolved_path memoizes
+                    # on lstat identity where bare resolve() re-walks per file.
+                    store_rel = os.path.relpath(resolved_path(src), metadata_root).replace(
+                        os.sep, "/"
+                    )
             elif metadata_root is not None:
                 store_rel = os.path.relpath(resolved_path(src), metadata_root).replace(os.sep, "/")
             else:
@@ -1455,6 +1460,7 @@ def iter_source_bindings(
                 metadata_dir=metadata_dir,
                 project_root=project_root,
                 function_entries=function_entries,
+                data_entries=data_entries,
                 preloaded_data_rows=preloaded_data,
             )
         except Exception as exc:

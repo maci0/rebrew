@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 lazy from collections.abc import Iterable
 lazy from datetime import UTC, datetime
@@ -52,6 +53,9 @@ _EVENT_KEYS = frozenset(
 )
 _EVENT_ACTIONS = frozenset({"retire", "rebind"})
 _REPLACEMENT_FIELDS = frozenset(FUNCTION_IDENTITY_FIELDS)
+_UTC_ISO_FAST_RE = re.compile(
+    r"^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?\+00:00\Z"
+)
 
 
 def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:
@@ -62,14 +66,16 @@ def _check_event(event: dict[str, Any], *, normalize: bool) -> dict[str, Any]:
     reason = event["reason"]
     if not isinstance(reason, str) or not reason.strip() or not within_char_limit(reason, 2000):
         raise ValueError("binding reason must contain 1–2000 characters")
-    if not isinstance(event["changed_at"], str):
+    changed_at = event["changed_at"]
+    if not isinstance(changed_at, str):
         raise ValueError("binding history changed_at requires a timezone")
-    stamp = parse_stamp(event["changed_at"], field="binding history changed_at")
-    # Normalize to UTC like status_history, so lexicographic ordering of
-    # changed_at is chronological and Z/+02:00 spellings of one instant
-    # don't sort as different times.
-    if normalize:
-        event = {**event, "changed_at": stamp.astimezone(UTC).isoformat()}
+    if not _UTC_ISO_FAST_RE.match(changed_at):
+        stamp = parse_stamp(changed_at, field="binding history changed_at")
+        # Normalize to UTC like status_history, so lexicographic ordering of
+        # changed_at is chronological and Z/+02:00 spellings of one instant
+        # don't sort as different times.
+        if normalize:
+            event = {**event, "changed_at": stamp.astimezone(UTC).isoformat()}
     previous, replacement = event["previous"], event["replacement"]
     if not isinstance(previous, dict) or not (previous.keys() <= _PREVIOUS_FIELDS):
         raise ValueError("invalid previous binding claim")
@@ -114,6 +120,40 @@ def retired_binding(entry: dict[str, Any], validated: list[dict[str, Any]] | Non
     """
     history = validated if validated is not None else validated_history(entry)
     return bool(history) and history[-1]["action"] == "retire"
+
+
+_RETIRED_KEYS: dict[int, frozenset[tuple[str, int]]] = {}
+_RETIRED_KEYS_OWNER: dict[int, dict[tuple[str, int], dict[str, Any]]] = {}
+_RETIRED_KEYS_MAX = 4
+_RETIRED_KEYS_LOCK = threading.Lock()
+
+
+def retired_keys(entries: dict[tuple[str, int], dict[str, Any]]) -> frozenset[tuple[str, int]]:
+    """Keys of rows in *entries* whose last explicit identity change retired the row.
+
+    Cached per store object identity (owner-pinned, bounded) so repeated
+    whole-tree scans do not re-validate every row's ``binding_history``.
+    """
+    ident = id(entries)
+    with _RETIRED_KEYS_LOCK:
+        if _RETIRED_KEYS_OWNER.get(ident) is entries:
+            cached = _RETIRED_KEYS.get(ident)
+            if cached is not None:
+                return cached
+    retired = frozenset(
+        key for key, row in entries.items() if row.get("binding_history") and retired_binding(row)
+    )
+    with _RETIRED_KEYS_LOCK:
+        if _RETIRED_KEYS_OWNER.get(ident) is entries:
+            cached = _RETIRED_KEYS.get(ident)
+            if cached is not None:
+                return cached
+        if len(_RETIRED_KEYS) >= _RETIRED_KEYS_MAX:
+            _RETIRED_KEYS.clear()
+            _RETIRED_KEYS_OWNER.clear()
+        _RETIRED_KEYS[ident] = retired
+        _RETIRED_KEYS_OWNER[ident] = entries
+    return retired
 
 
 def historical_source_files(

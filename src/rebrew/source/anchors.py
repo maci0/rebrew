@@ -57,23 +57,31 @@ def materialize_anchors(
     if config.exists():
         inputs.add(config)
     original = {path: snapshot_input(path) for path in inputs}
-    entries = load_metadata(cfg.metadata_dir, deepcopy=False)
+    metadata_dir = cfg.metadata_dir
+    entries = load_metadata(metadata_dir, deepcopy=False, slim=True)
+    from rebrew.metadata.data import data_file_index, data_rows_for_path, load_data_metadata
+
+    data_entries = load_data_metadata(metadata_dir, deepcopy=False)
+    data_index = data_file_index(metadata_dir, data_entries=data_entries, copy=False)
     changes = []
     bindings = []
     for path in paths:
         text, encoding = read_source_text(path)
         syntax = address_comments_for_file(path, project_root=cfg.root)
+        preloaded_data = data_rows_for_path(metadata_dir, path, index=data_index)
         source_bindings(
             text,
             path,
             None,
             None,
-            cfg.metadata_dir,
+            metadata_dir,
             project_root=cfg.root,
             function_entries=entries,
+            data_entries=data_entries,
+            preloaded_data_rows=preloaded_data,
         )
         definitions = find_c_function_definitions(text)
-        rows = function_rows_for_file(path, cfg.metadata_dir, entries, project_root=cfg.root)
+        rows = function_rows_for_file(path, metadata_dir, entries, project_root=cfg.root)
         active = {
             (preset_module_key(module), va): row
             for module, va, row in rows
@@ -111,9 +119,11 @@ def materialize_anchors(
             path,
             None,
             None,
-            cfg.metadata_dir,
+            metadata_dir,
             project_root=cfg.root,
             function_entries=entries,
+            data_entries=data_entries,
+            preloaded_data_rows=preloaded_data,
         )
         if updated != text:
             changes.append(FileChange(path, text, updated, encoding, edits))

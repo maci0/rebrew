@@ -49,10 +49,11 @@ def collect_target_sources(
 
     data_entries = load_data_metadata(metadata_dir, deepcopy=False)
     discovered = list(sources) if sources is not None else list(iter_sources(cfg.reversed_dir, cfg))
-    discovered_resolved: set[Path] = set()
-    if sources is None:
-        # iter_sources already proved every yielded path is an existing file.
-        discovered_resolved = {resolved_path(p) for p in discovered}
+    # iter_sources already proved every yielded path is an existing file;
+    # checking membership directly avoids O(files) resolved_path() lstats when
+    # reversed_dir has no symlink indirection, while any symlinked target still
+    # falls back cleanly to source.is_file().
+    discovered_existing: set[Path] = set(discovered) if sources is None else set()
     compiled_suffixes = frozenset({".c", ".cpp", ".cc", ".cxx"})
     compiled_kinds = frozenset({"FUNCTION", "LIBRARY"})
     binder_root, binder_meta_base, binder_rev_dir, real_parents, base_facts = (
@@ -61,16 +62,18 @@ def collect_target_sources(
     # Cache (is_library, stored) -> resolved_source and track only module keys
     # per path: collect_target_sources only inspects module membership, so
     # allocating tens of thousands of SourceBinding objects is pure overhead.
-    from rebrew.metadata.binding_history import retired_binding
+    from rebrew.metadata.binding_history import retired_keys
 
+    retired_set = retired_keys(function_entries)
     resolved_cache: dict[tuple[bool, str], Path] = {}
     compiled_modules: dict[Path, set[str]] = {}
-    for (module, _va), row in function_entries.items():
+    for key, row in function_entries.items():
         kind = row.get("kind")
         if kind not in compiled_kinds:
             continue
-        if row.get("binding_history") and retired_binding(row):
+        if key in retired_set:
             continue
+        module = key[0]
         stored = row.get("file") or ""
         if not isinstance(stored, str):
             stored = str(stored)
@@ -89,7 +92,7 @@ def collect_target_sources(
                 real_parents=real_parents,
                 base_facts=base_facts,
             )
-            if source not in discovered_resolved and not source.is_file():
+            if source not in discovered_existing and not source.is_file():
                 raise ValueError(f"compiled source is missing: {source}")
             resolved_cache[cache_key] = source
         mod_key = preset_module_key(module)

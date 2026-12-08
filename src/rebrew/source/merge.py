@@ -723,7 +723,15 @@ def _read_layouts(
                         anchor.name in row_labels(row)
                     ):
                         validation_lines[anchor.line - 1] = "\n"
-            source_bindings("".join(validation_lines), file_path, None, None, meta)
+            source_bindings(
+                "".join(validation_lines),
+                file_path,
+                None,
+                None,
+                meta,
+                function_entries=entries,
+                data_entries=data_entries,
+            )
             raw, spans = source_layout(
                 guarded_masks[resolved_path(file_path)] if guarded_masks is not None else text
             )
@@ -1584,7 +1592,7 @@ def _merge_definitions(
                 json_mode=json_output,
                 kind=refusal_kind(exc),
             )
-    entries = load_metadata(meta, deepcopy=False)
+    entries = load_metadata(meta, deepcopy=False, slim=True)
     data_entries = load_data_metadata(meta, deepcopy=False)
     layouts, problems, out_encoding, input_eol = _read_layouts(
         meta,

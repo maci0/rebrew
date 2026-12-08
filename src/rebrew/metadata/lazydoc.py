@@ -255,15 +255,27 @@ def _segment(text: str) -> tuple[str, list[_Chunk]] | None:
     preamble = ""
     chunks: list[_Chunk] = []
     key = ""
+    key_len = 0
+    key_is_bare = False
     start = 0
     seen: set[str] = set()
+    line_breaks = _LINE_BREAKS
+    bare_chars = BARE_TOML_KEY_CHARS
     for header in _HEADER_BODY.finditer(text):
         line = header.start()
-        while line and text[line - 1] in " \t":
-            line -= 1
-        if line and text[line - 1] not in _LINE_BREAKS:
+        if line:
+            prev = text[line - 1]
+            if prev not in line_breaks:
+                if prev not in " \t":
+                    continue
+                while line and text[line - 1] in " \t":
+                    line -= 1
+                if line and text[line - 1] not in line_breaks:
+                    continue
+        body = header[1]
+        if key_is_bare and body.startswith(key) and len(body) > key_len and body[key_len] in ".]":
             continue
-        first = _first_key(header[1])
+        first = _first_key(body)
         if first is None:
             return None
         if first == key:
@@ -275,7 +287,10 @@ def _segment(text: str) -> tuple[str, list[_Chunk]] | None:
             chunks.append(_Chunk(text[start:line], key))
         else:
             preamble = text[start:line]
-        key, start = first, line
+        key = first
+        key_len = len(first)
+        key_is_bare = bool(key_len) and all(c in bare_chars for c in first)
+        start = line
     if key:
         chunks.append(_Chunk(text[start:], key))
     else:
